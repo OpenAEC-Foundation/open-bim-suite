@@ -8,6 +8,43 @@ use std::collections::HashMap;
 /// A line on a drawing: from, to (x, y).
 pub type Segment = [[f32; 2]; 2];
 
+/// A circle on a drawing: a bar cut across. It is drawn round, whatever the scale, and never as
+/// the sides of a polygon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub at: [f32; 2],
+    pub radius: f32,
+}
+
+impl Round {
+    /// How many lines draw it where a drawing holds nothing but lines (a file of lines, a view
+    /// laid in the 3D model).
+    const SIDES: usize = 48;
+
+    /// It as lines that run on from each other and close.
+    pub fn lines(&self) -> impl Iterator<Item = [[f64; 2]; 2]> + use<> {
+        let (at, r) = (self.at.map(f64::from), f64::from(self.radius));
+        let point = move |i: usize| {
+            let (sin, cos) = (std::f64::consts::TAU * (i % Self::SIDES) as f64 / Self::SIDES as f64).sin_cos();
+            [at[0] + r * cos, at[1] + r * sin]
+        };
+        (0..Self::SIDES).map(move |i| [point(i), point(i + 1)])
+    }
+
+    /// Whether a view cropped to `crop` shows it: its middle lies within.
+    pub fn within(&self, crop: Option<([f64; 2], [f64; 2])>) -> bool {
+        crop.is_none_or(|(lo, hi)| (0..2).all(|k| (lo[k]..=hi[k]).contains(&f64::from(self.at[k]))))
+    }
+}
+
+/// The signs of the reinforcement a section cuts: the bars seen along their length as lines, and
+/// those cut across as circles as thick as they are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signs {
+    pub lines: Vec<Segment>,
+    pub rounds: Vec<Round>,
+}
+
 /// The cut of a floor plan: the line segments where the triangles of the shown layers cross the
 /// plane at height `z`, and their extent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -32,6 +69,8 @@ pub struct Cut {
     /// The cut lines and the edges beyond the cut of the elements the view draws in a pen of
     /// their own (a Revit view's filters); they are not in `segments` and `below`.
     pub inked: Vec<Inked>,
+    /// The circles drawn with its cut lines: the bars it cuts across.
+    pub rounds: Vec<Round>,
     /// Which cut this is (see [`Stamp`]).
     pub stamp: Stamp,
 }

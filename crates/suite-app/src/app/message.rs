@@ -661,6 +661,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Something the properties of an opening, or of the door or window it is made for, send.
+    Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
     /// Change the class of a slab without changing its identity.

@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Éléments masqués affichés · sélectionnez-en un et choisissez Afficher",
     "Kind of dimension": "Type de cote",
     "Linear (level or plumb)": "Linéaire (horizontale ou verticale)",
-    "Aligned (along the line)": "Alignée (le long de la ligne)"
+    "Aligned (along the line)": "Alignée (le long de la ligne)",
+    "Click a wall where the opening goes · Esc: stop": "Cliquez sur un mur où placer la réservation · Échap : arrêter",
+    "Draft": "Dépouille",
+    "Wide side inside": "Côté large à l'intérieur",
+    "Inside": "Intérieur",
+    "Outside": "Extérieur",
+    "Select the frame": "Sélectionner la menuiserie",
+    "Length through the wall (m)": "Longueur à travers le mur (m)",
+    "Let go of the frame": "Détacher de la menuiserie",
+    "Draft (mm)": "Dépouille (mm)",
+    "Draft (°)": "Dépouille (°)",
+    "Make an opening": "Créer une réservation",
+    "Select the opening": "Sélectionner la réservation",
+    "Clearance (mm)": "Jeu (mm)",
+    "Follows": "Suit",
+    "Wide side": "Côté large"
   }
 }

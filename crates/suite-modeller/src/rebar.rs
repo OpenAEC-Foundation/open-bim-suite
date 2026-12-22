@@ -225,19 +225,19 @@ pub impl App {
     }
     /// The signs of the reinforcement the section along `from` → `to` cuts, in the section's
     /// own coordinates (along the line, up): of every reinforced element the upright plane goes
-    /// through, a bar that crosses the plane a ring as thick as it is, and a bar or a side of a
+    /// through, a bar that crosses the plane a circle as thick as it is, and a bar or a side of a
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
+    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> crate::drawing::Signs {
         let (from, to) = (DVec2::from(from), DVec2::from(to));
         let run = from.distance(to);
-        let Some(way) = (to - from).try_normalize() else { return Vec::new() };
+        let Some(way) = (to - from).try_normalize() else { return Default::default() };
         // along the line, up, and how far beyond the plane
         let seen = |p: DVec3| DVec3::new((p.truncate() - from).dot(way), p.z, (p.truncate() - from).dot(way.perp()));
         let model = &self.modeller.model;
-        let mut signs = Vec::new();
+        let mut signs = crate::drawing::Signs::default();
         for e in model.iter().filter(|e| !without.contains(&e.id.0)) {
             let lines = bar_lines(model, e);
             if lines.is_empty() {
@@ -254,29 +254,25 @@ pub impl App {
             let flat = |p: DVec3| [p.x as f32, p.y as f32];
             for (a, b, diameter, stirrup) in lines {
                 if (a.z < 0.0) != (b.z < 0.0) {
-                    // it crosses the plane: a ring there (a stirrup's sides that do are left out)
+                    // it crosses the plane: a circle there (a stirrup's sides that do are left out)
                     let at = a + (b - a) * (a.z / (a.z - b.z));
                     if stirrup || at.x < 0.0 || at.x > run {
                         continue;
                     }
-                    let corner = |i: usize| {
-                        let turn = std::f64::consts::TAU * i as f64 / 8.0;
-                        flat(at + DVec3::new(turn.cos(), turn.sin(), 0.0) * diameter / 2.0)
-                    };
-                    signs.extend((0..8).map(|i| [corner(i), corner(i + 1)]));
+                    signs.rounds.push(crate::drawing::Round { at: flat(at), radius: (diameter / 2.0) as f32 });
                 } else if a.z >= 0.0 && a.z.max(b.z) <= depth {
                     // beyond the plane: its line, between the ends of the section's line
                     let (a, b) = if a.x <= b.x { (a, b) } else { (b, a) };
                     if b.x - a.x < 1e-9 {
                         if a.x >= 0.0 && a.x <= run && a.distance(b) > 1e-6 {
-                            signs.push([flat(a), flat(b)]);
+                            signs.lines.push([flat(a), flat(b)]);
                         }
                         continue;
                     }
                     let (lo, hi) = (a.x.max(0.0), b.x.min(run));
                     if hi > lo {
                         let on = |x: f64| a + (b - a) * ((x - a.x) / (b.x - a.x));
-                        signs.push([flat(on(lo)), flat(on(hi))]);
+                        signs.lines.push([flat(on(lo)), flat(on(hi))]);
                     }
                 }
             }

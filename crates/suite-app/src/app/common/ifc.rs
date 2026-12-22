@@ -470,7 +470,7 @@ impl App {
 
     /// The IFCX section of the right pane while the file shows: what it is, the ways to look at
     /// it, the search, and closing it. Nothing stands over the view itself.
-    pub fn ifc_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn ifc_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let s = self.ifc.structure.as_deref().filter(|_| self.ifc.shown)?;
         let size = if s.bytes >= 1 << 20 { format!("{:.1} MB", s.bytes as f64 / (1 << 20) as f64) } else { format!("{} kB", s.bytes.div_ceil(1024)) };
         let info = format!(
@@ -482,7 +482,7 @@ impl App {
             s.lines.len(),
             l.text("regels", "lines")
         );
-        let mut rows = column![text(s.source.as_str()).size(12).font(FONT_BOLD).color(p.text), text(info).size(11).color(p.text_muted)].spacing(6);
+        let mut rows = column![text(s.source.clone()).size(12).font(FONT_BOLD).color(p.text), text(info).size(11).color(p.text_muted)].spacing(6);
         let mut bar = row![].spacing(4);
         for view in IfcView::ALL {
             let active = self.ifc.view == view;

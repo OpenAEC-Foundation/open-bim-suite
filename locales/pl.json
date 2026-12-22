@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Ukryte elementy pokazane · zaznacz jeden i wybierz Odkryj",
     "Kind of dimension": "Rodzaj wymiaru",
     "Linear (level or plumb)": "Liniowy (poziomy lub pionowy)",
-    "Aligned (along the line)": "Wyrównany (wzdłuż linii)"
+    "Aligned (along the line)": "Wyrównany (wzdłuż linii)",
+    "Click a wall where the opening goes · Esc: stop": "Kliknij ścianę, w której ma być otwór · Esc: koniec",
+    "Draft": "Pochylenie",
+    "Wide side inside": "Szeroka strona wewnątrz",
+    "Inside": "Wewnątrz",
+    "Outside": "Na zewnątrz",
+    "Select the frame": "Zaznacz ramę",
+    "Length through the wall (m)": "Długość przez ścianę (m)",
+    "Let go of the frame": "Odłącz od ramy",
+    "Draft (mm)": "Pochylenie (mm)",
+    "Draft (°)": "Pochylenie (°)",
+    "Make an opening": "Utwórz otwór",
+    "Select the opening": "Zaznacz otwór",
+    "Clearance (mm)": "Luz (mm)",
+    "Follows": "Podąża za",
+    "Wide side": "Szeroka strona"
   }
 }

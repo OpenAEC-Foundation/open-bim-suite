@@ -9,6 +9,7 @@ pub mod structural;
 pub mod drawings;
 pub mod aids;
 pub mod groups;
+pub mod openings;
 pub mod numbering;
 pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
@@ -677,6 +678,7 @@ pub impl App {
             "surface_patterns" => crate::remote::patterns::command(self, a),
             "construction_aids" => crate::remote::aids::command(self, a),
             "groups" => crate::remote::groups::groups(self, a),
+            "openings" => crate::remote::openings::openings(self, a),
             "reinforce" => crate::remote::groups::reinforce(self, a),
             "numbering" => crate::remote::numbering::numbering(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),

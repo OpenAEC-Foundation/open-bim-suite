@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Gizli öğeler gösteriliyor · birini seçip Görünür yap'ı seçin",
     "Kind of dimension": "Ölçü türü",
     "Linear (level or plumb)": "Doğrusal (yatay veya düşey)",
-    "Aligned (along the line)": "Hizalı (çizgi boyunca)"
+    "Aligned (along the line)": "Hizalı (çizgi boyunca)",
+    "Click a wall where the opening goes · Esc: stop": "Boşluğun geleceği duvara tıklayın · Esc: bitir",
+    "Draft": "Kalıp eğimi",
+    "Wide side inside": "Geniş taraf içeride",
+    "Inside": "İç",
+    "Outside": "Dış",
+    "Select the frame": "Doğramayı seç",
+    "Length through the wall (m)": "Duvar boyunca uzunluk (m)",
+    "Let go of the frame": "Doğramadan ayır",
+    "Draft (mm)": "Kalıp eğimi (mm)",
+    "Draft (°)": "Kalıp eğimi (°)",
+    "Make an opening": "Boşluk oluştur",
+    "Select the opening": "Boşluğu seç",
+    "Clearance (mm)": "Pay (mm)",
+    "Follows": "Takip eder",
+    "Wide side": "Geniş taraf"
   }
 }

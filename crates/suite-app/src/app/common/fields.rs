@@ -116,7 +116,7 @@ impl App {
     }
 
     /// The Field section: the field, the time step and the legend.
-    pub fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let fields = self.shown_fields()?;
         let label = |k: &str| text(k.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let pick = |k: &str, choices: Vec<Choice>, picked: Option<Choice>| -> Element<'_, Message> {

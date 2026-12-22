@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Elementos ocultos mostrados · seleccione uno y elija Mostrar",
     "Kind of dimension": "Tipo de cota",
     "Linear (level or plumb)": "Lineal (horizontal o vertical)",
-    "Aligned (along the line)": "Alineada (a lo largo de la línea)"
+    "Aligned (along the line)": "Alineada (a lo largo de la línea)",
+    "Click a wall where the opening goes · Esc: stop": "Haga clic en un muro donde va el hueco · Esc: parar",
+    "Draft": "Desmoldeo",
+    "Wide side inside": "Lado ancho dentro",
+    "Inside": "Interior",
+    "Outside": "Exterior",
+    "Select the frame": "Seleccionar el marco",
+    "Length through the wall (m)": "Longitud a través del muro (m)",
+    "Let go of the frame": "Soltar del marco",
+    "Draft (mm)": "Desmoldeo (mm)",
+    "Draft (°)": "Desmoldeo (°)",
+    "Make an opening": "Crear un hueco",
+    "Select the opening": "Seleccionar el hueco",
+    "Clearance (mm)": "Holgura (mm)",
+    "Follows": "Sigue a",
+    "Wide side": "Lado ancho"
   }
 }

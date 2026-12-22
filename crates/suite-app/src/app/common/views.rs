@@ -500,7 +500,7 @@ impl App {
             .on_press(Message::ToggleViewGroup(key)).into()
     }
 
-    pub fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn views_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -659,7 +659,7 @@ impl App {
 
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
-    pub(crate) fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
+    pub(crate) fn section_rows<'a>(&self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
         for section in self.document.sections().iter().filter(|s| s.kind == kind && self.assembly_of_view(&s.path).is_none()) {
             let active = self.active_plan.as_deref() == Some(section.path.as_str());
             let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
@@ -685,7 +685,7 @@ impl App {
     }
 
     /// The levels to make a plan of `kind` of, high to low, under its kind's header.
-    pub(crate) fn level_picker<'a>(&'a self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
+    pub(crate) fn level_picker<'a>(&self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
         let levels = self.document.levels();
         let hint = if levels.is_empty() { l.text("Dit model heeft geen niveaus. Voeg er een toe in het tabblad Niveaus.", "This model has no levels. Add one in the Levels tab.") } else { l.text("Van niveau", "Of level") };
         body = body.push(container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));

@@ -21,6 +21,8 @@ use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
 const LEAF: f64 = 0.04;
+/// How deep an opening is that stands in no wall (metres).
+const FREE: f64 = 0.2;
 /// Openings are placed to this (metres).
 const ROUND: f64 = 0.01;
 /// The wall an opening keeps beside it at the wall's ends (metres): the kernel makes an opening
@@ -28,6 +30,15 @@ const ROUND: f64 = 0.01;
 pub const JAMB: f64 = 0.1;
 
 pub use crate::app::kinds::modeller::openings::Aim;
+
+/// What an opening tool places.
+fn opening_kind(tool: ModelTool) -> OpeningKind {
+    match tool {
+        ModelTool::Door => OpeningKind::Door,
+        ModelTool::Void => OpeningKind::Void,
+        _ => OpeningKind::Window,
+    }
+}
 
 #[easy_ext::ext(OpeningsExt)]
 pub impl App {
@@ -75,20 +86,20 @@ pub impl App {
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
     fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
-        let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
+        let kind = opening_kind(tool);
         let (z, _, level) = self.work_plane();
         let def = match self.opening_at(tool, x, y, width, height) {
             Some(aim) => {
                 let o = aim.opening;
                 let foot = (aim.start + aim.along * (o.along + o.width / 2.0)).extend(aim.base + o.sill);
-                PointDef { at: foot, rotation: aim.along.y.atan2(aim.along.x), size: DVec3::new(o.width, LEAF, o.height), opening: Some(kind), mirrored: tool == ModelTool::Door && self.modeller.placement.of(tool).mirrored, role: Default::default() }
+                PointDef { at: foot, rotation: aim.along.y.atan2(aim.along.x), size: DVec3::new(o.width, if kind == OpeningKind::Void { aim.thickness } else { LEAF }, o.height), opening: Some(kind), mirrored: tool == ModelTool::Door && self.modeller.placement.of(tool).mirrored, role: Default::default() }
             }
             None => {
                 let s = self.modeller.placement.of(tool);
                 let (h, sill) = (s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
                 let Some(p) = self.plane_point(x, y, width, height, z) else { return };
                 let p = self.snapped(p, x, y, width, height);
-                PointDef { at: DVec3::new(p.x, p.y, z + sill), rotation: 0.0, size: DVec3::new(s.width, LEAF, h), opening: Some(kind), mirrored: tool == ModelTool::Door && s.mirrored, role: Default::default() }
+                PointDef { at: DVec3::new(p.x, p.y, z + sill), rotation: 0.0, size: DVec3::new(s.width, if kind == OpeningKind::Void { FREE } else { LEAF }, h), opening: Some(kind), mirrored: tool == ModelTool::Door && s.mirrored, role: Default::default() }
             }
         };
         let name = self.modeller.tool.map_or("Door", |(_, name)| name);
@@ -175,11 +186,11 @@ pub impl App {
     /// way with `mirrored` (as the strip says when not given). It cuts the walls it stands in, as
     /// one clicked does.
     fn place_opening_at(&mut self, tool: ModelTool, x: f64, y: f64, rotation: f64, mirrored: Option<bool>) {
-        let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
+        let kind = opening_kind(tool);
         let (z, _, level) = self.work_plane();
         let s = self.modeller.placement.of(tool);
         let (h, sill) = (s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
-        let def = PointDef { at: DVec3::new(x, y, z + sill), rotation, size: DVec3::new(s.width, LEAF, h), opening: Some(kind), mirrored: tool == ModelTool::Door && mirrored.unwrap_or(s.mirrored), role: Default::default() };
+        let def = PointDef { at: DVec3::new(x, y, z + sill), rotation, size: DVec3::new(s.width, if kind == OpeningKind::Void { FREE } else { LEAF }, h), opening: Some(kind), mirrored: tool == ModelTool::Door && mirrored.unwrap_or(s.mirrored), role: Default::default() };
         let name = self.modeller.tool.map_or("Door", |(_, name)| name);
         match self.add_element(name, level, Shape::Point(def)) {
             Ok(_) => self.modeller.refusal = None,

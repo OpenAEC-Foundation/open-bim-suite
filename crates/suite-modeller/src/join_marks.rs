@@ -159,7 +159,7 @@ pub impl App {
 
     /// The joints of a wall in the properties: for each wall it meets, where (at its start, its
     /// end or across it) and how it is finished. Nothing for what is no wall or meets none.
-    fn wall_joint_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn wall_joint_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let joints = self.wall_joint_lines(e, l);
         if joints.is_empty() {
             return None;

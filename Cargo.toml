@@ -76,7 +76,7 @@ suite-modeller = { path = "crates/suite-modeller", default-features = false }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # GUI: iced (MIT) with the wgpu renderer (MIT OR Apache-2.0); `advanced` gives the custom shader widget.
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "advanced", "svg", "canvas", "image"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "advanced", "svg", "canvas", "image", "lazy"] }
 # Shared OpenAEC window shell, tokens, widgets and icons (LGPL-3.0-only; fonts OFL, icons CC BY-SA,
 # see vendor/openaec-ui/NOTICE.md): snapshot of the OpenAEC Style Repo, see vendor/UPSTREAM.md
 openaec-ui = { path = "vendor/openaec-ui", features = ["gpu-renderer"] }
@@ -290,6 +290,23 @@ opt-level = 2
 
 # Spatial queries and rebuilding the combined scene run on the edit path.
 [profile.dev.package.suite-domain]
+opt-level = 2
+
+# Every frame builds the whole window anew: without optimisation that alone took 40 ms for a
+# model of a few hundred bars (22 frames a second), with it less than 1 ms.
+[profile.dev.package.suite-app]
+opt-level = 2
+
+[profile.dev.package.suite-modeller]
+opt-level = 2
+
+[profile.dev.package.suite-library]
+opt-level = 2
+
+[profile.dev.package.bim-library]
+opt-level = 2
+
+[profile.dev.package.openaec-ui]
 opt-level = 2
 
 # Model checks traverse the full IFC graph, including geometry records.

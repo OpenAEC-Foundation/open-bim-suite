@@ -582,7 +582,7 @@ impl App {
     /// The Drawing section of the right pane while a view's tab is shown in the Modeller: how the
     /// view shows (as on a sheet, laid in 3D), its standard dimensions and its export; and, for a
     /// dimension or text picked on it, what can be done with that.
-    pub fn view_mark_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn view_mark_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let view = self.shown_view()?;
         let (on_paper, laid) = (self.drawing_on_paper, self.projected.contains(view));
         let hint = |line: &'static str| text(line).size(12).color(p.text_secondary);
@@ -1472,27 +1472,23 @@ impl crate::kept_canvas::Drawing for CutUnder {
         if self.hatch {
             crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
         }
-        // off paper the 3D view draws the lines, but not over fills laid on it
+        // off paper the 3D view draws the lines, but not over fills laid on it, and no circles
         if !self.on_paper && self.fills.is_empty() {
+            crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, 1.1, ink);
             return;
         }
         // its lines within its crop: what is seen beyond the cut thin and grey, the cut itself in
         // ink, then those the view's filters give a pen of their own
         let mut stroke = |segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
-            let path = Path::new(|path| {
-                for s in segments {
-                    let (a, b) = (s[0].map(f64::from), s[1].map(f64::from));
-                    let Some((a, b)) = (match self.crop {
-                        Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi),
-                        None => Some((a, b)),
-                    }) else { continue };
-                    if let (Some(a), Some(b)) = (self.px(&screen, a), self.px(&screen, b)) {
-                        path.move_to(a);
-                        path.line_to(b);
-                    }
-                }
-            });
-            frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
+            let path = crate::app::hatch::run_on(segments.iter().filter_map(|s| {
+                let (a, b) = (s[0].map(f64::from), s[1].map(f64::from));
+                let (a, b) = match self.crop {
+                    Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
+                    None => (a, b),
+                };
+                Some((self.px(&screen, a)?, self.px(&screen, b)?))
+            }));
+            frame.stroke(&path, crate::app::hatch::rounded(Stroke::default().with_color(color).with_width(width)));
         };
         let beyond = Color { a: 0.55, ..ink };
         let px_per_mm = (per_metre * self.scale as f32 / 1000.0).max(2.0);
@@ -1505,6 +1501,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
             let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
             stroke(&inked.lines, color, inked.ink.wide(width, inked.cut));
         }
+        crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, cut_px, ink);
     }
 }
 

@@ -87,6 +87,9 @@ pub fn document_views(doc: &Document, cut: &dyn Fn(&str) -> Option<Arc<Cut>>, bo
                     out.lines.push(([at(a[0], a[1]), at(b[0], b[1])], CUT));
                 }
             }
+            for [a, b] in c.rounds.iter().filter(|r| r.within(Some(([u0, v0], [u1, v1])))).flat_map(|r| r.lines()) {
+                out.lines.push(([at(a[0], a[1]), at(b[0], b[1])], CUT));
+            }
         }
         out.frame([at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]);
         out.labels.push((section.name.clone(), at(u0, v1)));
@@ -132,6 +135,9 @@ pub fn projected(doc: &Document, path: &str, cut: Option<&Cut>) -> Views3d {
             for [a, b] in segments {
                 line(wide(*a), wide(*b), color);
             }
+        }
+        for [a, b] in cut.iter().flat_map(|c| &c.rounds).filter(|r| r.within(crop)).flat_map(|r| r.lines()) {
+            line(a, b, CUT);
         }
         // the lines the view's filters give a pen of their own, in its colour
         for inked in cut.iter().flat_map(|c| &c.inked) {

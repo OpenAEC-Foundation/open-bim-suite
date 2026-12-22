@@ -67,7 +67,7 @@ impl App {
     }
 
     /// The Visibility and the Results section, for a model with a structural analysis model.
-    pub fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'_, Message>, Element<'_, Message>)> {
+    pub fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'static, Message>, Element<'static, Message>)> {
         let model = self.model.as_ref()?;
         let doc = &model.structural.first()?.doc;
         let shown = &self.analysis;

@@ -2080,7 +2080,7 @@ pub impl App {
 
     /// The options of the sketch's tool, for the right pane: the slope of the picked line of a
     /// roof's outline. The tools themselves, Finish and Cancel are a group of the ribbon.
-    fn sketch_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn sketch_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if let Some(edit) = &self.modeller.sketch.as_ref()?.surface {
             return Some(surfaces::options(edit, p, l));
         }
@@ -2089,7 +2089,7 @@ pub impl App {
     }
     /// The sketch's tools as buttons, over the view's top left: the tool that is on shows so, and
     /// Finish and Cancel end the sketch as Tab and Esc do.
-    fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
         use crate::{b2::large, icons};
         use iced::widget::{button, container, svg, text, tooltip, Row};
@@ -2133,7 +2133,7 @@ pub impl App {
 
     /// The slope of the picked line of a roof's outline: a field for its angle, and a button
     /// that takes its slope away or gives it back (H).
-    fn sketch_slope_row(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn sketch_slope_row(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, row, text, text_input};
         let sketch = self.modeller.sketch.as_ref().filter(|_| self.sketching_roof())?;

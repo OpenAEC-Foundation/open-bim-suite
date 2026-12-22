@@ -183,7 +183,7 @@ pub impl App {
     }
 
     /// The Library tab.
-    fn library_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn library_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let lib = &self.library;
         let lg = lang(l);
         let view = &self.library_view;

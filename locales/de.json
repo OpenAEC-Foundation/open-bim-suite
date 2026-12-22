@@ -2672,6 +2672,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Verdeckte Elemente angezeigt · eines wählen und Einblenden",
     "Kind of dimension": "Art der Bemaßung",
     "Linear (level or plumb)": "Linear (waagerecht oder senkrecht)",
-    "Aligned (along the line)": "Ausgerichtet (entlang der Linie)"
+    "Aligned (along the line)": "Ausgerichtet (entlang der Linie)",
+    "Click a wall where the opening goes · Esc: stop": "Klicke auf eine Wand, wo die Aussparung hinkommt · Esc: beenden",
+    "Draft": "Schräge",
+    "Wide side inside": "Weite Seite innen",
+    "Inside": "Innen",
+    "Outside": "Außen",
+    "Select the frame": "Fenster/Tür auswählen",
+    "Length through the wall (m)": "Länge durch die Wand (m)",
+    "Let go of the frame": "Vom Rahmen lösen",
+    "Draft (mm)": "Schräge (mm)",
+    "Draft (°)": "Schräge (°)",
+    "Make an opening": "Aussparung erstellen",
+    "Select the opening": "Aussparung auswählen",
+    "Clearance (mm)": "Spielraum (mm)",
+    "Follows": "Folgt",
+    "Wide side": "Weite Seite"
   }
 }

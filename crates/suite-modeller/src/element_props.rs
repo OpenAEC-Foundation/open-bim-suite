@@ -449,6 +449,9 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if let Some(text) = self.void_field_text(e, field) {
+            return text;
+        }
         if let Some(text) = self.pile_field_text(e, field).or_else(|| self.zone_field_text(e, field)) {
             return text;
         }
@@ -536,6 +539,8 @@ pub impl App {
                 renamed.name = name.to_string();
                 self.change_element(renamed);
             }
+        } else if crate::voids::is_void_field(field) {
+            self.type_void_field(&e, field, &typed);
         } else if crate::pile_props::is_pile_field(field) {
             self.type_pile_field(&e, field, &typed);
         } else if crate::pile_props::is_zone_field(field) {
@@ -670,7 +675,7 @@ pub impl App {
     }
 
     /// The row that says what the selected loose bars are for, to pick; none without such bars.
-    fn bar_sort_row<'a>(&'a self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
+    fn bar_sort_row<'a>(&self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
         let bars = self.selected_bars();
         let sorts: Vec<_> = bars.iter().filter_map(|id| Some(self.modeller.model.get(*id)?.kind_data.bar()?.sort)).collect();
         let first = *sorts.first()?;
@@ -720,7 +725,7 @@ pub impl App {
     }
 
     /// The buttons that give a wall starter bars and hairpins over its head; none for another element.
-    fn wall_bar_buttons<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn wall_bar_buttons<'a>(&self, e: & Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
         let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
         let mut rows = column![].spacing(5);
         if matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
@@ -731,7 +736,7 @@ pub impl App {
 
     /// The rows of the extras of `e` in the properties: of each its sizes to type, its form to
     /// change and a button that takes it away.
-    fn extra_rows<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn extra_rows<'a>(&self, e: & Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
         use bim_core::reinforcement::{Extra, LineForm};
         use ElementField as F;
         let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
@@ -1159,7 +1164,7 @@ pub impl App {
 
     /// The Definition section: the selected modelled element's values to type in, and the openings
     /// of a wall or a timber frame.
-    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates { return None; }
         // a whole group picked: its name, whether it is an assembly, and then its mark
         if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {
@@ -1267,6 +1272,10 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
             return Some(rows.into());
         }
+        if e.void_form().is_some() {
+            return Some(self.void_rows(e, rows, p, l).into());
+        }
+        rows = self.frame_void_row(e, rows, p, l);
         if let Some(sort) = self.bar_sort_row(p, l) { rows = rows.push(sort); }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {

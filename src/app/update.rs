@@ -331,6 +331,7 @@ pub impl App {
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
             Message::DesignatePiles => self.designate_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
+            Message::Void(message) => self.void_message(message),
             Message::Reinforce(on) => self.reinforce(on),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),

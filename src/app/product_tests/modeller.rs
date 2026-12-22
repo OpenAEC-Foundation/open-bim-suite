@@ -3976,7 +3976,7 @@ pub mod rebar {
     }
 
     #[test]
-    fn a_section_shows_the_bars_it_cuts_as_rings_and_those_beyond_as_lines() {
+    fn a_section_shows_the_bars_it_cuts_as_circles_and_those_beyond_as_lines() {
         let (mut app, beam, slab) = model();
         let _ = app.update(Message::RebarTool(RebarTool::Usual));
         click(&mut app, DVec3::new(1.0, 0.0, 3.25));
@@ -3984,26 +3984,26 @@ pub mod rebar {
         let (r, nets) = (app.modeller.model.get(beam).unwrap().reinforcement.unwrap(), app.modeller.model.get(slab).unwrap().nets);
         assert!(nets.is_some());
         let long = |s: &crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]);
-        // across the beam: a ring of eight sides for every bar, and the stirrups beyond the
+        // across the beam: a circle as thick as it is for every bar, and the stirrups beyond the
         // plane as the four sides of one rectangle, all inside the beam's section
         let signs = app.rebar_signs([2.0, -1.0], [2.0, 1.0], 10.0);
         let bars = (r.top.count + r.bottom.count) as usize;
-        let rings = signs.iter().filter(|s| long(s) < 0.01).count();
-        assert_eq!(rings, 8 * bars);
-        let sides: Vec<_> = signs.iter().filter(|s| long(s) > 0.1).collect();
+        assert_eq!(signs.rounds.len(), bars);
+        assert!(signs.rounds.iter().all(|c| [r.top.diameter, r.bottom.diameter].iter().any(|d| (f64::from(c.radius) * 2.0 - d).abs() < 1e-6)));
+        let sides: Vec<_> = signs.lines.iter().filter(|s| long(s) > 0.1).collect();
         assert!(!sides.is_empty() && sides.len() % 4 == 0, "{}", sides.len());
-        assert!(signs.iter().flatten().all(|p| (0.85..=1.15).contains(&p[0]) && (2.75..=3.25).contains(&p[1])), "inside 300 × 500 round (1, 3)");
+        assert!(signs.lines.iter().flatten().chain(signs.rounds.iter().map(|c| &c.at)).all(|p| (0.85..=1.15).contains(&p[0]) && (2.75..=3.25).contains(&p[1])), "inside 300 × 500 round (1, 3)");
         // along the slab's short side: the bars along the cut as lines over its width, those
-        // across as rings, all within its thickness
+        // across as circles, all within its thickness
         let signs = app.rebar_signs([3.0, 1.0], [3.0, 7.0], 10.0);
-        assert!(signs.iter().any(|s| long(s) > 3.5) && signs.iter().filter(|s| long(s) < 0.01).count() >= 8 * 2 * 20);
-        assert!(signs.iter().flatten().all(|p| (1.0..=5.0).contains(&p[0]) && (-0.25..=0.0).contains(&p[1])));
+        assert!(signs.lines.iter().any(|s| long(s) > 3.5) && signs.rounds.len() >= 2 * 20);
+        assert!(signs.lines.iter().flatten().chain(signs.rounds.iter().map(|c| &c.at)).all(|p| (1.0..=5.0).contains(&p[0]) && (-0.25..=0.0).contains(&p[1])));
         // the section's drawing has the signs with its cut lines, and the beam's cut face whole
         app.new_section([2.0, -1.0], [2.0, 1.0], "Section");
         let path = app.document.sections()[0].path.clone();
         app.cut_view(&path);
         let cut = app.cuts.get(&path).expect("cut").clone();
-        assert!(cut.segments.iter().filter(|s| long(s) < 0.01).count() >= 8 * bars);
+        assert!(cut.rounds.len() >= bars);
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // of no material told, with bars in it: it is cut as concrete
@@ -4019,7 +4019,7 @@ pub mod rebar {
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // a section that goes through nothing reinforced shows none
-        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0).is_empty());
+        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0) == Default::default());
     }
 
     #[test]
@@ -12071,6 +12071,7 @@ mod installation;
 mod groups;
 mod isometric;
 mod wishes;
+mod voids;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;

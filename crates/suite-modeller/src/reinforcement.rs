@@ -563,7 +563,7 @@ pub impl App {
         }
     }
 
-    fn rebar_bar(&self, l: Language) -> Option<iced::Element<'_, Message>> {
+    fn rebar_bar(&self, l: Language) -> Option<iced::Element<'static, Message>> {
         if !self.modeller.in_modeller || !self.annotates {
             return None;
         }

@@ -12,6 +12,7 @@ pub impl App {
     }
 
     fn viewport_with_ribbon(&self, p: Palette, l: Language, sketch_ribbon: bool) -> Element<'_, Message> {
+        let _timing = crate::frame_log::canvas("viewport");
         // a picture for a report or an issue: the model alone, without the cube, the grids, the
         // handles and the hints
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -20,7 +21,10 @@ pub impl App {
         let clean = false;
         // the dimensions and texts of the view shown in its tab; on paper it covers the scene
         let showing = self.model.is_some() && !matches!(self.status, Status::Loading { .. });
-        let marks = self.marks_layer(p, l).filter(|_| showing);
+        let marks = {
+            let _timing = crate::frame_log::canvas("viewport marks");
+            self.marks_layer(p, l).filter(|_| showing)
+        };
         let settings = RenderSettings {
             covered: self.drawing_on_paper && marks.is_some(),
             mode: self.mode,

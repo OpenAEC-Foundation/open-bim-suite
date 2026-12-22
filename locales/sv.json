@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Dolda element visas · markera ett och välj Ta fram",
     "Kind of dimension": "Typ av mått",
     "Linear (level or plumb)": "Linjärt (vågrätt eller lodrätt)",
-    "Aligned (along the line)": "Justerat (längs linjen)"
+    "Aligned (along the line)": "Justerat (längs linjen)",
+    "Click a wall where the opening goes · Esc: stop": "Klicka på en vägg där öppningen ska vara · Esc: avsluta",
+    "Draft": "Släppning",
+    "Wide side inside": "Bred sida inåt",
+    "Inside": "Insida",
+    "Outside": "Utsida",
+    "Select the frame": "Markera karmen",
+    "Length through the wall (m)": "Längd genom väggen (m)",
+    "Let go of the frame": "Lossa från karmen",
+    "Draft (mm)": "Släppning (mm)",
+    "Draft (°)": "Släppning (°)",
+    "Make an opening": "Skapa en öppning",
+    "Select the opening": "Markera öppningen",
+    "Clearance (mm)": "Spelrum (mm)",
+    "Follows": "Följer",
+    "Wide side": "Bred sida"
   }
 }

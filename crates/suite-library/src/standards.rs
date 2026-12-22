@@ -563,7 +563,7 @@ pub impl App {
     }
 
     /// The right pane of the Library product: the fields of what is picked of the standard.
-    fn standard_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn standard_pane(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let standard = &self.standard;
         let view = &self.standard_view;

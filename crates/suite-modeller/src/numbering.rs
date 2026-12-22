@@ -260,7 +260,7 @@ pub impl App {
     }
 
     /// The numbering in the right pane, while it is open.
-    fn numbering_panel(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn numbering_panel(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let ui = self.modeller.numbering.as_ref().filter(|_| self.modeller.in_modeller)?;
         let rule = &ui.rule;
         let send = |m: NumberingMessage| Message::Explorer(ExplorerMessage::Numbering(m));

@@ -2656,6 +2656,21 @@
     "Hidden elements revealed · select one and choose Unhide": "Elementi nascosti mostrati · selezionane uno e scegli Scopri",
     "Kind of dimension": "Tipo di quota",
     "Linear (level or plumb)": "Lineare (orizzontale o verticale)",
-    "Aligned (along the line)": "Allineata (lungo la linea)"
+    "Aligned (along the line)": "Allineata (lungo la linea)",
+    "Click a wall where the opening goes · Esc: stop": "Clicca su un muro dove va il foro · Esc: fine",
+    "Draft": "Sformo",
+    "Wide side inside": "Lato largo all'interno",
+    "Inside": "Interno",
+    "Outside": "Esterno",
+    "Select the frame": "Seleziona il telaio",
+    "Length through the wall (m)": "Lunghezza attraverso il muro (m)",
+    "Let go of the frame": "Stacca dal telaio",
+    "Draft (mm)": "Sformo (mm)",
+    "Draft (°)": "Sformo (°)",
+    "Make an opening": "Crea un foro",
+    "Select the opening": "Seleziona il foro",
+    "Clearance (mm)": "Gioco (mm)",
+    "Follows": "Segue",
+    "Wide side": "Lato largo"
   }
 }

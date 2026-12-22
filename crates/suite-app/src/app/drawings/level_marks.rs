@@ -122,7 +122,7 @@ impl App {
 
     /// The right pane for the level picked on the view shown: its name and elevation, its NAP
     /// height, and what can be done with it.
-    pub fn level_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn level_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let level = self.picked_level_now().filter(|_| self.annotates)?;
         let hint = |line: &'static str| text(line).size(12).color(p.text_secondary);
         let tool = |label: &'static str, on: bool, message: Message| -> Element<'static, Message> {
