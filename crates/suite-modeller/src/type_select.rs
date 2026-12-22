@@ -863,10 +863,26 @@ pub impl App {
     }
 
     fn select_instances(&mut self) {
+        self.select_instances_where(false);
+    }
+
+    /// Select all instances: every element of the type of each element selected (all the doors
+    /// of this door's type, all the walls of that wall's), in the whole project or, with
+    /// `in_view`, only those the view shows now. As the reference modeller's SA.
+    fn select_instances_where(&mut self, in_view: bool) {
         use crate::selection::Pickable;
-        let Some(key) = self.instance_key() else { return };
+        // the types of all that is selected, not of the first alone
+        let keys: std::collections::HashSet<(String, String)> = self.sel.items().iter().filter_map(|item| match item {
+            Pickable::Element(id) => self.instance_type_key(*id),
+            _ => None,
+        }).collect();
+        if keys.is_empty() { return; }
         let Some(scene) = self.model.as_ref() else { return };
-        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| self.instance_type_key(id).as_ref()==Some(&key)).collect();
+        let shown = |id: u64| {
+            let unit = self.explode_index.as_ref().and_then(|index| index.element_unit(id));
+            unit.and_then(|u| self.units.get(u)).is_none_or(|state| state[3] as u8 & crate::units::UNIT_HIDDEN == 0)
+        };
+        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| (!in_view || shown(id)) && self.instance_type_key(id).is_some_and(|key| keys.contains(&key))).collect();
         ids.sort_unstable();
         if ids.is_empty() { return; }
         self.pick_grid(None);

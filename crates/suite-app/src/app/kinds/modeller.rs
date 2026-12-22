@@ -1931,6 +1931,8 @@ pub enum ModelKey {
     DrawEllipse,
     /// Another element like the one selected: its tool, with its type and sizes.
     CreateSimilar,
+    /// SA: every element of the types of what is selected, in the whole project.
+    SelectInstances,
     /// G: grabs the picked points in edit mode, else moves the selection.
     Grab,
     Move,
