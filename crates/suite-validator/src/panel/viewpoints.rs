@@ -47,35 +47,88 @@ pub impl App {
         }
     }
 
-    /// Keep the building in frame and look for an exterior view onto the finding.
+    /// Shows the element of a finding as the panel's choice for a click asks: only selected,
+    /// the camera close on it, alone, or in a section box.
+    fn collab_show_finding(&mut self, model: &Model, id: u64) {
+        if self.collab.isolate {
+            self.show_all_elements();
+        }
+        self.collab_select([id]);
+        match self.collab.on_click {
+            OnClick::Nothing => {}
+            OnClick::Isolate => {
+                self.isolate_selection();
+                self.collab_frame_finding(model, id);
+            }
+            OnClick::Zoom | OnClick::Box => self.collab_frame_finding(model, id),
+        }
+    }
+
+    /// Close on the finding: room around its element, as much as the element is large (a door
+    /// shows its wall and floor, a wall the rooms beside it), the camera on that from outside
+    /// the building, on a side the element shows from. With the section box chosen a box cuts
+    /// there: the automatic one, as a clash's, which the next pick takes away.
     fn collab_frame_finding(&mut self, model: &Model, id: u64) {
         let Some(bounds) = self.selection_bounds() else { return };
-        let mut view = self.fitted(self.camera);
+        let (lo, hi) = (Vec3::from_array(bounds.min), Vec3::from_array(bounds.max));
+        let margin = Vec3::splat(((hi - lo).length() * 0.5 * FINDING_ROOM).clamp(FINDING_ROOM_MIN, FINDING_ROOM_MAX));
+        let cut = crate::section::SectionBox::around(&crate::model::Bounds { min: (lo - margin).to_array(), max: (hi + margin).to_array() });
+        if self.collab.on_click == OnClick::Box {
+            self.section = Some(cut);
+            self.section_on = true;
+            self.collab.clash_cut = Some(cut);
+        }
+        let mut view = self.camera;
+        view.fit(&cut.world_bounds(), self.aspect());
+        let full = self.fitted(self.camera);
         let centre = Vec3::from_array(bounds.center());
-        let outward = centre - view.target;
-        if outward.truncate().length() > view.scene_radius * 0.001 {
+        let outward = centre - full.target;
+        if outward.truncate().length() > full.scene_radius * 0.001 {
             view.yaw = outward.y.atan2(outward.x);
         }
         view.pitch = 20_f32.to_radians();
         let fallback = view;
-        // A point on a real face also works for hollow and L-shaped elements.
-        let Some(&(layer, first, _)) = self.selection.first() else { return };
-        let mesh = &model.layers[layer];
-        let Some(face) = mesh.indices.get(first as usize..first as usize + 3) else { return };
+        // points on real faces, spread over the element: they also work for hollow and L-shaped
+        // elements, and a few dozen keep a click quick
+        const SAMPLES: u64 = 24;
         let matrix = self.model_matrix();
-        let sample = face.iter().map(|&i| {
-            let at = 3 * i as usize;
-            matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, i)
-        }).sum::<Vec3>() / 3.0;
-        let mut chosen = fallback;
-        for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
-            view.yaw = fallback.yaw + angle.to_radians();
-            let projection = view.view_proj(self.aspect());
-            let point = projection.project_point3(sample);
-            let (_, _, hit) = self.cast_from_view(model, projection, point.x, point.y);
-            if hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id)) {
-                chosen = view;
-                break;
+        let triangles: u64 = self.selection.iter().map(|s| u64::from(s.2 / 3)).sum();
+        let n = triangles.min(SAMPLES);
+        let samples: Vec<Vec3> = (0..n).filter_map(|k| {
+            let mut g = k * triangles / n;
+            let &(layer, first, _) = self.selection.iter().find(|s| g < u64::from(s.2 / 3) || { g -= u64::from(s.2 / 3); false })?;
+            let mesh = &model.layers[layer];
+            let at = first as usize + 3 * g as usize;
+            let face = mesh.indices.get(at..at + 3)?;
+            Some(face.iter().map(|&i| {
+                let at = 3 * i as usize;
+                matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, i)
+            }).sum::<Vec3>() / 3.0)
+        }).collect();
+        // the side most of the element shows from: per turn the points a ray reaches on it
+        // first; a tie keeps the side from outside, the smaller turn and the lower look
+        let (mut chosen, mut most) = (fallback, 0);
+        'views: for pitch in [20_f32, 45.] {
+            for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
+                view.yaw = fallback.yaw + angle.to_radians();
+                view.pitch = pitch.to_radians();
+                let projection = view.view_proj(self.aspect());
+                let seen = samples.iter().filter(|&&p| {
+                    let clip = projection * p.extend(1.0);
+                    let at = clip.truncate() / clip.w;
+                    // in the picture and in front of the eye
+                    clip.w > 0.0 && at.x.abs() <= 1.0 && at.y.abs() <= 1.0 && (0.0..=1.0).contains(&at.z) && {
+                        let (_, _, hit) = self.cast_from_view(model, projection, at.x, at.y);
+                        hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id))
+                    }
+                }).count();
+                if seen > most {
+                    (chosen, most) = (view, seen);
+                    // all of it shows: no other side can do better
+                    if seen == samples.len() {
+                        break 'views;
+                    }
+                }
             }
         }
         self.anim = Some((self.camera, chosen, Instant::now()));

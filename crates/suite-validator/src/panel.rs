@@ -17,6 +17,8 @@ mod report_jobs;
 pub use report_jobs::ReportJobsExt;
 mod run;
 pub use run::RunExt;
+mod dropdown;
+mod slide;
 mod state;
 mod update;
 pub use update::ValidatorUpdateExt;
@@ -62,6 +64,11 @@ use std::time::Instant;
 const SHOWN: usize = 300;
 /// The most clashes a run keeps.
 const MOST_CLASHES: usize = 5000;
+/// The room the box around a finding leaves around its element, as part of the element's own
+/// half diagonal, and no less and no more than these (metres).
+const FINDING_ROOM: f32 = 0.75;
+const FINDING_ROOM_MIN: f32 = 0.5;
+const FINDING_ROOM_MAX: f32 = 3.0;
 
 pub use crate::app::kinds::validator::collab::State;
 
@@ -79,6 +86,111 @@ pub impl State {
 
     fn rules_mut(&mut self) -> Option<&mut RuleSet> {
         self.rule_sets.get_mut(self.rule_set)
+    }
+
+    /// The rule sets ticked to check, by place (the one in use when none is).
+    fn check_set_places(&self) -> Vec<usize> {
+        let ticked: Vec<usize> = self.check_sets.iter().copied().filter(|&k| k < self.rule_sets.len()).collect();
+        if ticked.is_empty() { vec![self.rule_set] } else { ticked }
+    }
+
+    /// What a check runs: the rule sets ticked taken together. A check that one of them asks is
+    /// asked; their IDS files and own rules all count; of the room rules each measure comes from
+    /// the first set that asks it, but one's own (Custom) set, taken last, overrules them all.
+    fn check_rules(&self) -> Option<RuleSet> {
+        let mut places = self.check_set_places();
+        // one's own set last, to overrule
+        places.sort_by_key(|&k| Some(k) == self.custom_set);
+        let mut sets = places.iter().filter_map(|&k| Some((Some(k) == self.custom_set, self.rule_sets.get(k)?)));
+        let (_, first) = sets.next()?;
+        let mut all = first.clone();
+        for (own, set) in sets {
+            all.model_checks |= set.model_checks;
+            all.ils |= set.ils;
+            for ids in &set.ids {
+                if !all.ids.contains(ids) {
+                    all.ids.push(ids.clone());
+                }
+            }
+            all.info_rules.extend(set.info_rules.iter().cloned());
+            if set.rooms.on && !all.rooms.on {
+                all.rooms = set.rooms.clone();
+            } else if set.rooms.on {
+                let (a, b) = (&mut all.rooms, &set.rooms);
+                for (mine, theirs) in [
+                    (&mut a.room_height, b.room_height), (&mut a.door_width, b.door_width), (&mut a.door_height, b.door_height),
+                    (&mut a.escape_distance, b.escape_distance), (&mut a.threshold, b.threshold), (&mut a.ramp_run, b.ramp_run),
+                    (&mut a.turning_circle, b.turning_circle), (&mut a.door_space, b.door_space), (&mut a.compartment_area, b.compartment_area),
+                ] {
+                    if *mine == 0.0 || (own && theirs != 0.0) {
+                        *mine = theirs;
+                    }
+                }
+            }
+        }
+        all.name = places.iter().filter_map(|&k| self.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(" + ");
+        Some(all)
+    }
+
+    /// What a check runs, split: what has no measures (model checks, the ILS profile, IDS files,
+    /// own rules) of all ticked sets together, once; and for each ticked set that checks rooms,
+    /// its room checks alone with its own measures and its name, so a room is held to each set
+    /// and a finding says whose it is.
+    fn check_plan(&self) -> Option<(RuleSet, Vec<RuleSet>)> {
+        let mut base = self.check_rules()?;
+        base.rooms.on = false;
+        let rooms = self
+            .check_set_places()
+            .into_iter()
+            .filter_map(|k| self.rule_sets.get(k))
+            .filter(|set| set.rooms.on)
+            .map(|set| RuleSet { name: set.name.clone(), rooms: set.rooms.clone(), model_checks: false, ils: false, ..RuleSet::default() })
+            .collect();
+        Some((base, rooms))
+    }
+
+    /// One's own rule set (Custom): its place, made the first time it is asked for, with nothing
+    /// in it yet.
+    fn custom(&mut self) -> usize {
+        if let Some(k) = self.custom_set.filter(|&k| k < self.rule_sets.len()) {
+            return k;
+        }
+        let dutch = self.language == Language::Dutch;
+        let t = |nl: &str, en: &str| if dutch { nl.to_string() } else { en.to_string() };
+        self.rule_sets.push(RuleSet {
+            name: t("Aangepast", "Custom"),
+            description: t("Je eigen maten, regels en IDS-bestanden, gecontroleerd naast de andere controles.", "Your own measures, rules and IDS files, checked beside the other checks."),
+            model_checks: false,
+            ..RuleSet::default()
+        });
+        let k = self.rule_sets.len() - 1;
+        self.custom_set = Some(k);
+        k
+    }
+
+    /// One's own rule set, to change.
+    fn custom_mut(&mut self) -> &mut RuleSet {
+        let k = self.custom();
+        &mut self.rule_sets[k]
+    }
+
+    /// One's own rule set, when it was made.
+    fn custom_rules(&self) -> Option<&RuleSet> {
+        self.custom_set.and_then(|k| self.rule_sets.get(k))
+    }
+
+    /// Ticks one's own set among the checks, when it asks anything.
+    fn tick_custom(&mut self) {
+        let Some(k) = self.custom_set else { return };
+        let asks = self.rule_sets.get(k).is_some_and(|r| r.rooms.on || !r.ids.is_empty() || r.info_rules.iter().any(|i| i.on));
+        if asks {
+            let mut ticked = self.check_set_places();
+            if !ticked.contains(&k) {
+                ticked.push(k);
+                ticked.sort_unstable();
+            }
+            self.check_sets = ticked;
+        }
     }
 
     /// Reads the pictures of the viewpoints that were not read yet, and forgets those of
@@ -165,7 +277,9 @@ pub impl State {
         if bounds.len() != self.bounds.len() || !self.bounds.iter().zip(&bounds).all(|(t, v)| kept(t, *v)) {
             self.bounds = bounds.iter().map(|v| v.map(|x| if x == 0.0 { String::new() } else { x.to_string() })).collect();
         }
-        if let Some(r) = self.rules().map(|r| r.rooms.clone()) {
+        // the measures typed in the advanced settings are one's own set's (as new: the usual ones)
+        {
+            let r = self.custom_rules().map(|r| r.rooms.clone()).unwrap_or_default();
             let values = [r.room_height, r.door_width, r.door_height, r.escape_distance, r.threshold, r.ramp_run, r.turning_circle, r.door_space, r.compartment_area];
             if self.room_amounts.len() != 9 || !self.room_amounts.iter().zip(values).all(|(t, v)| same(t, v) || t.trim().is_empty() || t.ends_with(['.', ','])) {
                 self.room_amounts = values.iter().map(|v| v.to_string()).collect();

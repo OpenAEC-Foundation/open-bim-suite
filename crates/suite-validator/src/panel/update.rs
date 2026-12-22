@@ -49,6 +49,10 @@ pub impl App {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
+        // a report format chosen: its list closes
+        if matches!(event, Event::Export(_)) {
+            self.collab.export_open = false;
+        }
         if self.collab.running && matches!(event, Event::Export(_) | Event::ExportTo(_, Some(_))) {
             self.collab_note(Tone::Info, l.text("Wacht tot de lopende taak klaar is.", "Wait for the current task to finish."));
             return Task::none();
@@ -85,7 +89,8 @@ pub impl App {
         let l = self.collab.language;
         if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
             | Event::RoomAmount(..) | Event::RemoveIds(_) | Event::AddInfoRule
-            | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..))
+            | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..)
+            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..))
         {
             self.collab.discard_checks();
         }
@@ -164,13 +169,19 @@ pub impl App {
                 match info {
                     Err(e) => self.collab_note(Tone::Error, format!("{} · {name} · {e}", l.text("IDS niet geladen", "IDS not loaded"))),
                     Ok((title, count)) => {
-                        let duplicate = self.collab.rules().is_some_and(|r| r.ids.contains(&path));
+                        // one's own IDS goes in one's own set, ticked with the other checks, and is
+                        // checked at once: loading it is checking with it
+                        let duplicate = self.collab.custom_rules().is_some_and(|r| r.ids.contains(&path));
                         if !duplicate {
                             self.collab.discard_checks();
-                            if let Some(rules) = self.collab.rules_mut() { rules.ids.push(path); }
+                            self.collab.custom_mut().ids.push(path);
                         }
+                        self.collab.tick_custom();
                         let action = if duplicate { l.text("IDS al geladen", "IDS already loaded") } else { l.text("IDS geladen", "IDS loaded") };
                         self.collab_note(Tone::Info, format!("{action} · {title} · {count} {}", l.text("specificaties", "specifications")));
+                        let check = self.collab_handle(Event::Check);
+                        self.collab.ids_check = true;
+                        return check;
                     }
                 }
             }
@@ -450,16 +461,26 @@ pub impl App {
                 }
             }
             Event::ExportIssues => return self.collab_handle(Event::Export(Report::IssuesHtml)),
-            Event::Isolate(on) => {
-                self.collab.isolate = on;
-                // what is selected alone, or everything again
-                self.show_all_elements();
-                if on {
-                    self.isolate_selection();
-                    if self.collab.tab == Tab::Checks { self.collab_frame_selection(); }
-                } else if self.collab.tab == Tab::Checks && self.has_selection() {
-                    let full = self.fitted(self.camera);
-                    self.anim = Some((self.camera, full, Instant::now()));
+            Event::Isolate(on) => return self.collab_handle(Event::OnClick(if on { OnClick::Isolate } else { OnClick::default() })),
+            Event::OnClick(choice) => {
+                let was_alone = self.collab.isolate;
+                self.collab.on_click = choice;
+                self.collab.isolate = choice == OnClick::Isolate;
+                // the automatic box of a finding goes with any other choice, unless moved by hand
+                if choice != OnClick::Box && self.collab.clash.is_none() {
+                    if let Some(cut) = self.collab.clash_cut.take() {
+                        if self.section == Some(cut) { self.section_on = false; }
+                    }
+                }
+                if was_alone {
+                    self.show_all_elements();
+                }
+                // the finding picked shows at once as the new choice asks
+                let picked = match self.sel.items() { [Pickable::Element(id)] => Some(*id), _ => None };
+                match (self.model.clone(), picked) {
+                    (Some(model), Some(id)) if self.collab.tab == Tab::Checks && self.collab.clash.is_none() => self.collab_show_finding(&model, id),
+                    _ if self.collab.isolate => self.isolate_selection(),
+                    _ => {}
                 }
             }
             Event::Step(by) if self.collab.grouping != Grouping::Off && self.collab.clash.is_none() => {
@@ -525,12 +546,10 @@ pub impl App {
                 }
             }
             Event::Rooms(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
-                    rules.rooms.on = on;
-                }
+                self.collab.custom_mut().rooms.on = on;
             }
             Event::RoomAmount(k, typed) => {
-                if let (Some(rules), Ok(v)) = (self.collab.rules_mut(), typed.trim().replace(',', ".").parse::<f32>()) {
+                if let (Some(rules), Ok(v)) = (Some(self.collab.custom_mut()), typed.trim().replace(',', ".").parse::<f32>()) {
                     if v.is_finite() && (0.0..=100000.0).contains(&v) {
                         let r = &mut rules.rooms;
                         *[&mut r.room_height, &mut r.door_width, &mut r.door_height, &mut r.escape_distance, &mut r.threshold, &mut r.ramp_run, &mut r.turning_circle, &mut r.door_space, &mut r.compartment_area][k.min(8)] = v;
@@ -538,7 +557,7 @@ pub impl App {
                 }
             }
             Event::RemoveIds(k) => {
-                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.ids.len()) {
+                if let Some(rules) = Some(self.collab.custom_mut()).filter(|r| k < r.ids.len()) {
                     rules.ids.remove(k);
                 }
             }
@@ -546,7 +565,9 @@ pub impl App {
             Event::Check => {
                 self.collab.tab = Tab::Checks;
                 if self.collab.running { return Task::none(); }
-                let Some(rules) = self.collab.rules().cloned() else { return Task::none() };
+                self.collab.ids_check = false;
+                let Some(rules) = self.collab.check_rules() else { return Task::none() };
+                self.collab.check_sets_open = false;
                 let files: Vec<(usize, String, PathBuf)> = self
                     .models
                     .iter()
@@ -581,17 +602,51 @@ pub impl App {
                 self.collab.checking = true;
                 self.collab.notice = None;
                 let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
+                let Some((base, rooms)) = self.collab.check_plan() else { return Task::none() };
                 return job(move || {
-                    Event::Checked(run, check_files(files, &rules, &cancel))
+                    // what has no measures once; then each set's room checks of the file (doors,
+                    // thresholds, ramps) with its own measures, their findings named after it
+                    let asks = !base.ids.is_empty() || base.own_ids().is_some() || base.model_checks || base.ils;
+                    let mut checked = if asks { check_files(files.clone(), &base, &cancel) } else { Vec::new() };
+                    for set in &rooms {
+                        let more = check_files(files.clone(), set, &cancel);
+                        if checked.is_empty() {
+                            checked = more.into_iter().map(|c| named_rooms(c, &set.name, 0)).collect();
+                            continue;
+                        }
+                        for (into, from) in checked.iter_mut().zip(more) {
+                            if let (Ok(into), Ok(from)) = (&mut into.report, from.report) {
+                                let into = Arc::make_mut(into);
+                                let start = into.specifications.len();
+                                into.specifications.extend(from.specifications.iter().cloned());
+                                name_rooms(&mut into.specifications[start..], &set.name);
+                            }
+                        }
+                    }
+                    Event::Checked(run, checked)
                 });
             }
             Event::Checked(run, mut checked) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.checking = false;
-                    // the checks that need the rooms' shapes, on the model as it is drawn
-                    if let Some(rules) = self.collab.rules().cloned() {
-                        self.prepare_check_results(&mut checked, &rules);
+                    // the checks that need the rooms' shapes, on the model as it is drawn: the first
+                    // set's with the places of the elements, then each other set's, each named
+                    if let Some((base, rooms)) = self.collab.check_plan() {
+                        let mut first = base.clone();
+                        if let Some(set) = rooms.first() {
+                            first.rooms = set.rooms.clone();
+                        }
+                        let before = spec_counts(&checked);
+                        self.prepare_check_results(&mut checked, &first);
+                        if let Some(set) = rooms.first() {
+                            name_new_rooms(&mut checked, &before, &set.name);
+                        }
+                        for set in rooms.iter().skip(1) {
+                            let before = spec_counts(&checked);
+                            self.room_shape_checks(&mut checked, &set.rooms);
+                            name_new_rooms(&mut checked, &before, &set.name);
+                        }
                     }
                     if checked.is_empty() {
                         self.collab_note(Tone::Warning, l.text("Geen controleerbare modellen. Open een IFC-bestand.", "No models to check. Open an IFC file."));
@@ -625,12 +680,7 @@ pub impl App {
                         self.collab.notice = None;
                         // a room's walk to its way out is drawn with it
                         self.collab.route_shown = self.collab.routes.contains_key(&id).then_some(id);
-                        if self.collab.isolate {
-                            self.collab_go_to([id]);
-                        } else {
-                            self.collab_select([id]);
-                            self.collab_frame_finding(&model, id);
-                        }
+                        self.collab_show_finding(&model, id);
                         self.refresh_overlay();
                         return view;
                     }
@@ -639,7 +689,10 @@ pub impl App {
             }
             Event::IssuesFromChecks => {
                 let author = self.collab.author.clone();
-                let mut made = 0;
+                let (mut made, mut there) = (0, 0);
+                // the issues from before this press: one still open of the same rule on the same
+                // elements is not made again
+                let before = self.collab.issues.topics.len();
                 for c in &self.collab.checked {
                     let Ok(report) = &c.report else { continue };
                     for spec in report.specifications.iter().filter(|s| s.status == ValidationStatus::Failed) {
@@ -654,14 +707,28 @@ pub impl App {
                         topic.description = format!("{} {}\n{}", spec.failed_count, l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
                         let mut view = Viewpoint::new();
                         view.selection = failed.iter().filter_map(|f| f.global_id.clone()).take(2000).collect();
+                        let same = |t: &Topic| t.title == topic.title && !closed(&t.status) && t.viewpoints.first().is_some_and(|v| v.selection == view.selection);
+                        if self.collab.issues.topics[..before].iter().any(same) {
+                            there += 1;
+                            continue;
+                        }
                         topic.viewpoints.push(view);
                         self.collab.issues.topics.push(topic);
                         made += 1;
                     }
                 }
+                // nothing new: said here, and the checks stay in view
+                if made == 0 && there > 0 {
+                    self.collab_note(Tone::Info, format!("{} ({there})", l.text("Deze issues zijn al gemaakt. Je vindt ze in de Collaborator.", "These issues were already made. You find them in the Collaborator.")));
+                    return Task::none();
+                }
                 self.collab.issues_changed |= made > 0;
                 self.collab.tab = Tab::Issues;
-                self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
+                let mut said = format!("{made} {}", l.text("issues gemaakt", "issues made"));
+                if there > 0 {
+                    said += &format!(" · {there} {}", l.text("bestonden al", "were there already"));
+                }
+                self.collab_note(Tone::Success, said);
             }
             Event::Optimize => {
                 return ask_file(|| rfd::AsyncFileDialog::new()
@@ -1016,33 +1083,65 @@ pub impl App {
                 return self.report_next();
             }
             Event::ShowTests(on) => self.collab.show_tests = on,
+            Event::ShowAdvanced(on) => {
+                // the pop-up changes one's own set; closed, that set counts among the checks
+                // when it asks anything
+                self.collab.show_advanced = on;
+                self.collab.check_sets_open = false;
+                self.collab.info_pick = None;
+                if on {
+                    self.collab.custom();
+                } else {
+                    self.collab.tick_custom();
+                }
+            }
+            Event::CheckSet(k, on) => {
+                // the first tick starts from what was checked: the rule set in use
+                let mut ticked = self.collab.check_set_places();
+                ticked.retain(|&t| t != k);
+                if on {
+                    ticked.push(k);
+                    ticked.sort_unstable();
+                }
+                self.collab.check_sets = ticked;
+            }
+            Event::CheckSetsOpen(on) => self.collab.check_sets_open = on,
+            Event::RemoveAllInfoRules => {
+                self.collab.info_pick = None;
+                self.collab.custom_mut().info_rules.clear();
+            }
+            Event::ExportOpen(on) => self.collab.export_open = on,
+            Event::ResultsFull(on) => self.collab.results_full = on,
             Event::ShowResolved(on) => self.collab.show_resolved = on,
             Event::AddInfoRule => {
-                if let Some(rules) = self.collab.rules_mut() {
+                if let Some(rules) = Some(self.collab.custom_mut()) {
                     rules.info_rules.push(crate::collab::rules::InfoRule::default());
                 }
             }
             Event::Bsdd(k) => {
-                let Some(class) = self.collab.rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) else { return Task::none() };
+                let Some(class) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) else { return Task::none() };
                 self.collab.running = true;
+                let dutch = l == Language::Dutch;
                 return job(move || {
-                    let found = crate::collab::bsdd::class_properties(&class);
+                    let found = crate::collab::bsdd::class_properties(&class, dutch);
                     Event::BsddGave(class, found)
                 });
             }
             Event::BsddGave(class, found) => {
                 self.collab.running = false;
                 match found {
-                    Err(e) => self.collab_note(Tone::Error, format!("bSDD: {e}")),
+                    Err(e) => self.collab_note(Tone::Error, e.clone()),
                     Ok(properties) => {
+                        // kept for the property picker too
+                        self.collab.bsdd_properties.insert(class.trim().to_ascii_lowercase(), Ok(properties.clone()));
                         // a rule for each property the rule set has none for yet, switched off:
                         // the project ticks the ones it asks
                         let mut added = 0;
-                        if let Some(rules) = self.collab.rules_mut() {
+                        if let Some(rules) = Some(self.collab.custom_mut()) {
                             for p in properties {
                                 let has = rules.info_rules.iter().any(|r| r.class.eq_ignore_ascii_case(&class) && r.property == p.code);
                                 if !has {
-                                    rules.info_rules.push(crate::collab::rules::InfoRule { name: format!("{} · {}", class.trim(), p.name), class: class.trim().to_string(), set: p.set, property: p.code, value: String::new(), on: false });
+                                    rules.info_rules.push(crate::collab::rules::InfoRule { name: format!("{} · {}", class.trim(), p.name), class: class.trim().to_string(), set: p.set, property: p.code, value: String::new(), on: false, ..Default::default() });
                                     added += 1;
                                 }
                             }
@@ -1051,19 +1150,114 @@ pub impl App {
                     }
                 }
             }
+            Event::InfoPick(pick) => {
+                // one picker open at a time; its search starts empty and has the keys
+                self.collab.info_pick = pick;
+                self.collab.info_search.clear();
+                let Some((k, n)) = pick else { return Task::none() };
+                let mut tasks = vec![iced::widget::operation::focus(super::view::INFO_SEARCH)];
+                if n == 1 {
+                    // the classes of the open model with how many of each, counted once here
+                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+                    for props in self.model.iter().flat_map(|m| m.props.values()) {
+                        if let Some(class) = field(props, "IfcType") {
+                            *counts.entry(class.to_string()).or_default() += 1;
+                        }
+                    }
+                    self.collab.info_classes = counts.into_iter().collect();
+                    // bSDD only when asked for in the list (it limits how often it answers)
+                    self.collab.info_bsdd = false;
+                } else if n == 2 || n == 3 {
+                    // the set and property pickers are bSDD's lists: asked when one opens
+                    if let Some(class) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) {
+                        tasks.extend(ask_properties(&mut self.collab, &class, true));
+                    }
+                }
+                return Task::batch(tasks);
+            }
+            Event::InfoBsdd => {
+                self.collab.info_bsdd = true;
+                // the dictionary's classes are asked once; again only when that failed
+                if !matches!(self.collab.bsdd_classes, Some(Ok(_))) && self.collab.bsdd_asking.insert(String::new()) {
+                    let dutch = l == Language::Dutch;
+                    return job(move || Event::BsddClasses(crate::collab::bsdd::classes(dutch)));
+                }
+            }
+            Event::InfoSearch(typed) => self.collab.info_search = typed,
+            Event::InfoClass(k, typed) => {
+                let class = typed.trim().to_string();
+                if class.is_empty() {
+                    return Task::none();
+                }
+                self.collab.info_pick = None;
+                self.collab.info_search.clear();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    rule.class = class;
+                }
+            }
+            Event::InfoProperty(k, p) => {
+                self.collab.info_pick = None;
+                self.collab.info_search.clear();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)).filter(|_| !p.code.trim().is_empty()) {
+                    // a property typed has no set: the rule keeps its own
+                    if !p.set.is_empty() {
+                        rule.set = p.set;
+                    }
+                    if rule.name.trim().is_empty() && !p.name.is_empty() {
+                        rule.name = format!("{} · {}", rule.class.trim(), p.name);
+                    }
+                    rule.property = p.code.trim().to_string();
+                }
+            }
+            Event::InfoCondition(k, condition) => {
+                self.collab.info_pick = None;
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    rule.condition = condition;
+                }
+            }
+            Event::BsddClasses(found) => {
+                self.collab.bsdd_asking.remove("");
+                if let Err(e) = &found {
+                    self.collab_note(Tone::Error, e.clone());
+                }
+                self.collab.bsdd_classes = Some(found);
+            }
+            Event::BsddProperties(key, found) => {
+                self.collab.bsdd_asking.remove(&key);
+                // not fatal: the property can still be typed
+                if let Err(e) = &found {
+                    self.collab_note(Tone::Warning, e.clone());
+                }
+                self.collab.bsdd_properties.insert(key, found);
+            }
             Event::RemoveInfoRule(k) => {
-                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.info_rules.len()) {
+                // the places of the rules shift: no picker stays open on another
+                self.collab.info_pick = None;
+                if let Some(rules) = Some(self.collab.custom_mut()).filter(|r| k < r.info_rules.len()) {
                     rules.info_rules.remove(k);
                 }
             }
             Event::InfoRuleOn(k, on) => {
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.info_rules.get_mut(k)) {
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
                     rule.on = on;
                 }
             }
             Event::InfoRuleField(k, field, typed) => {
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.info_rules.get_mut(k)) {
-                    *[&mut rule.name, &mut rule.class, &mut rule.set, &mut rule.property, &mut rule.value][usize::from(field.min(4))] = typed;
+                // a property set picked: its list closes, and a property that is not in that set
+                // (as bSDD has the class) goes, to be picked again from the set
+                let known = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).and_then(|r| self.collab.bsdd_properties.get(&r.class.trim().to_ascii_lowercase())).and_then(|f| f.as_ref().ok()).cloned();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    *[&mut rule.name, &mut rule.class, &mut rule.set, &mut rule.property, &mut rule.value, &mut rule.upto][usize::from(field.min(5))] = typed;
+                    if field == 2 {
+                        let fits = known.as_ref().is_none_or(|list| list.iter().any(|p| p.set.eq_ignore_ascii_case(&rule.set) && p.code == rule.property));
+                        if !fits {
+                            rule.property.clear();
+                        }
+                    }
+                }
+                if field == 2 {
+                    self.collab.info_pick = None;
+                    self.collab.discard_checks();
                 }
             }
             Event::AutoRerun(on) => {
@@ -1345,6 +1539,57 @@ pub impl App {
     }
 }
 
+/// Asks bSDD for the properties of `class` unless they are known (`again`: known to be there),
+/// or being asked.
+/// Names the room checks among `specs` after the rule set they come from ("Escape and fire ·
+/// Door width"), so the same check with other measures reads apart.
+fn name_rooms(specs: &mut [SpecificationResult], set: &str) {
+    for spec in specs.iter_mut().filter(|s| s.source == bim_validator_core::RuleSource::Rooms) {
+        spec.name = format!("{set} · {}", spec.name);
+    }
+}
+
+/// A file's report with its room checks named after their set, from rule `start` on.
+fn named_rooms(mut checked: Checked, set: &str, start: usize) -> Checked {
+    if let Ok(report) = &mut checked.report {
+        let report = Arc::make_mut(report);
+        let start = start.min(report.specifications.len());
+        name_rooms(&mut report.specifications[start..], set);
+    }
+    checked
+}
+
+/// How many rules each model's report holds, by the model's place.
+fn spec_counts(checked: &[Checked]) -> HashMap<usize, usize> {
+    checked.iter().map(|c| (c.model, c.report.as_ref().map_or(0, |r| r.specifications.len()))).collect()
+}
+
+/// Names the room checks a step added (after the counts `before`) after their set.
+fn name_new_rooms(checked: &mut [Checked], before: &HashMap<usize, usize>, set: &str) {
+    for c in checked.iter_mut() {
+        let start = before.get(&c.model).copied().unwrap_or(0);
+        if let Ok(report) = &mut c.report {
+            let report = Arc::make_mut(report);
+            let start = start.min(report.specifications.len());
+            name_rooms(&mut report.specifications[start..], set);
+        }
+    }
+}
+
+fn ask_properties(state: &mut super::State, class: &str, again: bool) -> Option<Task<Message>> {
+    let key = class.trim().to_ascii_lowercase();
+    let known = state.bsdd_properties.get(&key).is_some_and(|found| found.is_ok() || !again);
+    if key.is_empty() || known || !state.bsdd_asking.insert(key.clone()) {
+        return None;
+    }
+    let class = class.trim().to_string();
+    let dutch = state.language == Language::Dutch;
+    Some(job(move || {
+        let found = crate::collab::bsdd::class_properties(&class, dutch);
+        Event::BsddProperties(key, found)
+    }))
+}
+
 #[cfg(test)]
 mod check_tests {
     use super::*;
@@ -1393,24 +1638,47 @@ mod check_tests {
     }
 
     #[test]
-    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
+    fn issues_of_the_same_findings_are_made_once() {
         let mut app = project();
-        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
-        app.section = Some(cut);
-        app.section_on = true;
-        app.collab.clash_cut = Some(cut);
+        let mut report = partial_report("no file", "IFC4", Language::English);
+        report.specifications[0].status = ValidationStatus::Failed;
+        app.collab.checked = vec![Checked { model: 0, name: "house.ifc".into(), report: Ok(Arc::new(report)) }];
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!((app.collab.issues.topics.len(), app.collab.tab), (1, Tab::Issues));
+        // again: none made, and the checks stay in view
+        app.collab.tab = Tab::Checks;
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!((app.collab.issues.topics.len(), app.collab.tab), (1, Tab::Checks));
+        // the first one closed while the rule still fails: a new one
+        app.collab.issues.topics[0].status = "Closed".into();
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+    }
+
+    #[test]
+    fn a_finding_gets_a_box_with_room_around_it_and_the_camera_on_that_box() {
+        let mut app = project();
+        let full = app.fitted(app.camera).distance;
+        let _ = app.collab_update(Event::Finding(0, 2));
+        let cut = app.collab.clash_cut.expect("the finding's own box");
+        assert!(app.section_on && app.section == Some(cut));
+        let element = app.selection_bounds().unwrap();
+        // room around the element on every side, not just the element
+        assert!(cut.contains(Vec3::from_array(element.min) - Vec3::splat(0.4)));
+        assert!(cut.contains(Vec3::from_array(element.max) + Vec3::splat(0.4)));
+        let close = app.anim.unwrap().1.distance;
+        assert!(close < full);
+        // isolated or not, the box stays in frame
+        let _ = app.collab_update(Event::Isolate(true));
+        assert_eq!(app.anim.unwrap().1.distance, close);
+        let _ = app.collab_update(Event::Isolate(false));
+        assert_eq!(app.anim.unwrap().1.distance, close);
+        // only zooming in: the box gone, and the next finding closes on it without one
+        let _ = app.collab_update(Event::OnClick(OnClick::Zoom));
+        assert!(!app.section_on && app.collab.clash_cut.is_none());
         let _ = app.collab_update(Event::Finding(0, 2));
         assert!(!app.section_on);
-        let full = app.anim.unwrap().1.distance;
-        let _ = app.collab_update(Event::Isolate(true));
-        assert!(app.anim.unwrap().1.distance < full);
-        let _ = app.collab_update(Event::Isolate(false));
-        assert_eq!(app.anim.unwrap().1.distance, full);
-        app.collab.clash_cut = Some(cut);
-        app.section.as_mut().unwrap().max.x += 1.;
-        app.section_on = true;
-        let _ = app.collab_update(Event::Finding(0, 1));
-        assert!(app.section_on);
+        assert_eq!(app.anim.unwrap().1.distance, close);
     }
 
     #[test]
@@ -1471,5 +1739,44 @@ mod check_tests {
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::Checked(run, vec![]));
         assert!(!app.collab.running && app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn an_own_rules_class_and_property_are_picked_from_lists() {
+        use crate::collab::bsdd::{Class, Property};
+        let mut app = project();
+        for event in [Event::ShowAdvanced(true), Event::AddInfoRule, Event::InfoPick(Some((0, 1)))] {
+            let _ = app.collab_update(event);
+        }
+        // the model's classes counted; bSDD only when asked for, then once
+        assert_eq!(app.collab.info_pick, Some((0, 1)));
+        assert_eq!(app.collab.info_classes, [("IfcPipeSegment".to_string(), 1), ("IfcWall".to_string(), 1)]);
+        assert!(app.collab.bsdd_asking.is_empty());
+        let _ = app.collab_update(Event::InfoBsdd);
+        assert!(app.collab.info_bsdd && app.collab.bsdd_asking.contains(""));
+        let _ = app.collab_update(Event::BsddClasses(Ok(vec![Class { code: "IfcWall".into(), name: "Wall".into() }])));
+        assert!(app.collab.bsdd_asking.is_empty() && matches!(app.collab.bsdd_classes, Some(Ok(_))));
+        let _ = app.collab_update(Event::InfoSearch("pipe".into()));
+        let _ = app.collab_update(Event::InfoClass(0, " IfcPipeSegment ".into()));
+        assert_eq!(app.collab.info_pick, None);
+        // a class picked asks nothing: its set and property pickers ask when they open
+        assert!(app.collab.info_search.is_empty() && app.collab.bsdd_asking.is_empty());
+        let rule = || app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!(rule().class, "IfcPipeSegment");
+        let p = Property { set: "Pset_PipeSegmentTypeCommon".into(), code: "NominalDiameter".into(), name: "Nominal Diameter".into() };
+        let _ = app.collab_update(Event::BsddProperties("ifcpipesegment".into(), Ok(vec![p.clone()])));
+        let _ = app.collab_update(Event::InfoPick(Some((0, 3))));
+        // known already: not asked again
+        assert!(app.collab.bsdd_asking.is_empty());
+        let _ = app.collab_update(Event::InfoProperty(0, p));
+        let rule = app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!((rule.set.as_str(), rule.property.as_str(), rule.name.as_str()), ("Pset_PipeSegmentTypeCommon", "NominalDiameter", "IfcPipeSegment · Nominal Diameter"));
+        // a property typed keeps the rule's set
+        let _ = app.collab_update(Event::InfoProperty(0, Property { set: String::new(), code: "Diameter".into(), name: String::new() }));
+        let rule = app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!((rule.set.as_str(), rule.property.as_str()), ("Pset_PipeSegmentTypeCommon", "Diameter"));
+        let _ = app.collab_update(Event::InfoPick(Some((0, 1))));
+        let _ = app.collab_update(Event::RemoveInfoRule(0));
+        assert_eq!(app.collab.info_pick, None);
     }
 }

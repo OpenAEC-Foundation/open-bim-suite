@@ -141,6 +141,7 @@ pub impl App {
             }
             Some(what @ ("clash" | "clash-isolate")) => {
                 self.collab.isolate = what == "clash-isolate";
+                self.collab.on_click = if self.collab.isolate { OnClick::Isolate } else { OnClick::default() };
                 let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
                 let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
                 let started = Instant::now();

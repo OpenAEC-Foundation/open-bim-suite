@@ -65,6 +65,8 @@ pub fn svg(id: &str, size: Size) -> &'static str {
         "modeller.level" => return include_str!("../../../../assets/icons/modeller-level.svg"),
         "sketch.spline" => return include_str!("../../../../assets/icons/sketch-spline.svg"),
         "sketch.copy" => return include_str!("../../../../assets/icons/sketch-copy.svg"),
+        "panel.grow" => return include_str!("../../../../assets/icons/panel-grow.svg"),
+        "panel.shrink" => return include_str!("../../../../assets/icons/panel-shrink.svg"),
         _ => {}
     }
     static CACHE: OnceLock<Mutex<HashMap<(String, Size), &'static str>>> = OnceLock::new();

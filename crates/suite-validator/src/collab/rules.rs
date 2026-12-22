@@ -235,13 +235,20 @@ pub use crate::app::kinds::validator::rules::ClashRun;
 
 pub use crate::app::kinds::validator::rules::InfoRule;
 
+pub use crate::app::kinds::validator::rules::ValueCondition;
+
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// A value with `*` as an XSD pattern: the stars any text, the rest as it is.
 fn star_pattern(value: &str) -> String {
-    value.split('*').map(|part| part.chars().map(|c| if "\\.[]{}()+?|^$-".contains(c) { format!("\\{c}") } else { c.to_string() }).collect::<String>()).collect::<Vec<_>>().join(".*")
+    value.split('*').map(xsd_escape).collect::<Vec<_>>().join(".*")
+}
+
+/// A text as it stands, for a pattern of XML Schema: what a pattern reads otherwise escaped.
+fn xsd_escape(text: &str) -> String {
+    text.chars().map(|c| if "\\.[]{}()+?*|^$-".contains(c) { format!("\\{c}") } else { c.to_string() }).collect()
 }
 
 pub use crate::app::kinds::validator::rules::RuleSet;
@@ -263,10 +270,32 @@ pub impl RuleSet {
         for (k, r) in rules.iter().enumerate() {
             let name = if r.name.trim().is_empty() { format!("{} · {}", r.class.trim(), r.property.trim()) } else { r.name.trim().to_string() };
             let set = if r.set.trim().is_empty() { pattern(".*") } else { simple(r.set.trim()) };
-            let value = match r.value.trim() {
-                "" | "*" => String::new(),
-                v if v.contains('*') => format!("<value>{}</value>", pattern(&star_pattern(v))),
-                v => format!("<value>{}</value>", simple(v)),
+            // the condition as the restriction an IDS has for it
+            let number = |v: &str| v.trim().replace(',', ".");
+            let bound = |facet: &str, v: &str| format!("<xs:{facet} value=\"{}\"/>", xml(&number(v)));
+            let restrict = |inner: String| format!("<value><xs:restriction base=\"xs:double\">{inner}</xs:restriction></value>");
+            let v = r.value.trim();
+            let value = match r.condition {
+                ValueCondition::Exists => String::new(),
+                ValueCondition::Is => match v {
+                    "" | "*" => String::new(),
+                    v if v.contains('*') => format!("<value>{}</value>", pattern(&star_pattern(v))),
+                    v => format!("<value>{}</value>", simple(v)),
+                },
+                ValueCondition::OneOf => {
+                    let each: String = v.split(['|', ';']).map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("<xs:enumeration value=\"{}\"/>", xml(s))).collect();
+                    if each.is_empty() { String::new() } else { format!("<value><xs:restriction base=\"xs:string\">{each}</xs:restriction></value>") }
+                }
+                ValueCondition::Contains if !v.is_empty() => format!("<value>{}</value>", pattern(&format!(".*{}.*", xsd_escape(v)))),
+                ValueCondition::StartsWith if !v.is_empty() => format!("<value>{}</value>", pattern(&format!("{}.*", xsd_escape(v)))),
+                ValueCondition::AtLeast if !v.is_empty() => restrict(bound("minInclusive", v)),
+                ValueCondition::AtMost if !v.is_empty() => restrict(bound("maxInclusive", v)),
+                ValueCondition::Between => {
+                    let (from, upto) = (v, r.upto.trim());
+                    let inner = [(!from.is_empty()).then(|| bound("minInclusive", from)), (!upto.is_empty()).then(|| bound("maxInclusive", upto))].into_iter().flatten().collect::<String>();
+                    if inner.is_empty() { String::new() } else { restrict(inner) }
+                }
+                ValueCondition::Contains | ValueCondition::StartsWith | ValueCondition::AtLeast | ValueCondition::AtMost => String::new(),
             };
             out += &format!(
                 "<specification name=\"{}\" ifcVersion=\"IFC2X3 IFC4 IFC4X3_ADD2\" identifier=\"OWN-{}\"><applicability minOccurs=\"0\" maxOccurs=\"unbounded\"><entity><name>{}</name></entity></applicability><requirements><property cardinality=\"required\"><propertySet>{set}</propertySet><baseName>{}</baseName>{value}</property></requirements></specification>",
@@ -482,6 +511,18 @@ pub impl RuleSet {
                     "The model checks, elements that hang loose or lie far from the model, and elements that are double or cross within each model.",
                 ),
                 clashes: vec![rule(t("Dubbel of doorsnijdend binnen een model", "Double or crossing within a model"), &[], &[], ClashKind::Hard)],
+                ..RuleSet::default()
+            },
+            // the app's own test of the BIM basis ILS, beside the IDS of it: it also reads the
+            // file name and the heights of the storeys, which an IDS cannot
+            RuleSet {
+                name: t("BIM basis ILS: profiel", "BIM basis ILS: profile"),
+                description: t(
+                    "De eigen controle van de app op de BIM basis ILS: bestandsnaam, bouwlagen en hun hoogtes, NL-SfB, materiaal, dragend, buiten, brandwerendheid en proxy's.",
+                    "The app's own test of the BIM basis ILS: file name, storeys and their heights, NL-SfB, material, load bearing, external, fire rating and proxies.",
+                ),
+                model_checks: false,
+                ils: true,
                 ..RuleSet::default()
             },
         ]

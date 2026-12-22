@@ -182,6 +182,19 @@ pub struct State {
     /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
     pub rule_sets: Vec<RuleSet>,
     pub rule_set: usize,
+    /// The rule sets whose checks run together, by place in `rule_sets` (none: the one in use).
+    pub check_sets: Vec<usize>,
+    /// Whether the list of checks to tick is open.
+    pub check_sets_open: bool,
+    /// Whether the list of report formats of the check results is open.
+    pub export_open: bool,
+    /// Whether the check running was started by loading an IDS (its button turns into Stop).
+    pub ids_check: bool,
+    /// Whether the check results take the whole panel.
+    pub results_full: bool,
+    /// The rule set of one's own measures, rules and IDS files (Custom), made by the advanced
+    /// settings, by place in `rule_sets`.
+    pub custom_set: Option<usize>,
     pub checked: Vec<Checked>,
     /// The reports of the check before the last, by model name: the summary sets the last against them.
     pub checked_before: Vec<(String, Arc<bim_validator_core::ValidationReport>)>,
@@ -196,6 +209,8 @@ pub struct State {
     pub group_property: String,
     /// Whether the clash tests and the matrix show above the clashes.
     pub show_tests: bool,
+    /// Whether the advanced settings of the checks (own rules, IDS) show, or are folded away.
+    pub show_advanced: bool,
     pub open_group: Option<usize>,
     /// Colours, sets and takeoffs.
     pub inform: crate::app::kinds::validator::inform::State,
@@ -302,7 +317,10 @@ pub struct State {
     /// The open models to choose from, by name.
     pub model_names: Vec<Choice>,
     /// Whether what a click in a list goes to shows alone, the rest of the model hidden.
+    /// Kept as `on_click == OnClick::Isolate`.
     pub isolate: bool,
+    /// What a click on a finding does in the 3D view.
+    pub on_click: crate::app::kinds::validator::state::OnClick,
     /// Whether the checks list only what does not pass.
     pub only_failed: bool,
     /// What the lists to choose from offer, in the language of the interface, and the amounts of
@@ -327,6 +345,20 @@ pub struct State {
     /// The dimensions and remarks drawn in the view came from an issue's viewpoint: they go
     /// when another issue is shown, the issue is removed or other issues come in.
     pub markup: bool,
+    /// The picker of an own rule that is open: the rule, and its class (1) or property (3); with
+    /// what its search has typed.
+    pub info_pick: Option<(usize, u8)>,
+    /// Whether the class picker open searches IFC 4.3 in bSDD too (asked for on purpose).
+    pub info_bsdd: bool,
+    pub info_search: String,
+    /// The classes of the open model with how many elements each has: counted when a class
+    /// picker opens, not every frame.
+    pub info_classes: Vec<(String, usize)>,
+    /// What bSDD gave: its IFC 4.3 classes (none: not asked yet), the properties per class (by
+    /// the class in lower case), and what is being asked of it now ("" for the classes).
+    pub bsdd_classes: Option<Result<Vec<crate::app::kinds::validator::bsdd::Class>, String>>,
+    pub bsdd_properties: HashMap<String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>>,
+    pub bsdd_asking: std::collections::HashSet<String>,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -348,6 +380,12 @@ impl Default for State {
             author,
             rule_sets: Vec::new(),
             rule_set: 0,
+            check_sets: Vec::new(),
+            check_sets_open: false,
+            export_open: false,
+            ids_check: false,
+            results_full: false,
+            custom_set: None,
             checked: Vec::new(),
             checked_before: Vec::new(),
             open_spec: None,
@@ -356,6 +394,7 @@ impl Default for State {
             grouping: Grouping::default(),
             group_property: String::new(),
             show_tests: true,
+            show_advanced: false,
             open_group: None,
             matrix_amount: String::new(),
             matrix_column: None,
@@ -425,6 +464,7 @@ impl Default for State {
             sides: Vec::new(),
             sides_for: None,
             isolate: false,
+            on_click: Default::default(),
             only_failed: true,
             rule_names: Vec::new(),
             statuses: Vec::new(),
@@ -439,6 +479,13 @@ impl Default for State {
             guids: None,
             shot_for: None,
             markup: false,
+            info_pick: None,
+            info_bsdd: false,
+            info_search: String::new(),
+            info_classes: Vec::new(),
+            bsdd_classes: None,
+            bsdd_properties: HashMap::new(),
+            bsdd_asking: Default::default(),
         }
     }
 }
@@ -524,6 +571,7 @@ pub enum Event {
     /// The issues as a report: a page with each issue, its picture and its comments.
     ExportIssues,
     Isolate(bool),
+    OnClick(crate::app::kinds::validator::state::OnClick),
     /// To the clash before (−1) or after (1) the one picked.
     Step(i32),
     Search(String),
@@ -608,6 +656,20 @@ pub enum Event {
     /// The properties the data dictionary has for the class of a rule: asked for, and given.
     Bsdd(usize),
     BsddGave(String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>),
+    /// The picker of a rule's class (1) or property (3) opened, or closed (none); what its
+    /// search has typed; a class picked (its properties are then asked of bSDD), a property
+    /// picked with its set.
+    InfoPick(Option<(usize, u8)>),
+    InfoSearch(String),
+    InfoClass(usize, String),
+    InfoProperty(usize, crate::app::kinds::validator::bsdd::Property),
+    /// What an own rule asks of its value.
+    InfoCondition(usize, crate::app::kinds::validator::rules::ValueCondition),
+    /// The class picker asked to search IFC 4.3 in bSDD (only then is bSDD asked for classes).
+    InfoBsdd,
+    /// What bSDD gave: its IFC 4.3 classes, the properties of a class.
+    BsddClasses(Result<Vec<crate::app::kinds::validator::bsdd::Class>, String>),
+    BsddProperties(String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>),
     RemoveInfoRule(usize),
     InfoRuleOn(usize, bool),
     InfoRuleField(usize, u8, String),
@@ -649,6 +711,18 @@ pub enum Event {
     IssueFromPicked,
     /// The clash tests and the matrix shown (true) or folded away.
     ShowTests(bool),
+    /// The advanced settings of the checks shown (true) or folded away.
+    ShowAdvanced(bool),
+    /// A rule set ticked (true) or not among the checks that run together.
+    CheckSet(usize, bool),
+    /// The list of checks to tick opened (true) or closed.
+    CheckSetsOpen(bool),
+    /// All of one's own rules taken out at once.
+    RemoveAllInfoRules,
+    /// The list of report formats of the check results opened (true) or closed.
+    ExportOpen(bool),
+    /// The check results over the whole panel (true) or under the settings.
+    ResultsFull(bool),
     /// A group of clashes: opens it in the list (or closes it) and selects its elements.
     PickGroup(usize),
     DecideGroup(usize, Decision),
@@ -1197,12 +1271,43 @@ pub struct InfoRule {
     /// The value asked: empty for any, a text for that value, with `*` for a pattern.
     pub value: String,
     pub on: bool,
+    /// What the value has to be ([`ValueCondition`]); `value` is what it is held to, `upto` the
+    /// upper bound of a range.
+    pub condition: ValueCondition,
+    pub upto: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What an own rule asks of its property's value. The rules are written as an IDS, so each is
+/// one of the restrictions an IDS has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ValueCondition {
+    /// The value typed, or any value when nothing is typed (`*` in it for a pattern).
+    #[default]
+    Is,
+    /// Present, whatever its value.
+    Exists,
+    /// One of a few values, apart by `|` or `;`.
+    OneOf,
+    /// Has the text in it.
+    Contains,
+    /// Begins with the text.
+    StartsWith,
+    /// A number at least, at most, or between two (both included).
+    AtLeast,
+    AtMost,
+    Between,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl ValueCondition {
+    pub const ALL: [ValueCondition; 8] = [ValueCondition::Exists, ValueCondition::Is, ValueCondition::OneOf, ValueCondition::Contains, ValueCondition::StartsWith, ValueCondition::AtLeast, ValueCondition::AtMost, ValueCondition::Between];
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for InfoRule {
     fn default() -> Self {
-        InfoRule { name: String::new(), class: "IfcWall".into(), set: String::new(), property: String::new(), value: String::new(), on: true }
+        InfoRule { name: String::new(), class: "IfcWall".into(), set: String::new(), property: String::new(), value: String::new(), on: true, condition: ValueCondition::Is, upto: String::new() }
     }
 }
 
@@ -1700,6 +1805,14 @@ pub struct Property {
     pub code: String,
     pub name: String,
 }
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A class of the dictionary: its code as IFC writes it (`IfcWall`), and what it is called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Class {
+    pub code: String,
+    pub name: String,
+}
 }
 
 pub mod share {
@@ -1777,8 +1890,10 @@ use std::sync::Arc;
 /// A tab of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
-    #[default]
+    /// The Collaborator's, as the work packages are.
     Issues,
+    /// The Validator opens on them.
+    #[default]
     Checks,
     Clashes,
     /// Two versions of a model side by side: what was added, removed and changed.
@@ -1790,6 +1905,26 @@ pub enum Tab {
     Packages,
     /// The project's classifications by rules.
     Classes,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a click on a finding in a list does in the 3D view: one of four.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OnClick {
+    /// It is selected, the view stays where it is.
+    Nothing,
+    /// The camera closes on it, with room around it for what stands beside it.
+    Zoom,
+    /// It shows alone, the rest of the model hidden.
+    Isolate,
+    /// A section box around it with that room, the camera on the box.
+    #[default]
+    Box,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl OnClick {
+    pub const ALL: [OnClick; 4] = [OnClick::Nothing, OnClick::Zoom, OnClick::Isolate, OnClick::Box];
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

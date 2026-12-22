@@ -376,7 +376,7 @@ pub impl App {
                 }
                 out
             }
-            Report::OwnIds => self.collab.rules().and_then(|r| r.own_ids()).unwrap_or_default(),
+            Report::OwnIds => self.collab.custom_rules().and_then(|r| r.own_ids()).unwrap_or_default(),
             Report::Pdf | Report::Xlsx | Report::IssuesPdf => String::new(),
         }
     }

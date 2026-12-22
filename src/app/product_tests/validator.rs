@@ -52,15 +52,16 @@ pub mod panel {
     }
 
     #[test]
-    fn finding_frames_the_building_from_a_visible_side() {
+    fn finding_closes_on_its_box_from_a_visible_side() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let model = app.model.clone().unwrap();
         let before = app.fitted(app.camera);
         let _ = app.collab_update(Event::Finding(0, 2));
         let (_, camera, _) = app.anim.expect("finding starts a camera move");
-        assert_eq!(camera.target, before.target);
-        assert_eq!(camera.distance, before.distance);
+        let cut = app.collab.clash_cut.expect("a box around the finding");
+        assert_eq!(camera.target, Vec3::from_array(cut.world_bounds().center()));
+        assert!(camera.distance < before.distance);
         assert!(app.hidden.is_empty());
         let mesh = &model.layers[0];
         let sample = mesh.indices[36..39].iter().map(|&i| {

@@ -2,6 +2,8 @@ use super::*;
 
 pub use crate::app::kinds::validator::state::Tab;
 
+pub use crate::app::kinds::validator::state::OnClick;
+
 pub use crate::app::kinds::validator::state::Decision;
 
 pub use crate::app::kinds::validator::state::Comparison;
