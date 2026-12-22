@@ -2611,6 +2611,10 @@
     "Filled region": "Regione piena",
     "Masking region": "Regione di mascheratura",
     "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Fai clic sugli angoli della regione. Invio o un clic sul primo punto la chiude; viene riempita.",
-    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Fai clic sugli angoli della maschera. Invio o un clic sul primo punto la chiude; ciò che sta sotto non si vede più."
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Fai clic sugli angoli della maschera. Invio o un clic sul primo punto la chiude; ciò che sta sotto non si vede più.",
+    "Automatic ceiling": "Controsoffitto automatico",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Disegna un controsoffitto come un pavimento; si trova all'altezza del soffitto sopra il livello.",
+    "Click in a room: the ceiling follows the walls around it.": "Fai clic in un locale: il controsoffitto segue i muri intorno.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Controsoffitto automatico · clic in un locale: il controsoffitto segue i muri intorno · Esc: ferma"
   }
 }

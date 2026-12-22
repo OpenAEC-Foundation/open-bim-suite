@@ -336,6 +336,21 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
+        list.push(
+            Command::new("model.ceiling", l.text("Plafond", "Ceiling"), go(Message::CeilingTool(l.text("Plafond", "Ceiling"))))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Schetst een plafond zoals een vloer; het ligt op de plafondhoogte boven het niveau.", "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level."))
+                .mode(ceiling)
+                .enabled(loaded),
+        );
+        list.push(
+            Command::new("model.ceiling-room", l.text("Automatisch plafond", "Automatic ceiling"), go(Message::CeilingRoomTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik in een ruimte: het plafond volgt de wanden eromheen.", "Click in a room: the ceiling follows the walls around it."))
+                .toggle(app.modeller.ceiling_room)
+                .enabled(loaded),
+        );
         // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
         // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
         let sketch_tool = app.modeller.sketch.as_ref().map(|s| s.tool);

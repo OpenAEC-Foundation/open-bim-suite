@@ -5602,6 +5602,47 @@ pub mod spaces {
     }
 
     #[test]
+    fn a_ceiling_is_sketched_from_its_button_or_made_by_a_click_in_a_room() {
+        use bim_core::element::PlanarForm;
+        use bim_core::{PlanarDef, Shape, SlabRole};
+        use crate::app::Message;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0), (0.0, 0.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        let walls = app.modeller.model.len();
+        // Automatic ceiling: a click outside every room makes nothing, one in the room its ceiling
+        let _ = app.update(Message::CeilingRoomTool);
+        assert!(app.modeller.ceiling_room && app.ceiling_room_hint(openaec_ui::Language::English).is_some());
+        click(&mut app, 9.0, 2.0);
+        assert_eq!(app.modeller.model.len(), walls);
+        click(&mut app, 3.0, 2.0);
+        assert_eq!(app.modeller.model.len(), walls + 1);
+        assert!(app.modeller.ceiling_room, "on for the next room");
+        let grid = app.modeller.model.grid;
+        let ceiling = app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, role: SlabRole::Ceiling, .. }, .. }) => Some((outline, top)),
+            _ => None,
+        }).expect("a ceiling");
+        // along the faces of the walls, at the ceiling height above the level
+        let (lo, hi) = ceiling.0.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+        assert!(((hi.x - lo.x) - 5.8).abs() < 1e-6 && ((hi.y - lo.y) - 3.8).abs() < 1e-6, "{lo} {hi}");
+        assert!((ceiling.1 - suite_modeller::sketch::CEILING_HEIGHT).abs() < 1e-9, "{}", ceiling.1);
+        // Esc ends it; one step takes the ceiling back
+        let _ = app.update(Message::Escape);
+        assert!(!app.modeller.ceiling_room);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), walls);
+        // the Ceiling button: the sketch of a new slab that is a ceiling
+        let _ = app.update(Message::CeilingTool("Ceiling"));
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()));
+        assert_eq!(app.modeller.placement.of(ModelTool::Slab).role, SlabRole::Ceiling);
+    }
+
+    #[test]
     fn the_walls_drawn_give_spaces_that_follow_them() {
         let mut app = modelling();
         app.modeller.in_modeller = true;

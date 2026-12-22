@@ -331,7 +331,7 @@ impl Studio {
                 (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), large("model.delete")]),
                 // what the building is set out on: its grid lines and its levels
                 (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), smalls(&["model.ceiling", "model.ceiling-room"])]),
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),

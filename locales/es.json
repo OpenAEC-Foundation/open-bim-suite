@@ -2611,6 +2611,10 @@
     "Filled region": "Región rellena",
     "Masking region": "Región de máscara",
     "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Haga clic en las esquinas de la región. Intro o un clic en el primer punto la cierra; queda rellena.",
-    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Haga clic en las esquinas de la máscara. Intro o un clic en el primer punto la cierra; lo que queda debajo deja de verse."
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Haga clic en las esquinas de la máscara. Intro o un clic en el primer punto la cierra; lo que queda debajo deja de verse.",
+    "Automatic ceiling": "Techo automático",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Boceta un techo como se boceta un suelo; queda a la altura de techo sobre el nivel.",
+    "Click in a room: the ceiling follows the walls around it.": "Haga clic en una habitación: el techo sigue los muros que la rodean.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Techo automático · clic en una habitación: el techo sigue los muros que la rodean · Esc: detener"
   }
 }

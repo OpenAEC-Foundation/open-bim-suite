@@ -50,7 +50,7 @@ pub struct Space {
 pub use crate::app::kinds::modeller::spaces::Room;
 
 /// Whether `p` lies inside `ring`.
-fn inside(ring: &[DVec2], p: DVec2) -> bool {
+pub(crate) fn inside(ring: &[DVec2], p: DVec2) -> bool {
     let n = ring.len();
     let mut within = false;
     for k in 0..n {

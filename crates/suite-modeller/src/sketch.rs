@@ -73,6 +73,9 @@ use std::f64::consts::{PI, TAU};
 /// The pitch the Roof tool starts with (degrees).
 pub const ROOF_PITCH: f64 = 30.0;
 
+/// How far above its level a ceiling lies when no height was typed for it (metres).
+pub const CEILING_HEIGHT: f64 = 2.6;
+
 /// Points this close are one point (metres).
 pub const MEET: f64 = 1e-4;
 /// A click this near a point or a line takes it (logical pixels).
@@ -2044,6 +2047,87 @@ pub impl App {
             self.set_model_tool(None);
         }
         self.start_model_tool(Some((super::ModelTool::Slab, name)));
+    }
+
+    /// What the Slab tool makes becomes a ceiling: of no type yet, and at the usual height above
+    /// its level when it lay on the level itself.
+    fn ceiling_settings(&mut self) {
+        let mut s = self.modeller.placement.of(super::ModelTool::Slab);
+        if s.role != bim_core::SlabRole::Ceiling {
+            s.kind = None;
+        }
+        s.role = bim_core::SlabRole::Ceiling;
+        if s.offset.abs() < 1e-9 {
+            s.offset = CEILING_HEIGHT;
+        }
+        self.modeller.placement.set_tool(super::ModelTool::Slab, s);
+    }
+
+    /// The Ceiling button: the sketch of a new ceiling, drawn as a floor is.
+    fn start_ceiling_tool(&mut self, name: &'static str) {
+        self.ceiling_settings();
+        if self.modeller.tool.is_some_and(|(t, _)| t == super::ModelTool::Slab) {
+            self.set_model_tool(None);
+        }
+        self.start_model_tool(Some((super::ModelTool::Slab, name)));
+    }
+
+    /// Automatic ceiling on, or off again: with it on a click in a room makes its ceiling.
+    fn toggle_ceiling_room(&mut self) {
+        let on = !self.modeller.ceiling_room;
+        self.set_model_tool(None);
+        self.modeller.transform = None;
+        self.modeller.refusal = None;
+        if on {
+            self.ceiling_settings();
+        }
+        self.modeller.ceiling_room = on;
+    }
+
+    /// A click at (x, y) while Automatic ceiling is on: the room under it, of the level worked
+    /// on, gets a ceiling along the walls around it, and the tool stays on for the next room.
+    /// False when the tool is off, so the click is another's.
+    fn ceiling_room_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if !self.modeller.ceiling_room {
+            return false;
+        }
+        self.modeller.refusal = None;
+        let (z, _, level) = self.work_plane();
+        let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
+        let spaces = self.spaces();
+        // the room of this level; where the walls are on none, the one whose floor is nearest
+        let Some(room) = spaces.iter().filter(|s| crate::spaces::inside(&s.outline, p.truncate())).min_by(|a, b| {
+            let far = |s: &crate::spaces::Space| (u8::from(s.level != level), (s.z - z).abs());
+            let (a, b) = (far(a), far(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        }) else { return true };
+        let (lo, hi) = room.outline.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+        let mut shape = self.shape_for(super::ModelTool::Slab, lo.extend(z), hi.extend(z));
+        match &mut shape {
+            Shape::System(s) => s.outline = room.outline.clone(),
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) => {
+                *outline = room.outline.clone();
+                holes.clear();
+                bulges.clear();
+            }
+            _ => return true,
+        }
+        let name = self.placed_name(super::ModelTool::Slab, "Ceiling");
+        match self.add_element(name, level, shape) {
+            Ok(made) => {
+                self.keep_model_history();
+                self.select_modelled(made);
+                // selecting ends no tool: the next room can be clicked
+                self.modeller.ceiling_room = true;
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+        true
+    }
+
+    /// What Automatic ceiling waits for, said over the view while it is on.
+    fn ceiling_room_hint(&self, l: Language) -> Option<String> {
+        self.modeller.ceiling_room.then(|| l.text("Automatisch plafond · klik in een ruimte: het plafond volgt de wanden eromheen · Esc: stoppen", "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop").to_string())
     }
 
     /// The Driving zone button: opens the sketch of a new driving zone, or closes it when it is

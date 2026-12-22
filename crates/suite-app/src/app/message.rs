@@ -556,6 +556,10 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The Ceiling button: the sketch of a new ceiling, named this.
+    CeilingTool(&'static str),
+    /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.
+    CeilingRoomTool,
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// The zone picked for the selected pile in its properties: none, or a driving zone.

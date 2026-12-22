@@ -2611,6 +2611,10 @@
     "Filled region": "Zone remplie",
     "Masking region": "Zone de masquage",
     "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Cliquez les coins de la zone. Entrée ou un clic sur le premier point la ferme ; elle est remplie.",
-    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Cliquez les coins du masque. Entrée ou un clic sur le premier point le ferme ; ce qui se trouve dessous ne se voit plus."
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Cliquez les coins du masque. Entrée ou un clic sur le premier point le ferme ; ce qui se trouve dessous ne se voit plus.",
+    "Automatic ceiling": "Plafond automatique",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Esquisse un plafond comme un sol ; il se trouve à la hauteur de plafond au-dessus du niveau.",
+    "Click in a room: the ceiling follows the walls around it.": "Cliquez dans une pièce : le plafond suit les murs qui l'entourent.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Plafond automatique · cliquez dans une pièce : le plafond suit les murs qui l'entourent · Échap : arrêter"
   }
 }
