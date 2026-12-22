@@ -1789,7 +1789,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => "IfcSlab",
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
-            Shape::System(_) => "IfcCurtainWall",
+            Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself

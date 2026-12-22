@@ -1907,10 +1907,8 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     }
     let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
-    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
+    let system = matches!(&element.shape, Shape::System(s) if s.group() == bim_library::SystemGroup::CurtainWall && s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
-            // (nor has a wall of timber or concrete panels, whose joints are no mullions)
-            && !library.system_type(&t.id).is_some_and(|t| matches!(t.group, bim_library::SystemGroup::MassTimber | bim_library::SystemGroup::Precast))
     }));
     let mut pieces: Vec<Shown> = Vec::new();
     // of each piece, where the prefab unit under way begins in it
@@ -2091,7 +2089,13 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
         Shape::System(s) => {
             put("Length", m((s.end - s.start).length()));
             put("Height", m(s.height));
+            put("Thickness", m(s.thickness()));
             put("Parts", parts.len().to_string());
+            put("Building system", s.group().name(bim_library::Lang::En).into());
+            let predefined = s.group().ifc_type().1;
+            if predefined != "NOTDEFINED" {
+                put("PredefinedType", predefined.into());
+            }
             // the prefab units it is made of, by their marks
             let units = bim_core::system::assemblies(model, e, parts).unwrap_or_default();
             if !units.is_empty() {
@@ -2099,11 +2103,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
             }
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
-                // a system is a curtain wall by class, which carries nothing: its type's group
-                // says whether it does, and so whether a structural plan draws it
-                if let Some(group) = library.system_type(&t.id).map(|t| t.group) {
-                    put("LoadBearing", group.carries().to_string());
-                }
+                // its group says whether it carries, and so whether a structural plan draws it
+                put("LoadBearing", s.group().carries().to_string());
             }
         }
         Shape::Connection(c) => {

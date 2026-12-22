@@ -589,6 +589,11 @@ fn layers() -> Vec<ViewTemplate> {
         // a hull: a floor with walls round it, watertight, that floats
         layer("fabrication-prefab-concrete-hull", "fabrication-prefab-concrete", "betonbak", "concrete hull", shown(), vec![
             rule("above", "wat op de bak staat", "what stands on the hull", &["IfcRoof", "IfcCovering", "IfcCurtainWall", "IfcDoor", "IfcWindow"], hidden()),
+            // (its walls and floors of building systems, not the concrete of the hull itself)
+            Rule {
+                filter: Filter { classes: vec!["IfcWall".into(), "IfcSlab".into()], property: Some(("Building system".into(), String::new())), ..Filter::default() },
+                ..rule("systems-above", "bouwsystemen op de bak", "building systems on the hull", &[], hidden())
+            },
         ]),
         sheet(layer("fabrication-prefab-concrete-hull-formwork", "fabrication-prefab-concrete-hull", "vormtekening", "formwork drawing", shown(), formwork()), made(vec![vec![Plan, Isometric, CastInSchedule], vec![LongSection, CrossSection]])),
         sheet(layer("fabrication-prefab-concrete-hull-reinforcement", "fabrication-prefab-concrete-hull", "wapeningstekening", "reinforcement drawing", shown(), reinforcement()), bars_in(vec![vec![Plan, Isometric, BarSchedule], vec![LongSection, CrossSection]])),

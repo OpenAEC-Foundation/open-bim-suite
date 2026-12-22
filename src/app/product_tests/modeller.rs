@@ -35,7 +35,7 @@ pub mod browser {
         let _ = app.document.add_section("Section A", [5.0, -1.0], [5.0, 7.0], 20.0);
         let ui = |app: &App, label: &str| simulator(app).find(label).is_ok();
         // the views and the building components, as the reference modeller's browser has them
-        for label in ["Views", "FLOOR PLANS", "ELEVATIONS", "North", "SECTIONS", "Section A", "Building components", "Walls", "Slabs", "Building systems", "Connections"] {
+        for label in ["Views", "FLOOR PLANS", "ELEVATIONS", "North", "SECTIONS", "Section A", "Building components", "Walls", "Slabs", "Curtain walls", "Connections"] {
             assert!(ui(&app, label), "{label}");
         }
         // the levels and the grid lines are the model explorer's
@@ -3558,7 +3558,7 @@ pub mod placement {
         click(&mut app, 0.0, 6.0);
         click(&mut app, 4.8, 6.0);
         assert!(system(&app, 2).system_type.is_none());
-        assert_eq!(app.modeller.model.get(ElementId(2)).unwrap().name, "Curtain wall 2");
+        assert_eq!(app.modeller.model.get(ElementId(2)).unwrap().name, "Curtain wall 1");
         // the frame's studs, plates and layers are its type's: far more than a generic grid as long
         let parts = |id| app.modeller.model.evaluate(ElementId(id)).unwrap().len();
         assert!(parts(1) > parts(2), "{} {}", parts(1), parts(2));
@@ -3715,6 +3715,53 @@ pub mod placement {
         let (sin, cos) = was.pitch.sin_cos();
         let expected = was.base + 2.5 * sin / cos - now(&app).thickness() / cos;
         assert!((high - expected).abs() < 1e-6, "{high} {expected}");
+    }
+
+    #[test]
+    fn a_system_has_the_class_of_what_it_is_in_the_explorer_and_in_ifc() {
+        use bim_library::SystemGroup as G;
+        for (group, class, written) in [
+            (G::CurtainWall, "IfcCurtainWall", ("=IFCCURTAINWALL(", ".NOTDEFINED.")),
+            (G::Frame, "IfcWindow", ("=IFCWINDOW(", ".WINDOW.")),
+            (G::TimberFrame, "IfcWall", ("=IFCWALL(", ".STANDARD.")),
+            (G::Masonry, "IfcWall", ("=IFCWALL(", ".STANDARD.")),
+            (G::Precast, "IfcWall", ("=IFCWALL(", ".ELEMENTEDWALL.")),
+            (G::Cladding, "IfcCovering", ("=IFCCOVERING(", ".CLADDING.")),
+            (G::Ceiling, "IfcCovering", ("=IFCCOVERING(", ".CEILING.")),
+            (G::Floor, "IfcSlab", ("=IFCSLAB(", ".FLOOR.")),
+            (G::Roof, "IfcRoof", ("=IFCSLAB(", ".ROOF.")),
+        ] {
+            let mut app = modelling();
+            let t = app.library.system_types_of(group).next().unwrap().clone();
+            app.set_model_tool(Some((ModelTool::System, "System")));
+            place(&mut app, PlaceMessage::Kind(Some(t.id.clone())));
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.0, 3.0);
+            let e = app.modeller.model.iter().next().unwrap().clone();
+            assert_eq!(e.class(), class, "{group:?}");
+            let scene = app.model.clone().unwrap();
+            assert!(scene.layers.iter().all(|l| l.name.starts_with(class) && l.name.contains(" › ") == (group == G::CurtainWall)), "{group:?}: {:?}", scene.layers.iter().map(|l| &l.name).collect::<Vec<_>>());
+            let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document_now(), "system.ifc").unwrap()).unwrap();
+            let line = ifc.lines().find(|l| l.contains(written.0)).unwrap_or_else(|| panic!("{group:?}: no {}", written.0));
+            assert!(line.contains(written.1), "{line}");
+            assert!(group == G::CurtainWall || !ifc.contains("=IFCCURTAINWALL("), "{group:?}");
+            // a file of before the group was kept: the id of the type says it
+            let mut old = serde_json::to_value(&e).unwrap();
+            fn forget(v: &mut serde_json::Value) {
+                match v {
+                    serde_json::Value::Object(o) => {
+                        if o.contains_key("member_material") {
+                            assert!(o.remove("group").is_some());
+                        }
+                        o.values_mut().for_each(forget);
+                    }
+                    serde_json::Value::Array(a) => a.iter_mut().for_each(forget),
+                    _ => {}
+                }
+            }
+            forget(&mut old);
+            assert_eq!(serde_json::from_value::<bim_core::Element>(old).unwrap().class(), class);
+        }
     }
 
     #[test]
@@ -9401,7 +9448,7 @@ pub mod lib_more3 {
         let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let nodes = file["data"].as_array().unwrap();
         let class = |n: &serde_json::Value| n["attributes"]["bsi::ifc::class"]["code"].as_str().unwrap_or_default().to_string();
-        let frame = nodes.iter().find(|n| class(n) == "IfcCurtainWall").unwrap();
+        let frame = nodes.iter().find(|n| class(n) == "IfcWall").unwrap();
         assert!(frame["attributes"].get("usd::usdgeom::mesh").is_none() && frame["attributes"].get("openaec::obs::modelElement").is_some());
         let children: Vec<&str> = frame["children"].as_object().unwrap().values().filter_map(|v| v.as_str()).collect();
         let made: Vec<&serde_json::Value> = nodes.iter().filter(|n| class(n) == "IfcElementAssembly").collect();
@@ -9418,9 +9465,10 @@ pub mod lib_more3 {
         back.set_model(Arc::new(loaded));
         assert_eq!(back.modeller.model.iter().count(), 1);
 
-        // IFC: the curtain wall without a shape, three assemblies made in the workshop, part of it
+        // IFC: the wall without a shape, three assemblies made in the workshop, part of it
         let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document, "frame.ifc").expect("IFC")).unwrap();
-        let wall = ifc.lines().find(|l| l.contains("=IFCCURTAINWALL(")).unwrap();
+        let wall = ifc.lines().find(|l| l.contains("=IFCWALL(")).unwrap();
+        assert!(wall.contains(".STANDARD."), "{wall}");
         assert!(wall.contains(",$,'1',"), "no shape: {wall}");
         let made: Vec<&str> = ifc.lines().filter(|l| l.contains("=IFCELEMENTASSEMBLY(")).collect();
         assert_eq!(made.len(), 3);

@@ -105,6 +105,29 @@ impl SystemGroup {
         matches!(self, SystemGroup::Floor | SystemGroup::Roof | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast)
     }
 
+    /// The group of the type called `id`: of a general type its own, of a type of the project the
+    /// one its id was made of ("own.timber-frame.1"). What a file without the group says it by.
+    pub fn of_id(id: &str) -> Option<SystemGroup> {
+        static GENERAL: std::sync::OnceLock<std::collections::HashMap<String, SystemGroup>> = std::sync::OnceLock::new();
+        let general = GENERAL.get_or_init(|| starter().into_iter().map(|t| (t.id, t.group)).collect());
+        general.get(id).copied().or_else(|| {
+            let slug = id.strip_prefix("own.")?.rsplit_once('.')?.0;
+            SystemGroup::ALL.into_iter().find(|g| g.name(Lang::En).to_lowercase().replace(' ', "-") == slug)
+        })
+    }
+
+    /// The IFC class of a system of it (a roof is an `IfcRoof`, as a plain roof is).
+    pub fn ifc_class(self) -> &'static str {
+        match self {
+            SystemGroup::CurtainWall => "IfcCurtainWall",
+            SystemGroup::Frame => "IfcWindow",
+            SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel => "IfcWall",
+            SystemGroup::Cladding | SystemGroup::Ceiling => "IfcCovering",
+            SystemGroup::Floor => "IfcSlab",
+            SystemGroup::Roof => "IfcRoof",
+        }
+    }
+
     /// The IFC class of its type and its predefined type.
     pub fn ifc_type(self) -> (&'static str, &'static str) {
         match self {
@@ -1253,6 +1276,21 @@ fn roofs() -> Vec<SystemType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_is_told_by_the_id_of_its_type() {
+        for t in starter() {
+            assert_eq!(SystemGroup::of_id(&t.id), Some(t.group), "{}", t.id);
+        }
+        for group in SystemGroup::ALL {
+            let slug = group.name(Lang::En).to_lowercase().replace(' ', "-");
+            assert_eq!(SystemGroup::of_id(&format!("own.{slug}.12")), Some(group));
+            // the class of a system is that of its type, but for a roof
+            let of_type = group.ifc_type().0.strip_suffix("Type").unwrap();
+            assert_eq!(group.ifc_class(), if group == SystemGroup::Roof { "IfcRoof" } else { of_type });
+        }
+        assert_eq!(SystemGroup::of_id("something"), None);
+    }
 
     fn materials() -> Vec<Material> {
         [crate::material::starter(), crate::material::common()].concat()

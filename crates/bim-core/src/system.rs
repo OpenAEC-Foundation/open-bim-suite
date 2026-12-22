@@ -52,7 +52,7 @@ use crate::join::{self, JoinKind, Member, MemberEnd};
 use crate::profile::Profile;
 use crate::solid::{Axes, Plane, Solid};
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
-use bim_library::system::{Cores, Corner, Framing, Gauge, Lintel, Pattern, Trimmer, StudStart, SystemLayer, SystemType};
+use bim_library::system::{Cores, Corner, Framing, Gauge, Lintel, Pattern, Trimmer, StudStart, SystemLayer, SystemGroup, SystemType};
 use bim_library::Library;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,9 @@ pub const MAX_PARTS: usize = 50_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemTypeDef {
     pub id: String,
+    /// What it is (a timber frame, a floor, a roof), and so its IFC class; not in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<SystemGroup>,
     #[serde(default, skip_serializing_if = "is_stack")]
     pub pattern: Pattern,
     pub member_material: String,
@@ -134,6 +137,13 @@ impl SystemDef {
         self.division.or(t.and_then(|t| t.division)).unwrap_or(if t.is_some_and(|t| t.whole) { Division::FromStart } else { Division::Equal })
     }
 
+    /// What it is: what its type says, else (an older file) what the id of its type says, else a
+    /// floor where it lies and a curtain wall where it stands.
+    pub fn group(&self) -> SystemGroup {
+        let Some(t) = &self.system_type else { return SystemGroup::CurtainWall };
+        t.group.or_else(|| SystemGroup::of_id(&t.id)).unwrap_or(if t.lying { SystemGroup::Floor } else { SystemGroup::CurtainWall })
+    }
+
     /// Whether the system lies and slopes (a roof's plane).
     pub fn slopes(&self) -> bool {
         self.lies() && self.pitch.abs() > 1e-9
@@ -172,6 +182,7 @@ impl SystemDef {
         self.panel = t.panels.thickness;
         self.system_type = Some(SystemTypeDef {
             id: t.id.clone(),
+            group: Some(t.group),
             pattern: t.grid.pattern,
             member_material: t.members.material.clone(),
             panel_material: t.panels.material.clone(),
