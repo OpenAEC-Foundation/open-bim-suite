@@ -150,7 +150,7 @@ pub impl App {
     }
 
     /// The sizes of the connectors selected together: one they do not share stays open.
-    fn connectors_together(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn connectors_together(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates {
             return None;
         }
@@ -298,7 +298,7 @@ pub impl App {
     }
 
     /// The list of connectors in the right pane, while it is open.
-    fn connector_list(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn connector_list(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let pick = &self.modeller.connectors;
         if !self.annotates || !pick.open || self.modeller.shown.is_none() {
             return None;
@@ -359,7 +359,7 @@ pub impl App {
 
     /// What the properties of a connector show: what it is, its members, its sizes, and the
     /// list to pick another from.
-    fn connector_rows<'a>(&'a self, p: Palette, l: Language, c: &ConnectionDef, j: Joint) -> Column<'a, Message> {
+    fn connector_rows(&self, p: Palette, l: Language, c: &ConnectionDef, j: Joint) -> Column<'static, Message> {
         let named = |label: &'static str, m: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(m), Role::Button, label);
         let mut rows = Column::new().spacing(5);
         let (form, place) = (j.form.names(), j.place.names());
@@ -382,7 +382,7 @@ pub impl App {
     }
 
     /// The sizes of connector `j` to type in, each showing what `value` says of it.
-    fn size_rows<'a>(&'a self, p: Palette, l: Language, mut rows: Column<'a, Message>, j: &Joint, value: impl Fn(Param) -> String) -> Column<'a, Message> {
+    fn size_rows(&self, p: Palette, l: Language, mut rows: Column<'static, Message>, j: &Joint, value: impl Fn(Param) -> String) -> Column<'static, Message> {
         for param in j.params().into_iter().filter(|q| !idle(j, *q)) {
             let (nl, en) = param.names();
             let (name, field) = (l.text(nl, en), ElementField::Joint(param));

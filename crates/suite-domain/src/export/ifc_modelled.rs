@@ -36,8 +36,19 @@ pub(super) struct Void {
     pub width: f64,
     pub depth: f64,
     pub height: f64,
-    /// The wall's thickness: how much of the wall the opening takes out.
-    pub thickness: f64,
+    /// How much of the wall the opening takes out (m³).
+    pub volume: f64,
+    /// The opening is an element of its own: what it is called and what it is.
+    pub own: Option<OwnVoid>,
+}
+
+/// An opening that is an element of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OwnVoid {
+    pub name: String,
+    pub properties: Vec<(String, String)>,
+    /// Its body when it has a draft (world): it is no box then.
+    pub tapered: Option<bim_core::Solid>,
 }
 
 /// A body that is a profile extruded: the profile's outline and holes in the plane of `x` and
@@ -120,17 +131,35 @@ impl Modelled {
                 .model
                 .iter()
                 .filter_map(|e| match e.shape_in_project(&self.grid) {
-                    Shape::Point(d) if d.opening.is_some() => Some((*self.shown.get(&e.id)?, d.at.truncate(), d.size.x)),
+                    Shape::Point(d) if matches!(d.opening, Some(bim_core::OpeningKind::Door | bim_core::OpeningKind::Window)) => Some((*self.shown.get(&e.id)?, d.at.truncate(), d.size.x)),
                     _ => None,
                 })
                 .collect();
-            for opening in self.model.openings_of(wall.id) {
+            let cut = self.model.cutting_openings(wall).into_iter().map(|(id, o)| (Some(id), o));
+            for (by, opening) in p.openings.iter().map(|o| (None, *o)).chain(cut) {
+                let void = by.filter(|id| self.model.is_void(*id)).and_then(|id| self.model.get(id));
                 let middle = start + along * (opening.along + opening.width / 2.0);
                 // the one standing in it: its middle on the wall's axis where the opening's is
                 let filler = fillers.iter().find(|(_, at, width)| {
                     let from = *at - start;
-                    (from.dot(along) - (opening.along + opening.width / 2.0)).abs() < 1e-6 && (width - opening.width).abs() < 1e-6 && from.perp_dot(along).abs() <= thickness / 2.0 + 0.1
+                    let off = (from.dot(along) - (opening.along + opening.width / 2.0)).abs();
+                    // (what stands in an opening of its own is smaller than it)
+                    let fits = if void.is_some() { off + width / 2.0 <= opening.width / 2.0 + 1e-6 } else { off < 1e-6 && (width - opening.width).abs() < 1e-6 };
+                    fits && from.perp_dot(along).abs() <= thickness / 2.0 + 0.1
                 });
+                let own = void.and_then(|e| self.own_void(e, wall, thickness));
+                let volume = match void.and_then(|e| e.void_form().map(|f| (e, f))) {
+                    // between its clear opening and its wide face, no lower than the wall
+                    Some((e, form)) => match &e.shape {
+                        Shape::Point(d) => {
+                            let sill = opening.sill + if opening.sill > 0.0 { form.draft } else { 0.0 };
+                            let area = |t: f64| (d.size.x + 2.0 * form.draft * t) * (d.size.z + form.draft * t + (form.draft * t).min(sill));
+                            thickness / 6.0 * (area(0.0) + 4.0 * area(0.5) + area(1.0))
+                        }
+                        _ => 0.0,
+                    },
+                    None => opening.width * opening.height * thickness,
+                };
                 out.push(Void {
                     host,
                     filler: filler.map(|f| f.0),
@@ -139,12 +168,30 @@ impl Modelled {
                     width: opening.width,
                     depth: thickness + 0.1,
                     height: opening.height,
-                    thickness,
+                    volume,
+                    own,
                 });
             }
         }
         out.sort_by_key(|v| (v.host, v.filler));
         out
+    }
+
+    /// What opening element `e` in `wall` is besides a hole.
+    fn own_void(&self, e: &Element, wall: &Element, thickness: f64) -> Option<OwnVoid> {
+        let form = e.void_form()?;
+        let Shape::Point(p) = &e.shape else { return None };
+        let origin = self.grid.origin(wall.tile);
+        let tapered = (form.draft > 0.0).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
+        let mm = |v: f64| format!("{:.1} mm", v * 1000.0);
+        let mut properties = vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(p.size.z)), ("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))];
+        if form.draft > 0.0 {
+            properties.push(("WideSide".to_string(), if form.left { "interior" } else { "exterior" }.to_string()));
+        }
+        if let Some(frame) = form.around.and_then(|id| self.model.get(id)) {
+            properties.extend([("Clearance".to_string(), mm(form.clearance)), ("Follows".to_string(), frame.name.clone())]);
+        }
+        Some(OwnVoid { name: e.name.clone(), properties, tapered })
     }
 
     /// The extrusion element `id` of the model shown is, when its definition is one before any

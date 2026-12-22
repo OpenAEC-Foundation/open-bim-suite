@@ -91,7 +91,7 @@ impl App {
 }
 
 /// The fields of a new level, Add and Cancel, and why the last Add was refused.
-pub fn level_form<'a>(p: Palette, l: Language, form: &'a LevelForm) -> Element<'a, Message> {
+pub fn level_form(p: Palette, l: Language, form: &LevelForm) -> Element<'static, Message> {
     let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
     let mut fields = column![
         label(l.text("Naam", "Name")),

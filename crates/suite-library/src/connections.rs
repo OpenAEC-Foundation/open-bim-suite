@@ -383,7 +383,7 @@ pub impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    fn join_type_picker_impl<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
+    fn join_type_picker_impl(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find

@@ -26,7 +26,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::place_label`].
     pub place_label: fn(&mut App, &str, ElementId, &str, [f64; 2], f64) -> bool,
     /// Provided by the Modeller; see [`App::dimension_value_field`].
-    pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'a, Message>>,
+    pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'static, Message>>,
     /// Provided by the Modeller; see [`App::drawn_picked`].
     pub drawn_picked: fn(&App) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
     /// Provided by the Modeller; see [`App::first_mark`].
@@ -34,7 +34,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::level_added`].
     pub level_added: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::rebar_signs`].
-    pub rebar_signs: fn(&App, crate::document::CutPlane, &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment>,
+    pub rebar_signs: fn(&App, crate::document::CutPlane, &std::collections::HashSet<u64>) -> crate::drawing::Signs,
     /// Provided by the Modeller; see [`App::rebar_lines`].
     pub rebar_lines: fn(&App, Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)>,
     /// Provided by the Modeller; see [`App::selected_modelled`].
@@ -89,7 +89,7 @@ pub struct Hooks {
     /// Provided by the Library; see [`App::assignable_systems`].
     pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
     /// Provided by the Library; see [`App::join_type_picker`].
-    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'a, Message>,
+    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'static, Message>,
 
     // ---- Provided by the Validator (`suite-validator`).
     /// Provided by the Validator; see [`App::collab_go_to`].
@@ -188,7 +188,7 @@ impl App {
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
-    pub(crate) fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
+    pub(crate) fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'static, Message>> {
         (hooks().dimension_value_field)(self, view, index)
     }
 
@@ -211,18 +211,18 @@ impl App {
 
     /// The signs of the reinforcement the section along `from` → `to` cuts, in the section's
     /// own coordinates (along the line, up): of every reinforced element the upright plane goes
-    /// through, a bar that crosses the plane a ring as thick as it is, and a bar or a side of a
+    /// through, a bar that crosses the plane a circle as thick as it is, and a bar or a side of a
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> crate::drawing::Signs {
         self.rebar_signs_without(crate::document::CutPlane { from, to, depth, level: None }, &Default::default())
     }
 
     /// The same along any section's plane, upright or level, those of the modelled elements
     /// `without` left out.
-    pub fn rebar_signs_without(&self, plane: crate::document::CutPlane, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
+    pub fn rebar_signs_without(&self, plane: crate::document::CutPlane, without: &std::collections::HashSet<u64>) -> crate::drawing::Signs {
         (hooks().rebar_signs)(self, plane, without)
     }
 
@@ -429,7 +429,7 @@ impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    pub fn join_type_picker(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'_, Message> {
+    pub fn join_type_picker(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
         (hooks().join_type_picker)(self, p, l, now)
     }
 

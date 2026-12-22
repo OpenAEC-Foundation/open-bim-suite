@@ -147,6 +147,7 @@ pub impl App {
                 let tool = match d.opening {
                     Some(bim_core::OpeningKind::Door) => ModelTool::Door,
                     Some(bim_core::OpeningKind::Window) => ModelTool::Window,
+                    Some(bim_core::OpeningKind::Void) => ModelTool::Void,
                     None if d.role.is_object() => ModelTool::Point,
                     None if e.cast_in.is_some() => ModelTool::CastIn,
                     None => ModelTool::Appliance,
@@ -154,6 +155,9 @@ pub impl App {
                 let mut s = Settings { kind:e.object_type.clone(), width: d.size.x, height: Some(d.size.z), ..of(tool) };
                 if matches!(tool, ModelTool::Point | ModelTool::Appliance) {
                     s.depth = d.size.y;
+                }
+                if let Some(form) = e.void_form() {
+                    (s.depth, s.mirrored) = (form.draft, form.left);
                 }
                 if tool == ModelTool::Appliance {
                     (s.appliance, s.service) = (d.role, e.service);
@@ -298,6 +302,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         }
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
+        ModelTool::Void => vec![width, height, (F::Sill, l.text("Borstwering", "Sill")), (F::Depth, l.text("Lossing", "Draft"))],
     }
 }
 
@@ -368,6 +373,8 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
         PlaceField::Depth if v > 0.0 => s.depth = v,
         // a stair with no going runs from click to click
         PlaceField::Depth if v == 0.0 && tool == ModelTool::Stair => s.depth = 0.0,
+        // an opening with no draft goes straight through
+        PlaceField::Depth if v == 0.0 && tool == ModelTool::Void => s.depth = 0.0,
         PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| reference(k) != Reference::Stands) => s.height = Some(v),
         PlaceField::Offset => s.offset = v,
         PlaceField::Sill if v >= 0.0 => s.sill = v,
@@ -498,6 +505,34 @@ pub impl App {
             }
         }
         placement.set(tool, s);
+    }
+
+    /// The group of building systems the System tool places: its type's, and without a type the
+    /// curtain wall's.
+    fn system_group(&self) -> bim_library::SystemGroup {
+        let kind = self.modeller.placement.of(ModelTool::System).kind;
+        kind.as_deref().and_then(|id| self.library.system_type(id)).map_or(bim_library::SystemGroup::CurtainWall, |t| t.group)
+    }
+
+    /// The button of a group of building systems: the System tool (named `name`) with the first
+    /// type of the group, or off when it is on with that group. The type picked of a group stays
+    /// while the group does.
+    fn start_system_tool(&mut self, group: bim_library::SystemGroup, name: &'static str) {
+        let on = self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::System);
+        if self.system_group() != group {
+            // the generic curtain wall stays the curtain wall's own start
+            let first = self.library.system_types_of(group).next().map(|t| t.id.clone());
+            if group != bim_library::SystemGroup::CurtainWall && first.is_none() {
+                return;
+            }
+            if on {
+                self.set_model_tool(None);
+            }
+            let mut s = self.modeller.placement.of(ModelTool::System);
+            s.kind = first.filter(|_| group != bim_library::SystemGroup::CurtainWall);
+            self.modeller.placement.set(ModelTool::System, s);
+        }
+        self.set_model_tool(Some((ModelTool::System, name)));
     }
 
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
@@ -636,7 +671,7 @@ pub impl App {
 
     /// The strip over the view while a tool is on: the tool's name, its type, its sizes, then
     /// what goes with the tool (location line, chain).
-    fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let (tool, s) = self.tool_settings()?;
         let label = |t: &'static str| text(t).size(12).color(p.text_secondary).wrapping(iced::widget::text::Wrapping::None);
         // each value with its name, one under the other: the right pane is narrow
@@ -749,7 +784,13 @@ pub impl App {
             let railing = button(text(l.text("Leuning", "Railing")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(railed, st)).on_press(Message::Place(PlaceMessage::Railing(!railed)));
             bar = bar.push(sketch).push(railing);
         }
-        if tool.opens() && !linked {
+        if tool == ModelTool::Void {
+            // which face of the wall it is widest at
+            let on = s.mirrored;
+            let wide = button(text(l.text("Wijde kant binnen", "Wide side inside")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(PlaceMessage::Mirrored(!on)));
+            bar = bar.push(wide);
+        }
+        if ModelTool::OPENINGS.contains(&tool) && !linked {
             // one Frame button on the ribbon: a door or a window is chosen here
             for kind in ModelTool::OPENINGS {
                 let on = kind == tool;
@@ -809,7 +850,13 @@ pub impl App {
                 let role = kind.library_role()?;
                 choices.extend(self.linear_choices(role, l));
             }
-            ModelTool::System => choices.extend(self.system_choices(None, l)),
+            ModelTool::System => {
+                // the types of the group the tool was started with go first
+                let group = self.system_group();
+                let mut systems = self.system_choices(None, l);
+                systems.sort_by_key(|c| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_none_or(|t| t.group != group));
+                choices.extend(systems);
+            }
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = kind.carrier().unwrap_or(Carrier::Duct);
@@ -817,7 +864,7 @@ pub impl App {
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Stair | ModelTool::Door | ModelTool::Window => return None,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
     }

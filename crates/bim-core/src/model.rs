@@ -739,38 +739,46 @@ impl Model {
     /// it faces along the wall, its width lies between the wall's ends, and its foot is not below
     /// the wall's base or above its top. One that reaches above the wall is cut off at its top.
     pub fn standing_openings(&self, target: &Element) -> Vec<Opening> {
-        self.hosted_openings(target).into_iter().map(|(_,o)|o).collect()
+        self.cutting_openings(target).into_iter().map(|(_,o)|o).collect()
     }
 
-    fn hosted_openings(&self, target: &Element) -> Vec<(ElementId,Opening)> {
+    /// The opening of every door, window and opening element standing in `target`, with that
+    /// element.
+    pub fn hosted_openings(&self, target: &Element) -> Vec<(ElementId,Opening)> {
+        self.index().openings.iter().filter_map(|id| self.get(*id)).filter_map(|e| Some((e.id, self.stands_in(target, e)?))).collect()
+    }
+
+    /// The opening door, window or opening element `e` makes in `target`, when it stands in it:
+    /// of an opening element with a draft that of its wide face.
+    pub(crate) fn stands_in(&self, target: &Element, e: &Element) -> Option<Opening> {
         let (start, end, base, height, half) = match &target.shape {
             Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => (*start, *end, *base, *height, p.total_thickness() / 2.0),
             // a framed system (a timber frame wall) frames them; a curtain wall takes none
             Shape::System(s) if !s.lies() && s.system_type.as_ref().is_some_and(|t| t.framing.is_some()) => (s.start, s.end, s.base, s.height, s.member.max_element() / 2.0),
-            _ => return Vec::new(),
+            _ => return None,
         };
         let length = start.distance(end);
-        let Some(along) = (end - start).try_normalize() else { return Vec::new() };
-        let mut out = Vec::new();
-        for e in self.index().openings.iter().filter_map(|id| self.get(*id)) {
-            let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { continue };
-            if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { continue }
-            let at = p.at + self.grid.offset(e.tile, target.tile);
-            let from_start = at.truncate() - start;
-            let facing = DVec2::from_angle(p.rotation);
-            if from_start.perp_dot(along).abs() > half + STANDS_IN || facing.perp_dot(along).abs() > FACES_ALONG {
-                continue;
-            }
-            let (left, sill) = (from_start.dot(along) - p.size.x / 2.0, at.z - base);
-            // what of it lies within the wall's height
-            let sill = if sill.abs() < crate::LINEAR_TOLERANCE { 0.0 } else { sill };
-            let high = (p.size.z + sill.min(0.0)).min(height - sill.max(0.0));
-            if left < 0.0 || left + p.size.x > length || sill < -UNDER || high < SHOWS {
-                continue;
-            }
-            out.push((e.id,Opening { along: left, sill: sill.max(0.0), width: p.size.x, height: high, framing: None }));
+        let along = (end - start).try_normalize()?;
+        let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { return None };
+        if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { return None }
+        let at = p.at + self.grid.offset(e.tile, target.tile);
+        let from_start = at.truncate() - start;
+        let facing = DVec2::from_angle(p.rotation);
+        if from_start.perp_dot(along).abs() > half + STANDS_IN || facing.perp_dot(along).abs() > FACES_ALONG {
+            return None;
         }
-        out
+        // its draft makes it wider, and higher and lower where the wall goes on
+        let draft = e.void_form().map_or(0.0, |f| f.draft.max(0.0));
+        let width = p.size.x + 2.0 * draft;
+        let (left, sill) = (from_start.dot(along) - width / 2.0, at.z - base);
+        let sill = if sill.abs() < crate::LINEAR_TOLERANCE { 0.0 } else { sill };
+        // what of it lies within the wall's height
+        let foot = sill - draft;
+        let high = (p.size.z + 2.0 * draft + foot.min(0.0)).min(height - foot.max(0.0));
+        if left < 0.0 || left + width > length || sill < -UNDER || sill >= height || high < SHOWS {
+            return None;
+        }
+        Some(Opening { along: left, sill: foot.max(0.0), width, height: high, framing: None })
     }
 
     /// The floor slab wall `wall` stands on, as the bars that tie them together need it: one whose
@@ -920,7 +928,7 @@ impl Model {
 
     /// An element's solids with the openings of the doors and windows standing in it.
     fn body_with_openings(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
-        let hosted = self.hosted_openings(element);
+        let hosted = self.cutting_openings(element);
         if hosted.is_empty() {return self.body_as_defined(element);}
         let standing:Vec<_> = hosted.iter().map(|(_,o)|o.clone()).collect();
         if let Shape::Planar(wall @ PlanarDef { form:PlanarForm::Wall {start,end,base,..}, .. }) = &element.shape {
@@ -928,6 +936,10 @@ impl Model {
             let mut with = element.clone();
             for (id,opening) in &hosted {
                 let Some(e) = self.get(*id) else { continue };
+                if e.void_form().is_some_and(|f| f.draft > 0.0) {
+                    tools.extend(self.void_solid(*id, element, 0.01));
+                    continue;
+                }
                 let outline = match e.studio.as_deref() {
                     Some(crate::studio::StudioDesign::Assembly{outline,..}) if outline.len()>=3 => outline,
                     _ => {
@@ -988,6 +1000,9 @@ impl Model {
         // what is cast in: its steel, a tube for a sleeve
         if let (Shape::Point(p), Some(cast)) = (&element.shape, &element.cast_in) {
             return Ok(vec![Part { material: Some("steel".into()), ..part(crate::cast_in::solid(p, cast)?) }]);
+        }
+        if let (Shape::Point(p), Some(form)) = (&element.shape, element.void_form()) {
+            return Ok(crate::void::sides(p, &form)?.into_iter().map(part).collect());
         }
         if let Some(design @ crate::studio::StudioDesign::Assembly { .. }) = element.studio.as_deref() {
             return Ok(design.assembly(&element.shape)?.into_iter().map(|(solid, glass)| {

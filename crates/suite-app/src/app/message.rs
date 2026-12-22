@@ -603,6 +603,9 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The System tool (named) with the types of a group of building systems, or off when it is
+    /// on with that group. The curtain wall is a group as the others are.
+    SystemTool(bim_library::SystemGroup, &'static str),
     /// The Ramp button: two clicks draw a ramp from the level worked on up to the next.
     RampTool,
     /// The Ceiling button: the sketch of a new ceiling, named this.
@@ -660,6 +663,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Something the properties of an opening, or of the door or window it is made for, send.
+    Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
     /// Give the selected wall cages round its openings instead of nets (true), or nets again.

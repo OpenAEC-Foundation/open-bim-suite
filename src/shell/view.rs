@@ -28,7 +28,7 @@ impl Studio {
         let compact = self.compact();
         // the platform's page brings its own tools: no ribbon of the app over it
         let folded = (compact && self.ribbon_folded) || self.page_is_interface();
-        let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.ribbon(look) };
+        let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.kept(move || self.ribbon(look)) };
         // a phone has no room for the version, and the web app has no remote control
         let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { {
             let bar = w::status_bar(look, left, vec![format!("{} {SHOWN_VERSION}", self.edition.name())]);
@@ -373,12 +373,24 @@ impl Studio {
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair"), smalls(&["studio.quick-frame", "studio.quick-stair"]), smalls(&["stair.place", "stair.detail", "stair.export"])]),
-                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
+                // the curtain wall and the building systems its generator makes too
+                (
+                    l.text("Bouwsystemen", "Building systems"),
+                    vec![
+                        large("model.system"),
+                        smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"]),
+                        large("system.timber-frame"),
+                        large("system.mass-timber"),
+                        smalls(&["system.steel-frame", "system.metal-stud", "system.masonry"]),
+                        smalls(&["system.precast", "system.sandwich-panel", "system.cladding"]),
+                        smalls(&["system.window-frame", "system.floor", "system.ceiling"]),
+                    ],
+                ),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
                 (l.text("Verbinding", "Connection"), vec![large("model.connector"), large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
-                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in")]),
+                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in"), large("model.void")]),
                 // what the building is set out on: its grid lines and its levels
                 (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
                 (l.text("Nummering", "Numbering"), vec![large("model.number")]),
@@ -537,7 +549,7 @@ impl Studio {
         groups
     }
 
-    fn ribbon(&self, look: Look) -> Element<'_, Msg> {
+    fn ribbon(&self, look: Look) -> Element<'static, Msg> {
         let _timing = crate::frame_log::canvas("ribbon");
         // without the groups switched off in the settings
         let mut groups = self.ribbon_groups_shown();
@@ -1014,6 +1026,7 @@ impl Studio {
     /// The left panel of the product shown, with its title: the explorer, or in the Validator
     /// the project's models, issues and checks.
     pub(super) fn left_panel(&self, look: Look) -> (&'static str, Element<'_, Msg>) {
+        let _timing = crate::frame_log::canvas("left_panel");
         let l = self.l();
         match self.product() {
             Product::Validator => {
@@ -1041,7 +1054,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), self.kept(move || Self::pane(self.app.explorer_body(palette(look), l)))),
         }
     }
 
@@ -1049,6 +1062,7 @@ impl Studio {
     /// The right panel's body: the properties; in the Modeller the model explorer above them, as in
     /// the reference modeller.
     fn right_body(&self, look: Look) -> Element<'_, Msg> {
+        let _timing = crate::frame_log::canvas("right_panel");
         let (app, l) = (&self.app, self.l());
         let p = palette(look);
         // the GIS and Geo tabs belong to GIC
@@ -1069,15 +1083,21 @@ impl Studio {
             .into();
         }
         if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
-            return Self::pane(app.properties_body_for(p, l, geo));
+            return self.kept(move || Self::pane(app.properties_body_for(p, l, geo)));
         }
-        column![
+        self.kept(move || column![
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),
             container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(3)),
         ]
-        .into()
+        .into())
+    }
+
+    /// What `make` makes, made again only when something other than the camera changed: a panel
+    /// of a large model takes longer to make than the model takes to draw.
+    fn kept<'a>(&self, make: impl Fn() -> Element<'static, Msg> + 'a) -> Element<'a, Msg> {
+        iced::widget::lazy(self.panels_made, move |_| make()).into()
     }
 
     fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {

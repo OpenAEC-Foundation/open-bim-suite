@@ -17,7 +17,9 @@ pub struct SeenBar {
 const LAYER: f64 = 1e-4;
 /// How far a line on the side of a nearer bar still counts as covered by it (metres).
 const TOUCH: f64 = 1e-5;
-const SEGMENTS: usize = 12;
+/// The pieces of the ring of a bar seen on its end: so many that it is round at any size, and
+/// what a nearer bar covers of it can be left out.
+const SEGMENTS: usize = 48;
 
 impl SeenBar {
     /// The stretch of the line `p` → `q` (0 to 1) within the bar's sides, let out by `more`.

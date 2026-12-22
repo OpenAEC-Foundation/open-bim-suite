@@ -657,7 +657,7 @@ pub impl App {
     }
 
     /// The angle field of Rotate, for the right pane, while a turn is under way.
-    fn turn_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn turn_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
         use openaec_ui::design::a11y::action::button;
         use iced::widget::{column, container, row, text, text_input};
@@ -711,7 +711,7 @@ pub impl App {
     }
 
     /// The series field the plus opens, for the right pane: the spacings, and Create and Cancel.
-    fn grid_series_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn grid_series_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, column, container, row, text, text_input};
         self.picked_modelled_grid()?;

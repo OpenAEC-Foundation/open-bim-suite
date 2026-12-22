@@ -67,7 +67,8 @@ impl Discipline {
         use Discipline::*;
         match key {
             "model.wall" | "model.column" => &[Architecture, Structure],
-            "model.frame" | "model.system" => &[Architecture],
+            "model.frame" => &[Architecture],
+            "model.system" => &[Architecture, Structure, Fabrication],
             "model.zone" => &[Structure],
             "model.butt" | "model.rebar" => &[Structure, Fabrication],
             "model.number" => &[Structure, Fabrication],

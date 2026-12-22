@@ -36,6 +36,7 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcCovering" => l.text("Plafonds", "Ceilings"),
         "IfcDoor" => l.text("Deuren", "Doors"),
         "IfcWindow" => l.text("Ramen", "Windows"),
+        "IfcOpeningElement" => l.text("Sparingen", "Openings"),
         "IfcStair" => l.text("Trappen", "Stairs"),
         "IfcColumn" => l.text("Kolommen", "Columns"),
         "IfcBeam" => l.text("Balken", "Beams"),
@@ -47,7 +48,7 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
 }
 
 /// The order of the kinds in the list.
-pub(super) const CLASSES: [&str; 14] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: [&str; 15] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {
@@ -109,7 +110,7 @@ pub impl App {
     }
 
     /// The Project tab: the views, the levels, the grid lines and the building components.
-    fn project_browser(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn project_browser(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }

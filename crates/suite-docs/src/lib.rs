@@ -850,7 +850,7 @@ pub impl App {
 
     /// The documents of the project folder that are about element `id` of the model, for the
     /// right pane; none when no document is linked to it. A document goes to Docs.
-    fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'_, Message>> {
+    fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'static, Message>> {
         if self.docs.register.documents.is_empty() {
             return None;
         }
@@ -1321,7 +1321,7 @@ pub impl App {
     /// document management system has it: what it is and the ways to open it, who has it checked
     /// out, its title and status, its versions (to record, open and put back), the ways to share
     /// it, and the elements it is about.
-    fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let docs = &self.docs;
         if !docs.shown {
             return None;

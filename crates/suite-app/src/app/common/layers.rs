@@ -309,7 +309,7 @@ impl App {
 
     /// The Layers tab: the view it applies to, a search field, Show all and Hide all, then the
     /// layers (those named "Group › Layer" under their group).
-    pub fn layers_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn layers_tab(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let Some(model) = &self.model else {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         };

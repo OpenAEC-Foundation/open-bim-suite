@@ -33,7 +33,7 @@ use super::*;
 #[easy_ext::ext(ComposedExt)]
 pub impl App {
     /// The explorer pane: its tabs, then the tab shown.
-    fn explorer_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn explorer_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let tab = |label: &'static str, t: ExplorerTab| {
             let active = self.explorer_tab == t;
             // named, so a remote client (ui_controls, ui_press) finds the tabs
@@ -69,7 +69,7 @@ pub impl App {
     }
 
     /// The Levels tab.
-    fn levels_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn levels_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -186,7 +186,7 @@ pub impl App {
     }
 
     /// Where the project's zero level lies above NAP, and what the levels are shown against.
-    fn reference_height_section(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn reference_height_section(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
         let typed = match &self.reference_draft {
             Some(draft) => draft.clone(),
@@ -218,13 +218,13 @@ pub impl App {
     }
 
     /// The right pane: its tabs, then the tab shown.
-    fn properties_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn properties_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         self.properties_body_for(p, l, true)
     }
 
     /// The right pane, with the GIS and Geo tabs only where `geo` (the GIC product): elsewhere
     /// they are not there, and a GIS or Geo tab opened by something else shows the properties.
-    fn properties_body_for(&self, p: Palette, l: Language, geo: bool) -> Element<'_, Message> {
+    fn properties_body_for(&self, p: Palette, l: Language, geo: bool) -> Element<'static, Message> {
         let shown = match self.side_tab {
             SideTab::Gis | SideTab::Geo if !geo => SideTab::Properties,
             t => t,
@@ -296,7 +296,7 @@ pub impl App {
     /// The properties of the view whose layers the right pane shows: its name and kind, a floor
     /// plan's level, cut height and view depth, a section's length and depth, and how many
     /// layers it shows otherwise than the model. The name, heights and depths can be typed.
-    fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let of = self.layers_of()?;
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let Some(path) = self.properties_view() else {

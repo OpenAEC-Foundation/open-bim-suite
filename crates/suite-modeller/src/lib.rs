@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -27,6 +27,8 @@ pub(crate) mod grips;
 pub use grips::GripsExt;
 pub mod openings;
 pub use openings::OpeningsExt;
+pub mod voids;
+pub use voids::VoidsExt;
 pub mod placement;
 pub use placement::{PlacementExt, PlacementExt2};
 pub mod placing;
@@ -142,7 +144,7 @@ pub use typed_length::TypedLengthExt;
 pub mod typed_move;
 pub use typed_move::TypedMoveExt;
 
-pub use crate::app::kinds::modeller::base::{reference, DimensionReference, LinearPreset, ModelTool, Reference};
+pub use crate::app::kinds::modeller::base::{reference, DimensionReference, LinearPreset, ModelTool, Reference, SystemPreset};
 
 pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
 pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;
@@ -309,7 +311,7 @@ pub impl App {
         self.modeller.placement.studio = None;
         self.modeller.tool = if same { None } else { tool };
         // the Frame button starts the opening tool used last
-        if let Some((t, _)) = tool.filter(|t| t.0.opens()) {
+        if let Some((t, _)) = tool.filter(|t| ModelTool::OPENINGS.contains(&t.0)) {
             self.modeller.placement.frame = t;
         }
         self.modeller.length_typed.clear();
@@ -1111,6 +1113,10 @@ pub impl App {
         if let Some((tool,_)) = self.modeller.tool.filter(|_| matches!(element.shape,Shape::Point(_))) {
             element.object_type = self.modeller.placement.of(tool).kind.filter(|id|self.library.object_type(id).is_some());
         }
+        if element.void_form().is_some() {
+            let s = self.modeller.placement.of(ModelTool::Void);
+            element.void = Some(bim_core::VoidForm { draft: s.depth, left: s.mirrored, ..Default::default() });
+        }
         element.fitted = fitted;
         if pile { element.kind_data.pile_mut(); }
         element.top = top;
@@ -1316,6 +1322,8 @@ pub impl App {
         self.options_take_new();
         self.modeller.touched = true;
         self.issue_pile_numbers();
+        // the openings made for a door or a window go with it
+        self.modeller.model.fit_voids();
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
         // what is kept of the unchanged elements is what making them all again gives
@@ -1576,7 +1584,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         ModelTool::Appliance => Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: s.appliance }),
         // (a cast-in item is placed on a face by its own tool, see `openings`; this is its size)
         ModelTool::CastIn => Shape::Point(PointDef { at: a, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.cast_in.usual().z)), opening: None, mirrored: false, role: bim_core::PointRole::CastIn }),
-        ModelTool::Point | ModelTool::Door | ModelTool::Window => {
+        ModelTool::Point | ModelTool::Door | ModelTool::Window | ModelTool::Void => {
             Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
         }
         // one linear element, whatever the kind: the kind says how the clicks become its axis
@@ -1756,6 +1764,7 @@ fn class_colour(class: &str) -> [f32; 3] {
         "IfcCurtainWall" => [0.62, 0.80, 0.92],
         "IfcDoor" => [0.72, 0.55, 0.38],
         "IfcWindow" => [0.95, 0.95, 0.93],
+        "IfcOpeningElement" => [0.90, 0.78, 0.45],
         "IfcDuctSegment" | "IfcDuctFitting" => [0.45, 0.68, 0.86],
         "IfcPipeSegment" | "IfcPipeFitting" => [0.36, 0.66, 0.42],
         "IfcCableCarrierSegment" | "IfcCableCarrierFitting" => [0.88, 0.72, 0.28],
@@ -1915,7 +1924,11 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     }
     let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
-    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack));
+    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
+        t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
+            // (nor has a wall of timber or concrete panels, whose joints are no mullions)
+            && !library.system_type(&t.id).is_some_and(|t| matches!(t.group, bim_library::SystemGroup::MassTimber | bim_library::SystemGroup::Precast))
+    }));
     let mut pieces: Vec<Shown> = Vec::new();
     // of each piece, where the prefab unit under way begins in it
     let mut unit_firsts: Vec<u32> = Vec::new();
@@ -1926,7 +1939,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     let bar = |p: &bim_core::Part| p.class == bim_core::reinforcement::BAR_CLASS;
     let several = parts.iter().filter(|p| !bar(p)).filter_map(|p| p.material.as_deref()).collect::<std::collections::HashSet<_>>().len() > 1;
     let filling = match &element.shape {
-        Shape::Point(p) if p.opening.is_some() && parts.len() > 1 => Some(parts.len() - 1),
+        Shape::Point(p) if p.opening.is_some_and(|k| k != bim_core::OpeningKind::Void) && parts.len() > 1 => Some(parts.len() - 1),
         _ => None,
     };
     for (n, part) in parts.iter().enumerate() {

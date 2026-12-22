@@ -2,7 +2,7 @@
 //! to the view's crop; and, dashed, what a structural plan sees through the floor. Shared by a view on screen and by the views placed on a sheet.
 
 use crate::drawing::Cut;
-use iced::widget::canvas::{fill::Rule, Fill, Frame, Path, Stroke};
+use iced::widget::canvas::{fill::Rule, Fill, Frame, LineCap, LineJoin, Path, Stroke};
 use iced::{Color, Point};
 
 /// Hatch lines stand at least this far apart (logical pixels): rows are left out below it.
@@ -22,6 +22,49 @@ fn halftone(c: [u8; 3]) -> [u8; 3] {
 
 /// The lines of what a view draws faint (existing work, in halftone): mid grey.
 const FAINT: [u8; 3] = [150, 150, 150];
+
+/// A path through these lines: one that begins where the last one ended runs on from it, so a
+/// curve of many short lines is one line, with no gaps in its bends.
+pub(in crate::app) fn run_on(lines: impl Iterator<Item = (Point, Point)>) -> Path {
+    Path::new(|path| {
+        let mut end = None;
+        for (a, b) in lines {
+            if end.is_none_or(|e: Point| e.distance(a) > 0.01) {
+                path.move_to(a);
+            }
+            path.line_to(b);
+            end = Some(b);
+        }
+    })
+}
+
+/// A stroke wide enough to see its ends is round at its ends and in its bends, so lines that
+/// meet leave no notch between them.
+pub(in crate::app) fn rounded(stroke: Stroke<'_>) -> Stroke<'_> {
+    if stroke.width > 1.5 { stroke.with_line_cap(LineCap::Round).with_line_join(LineJoin::Round) } else { stroke }
+}
+
+/// Draws the bars `cut` cuts across, each a true circle as thick as the bar, in a line `width`
+/// pixels wide that stays within it, and no wider than leaves it open.
+pub(in crate::app) fn draw_rounds(frame: &mut Frame, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, width: f32, color: Color) {
+    // the few thicknesses of bar there are: one path for each, drawn at once
+    let mut sizes: Vec<f32> = cut.rounds.iter().map(|r| r.radius).collect();
+    sizes.sort_by(f32::total_cmp);
+    sizes.dedup();
+    for size in sizes {
+        let radius = size * per_metre;
+        let round = cut.rounds.iter().filter(|r| r.radius == size && r.within(crop)).filter_map(|r| to(r.at.map(f64::from)));
+        if radius < 1.5 {
+            // too small to be open: a dot
+            let dots = Path::new(|path| round.for_each(|at| path.circle(at, radius.max(0.6))));
+            frame.fill(&dots, color);
+            continue;
+        }
+        let width = width.min(radius / 2.0);
+        let rings = Path::new(|path| round.for_each(|at| path.circle(at, radius - width / 2.0)));
+        frame.stroke(&rings, Stroke::default().with_color(color).with_width(width));
+    }
+}
 
 /// Draws the cut faces of `cut` within `crop`: `to` gives a drawing point on the canvas (`None`
 /// when it cannot be shown), `per_metre` how many pixels a metre of the drawing is, `outline`

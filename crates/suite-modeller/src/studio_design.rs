@@ -79,7 +79,7 @@ pub fn editor_for(app: &App) -> Option<&'static str> {
             | StudioDesign::Frame { .. },
         ) => Some("frame"),
         Some(_) => Some("stair"),
-        None if matches!(&el.shape,Shape::Point(p) if p.opening.is_some()) => Some("frame"),
+        None if matches!(&el.shape,Shape::Point(p) if matches!(p.opening, Some(OpeningKind::Door | OpeningKind::Window))) => Some("frame"),
         None if matches!(&el.shape, Shape::Planar(p) if matches!(&p.form, PlanarForm::Stair {shape:StairShape::Run{path,..},..} if path.len()==2)) => {
             Some("stair")
         }
@@ -259,7 +259,7 @@ pub fn apply(
     let mut shape = old.shape_in_project(&grid);
     let h = settings.height.ok_or("Missing height")?;
     match (&mut shape, tool) {
-        (Shape::Point(p), ModelTool::Window | ModelTool::Door) if p.opening.is_some() => {
+        (Shape::Point(p), ModelTool::Window | ModelTool::Door) if matches!(p.opening, Some(OpeningKind::Door | OpeningKind::Window)) => {
             p.opening = Some(if tool == ModelTool::Door {
                 OpeningKind::Door
             } else {

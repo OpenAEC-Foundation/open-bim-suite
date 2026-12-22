@@ -407,17 +407,18 @@ impl App {
         let off = model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS));
         let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
         let signs = match &kind {
-            _ if off => Vec::new(),
+            _ if off => Default::default(),
             &CutKind::Section(plane) => self.rebar_signs_without(plane, &without(self)),
             // an isometric view shows every bar as a line, through the concrete
             CutKind::Isometric(view) => {
                 let without = without(self);
                 let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
                 let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
-                self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
-                    .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect()
+                let lines = self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
+                    .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect();
+                crate::drawing::Signs { lines, rounds: Vec::new() }
             }
-            CutKind::Plan { .. } => Vec::new(),
+            CutKind::Plan { .. } => Default::default(),
         };
         Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs, bars })
     }
@@ -703,7 +704,7 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
 
 impl App {
 
-    pub fn sheet_type_selector(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn sheet_type_selector(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
         let SheetPick::View(i) = self.sheet_pick? else { return None };
         let view = self.document.sheet(path)?.views.get(i)?;
@@ -734,7 +735,7 @@ impl App {
     /// The Sheet section of the right pane while a sheet is shown: its paper, its arranging, its
     /// export and the views to place on it; or, for what is picked on it, what can be done with
     /// that (a view's scale and crop, a text's wording, a dimension's side).
-    pub fn sheet_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn sheet_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
         if !self.annotates { return Some(self.export_control(p, l)); }
         let sheet = self.document.sheet(path)?;
@@ -906,7 +907,7 @@ pub(crate) fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, sc
     let color = line.colour.map_or(plain, |c| Color { a: plain.a, ..Color::from_rgb8(c[0], c[1], c[2]) });
     let mut stroke = Stroke::default().with_color(color).with_width(on_screen(scale, line.width));
     stroke.line_dash = canvas::LineDash { segments: dash, offset: 0 };
-    stroke
+    if dash.is_empty() { crate::app::hatch::rounded(stroke) } else { stroke }
 }
 
 /// The dashes and gaps of a line style in logical canvas pixels.
@@ -1283,17 +1284,13 @@ impl PaperDrawing {
                 crate::app::hatch::draw_fills(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, None);
             }
             let lines_of = |segments: &[[[f32; 2]; 2]]| {
-                Path::new(|b| {
-                    for (a, z) in segments.iter().filter_map(|[a, z]| piece(a, z)) {
-                        b.move_to(fit.point(self.to_paper(i, a)));
-                        b.line_to(fit.point(self.to_paper(i, z)));
-                    }
-                })
+                crate::app::hatch::run_on(segments.iter().filter_map(|[a, z]| piece(a, z)).map(|(a, z)| (fit.point(self.to_paper(i, a)), fit.point(self.to_paper(i, z)))))
             };
             // each as the view's kind of drawing draws it at the scale it is placed at
             let (cut_dash, beyond_dash) = (dashes_on_screen(&placed.rules.cut, fit.scale), dashes_on_screen(&placed.rules.beyond, fit.scale));
             frame.stroke(&lines_of(&cut.below), stroke_of(&placed.rules.beyond, Color { a: 0.55, ..ink }, fit.scale, &beyond_dash));
             frame.stroke(&lines_of(&cut.segments), stroke_of(&placed.rules.cut, ink, fit.scale, &cut_dash));
+            crate::app::hatch::draw_rounds(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2])));
             // the lines the view's filters give a pen of their own
             for inked in &cut.inked {
                 let (plain, width) = if inked.cut { (ink, on_screen(fit.scale, placed.rules.cut.width)) } else { (Color { a: 0.55, ..ink }, on_screen(fit.scale, placed.rules.beyond.width)) };
@@ -1851,7 +1848,7 @@ pub(crate) fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::Dimensio
 }
 
 /// The sheets of the document in the explorer's Views tab: each opens in its tab; New sheet.
-pub(crate) fn sheets_list<'a>(app: &'a App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
+pub(crate) fn sheets_list<'a>(app: &App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
     // (those of an assembly stand with it)
     for sheet in app.document.sheets().iter().filter(|s| app.assembly_of_sheet(&s.path).is_none()) {
         let active = app.active_doc_sheet.as_deref() == Some(sheet.path.as_str());

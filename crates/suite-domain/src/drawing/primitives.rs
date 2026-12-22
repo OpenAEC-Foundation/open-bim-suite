@@ -617,6 +617,16 @@ impl Drawing2d {
                 self.stroked(pen, segments, crop, to, if pen == Pen::Cut { &rules.cut } else { &rules.beyond }, per_mm);
             }
         }
+        if let Some(cut) = cut {
+            // a line no thicker than half the bar's radius, or its circle would close up
+            for round in cut.rounds.iter().filter(|r| r.within(crop)) {
+                let across = f64::from(round.radius) * per_metre * 1000.0;
+                let stroke = Drawn { width: rules.cut.width.min(across / 2.0), ..rules.cut.clone() };
+                for [a, b] in round.lines() {
+                    self.line_as(Pen::Cut, to(a), to(b), &stroke);
+                }
+            }
+        }
         let (dimensions, notes) = marks;
         for d in dimensions {
             let style = doc.dimension_style(d.style);

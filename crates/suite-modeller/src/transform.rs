@@ -1133,6 +1133,8 @@ pub impl App {
                 }
             };
             if map.flips() {
+                // mirrored, the other side of an opening is its left
+                if let Some(form) = &mut changed.void { form.left = !form.left; }
                 mirror_profile(&mut changed);
             }
             let result = if copy {
@@ -1164,6 +1166,13 @@ pub impl App {
             return done;
         }
         if copy {
+            // the copy of an opening is made for the copy of its door or window, when that came along
+            for (_, made) in &pairs {
+                let Some(mut e) = self.modeller.model.get(*made).cloned() else { continue };
+                let Some(form) = &mut e.void else { continue };
+                form.around = form.around.and_then(|f| pairs.iter().find(|(was, _)| *was == f)).map(|(_, new)| *new);
+                let _ = self.modeller.model.replace(e);
+            }
             for id in self.modeller.model.groups_copied(&pairs) {
                 let origin = self.modeller.model.group(id).and_then(|g| g.origin).map(|o| map.point(o));
                 let _ = self.modeller.model.set_group_origin(id, origin);
