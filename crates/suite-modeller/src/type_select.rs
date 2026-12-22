@@ -701,6 +701,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
             bim_core::SlabRole::Floor => l.text("Vloer", "Floor"),
             bim_core::SlabRole::Roof => l.text("Dak", "Roof"),
             bim_core::SlabRole::Ceiling => l.text("Plafond", "Ceiling"),
+            bim_core::SlabRole::Ramp => l.text("Hellingbaan", "Ramp"),
         },
         Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => l.text("Trap", "Stair"),
         Shape::System(_) => l.text("Systeem", "System"),
@@ -750,6 +751,16 @@ pub impl App {
             let options = self.kinds(tool, l)?;
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
             return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: format!("{tool:?}") });
+        }
+        // a whole group picked: the group itself, not what its elements are
+        if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {
+            let count = format!("{} {}", group.members.len(), l.text("elementen", "elements"));
+            let why = match &group.mark {
+                Some(mark) if group.assembly => format!("{} {mark} · {count}", l.text("Merk", "Mark")),
+                _ => count,
+            };
+            let category = if group.assembly { "Assembly" } else { l.text("Groep", "Group") };
+            return Some(TypeChoices { current: Current::Type(Choice { id: None, name: group.name.clone() }), options: Vec::new(), off: Some(why), category: category.to_string(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: "Object".into() });
         }
         let subjects = self.subjects();
         let first = subjects.first()?;
@@ -852,10 +863,26 @@ pub impl App {
     }
 
     fn select_instances(&mut self) {
+        self.select_instances_where(false);
+    }
+
+    /// Select all instances: every element of the type of each element selected (all the doors
+    /// of this door's type, all the walls of that wall's), in the whole project or, with
+    /// `in_view`, only those the view shows now. As the reference modeller's SA.
+    fn select_instances_where(&mut self, in_view: bool) {
         use crate::selection::Pickable;
-        let Some(key) = self.instance_key() else { return };
+        // the types of all that is selected, not of the first alone
+        let keys: std::collections::HashSet<(String, String)> = self.sel.items().iter().filter_map(|item| match item {
+            Pickable::Element(id) => self.instance_type_key(*id),
+            _ => None,
+        }).collect();
+        if keys.is_empty() { return; }
         let Some(scene) = self.model.as_ref() else { return };
-        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| self.instance_type_key(id).as_ref()==Some(&key)).collect();
+        let shown = |id: u64| {
+            let unit = self.explode_index.as_ref().and_then(|index| index.element_unit(id));
+            unit.and_then(|u| self.units.get(u)).is_none_or(|state| state[3] as u8 & crate::units::UNIT_HIDDEN == 0)
+        };
+        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| (!in_view || shown(id)) && self.instance_type_key(id).is_some_and(|key| keys.contains(&key))).collect();
         ids.sort_unstable();
         if ids.is_empty() { return; }
         self.pick_grid(None);

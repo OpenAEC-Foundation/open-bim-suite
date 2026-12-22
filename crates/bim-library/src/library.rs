@@ -479,6 +479,46 @@ impl Library {
         self.view_templates.iter().find(|t| t.key == key)
     }
 
+    /// Template `key` of the library, else the starter library's: a project made before it existed,
+    /// or one that names it without holding it, draws by it all the same.
+    pub fn template_known(&self, key: &str) -> Option<&ViewTemplate> {
+        static STARTER: std::sync::OnceLock<Vec<ViewTemplate>> = std::sync::OnceLock::new();
+        self.view_template(key).or_else(|| STARTER.get_or_init(template::starter).iter().find(|t| t.key == key))
+    }
+
+    /// Template `key` and those it builds on, the uppermost first; empty when it is not known.
+    pub fn template_pile(&self, key: &str) -> Vec<&ViewTemplate> {
+        let mut pile: Vec<&ViewTemplate> = Vec::new();
+        let mut next = self.template_known(key);
+        while let Some(template) = next.filter(|t| pile.iter().all(|p| p.key != t.key)) {
+            pile.push(template);
+            next = template.on.as_deref().and_then(|on| self.template_known(on));
+        }
+        pile
+    }
+
+    /// The templates that each make a sheet of a piece whose trade template is `key`: those that
+    /// build on it and say how their sheet is put together, else `key` itself when it does; else
+    /// the same of the template it builds on.
+    pub fn sheet_templates(&self, key: &str) -> Vec<&ViewTemplate> {
+        for template in self.template_pile(key) {
+            let mut keys: Vec<String> = Vec::new();
+            for t in template::starter().into_iter().chain(self.view_templates.iter().cloned()) {
+                if !keys.contains(&t.key) {
+                    keys.push(t.key);
+                }
+            }
+            let on_it: Vec<&ViewTemplate> = keys.iter().filter_map(|k| self.template_known(k)).filter(|t| t.sheet.is_some() && t.on.as_deref() == Some(template.key.as_str())).collect();
+            if !on_it.is_empty() {
+                return on_it;
+            }
+            if template.sheet.is_some() {
+                return vec![template];
+            }
+        }
+        Vec::new()
+    }
+
     /// The view template `key` of the library, to change.
     pub fn view_template_mut(&mut self, key: &str) -> Option<&mut ViewTemplate> {
         self.view_templates.iter_mut().find(|t| t.key == key)

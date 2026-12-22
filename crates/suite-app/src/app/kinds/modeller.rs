@@ -67,6 +67,12 @@ pub struct Modeller {
     pub kept: Kept,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
+    /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
+    pub ramp: Option<Option<glam::DVec3>>,
+    /// Automatic ceiling is on: a click in a room gives it a ceiling along the walls around it.
+    pub ceiling_room: bool,
+    /// Split is on: a click on a wall, a beam or a column cuts it in two there.
+    pub split: bool,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -97,7 +103,7 @@ pub struct Modeller {
     pub pile_schedule: String,
     /// What the bar schedule, its columns and its kinds of bar are called, in the interface
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
-    pub bar_words: [&'static str; 21],
+    pub bar_words: [&'static str; 22],
     pub bar_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
@@ -149,6 +155,9 @@ pub struct Modeller {
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.
     pub space_typing: Option<(usize, String)>,
+    /// What is being typed for a group: which one, whether it is its mark (else its name), and
+    /// the text.
+    pub group_typing: Option<(u64, bool, String)>,
     /// Edit mode (Tab) on an element, or a drag of a selected element's grip.
     pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
@@ -156,8 +165,14 @@ pub struct Modeller {
     pub temp_dim: Option<(usize, String)>,
     /// The selected elements grabbed with G, following the cursor (see `grab`).
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
+    /// The arrow of the selection's gizmo a move is held to (see `gizmo`).
+    pub gizmo: Option<crate::app::kinds::modeller::gizmo::Gizmo>,
+    /// The numbering open in the right pane (see `numbering`).
+    pub numbering: Option<crate::app::kinds::modeller::numbering::NumberingUi>,
     /// The length being typed for the picked dimension (see `dim_refs`).
     pub dimension_value: Option<String>,
+    /// The name being typed for the type of the picked dimension.
+    pub dimension_type_name: Option<String>,
     /// What a click of the dimension tool on a wall or a grid line holds on to (see `dim_refs`).
     pub dimension_reference: DimensionReference,
     /// The dimension the tool is adding points to: its view and place. Every click while it is
@@ -264,6 +279,9 @@ pub enum ModelTool {
     Linear(bim_core::LinearKind),
     /// A terminal or an appliance of a building service: a radiator, a boiler, a wash basin.
     Appliance,
+    /// What is cast into a concrete element: a click on a face of a wall or a slab puts a coupler,
+    /// an anchor, a sleeve, a channel or a plate there, held by that element.
+    CastIn,
     /// A stair: two clicks draw a straight one along the line between them; its sketch draws one
     /// in an outline or along a line with landings (see `sketch`).
     Stair,
@@ -339,6 +357,8 @@ impl ModelTool {
     pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
+    /// The tools that place what is cast into concrete.
+    pub const CAST_INS: [ModelTool; 1] = [ModelTool::CastIn];
 
     /// The kind of linear element it places; none for a tool of another base element. The tools
     /// differ in how they are drawn, not in what they make: one linear element in another kind.
@@ -370,6 +390,7 @@ impl ModelTool {
             ModelTool::Door => "model.door",
             ModelTool::Window => "model.window",
             ModelTool::Appliance => "mep.appliance",
+            ModelTool::CastIn => "model.cast-in",
             ModelTool::Stair => "model.stair",
         }
     }
@@ -386,6 +407,7 @@ impl ModelTool {
             ModelTool::Door => l.text("Deur", "Door"),
             ModelTool::Window => l.text("Raam", "Window"),
             ModelTool::Appliance => l.text("Toestel", "Appliance"),
+            ModelTool::CastIn => l.text("Instortvoorziening", "Cast-in item"),
             ModelTool::Stair => l.text("Trap", "Stair"),
         }
     }
@@ -393,7 +415,7 @@ impl ModelTool {
     /// Its ribbon icon.
     pub fn icon(self) -> &'static str {
         match self {
-            ModelTool::Point | ModelTool::Appliance => "draw.coordinate",
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => "draw.coordinate",
             ModelTool::Linear(bim_core::LinearKind::Pile) => "pile.columns",
             ModelTool::Linear(kind) => LinearPreset::of(kind).icon,
             ModelTool::Wall => "construction.types",
@@ -409,7 +431,7 @@ impl ModelTool {
     pub fn base(self) -> bim_core::BaseKind {
         use bim_core::BaseKind;
         match self {
-            ModelTool::Point | ModelTool::Appliance => BaseKind::Point,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => BaseKind::Point,
             ModelTool::Linear(_) => BaseKind::Linear,
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window => BaseKind::Planar,
             ModelTool::System => BaseKind::System,
@@ -419,7 +441,7 @@ impl ModelTool {
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::Door | ModelTool::Window => 1,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Door | ModelTool::Window => 1,
             ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
@@ -435,6 +457,7 @@ impl ModelTool {
         match (self, placed) {
             (ModelTool::Point, _) => l.text("Klik waar het object staat · Esc: stoppen", "Click where the object stands · Esc: stop"),
             (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
+            (ModelTool::CastIn, _) => l.text("Klik op een vlak van een wand of vloer · Esc: stoppen", "Click a face of a wall or slab · Esc: stop"),
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
@@ -458,7 +481,8 @@ pub struct Kept {
     pub model: Option<bim_core::Model>,
     pub levels: Vec<(String, String)>,
     pub library: Option<bim_library::Library>,
-    pub shown: std::collections::HashMap<ElementId, Option<Arc<Shown>>>,
+    /// What each element shows, a piece per layer it is drawn on (the first has its properties).
+    pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
     /// What follows from the library alone: its nodes in the file, its materials' cut patterns
     /// and the materials of the parts.
     #[allow(clippy::type_complexity)]
@@ -500,6 +524,9 @@ pub struct Step {
 #[derive(Debug)]
 pub struct Shown {
     pub class: &'static str,
+    /// The class of its parts, where these are a layer of their own under the element's: the
+    /// mullions and the panels of a system.
+    pub part: Option<&'static str>,
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub colours: Vec<[u8; 4]>,
@@ -567,10 +594,14 @@ pub enum TransformKind {
     /// Copies turned about a centre: the three points of a rotation say the angle to the second
     /// (or the last), then the number is typed.
     ArrayRadial,
+    /// Larger or smaller about a base point: the second point says a length, the third what
+    /// that length becomes; or the factor is typed. As the scale tool of the reference modeller:
+    /// places and lengths follow, the thickness of a wall and the section of a beam stay.
+    Scale,
 }
 
 impl TransformKind {
-    pub const ALL: [TransformKind; 7] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial];
+    pub const ALL: [TransformKind; 8] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial, TransformKind::Scale];
 
     /// Its command id.
     pub fn id(self) -> &'static str {
@@ -582,6 +613,7 @@ impl TransformKind {
             TransformKind::Align => "model.align",
             TransformKind::Array => "model.array",
             TransformKind::ArrayRadial => "model.array-radial",
+            TransformKind::Scale => "model.scale",
         }
     }
 
@@ -594,6 +626,7 @@ impl TransformKind {
             TransformKind::Align => l.text("Uitlijnen", "Align"),
             TransformKind::Array => l.text("Array", "Array"),
             TransformKind::ArrayRadial => l.text("Radiale array", "Radial array"),
+            TransformKind::Scale => l.text("Schalen", "Scale"),
         }
     }
 
@@ -606,12 +639,13 @@ impl TransformKind {
             TransformKind::Align => "transform.flip-vertical",
             TransformKind::Array => "object.add",
             TransformKind::ArrayRadial => "view.orbit",
+            TransformKind::Scale => "view.fit",
         }
     }
 
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
-        if self.turns() { 3 } else { 2 }
+        if self.turns() || self == TransformKind::Scale { 3 } else { 2 }
     }
 
     /// Whether its points are those of a rotation: a centre, a point to turn from and one to
@@ -623,6 +657,23 @@ impl TransformKind {
     /// Whether it makes a number of copies, typed once its points are clicked.
     pub fn arrays(self) -> bool {
         matches!(self, TransformKind::Array | TransformKind::ArrayRadial)
+    }
+
+    /// Whether what it will make shows while its points are clicked: the copy at the cursor, the
+    /// row or ring of an array, the mirror image across the axis being drawn.
+    pub fn previews(self) -> bool {
+        matches!(self, TransformKind::Move | TransformKind::Copy | TransformKind::Rotate | TransformKind::Mirror | TransformKind::Scale) || self.arrays()
+    }
+
+    /// The cursor over the view while it is on: the four arrows of a move, the plus of a copy,
+    /// a crosshair for the ones that take points of another kind.
+    pub fn pointer(self) -> iced::mouse::Interaction {
+        use iced::mouse::Interaction;
+        match self {
+            TransformKind::Move => Interaction::Move,
+            TransformKind::Copy | TransformKind::Array | TransformKind::ArrayRadial => Interaction::Copy,
+            _ => Interaction::Crosshair,
+        }
     }
 
     /// Whether it leaves what was selected where it is and makes new elements.
@@ -639,6 +690,9 @@ impl TransformKind {
             (TransformKind::Rotate | TransformKind::ArrayRadial, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
+            (TransformKind::Scale, 0) => l.text("Klik het basispunt van de schaling · Esc: stoppen", "Click the base point to scale about · Esc: stop"),
+            (TransformKind::Scale, 1) => l.text("Klik een punt voor de lengte, of typ de factor en Enter · Esc: opnieuw", "Click a point for the length, or type the factor and Enter · Esc: start again"),
+            (TransformKind::Scale, _) => l.text("Klik wat die lengte wordt, of typ de factor en Enter · Esc: opnieuw", "Click what that length becomes, or type the factor and Enter · Esc: start again"),
             (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
             (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
             (TransformKind::Align, 0) => l.text("Klik de lijn of het vlak om op uit te lijnen (stramien, wand, rand, vloer) · Esc: stoppen", "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop"),
@@ -669,6 +723,16 @@ pub struct Transform {
     /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of
     /// its lines that is the line or shape picked.
     pub drawn: Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
+    /// A dimension, a text or a section line picked on the drawing shown that it takes in place of
+    /// elements: the view and the mark.
+    pub mark: Option<(std::sync::Arc<str>, crate::app::drawings::marks::MarkPick)>,
+    /// The axis a turn is about when that is not the vertical: square to the section shown, or
+    /// that of the ring of the gizmo taken.
+    pub upright: Option<DVec3>,
+    /// It turns the imported object picked.
+    pub imported: bool,
+    /// It moves the origin of this group, and nothing else.
+    pub origin: Option<u64>,
 }
 }
 
@@ -744,9 +808,21 @@ pub enum TempDimMessage {
     Apply(usize),
 }
 
+/// What a temporary dimension measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TempDimKind {
+    /// The distance from the wall, square to it, to a parallel wall or grid line.
+    Distance,
+    /// The wall's length, from its start to its end.
+    Length,
+    /// The wall's height, from its base to its top.
+    Height,
+}
+
 /// A temporary dimension of the selected wall.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TempDim {
+    pub kind: TempDimKind,
     /// The middle of the wall's axis, at its base (scene coordinates).
     pub from: DVec3,
     /// The foot on the line it is measured to.
@@ -891,6 +967,8 @@ pub enum ElementField {
     ExtraDiameter(usize),
     ExtraAmount(usize),
     ExtraLength(usize),
+    /// How long the leg of a starter bar lying in the slab is.
+    ExtraInto(usize),
     /// A base plate's bed of grout, and how deep its anchors reach.
     Grout,
     AnchorLength,
@@ -1367,6 +1445,8 @@ pub enum PlaceMessage {
     Service(Option<bim_core::Service>),
     /// What the Appliance tool places; its fields take that one's usual size.
     Appliance(bim_core::PointRole),
+    /// What the Cast-in tool places; its fields take that one's usual size.
+    CastIn(bim_core::CastInKind),
     /// The Door tool hangs its doors the other way, or as usual.
     Mirrored(bool),
     /// The Stair tool gives its stairs a railing, or none.
@@ -1486,6 +1566,16 @@ impl std::fmt::Display for Appliance {
     }
 }
 
+/// A kind of cast-in item in the strip, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CastInChoice(pub bim_core::CastInKind, pub &'static str);
+
+impl std::fmt::Display for CastInChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
 /// What a tool's next element gets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -1515,6 +1605,8 @@ pub struct Settings {
     pub service: Option<bim_core::Service>,
     /// What the Appliance tool places.
     pub appliance: bim_core::PointRole,
+    /// What the Cast-in tool places.
+    pub cast_in: bim_core::CastInKind,
     /// The Stair tool gives its stairs a railing.
     pub railing: bool,
     /// The Door tool hangs its doors the other way: hinged at the end of their width.
@@ -1535,9 +1627,16 @@ impl Settings {
         Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
     }
 
+    /// These settings for cast-in item `kind`: its usual size, and a height above the level for
+    /// where it is clicked on a wall in a plan.
+    pub fn of_cast_in(self, kind: bim_core::CastInKind) -> Self {
+        let size = kind.usual();
+        Settings { width: size.x, depth: if kind.round() { size.x } else { size.y }, height: Some(size.z), round: kind.round(), offset: 1.0, cast_in: kind, ..self }
+    }
+
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, railing: true, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;
@@ -1564,6 +1663,7 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::System => plain(0.0, 0.0, None),
             ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
             ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
+            ModelTool::CastIn => Settings::default_for(ModelTool::Point).of_cast_in(bim_core::CastInKind::Coupler),
             ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
             ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
         }
@@ -1605,10 +1705,30 @@ pub enum ExplorerMessage {
     View(Arc<str>),
     /// Open this sheet.
     Sheet(Arc<str>),
+    /// Show the model in 3D.
+    Model3d,
     /// The project row: nothing is selected, and the project's panel shows in the right pane.
     Project,
     /// Of the design options and variants.
     Options(crate::app::kinds::modeller::options::OptionsMessage),
+    /// Of a group of the model.
+    Group(GroupMessage),
+    /// Of the numbering of the elements.
+    Numbering(crate::app::kinds::modeller::numbering::NumberingMessage),
+}
+
+/// What the properties of a group send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupMessage {
+    /// A name (or with `mark` the mark of an assembly) being typed for the group `id`.
+    Typed { id: u64, mark: bool, text: String },
+    /// Enter: what was typed is the group's name or mark.
+    Done,
+    /// The group is an assembly, or a plain group again.
+    Assembly(u64, bool),
+    /// Its origin is put elsewhere by the next click, or (with the second) back at its middle.
+    MoveOrigin(u64),
+    ResetOrigin(u64),
 }
 }
 
@@ -1843,6 +1963,8 @@ pub enum ModelKey {
     Beam,
     System,
     Object,
+    /// IV: what is cast into a concrete element.
+    CastIn,
     Door,
     Window,
     Grid,
@@ -1859,6 +1981,8 @@ pub enum ModelKey {
     DrawEllipse,
     /// Another element like the one selected: its tool, with its type and sizes.
     CreateSimilar,
+    /// SA: every element of the types of what is selected, in the whole project.
+    SelectInstances,
     /// G: grabs the picked points in edit mode, else moves the selection.
     Grab,
     Move,
@@ -1869,6 +1993,9 @@ pub enum ModelKey {
     /// AR and RA: a row of copies, and copies about a centre.
     Array,
     ArrayRadial,
+    /// RE: larger or smaller about a base point. SP: one element cut in two where it is clicked.
+    Scale,
+    Split,
     Delete,
     LevelUp,
     LevelDown,
@@ -1885,6 +2012,9 @@ pub enum ModelKey {
     Offset,
     /// TW: the two walls or beams selected joined with a mitre.
     JoinMitre,
+    /// GP and UG: the selected elements made one group, and a group taken apart.
+    Group,
+    Ungroup,
     /// WF and SD: the view as a wireframe, or shaded.
     Wireframe,
     Shaded,
@@ -1931,6 +2061,146 @@ pub struct ObjectGrab {
     pub axis: Option<Axis>,
     /// The distance being typed.
     pub typed: String,
+}
+}
+
+pub mod numbering {
+use bim_core::numbering::{Numbered, Rule};
+
+/// A field of a numbering that is typed; with a number: of which direction or which part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberField {
+    Name,
+    Tolerance(usize),
+    Text(usize),
+    Keep(usize),
+    Start(usize),
+    Step(usize),
+    Width(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NumberingMessage {
+    /// Open the numbering kept under this name, or a new one; without a name while one is open:
+    /// close it.
+    Open(Option<String>),
+    Close,
+    /// The rule is this now.
+    Set(Box<Rule>),
+    Typed(NumberField, String),
+    Apply,
+    /// Keep the rule with the project.
+    Save,
+    Delete,
+}
+
+/// What a numbering would give, and the marks that would occur more than once.
+#[derive(Debug, Clone, Default)]
+pub struct NumberingPreview {
+    pub numbered: Vec<Numbered>,
+    pub doubles: Vec<String>,
+}
+
+/// The numbering in the right pane.
+#[derive(Debug, Clone, Default)]
+pub struct NumberingUi {
+    pub rule: Rule,
+    /// The name it is kept under, when it is.
+    pub saved: Option<String>,
+    pub typing: Option<(NumberField, String)>,
+    /// The classes of the elements it is for.
+    pub classes: Vec<String>,
+    pub preview: NumberingPreview,
+    /// The scene and the selection the preview is of; none: it has to be worked out.
+    pub key: Option<(u64, Vec<bim_core::ElementId>)>,
+}
+}
+
+pub mod gizmo {
+/// A part of the gizmo of a selection, by its axis (0 to 2: x, y, z).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// An arrow: along that axis.
+    Arrow(usize),
+    /// The square in the middle: over the plane.
+    Square,
+    /// A ring: a turn about that axis.
+    Ring(usize),
+}
+
+/// Which parts of the gizmo show: the whole of it, the arrows, the square and each ring. A
+/// setting of the program, kept between sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct GizmoParts {
+    pub shown: bool,
+    pub arrows: bool,
+    pub square: bool,
+    pub rings: [bool; 3],
+}
+
+impl Default for GizmoParts {
+    fn default() -> Self {
+        Self { shown: true, arrows: true, square: true, rings: [true; 3] }
+    }
+}
+
+/// One switch of [`GizmoParts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GizmoSwitch {
+    Shown,
+    Arrows,
+    Square,
+    Ring(usize),
+}
+
+impl GizmoSwitch {
+    pub const PARTS: [GizmoSwitch; 5] = [GizmoSwitch::Arrows, GizmoSwitch::Square, GizmoSwitch::Ring(0), GizmoSwitch::Ring(1), GizmoSwitch::Ring(2)];
+
+    pub fn label(self, l: openaec_ui::Language) -> &'static str {
+        match self {
+            GizmoSwitch::Shown => l.text("Gizmo tonen", "Show the gizmo"),
+            GizmoSwitch::Arrows => l.text("Pijlen: verplaatsen langs een as", "Arrows: move along an axis"),
+            GizmoSwitch::Square => l.text("Vierkant: verplaatsen in het vlak", "Square: move over the plane"),
+            GizmoSwitch::Ring(0) => l.text("Ring X: draaien om x", "Ring X: turn about x"),
+            GizmoSwitch::Ring(1) => l.text("Ring Y: draaien om y", "Ring Y: turn about y"),
+            GizmoSwitch::Ring(_) => l.text("Ring Z: draaien om z", "Ring Z: turn about z"),
+        }
+    }
+}
+
+impl GizmoParts {
+    fn field(&mut self, switch: GizmoSwitch) -> &mut bool {
+        match switch {
+            GizmoSwitch::Shown => &mut self.shown,
+            GizmoSwitch::Arrows => &mut self.arrows,
+            GizmoSwitch::Square => &mut self.square,
+            GizmoSwitch::Ring(k) => &mut self.rings[k.min(2)],
+        }
+    }
+
+    pub fn has(mut self, switch: GizmoSwitch) -> bool {
+        *self.field(switch)
+    }
+
+    pub fn toggle(&mut self, switch: GizmoSwitch) {
+        let on = self.field(switch);
+        *on = !*on;
+    }
+}
+
+/// What moves by the gizmo of a selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gizmo {
+    pub part: Part,
+}
+
+/// What the canvas of the gizmo says.
+#[derive(Debug, Clone, Copy)]
+pub enum GizmoEvent {
+    Press(Part),
+    Drag { x: f32, y: f32, width: f32, height: f32 },
+    Release,
 }
 }
 
@@ -2023,6 +2293,8 @@ pub struct ProfileMove {
 pub struct ProfileDrag {
     pub before: Vec<Segment>,
     pub targets: [DVec2; 2],
+    /// More points that go with the targets: the ends of the other lines of a selection moved at once.
+    pub with: Vec<DVec2>,
 }
 /// A reference stays in its file until a changed sketch is accepted.
 #[derive(Debug, Clone)]
@@ -2078,6 +2350,8 @@ pub struct Sketch {
     /// The sketch is a driving zone's: what is drawn becomes a zone, a slab that carries values
     /// for the piles driven in it.
     pub zone: bool,
+    /// The sketch is a free body's: what is drawn becomes a face to push up.
+    pub body: bool,
     /// A stair's line: where it climbs along, from its foot.
     pub path: Vec<DVec2>,
     /// The lines of a roof's outline with an angle of their own (degrees; 0: no slope, a gable),
@@ -2095,6 +2369,8 @@ pub struct Sketch {
     pub cursor: Option<DVec2>,
     /// The line picked.
     pub picked: Option<usize>,
+    /// The lines selected when there are several (see `Sketch::chosen`); it counts only while `picked` is one of them.
+    pub selection: Vec<usize>,
     /// With Pick lines: the line a click takes where the cursor rests, lit before the click.
     pub tracing: Option<Segment>,
     /// The point being dragged, where it is now.
@@ -2110,6 +2386,26 @@ pub struct Sketch {
 }
 
 impl Sketch {
+    /// The lines selected, in order: the selection while the line picked is part of it, else the
+    /// line picked alone, else none.
+    pub fn chosen(&self) -> Vec<usize> {
+        let Some(picked) = self.picked.filter(|i| *i < self.segments.len()) else { return Vec::new() };
+        if self.selection.contains(&picked) {
+            let mut lines: Vec<usize> = self.selection.iter().copied().filter(|i| *i < self.segments.len()).collect();
+            lines.sort_unstable();
+            lines.dedup();
+            lines
+        } else {
+            vec![picked]
+        }
+    }
+
+    /// Selects exactly `lines`; the last of them is the line picked.
+    pub fn choose(&mut self, lines: Vec<usize>) {
+        self.picked = lines.last().copied();
+        self.selection = lines;
+    }
+
     /// Where point `p` of the sketch is in the scene.
     pub fn lift(&self, p: DVec2) -> DVec3 {
         match self.face {

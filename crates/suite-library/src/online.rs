@@ -75,7 +75,7 @@ pub fn holds(entry: &Entry, l: Language) -> String {
         (l.text("systemen", "systems"), c.system_types),
         (l.text("objecten", "objects"), c.object_types),
         (l.text("tekeningsets", "drawing sets"), c.drawing_sets),
-        (l.text("weergavesjablonen", "view templates"), c.view_templates),
+        (l.text("tekeningtemplates", "drawing templates"), c.view_templates),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)

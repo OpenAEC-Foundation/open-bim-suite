@@ -16,8 +16,8 @@ use crate::element_props::{DOOR, WINDOW};
 use crate::ModelTool;
 use crate::app::App;
 use bim_core::element::{Opening, PlanarForm};
-use bim_core::{OpeningKind, PlanarDef, PointDef, Shape};
-use glam::{DVec3, Vec3};
+use bim_core::{FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
+use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
 const LEAF: f64 = 0.04;
@@ -94,6 +94,77 @@ pub impl App {
         let name = self.modeller.tool.map_or("Door", |(_, name)| name);
         match self.add_element(name, level, Shape::Point(def)) {
             Ok(_) => self.modeller.refusal = None,
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
+    /// The face a click of the Cast-in tool at (x, y) lands on: the first face of a wall or a slab
+    /// the cursor's ray meets. In a plan it is the face of the wall or slab under the click.
+    fn cast_in_hit(&self, x: f32, y: f32, width: f32, height: f32) -> Option<FaceHit> {
+        let plan = self.shown_view().is_some_and(|view| self.document.plan(view).is_some());
+        if plan {
+            let (z, _, _) = self.work_plane();
+            return self.cast_in_plan_hit(self.plane_point(x, y, width, height, z)?.truncate());
+        }
+        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+        let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+        let d = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3() - a;
+        self.modeller.model.face_hit(a, d)
+    }
+
+    /// The face a point `at` of a plan stands for: of the wall under it, the side it is nearer to,
+    /// at the height typed in the strip above the level worked on; of a slab, its top.
+    fn cast_in_plan_hit(&self, at: DVec2) -> Option<FaceHit> {
+        let model = &self.modeller.model;
+        let top = model.face_hit(at.extend(1.0e4), -DVec3::Z)?;
+        let Shape::Planar(wall @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = model.get(top.host)?.shape_in_project(&model.grid) else { return Some(top) };
+        let across = (end - start).try_normalize()?.perp();
+        let out = if (at - start).dot(across) >= 0.0 { across } else { -across };
+        let (z, _, _) = self.work_plane();
+        let level = (z + self.modeller.placement.of(ModelTool::CastIn).offset).clamp(base + 0.05, (base + height - 0.05).max(base + 0.05));
+        // from beyond the side the click is nearer to, towards the wall
+        model.face_hit((at + out * wall.total_thickness()).extend(level), -out.extend(0.0))
+    }
+
+    /// A click of the Cast-in tool: its item goes on the face the click lands on (see
+    /// [`OpeningsExt::cast_in_hit`]), held by the element that has it.
+    fn place_cast_in(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        match self.cast_in_hit(x, y, width, height) {
+            Some(hit) => self.place_cast_in_on(hit),
+            None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
+        }
+    }
+
+    /// The Cast-in tool on the wall or slab under the point (x, y) of a plan.
+    fn place_cast_in_plan(&mut self, at: DVec2) {
+        match self.cast_in_plan_hit(at) {
+            Some(hit) => self.place_cast_in_on(hit),
+            None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
+        }
+    }
+
+    /// The item of the Cast-in tool, in the kind and sizes of its strip, put on `hit`: its axis
+    /// square to the face and into the host, its outer end flush with the face.
+    fn place_cast_in_on(&mut self, hit: FaceHit) {
+        let s = self.modeller.placement.of(ModelTool::CastIn);
+        let size = DVec3::new(s.width, s.depth, s.height.unwrap_or(s.cast_in.usual().z));
+        let grid = self.modeller.model.grid;
+        let level = self.modeller.model.get(hit.host).and_then(|h| h.level.clone());
+        let made = self.modeller.model.cast_in_at(&grid, s.cast_in, size, &hit, "", level);
+        let result = made.and_then(|mut element| {
+            // named for what it is and its designation, numbered per class: Threaded coupler M30 1
+            let word = crate::placement::cast_in_label(s.cast_in, crate::app::generated_language());
+            let designation = element.cast_in.as_ref().map(|c| c.designation.clone()).unwrap_or_default();
+            let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
+            element.name = format!("{word} {designation} {number}");
+            self.modeller.model.add(element)
+        });
+        match result {
+            Ok(_) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+            }
             Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }

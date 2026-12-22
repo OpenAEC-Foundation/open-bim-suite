@@ -16,8 +16,12 @@ pub impl App {
         self.look_at_setup();
         self.remember_command(&message);
         let task = self.handle(message);
-        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
+        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
+        }
+        // a text is typed into where it stands only while it is the one picked on the view shown
+        if self.note_edit.is_some_and(|k| self.mark_pick != Some(crate::app::marks::MarkPick::Note(k)) || self.shown_view().is_none()) {
+            self.note_edit = None;
         }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
@@ -37,6 +41,7 @@ pub impl App {
         self.keep_views_in_3d();
         let faces = self.keep_cut_faces();
         self.follow_selection();
+        self.refresh_numbering();
         // the view in its tab is cut, to show its cut faces in their hatch
         if let Some(view) = self.shown_view().filter(|v| !self.cuts.contains_key(*v)).map(str::to_string) {
             self.cut_view(&view);
@@ -212,6 +217,10 @@ pub impl App {
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::ExtraRemove(k) => self.remove_extra(k),
             Message::ExtraForm(k) => self.next_extra_form(k),
+            Message::ExtraSort(k, sort) => self.set_extra_sort(k, sort),
+            Message::BarSort(sort) => self.set_bar_sort(sort),
+            Message::AddStarters => self.add_wall_bars(false),
+            Message::AddHeadHairpins => self.add_wall_bars(true),
             Message::SelectTool => self.select_tool(),
             Message::ModelKey(key, l) => self.model_key(key, l),
             Message::LevelEdit(message) => self.level_edit_message(message),
@@ -234,6 +243,7 @@ pub impl App {
             }
             Message::MeshPress { x, y, width, height, add } => self.mesh_press(x,y,width,height,add),
             Message::Edit(event) => self.edit_event(event),
+            Message::Gizmo(event) => self.gizmo_event(event),
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
@@ -272,7 +282,18 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::RampTool => self.toggle_ramp(),
+            Message::CeilingTool(name) => self.start_ceiling_tool(name),
+            Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::SplitTool => self.toggle_split(),
+            Message::SplitLine(view, k, at) => {
+                if let Some(new) = self.document.split_view_line(&view, k, at) {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
+                }
+            }
             Message::ZoneTool => self.start_zone_tool(),
+            Message::BodyTool(tool) => self.start_body_tool(tool),
+            Message::PushPull => self.push_pull(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
@@ -603,6 +624,17 @@ pub impl App {
                     }
                 }
             }
+            Message::ViewTemplateFollow(key) => {
+                if let Some(path) = self.properties_view().filter(|path| self.document.plan(path).is_some() || self.document.section(path).is_some()) {
+                    if self.set_view_template(&path, key.as_deref()) {
+                        // the drawing set of the template annotates a plan, once
+                        let set = key.and_then(|key| self.library.template_pile(&key).iter().find_map(|t| t.drawing_set.clone()));
+                        if let Some(set) = set {
+                            self.follow_drawing_set(&path, Some(&set), crate::document::AnnotateMode::Once);
+                        }
+                    }
+                }
+            }
             Message::ViewKind(key) => self.set_view_kind(&key),
             Message::ViewDrawingSet(set) => {
                 if let Some(path) = self.properties_view() {
@@ -625,6 +657,12 @@ pub impl App {
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {
+                // a box that is dragged ends with its own last message; any other gesture of the view
+                // means the drag was let go where the view did not hear of it (outside the window,
+                // or as another tab took the view's place), and its box does not stay on the screen
+                if !matches!(n, Navigate::Box { .. }) {
+                    self.box_select = None;
+                }
                 if matches!(n, Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Look { .. } | Navigate::Zoom { .. })
                     && self.active_doc_tab() == 0
                 {
@@ -691,6 +729,8 @@ pub impl App {
                 Navigate::Context { .. } if self.right_click_ends_command() => {}
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
+                // in a sketch a box selects its lines
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.sketch_box(Vec2::new(x0, y0), Vec2::new(x1, y1), width, height, done, add) => {}
                 // with the Grid line tool on, a drag moves the line of a curtain wall it began on
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.editing_mesh() => {
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
@@ -759,8 +799,14 @@ pub impl App {
                     MenuItem::Hide => Message::HideSelection,
                     MenuItem::Isolate => Message::IsolateSelection,
                     MenuItem::ShowAll => Message::ShowAllElements,
+                    MenuItem::RevealHidden => Message::ToggleRevealHidden,
+                    MenuItem::Unhide => Message::UnhideSelection,
                     MenuItem::SelectInstances => {
                         self.select_instances();
+                        return Task::none();
+                    }
+                    MenuItem::SelectInstancesInView => {
+                        self.select_instances_where(true);
                         return Task::none();
                     }
                     MenuItem::CreateSimilar => {
@@ -843,6 +889,12 @@ pub impl App {
                 if self.document.remove_level(&path) {
                     // what reached it with its top keeps its height
                     self.free_tops_of(&path);
+                    // a step of its own, also where nothing modelled stood on it
+                    self.modeller.touched = true;
+                    if self.picked_level.as_deref() == Some(&*path) {
+                        self.let_go_level();
+                        self.modeller.level_edit = None;
+                    }
                 }
             }
             Message::NewPlan(level) => {
@@ -916,6 +968,8 @@ pub impl App {
             }
             Message::PlaceOnSheet(sheet, plan) => self.place_on_sheet(&sheet, &plan),
             Message::MoveOnSheet(sheet, i, at) => {
+                // near where it lines up with another view of the sheet it takes that place
+                let at = self.line_up_on_sheet(&sheet, i, at);
                 self.document.put_placed(&sheet, i, at);
             }
             Message::DimensionTool(on) if self.modeller.in_modeller && self.can_walk() => {
@@ -956,7 +1010,28 @@ pub impl App {
                 self.level_tool = on;
             }
             Message::AddLevelMark(view, at) => {
-                self.document.add_level_mark(&view, at);
+                self.document.add_level_mark_as(&view, at, self.spot_basis);
+            }
+            Message::SpotBasis(basis) => self.spot_basis = basis,
+            Message::LevelMarkBasis(view, k, basis) => {
+                self.document.set_level_mark_basis(&view, k, basis);
+            }
+            Message::PickLevel(path) => self.pick_level(path),
+            Message::LevelCopyText(typed) => {
+                if self.level_copy.is_some() {
+                    self.level_copy = Some(typed);
+                }
+            }
+            Message::LevelCopyApply => self.apply_level_copy(),
+            Message::LevelCopyAt(_, at) => {
+                if self.level_copy.is_some() {
+                    self.copy_level_to(at[1]);
+                }
+            }
+            Message::LevelCopyCancel => self.level_copy = None,
+            Message::LevelEnd(view, level, right, u) => self.set_level_end(&view, &level, right, u),
+            Message::LevelAreaReset(level) => {
+                self.modeller.touched |= self.document.set_level_area(&level, None);
             }
             Message::NoteTool(on) => {
                 self.level_tool = false;
@@ -990,6 +1065,8 @@ pub impl App {
                 }
             }
             Message::NoteText(wording) => self.note_text_changed(wording),
+            Message::EditNote(k) => return self.edit_note(k),
+            Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => {
                 // the same tool again switches it off
                 self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
@@ -1041,19 +1118,24 @@ pub impl App {
             Message::InsertDimensionReference(view, index, at) => {
                 let (at, anchor) = self.hold_reference(&view, at);
                 self.document.insert_dimension_reference(&view, index, at, anchor);
-                self.reference_target = None;
             }
             Message::AddChainTotal(view, index) => { self.document.add_dimension_chain_total(&view, index); }
             Message::RemoveDimensionReference(view, index, reference) => {
                 self.document.remove_dimension_reference(&view, index, reference);
-                self.reference_target = None;
             }
             Message::FlipDimension => self.flip_dimension(),
             Message::DimensionLook(edit) => self.edit_dimension_look(edit),
+            Message::DimensionTypeName(name) => self.modeller.dimension_type_name = Some(name),
+            Message::DimensionTypeNameApply => self.apply_dimension_type_name(),
             Message::StandardDimensions(view) => {
                 self.standard_dimensions(&view);
             }
             Message::AddUnderlay(level) => return self.add_underlay(level),
+            Message::InsertImage => return self.insert_image(),
+            Message::ImageRead(view, bytes) => self.image_read(&view, bytes),
+            Message::PlaceImage(view, k, bounds) => {
+                self.document.place_view_image(&view, k, bounds);
+            }
             Message::UnderlayRead(level, name, read) => self.underlay_read(&level, &name, read),
             Message::ToggleUnderlay(i) => self.toggle_underlay(i),
             Message::RemoveUnderlay(i) => self.remove_underlay(i),
@@ -1107,7 +1189,10 @@ pub impl App {
             }
             Message::ToggleGridHeadsHidden => self.grid_heads_hidden = !self.grid_heads_hidden,
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
+            Message::ToggleCropView => self.toggle_crop_view(),
+            Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
+            Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
             Message::ExportMenu(open) => self.export_menu = open,
             Message::ExportDrawing(format) => {
@@ -1143,6 +1228,9 @@ pub impl App {
                 } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_lines_picked() {
                     // modelled elements selected, the picked grid lines of the modelled project
                     // and the picked lines drawn on the view: they go
+                } else if let Some(path) = self.picked_level_now().filter(|l| l.added).map(|l| l.path.clone()) {
+                    // the level picked on a section goes, if it was added in the app
+                    let _ = self.update(Message::RemoveLevel(Arc::from(path.as_str())));
                 } else if self.active_doc_sheet.is_some() {
                     if self.sheet_pick.is_some() {
                         self.remove_picked();
@@ -1185,7 +1273,9 @@ pub impl App {
             }
             Message::ApplyCut => self.apply_cut(),
             Message::AddDimension(plan, from, to) => {
-                if self.document.add_dimension(&plan, from, to) {
+                // level or plumb unless the tool is set to measure along the line clicked
+                let added = if self.dimension_aligned { self.document.add_dimension(&plan, from, to) } else { self.document.add_linear_dimension(&plan, from, to) };
+                if added {
                     // in the Modeller its ends hold on to the elements they were clicked on
                     self.anchor_last_dimension(&plan);
                     // the tool goes on with its next clicks as more references of this dimension
@@ -1197,6 +1287,7 @@ pub impl App {
             }
             Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
             Message::EndDimensionChain => self.modeller.dimension_chain = None,
+            Message::DimensionAligned(on) => self.dimension_aligned = on,
             Message::SetSectionLine(index, from, to) => self.set_section_line_at(index, from, to),
             Message::SectionDepth(text) => self.modeller.section_depth = Some(text),
             Message::SectionDepthApply => self.apply_section_depth(),
@@ -1212,6 +1303,8 @@ pub impl App {
                 self.cut_epoch += 1;
             }
             Message::MakeElevations(names) => self.make_elevations(names),
+            Message::NewIsometric(word) => self.new_isometric(word),
+            Message::IsometricFrom(path, corner) => self.isometric_from(&path, corner),
             Message::NewSection(from, to, word) => {
                 self.section_tool = false;
                 self.new_section(from, to, word);
@@ -1507,6 +1600,8 @@ pub impl App {
             Message::HideSelection => self.hide_selection(),
             Message::IsolateSelection => self.isolate_selection(),
             Message::ShowAllElements => self.show_all_elements(),
+            Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
+            Message::UnhideSelection => self.unhide_selection(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {
@@ -1515,10 +1610,17 @@ pub impl App {
                 self.measure.hover = None;
                 self.measure.tool = None;
             }
+            Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
+            Message::Escape if self.modeller.split => self.modeller.split = false,
+            Message::Escape if self.modeller.ramp.is_some() => {
+                // the ramp begun is let go first, then the tool
+                self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };
+            }
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
+            Message::Escape if self.note_edit.is_some() => self.note_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }

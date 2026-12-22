@@ -370,7 +370,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     // their marks as the schedule gives them: the top bars, the bottom bars, the usual
     // stirrups (where a stretch has not taken them all), then what is drawn over a stretch
     use bim_core::reinforcement::Extra;
-    let stretches: Vec<&Extra> = e.extras.iter().filter(|x| !matches!(x, Extra::Line { .. })).collect();
+    let stretches: Vec<&Extra> = e.extras.iter().filter(|x| matches!(x, Extra::Stirrups { .. } | Extra::Bars { .. })).collect();
     // (a stepped section: the bars in its corners before the stirrups, a row for each block)
     let below = mark + usize::from(r.top.count > 0);
     let corner = below + usize::from(r.bottom.count > 0);
@@ -397,9 +397,9 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
         let m = marks(next, of(stretch));
         next += of(stretch);
         texts.push(match **stretch {
-            Extra::Stirrups { from, to, diameter, spacing } => format!("{m} Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
+            Extra::Stirrups { from, to, diameter, spacing, .. } => format!("{m} Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
             Extra::Bars { from, to, count, diameter, .. } => format!("{m} {count}Ø{} x = {}-{}", mm(diameter), mm(from), mm(to)),
-            Extra::Line { .. } => continue,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => continue,
         });
     }
     // what is made shorter in a halved end
@@ -424,7 +424,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
 /// the line, named a hairpin or extra bars on top or below ("(5) hrsp Ø8-150"). `words`: the
 /// bottom net, the top net, hairpins, extra bars, below and on top. A wall has `openings`.
 /// `None` for what has no nets, or none that can be made.
-pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> Option<BarDrawing> {
+pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6], footing: Option<&bim_core::reinforcement::Footing>) -> Option<BarDrawing> {
     use bim_core::reinforcement::{Extra, NetBar};
     const SEGMENTS: usize = 12;
     // on paper (metres): a dash and the gap after it, half a tick, the dot
@@ -489,6 +489,35 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
             }
         };
         drawing.notes.push(((cross + DVec2::splat(letter * 0.5)).to_array(), text));
+    }
+    // a wall's starters and head hairpins, marked on after the rows of its nets: the standing leg
+    // of the middle bar of each row, with the line the row is spread along
+    let bent = bim_core::reinforcement::bent_groups(&n.bent(p, openings, &e.extras, footing).unwrap_or_default());
+    for (j, row) in bent.iter().enumerate() {
+        let first = &row[0];
+        let Some(shown) = row.get(row.len() / 2) else { continue };
+        let (lo, hi) = (row[0].along, row[row.len() - 1].along);
+        let stand = |b: &bim_core::reinforcement::BentBar| {
+            let (a, c) = b.path.windows(2).map(|w| (w[0].y, w[1].y)).filter(|(a, c)| a != c).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, c)| (lo.min(a.min(c)), hi.max(a.max(c))));
+            (a, c)
+        };
+        let (bottom, top) = stand(shown);
+        let base = lift.y;
+        drawing.lines.push([[shown.along, base + bottom], [shown.along, base + top]]);
+        let mid = DVec2::new(shown.along, base + (bottom + top) / 2.0);
+        if row.len() > 1 {
+            drawing.lines.push([[lo, mid.y], [hi, mid.y]]);
+            drawing.lines.extend([lo, hi].map(|x| [[x, mid.y - TICK * scale], [x, mid.y + TICK * scale]]));
+        }
+        let point = |i: usize| (mid + DVec2::from_angle(std::f64::consts::TAU * i as f64 / SEGMENTS as f64) * DOT * scale).to_array();
+        drawing.shapes.push((ShapeKind::Circle, (0..SEGMENTS).map(|i| [point(i), point(i + 1)]).collect()));
+        let word = if first.path.len() == 3 { words[3] } else { words[2] };
+        let spacing = match e.extras.get(first.extra) {
+            Some(Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. }) => *spacing,
+            _ => 0.0,
+        };
+        let text = format!("({}) {} Ø{}-{}", mark + rows.len() + j, word, mm(first.diameter), mm(spacing));
+        drawing.notes.push(((mid + DVec2::splat(scale * NOTE_HEIGHT * 0.5)).to_array(), text));
     }
     Some(drawing)
 }
@@ -647,6 +676,7 @@ impl App {
                 let form = match bar.shape {
                     BarShape::Stirrup(a, b) => format!("{} {} × {}", l.text("beugel", "stirrup"), mm(a), mm(b)),
                     BarShape::Hairpin(a, b) => format!("{} {} × {}", l.text("haarspeld", "hairpin"), mm(a), mm(b)),
+                    BarShape::Starter(a, b) => format!("{} {} × {}", l.text("stek", "starter"), mm(a), mm(b)),
                     BarShape::Straight => l.text("recht", "straight").to_string(),
                 };
                 lines.push(format!("({}) {} Ø{} L = {} {form}", mark + k, bar.count, mm(bar.diameter), mm(bar.length)));
@@ -663,6 +693,12 @@ impl App {
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
     pub fn element_drawing(&mut self, l: Language) {
+        // a whole group picked: the drawing of the group (see `assembly_drawing`)
+        let picked = self.selected_modelled();
+        if let Some(group) = picked.first().and_then(|id| self.modeller.model.group_of(*id)).filter(|g| g.members.len() == picked.len() && picked.iter().all(|id| g.members.contains(id))) {
+            let id = group.id;
+            return self.assembly_drawing(id, l);
+        }
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         // the doors and windows standing in a wall open it as its own openings do
@@ -713,11 +749,12 @@ impl App {
         // a slab's or a wall's nets
         if bars.is_none() {
             let words = match &shape {
-                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrsp", "hairpins"), "", "", ""],
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
                 _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
             };
             let openings = self.modeller.model.openings_of(e.id);
-            bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
+            let footing = self.modeller.model.footing_of(&e);
+            bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref());
             // with sections beside it and over it, the scale leaves room for them
             if let Some(b) = bars.as_ref().filter(|b| b.over > 0.0) {
                 let size = DVec2::new(b.right - frame.lo.x, b.over - frame.lo.y);
@@ -725,7 +762,7 @@ impl App {
                 if scale > CAGE_SCALE && size.x / CAGE_SCALE <= CAGE_ROOM[0] && size.y / CAGE_SCALE <= CAGE_ROOM[1] {
                     scale = CAGE_SCALE;
                 }
-                bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
+                bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref());
             }
         }
         self.document.set_view_scale(&view, scale);

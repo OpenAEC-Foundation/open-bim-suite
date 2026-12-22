@@ -15,24 +15,37 @@ pub(crate) fn datum_strokes(a: Vec3, b: Vec3, mut emit: impl FnMut(Vec3, Vec3)) 
     let len = a.distance(b);
     if !len.is_finite() || len < 1e-3 { return; }
     let dir = (b - a) / len;
-    let mut at = 0.0;
-    while at < len {
-        let next = at + 2.5;
-        if next <= at { break; }
-        for (start, end) in [(at, at + 1.6), (at + 1.9, at + 2.2)] {
-            if start < len {
-                emit(a + dir * start, a + dir * end.min(len));
-            }
-        }
-        at = next;
+    // a whole number of runs and a last long dash: both ends of the line are drawn, so it reaches
+    // its bubbles
+    let runs = ((len - 1.6) / 2.5).round();
+    if !(1.0..1e6).contains(&runs) {
+        emit(a, b);
+        return;
     }
+    let by = len / (runs * 2.5 + 1.6);
+    for run in 0..runs as usize {
+        let at = run as f32 * 2.5;
+        for (start, end) in [(at, at + 1.6), (at + 1.9, at + 2.2)] {
+            emit(a + dir * (start * by), a + dir * (end * by));
+        }
+    }
+    emit(a + dir * (runs * 2.5 * by), b);
 }
 
 #[test]
-fn grid_highlight_keeps_both_gaps_and_clips_the_last_dash() {
+fn a_grid_line_begins_and_ends_in_a_dash() {
     let mut runs = Vec::new();
-    datum_strokes(Vec3::ZERO, Vec3::X * 3., |a,b| runs.push((a.x,b.x)));
-    assert_eq!(runs, [(0.,1.6),(1.9,2.2),(2.5,3.)]);
+    datum_strokes(Vec3::ZERO, Vec3::X * 4.1, |a,b| runs.push((a.x,b.x)));
+    assert_eq!(runs.len(), 3);
+    for (run, wanted) in runs.iter().zip([(0.,1.6),(1.9,2.2),(2.5,4.1)]) {
+        assert!((run.0-wanted.0).abs()<1e-5 && (run.1-wanted.1).abs()<1e-5, "{runs:?}");
+    }
+    // whatever its length, both ends are drawn; a short one is drawn whole
+    for length in [2.0f32, 3.0, 7.3, 21.9] {
+        let mut runs = Vec::new();
+        datum_strokes(Vec3::ZERO, Vec3::X * length, |a,b| runs.push((a.x,b.x)));
+        assert!(runs[0].0 == 0.0 && (runs.last().unwrap().1 - length).abs() < 1e-4, "{length}: {runs:?}");
+    }
     datum_strokes(Vec3::ZERO, Vec3::ZERO, |_,_| panic!());
 }
 
@@ -84,6 +97,14 @@ pub fn extended_2d(a: [f64; 2], b: [f64; 2]) -> ([f64; 2], [f64; 2]) {
 }
 /// How close a click must come to a grid line to pick it (logical pixels).
 pub const PICK: f32 = 5.0;
+/// The same where the click hits no element: nothing else is meant there.
+pub const PICK_FREE: f32 = 10.0;
+
+/// Whether a grid line stands upright, as in a section or an elevation: it has its bubble at its
+/// upper end (its second) only.
+pub fn upright(line: &GridLine) -> bool {
+    (line.a[0] - line.b[0]).abs() < 1e-4 && (line.a[1] - line.b[1]).abs() < 1e-4 && line.b[2] > line.a[2]
+}
 /// How far apart on screen two levels must be to both be named: a name above and a height below
 /// each (logical pixels).
 const LEVEL_GAP: f32 = 28.0;
@@ -132,6 +153,8 @@ pub struct GridOverlay {
     /// the order the levels are drawn); what these do not hold shows.
     pub dims_seen: Vec<bool>,
     pub levels_seen: Vec<[bool; 2]>,
+    /// The areas of levels to fill lightly: their corners, one after the other.
+    pub areas: Vec<[Vec3; 4]>,
 }
 
 pub fn project(view_proj: &Mat4, size: (f32, f32), world: Vec3) -> Option<Point> {
@@ -175,7 +198,8 @@ pub(crate) fn draw_padlock(frame: &mut Frame, at: Point, ink: Color, fill: Color
 /// clip depths `za` and `zb`; `wa` and `wb` in the world), when within [`PICK`] and `seen` keeps the
 /// world point of the line there.
 #[allow(clippy::too_many_arguments)]
-fn near_line(a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec3, cursor: Point, seen: &impl Fn(Vec3) -> bool) -> Option<f32> {
+#[allow(clippy::too_many_arguments)]
+fn near_line(reach: f32, a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec3, cursor: Point, seen: &impl Fn(Vec3) -> bool) -> Option<f32> {
     // the nearest point of the line on screen, and that point on the line in the world (1/w goes
     // linearly over the screen)
     let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -186,25 +210,28 @@ fn near_line(a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec3, cursor: P
     let s = (((cursor.x - a.x) * dx + (cursor.y - a.y) * dy) / length2).clamp(0.0, 1.0);
     let d = Point::new(a.x + s * dx, a.y + s * dy).distance(cursor);
     let t = (s / zb) / ((1.0 - s) / za + s / zb);
-    (d <= PICK && seen(wa.lerp(wb, t))).then_some(d)
+    (d <= reach && seen(wa.lerp(wb, t))).then_some(d)
 }
 
 /// The grid (of the model) under screen point `cursor` among the datum lines drawn: inside one of
 /// its bubbles (always seen: they are drawn on top), or within `PICK` pixels of its line where
 /// `seen` keeps the world point of the line there (something in front of it hides it). A bubble
 /// goes before a line, then the nearest. Levels are not picked.
-pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, seen: impl Fn(Vec3) -> bool) -> Option<usize> {
+pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, reach: f32, seen: impl Fn(Vec3) -> bool) -> Option<usize> {
     let mut best: Option<((u8, f32), usize)> = None;
     for datum in datums {
         let (DatumKind::Grid(i), grid) = (datum.kind, &datum.line) else { continue };
-        let (wa, wb) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
+        // as it is drawn: on past its ends to its bubbles
+        let (ea, eb) = if datum.clipped.is_some() { (grid.a, grid.b) } else { extended(grid.a, grid.b) };
+        let (wa, wb) = (Vec3::from_array(ea), Vec3::from_array(eb));
         let (Some((a, za)), Some((b, zb))) = (project_w(view_proj, size, wa), project_w(view_proj, size, wb)) else { continue };
+        let foot = usize::from(upright(grid));
         // (a small bubble is still picked within a few pixels of it)
-        let bubble = datum.bubbles(view_proj, size).and_then(|ends| ends.iter().filter(|(c, r)| c.distance(cursor) <= r.max(PICK)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
+        let bubble = datum.bubbles(view_proj, size).and_then(|ends| ends.iter().skip(foot).filter(|(c, r)| c.distance(cursor) <= r.max(reach)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
         let rank = match bubble {
             Some(d) => (0, d),
             None => {
-                match near_line(a, za, b, zb, wa, wb, cursor, &seen) {
+                match near_line(reach, a, za, b, zb, wa, wb, cursor, &seen) {
                     Some(d) => (1, d),
                     None => continue,
                 }
@@ -219,13 +246,13 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
 
 /// The level (its elevation, metres) whose line in a section or elevation lies within `PICK`
 /// pixels of screen point `cursor`, the nearest; `seen` as for [`grid_at`].
-pub fn level_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, seen: impl Fn(Vec3) -> bool) -> Option<f64> {
+pub fn level_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, reach: f32, seen: impl Fn(Vec3) -> bool) -> Option<f64> {
     let mut best: Option<(f32, f64)> = None;
     for datum in datums {
         let DatumKind::Level(elevation) = datum.kind else { continue };
         let (wa, wb) = (Vec3::from_array(datum.line.a), Vec3::from_array(datum.line.b));
         let (Some((a, za)), Some((b, zb))) = (project_w(view_proj, size, wa), project_w(view_proj, size, wb)) else { continue };
-        if let Some(d) = near_line(a, za, b, zb, wa, wb, cursor, &seen) {
+        if let Some(d) = near_line(reach, a, za, b, zb, wa, wb, cursor, &seen) {
             if best.is_none_or(|(r, _)| d < r) {
                 best = Some((d, elevation));
             }
@@ -389,6 +416,19 @@ impl<Message> canvas::Program<Message> for GridOverlay {
         let _timed = crate::frame_log::canvas("GridOverlay");
         let mut frame = Frame::new(renderer, bounds.size());
         let size = (bounds.width, bounds.height);
+        // the area of the level picked, lightly
+        for corners in &self.areas {
+            let shown: Option<Vec<Point>> = corners.iter().map(|c| project(&self.view_proj, size, *c)).collect();
+            if let Some([first, rest @ ..]) = shown.as_deref() {
+                let area = Path::new(|p| {
+                    p.move_to(*first);
+                    rest.iter().for_each(|q| p.line_to(*q));
+                    p.close();
+                });
+                frame.fill(&area, Color { a: 0.10, ..PICKED });
+                frame.stroke(&area, canvas::Stroke::default().with_color(PICKED).with_width(1.5));
+            }
+        }
         // the levels' marks, named where they are not too close together
         let levels: Vec<(Point, Point, &Datum, f64)> = self
             .datums
@@ -493,7 +533,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
             }
             let hidden = |end: usize| !picked && matches!(datum.kind, DatumKind::Grid(g) if self.seen.get(g).is_some_and(|s| !s[end]));
             for (end, GridHead { centre: c, radius, font }) in ends.into_iter().enumerate() {
-                if hidden(end) {
+                if hidden(end) || (end == 0 && upright(grid)) {
                     continue;
                 }
                 if c.x < -radius || c.y < -radius || c.x > size.0 + radius || c.y > size.1 + radius {
@@ -821,13 +861,13 @@ mod tests {
         let datums = [level("0", 0.0, 0.0), level("1", 6.0, 3.0), Datum { clipped: None, line: GridLine { name: "A".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] }, kind: DatumKind::Grid(0) }];
         let at = |x: f32, y: f32| project(&vp, size, Vec3::new(x, y, 0.0)).unwrap();
         let all = |_: Vec3| true;
-        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), all), Some(3.0));
+        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), PICK, all), Some(3.0));
         let beside = at(-5.0, 0.0);
-        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK - 1.0), all), Some(0.0));
-        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK + 3.0), all), None);
+        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK - 1.0), PICK, all), Some(0.0));
+        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK + 3.0), PICK, all), None);
         // a grid line is not a level
-        assert_eq!(level_at(&vp, size, &datums, at(0.0, -5.0), all), None);
-        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), |_| false), None);
+        assert_eq!(level_at(&vp, size, &datums, at(0.0, -5.0), PICK, all), None);
+        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), PICK, |_| false), None);
     }
 
     #[test]
@@ -848,7 +888,7 @@ mod tests {
                 assert!(h.radius > base && h.font > 0.0 && h.font <= base);
                 assert!(h.radius > h.font * (0.5 * grid_text_width(name) + 0.15));
                 let edge = Point::new(h.centre.x, h.centre.y + h.radius - 0.5);
-                assert_eq!(grid_at(&vp, size, std::slice::from_ref(&datum), edge, |_| false), Some(7));
+                assert_eq!(grid_at(&vp, size, std::slice::from_ref(&datum), edge, PICK, |_| false), Some(7));
             }
         }
     }
@@ -874,23 +914,23 @@ mod tests {
         let near = |p: Point, dx: f32, dy: f32| Point::new(p.x + dx, p.y + dy);
         let all = |_: Vec3| true;
         // on the line, a few pixels beside it, too far beside it
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), all), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK - 1.0), all), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK + 3.0), all), None);
-        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 6.0), 2.0, 0.0), all), Some(1));
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, all), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK - 1.0), PICK, all), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK + 3.0), PICK, all), None);
+        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 6.0), 2.0, 0.0), PICK, all), Some(1));
         // where they cross the nearer one wins
-        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 0.0), 1.0, 3.0), all), Some(1));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 0.0), 1.0, 3.0), PICK, all), Some(1));
         // the line is hidden where something lies in front of it; its bubble is not
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 4.0), all), None);
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 4.0), PICK, all), None);
         let [_, end] = bubble_centres(&vp, size, &lines[0]).unwrap();
         let hidden = |_: Vec3| false;
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), hidden), None);
-        assert_eq!(grid_at(&vp, size, &grids, end, hidden), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, hidden), None);
+        assert_eq!(grid_at(&vp, size, &grids, end, PICK, hidden), Some(0));
         let radius = bubbles(&vp, size, &lines[0]).unwrap()[1].1;
-        assert_eq!(grid_at(&vp, size, &grids, near(end, radius.max(PICK) - 2.0, 0.0), hidden), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(end, radius.max(PICK) - 2.0, 0.0), PICK, hidden), Some(0));
         // the point tested is where the pointer is on the line, in the world
         let left = |w: Vec3| w.x < 0.0;
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), left), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, at(5.0, 0.0), left), None);
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, left), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, at(5.0, 0.0), PICK, left), None);
     }
 }

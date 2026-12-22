@@ -1,0 +1,136 @@
+//! The tables on the sheet of an assembly, made again from the model with every change of it: the
+//! bending schedule of the bars in its elements and the list of what is cast in them. Each is a
+//! view of its own that shows nothing of the model (`schedule` in its presentation says which
+//! table, of which group), so it stands on a sheet and moves there as any view.
+
+use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
+use bim_core::{Element, ElementId, Model, Shape};
+use openaec_ui::Language;
+use std::collections::BTreeMap;
+
+/// The height of a row, and the room before and after a text (millimetres on paper).
+const ROW: f64 = 5.0;
+const PAD: f64 = 1.5;
+/// The height of the title (metres on paper).
+const TITLE: f64 = 0.0035;
+
+/// The rows of the bending schedule: per row its element, its cells and its weight (kg). They are
+/// marked 1, 2, 3 … through the project.
+pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+    use bim_core::reinforcement::{BarKind, BarShape};
+    let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
+    let mut rows = Vec::new();
+    for e in model.iter() {
+        let Some(Ok(bars)) = crate::element_props::bars_of(model, e) else { continue };
+        for bar in bars {
+            // (an extra by what it is for: additional bars, a starter net)
+            let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
+            let kind = match bar.kind {
+                BarKind::Top => words[11],
+                BarKind::Bottom => words[12],
+                BarKind::Stirrup => words[13],
+                BarKind::NetBottom => words[14],
+                BarKind::NetTop => words[15],
+                BarKind::Extra => words[17],
+                BarKind::Lying => words[20],
+                BarKind::Standing => words[21],
+            };
+            let (form, legs) = match bar.shape {
+                BarShape::Straight => (words[16], None),
+                BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
+                BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
+                BarShape::Starter(a, b) => (words[19], Some((a, b))),
+            };
+            let cells = [
+                e.name.clone(),
+                (rows.len() + 1).to_string(),
+                sort.unwrap_or(kind).to_string(),
+                mm(bar.diameter),
+                bar.count.to_string(),
+                form.to_string(),
+                legs.map_or(String::new(), |(a, _)| mm(a)),
+                legs.map_or(String::new(), |(_, b)| mm(b)),
+                mm(bar.length),
+                format!("{:.1}", bar.weight()),
+            ];
+            rows.push((e.id, cells, bar.weight()));
+        }
+    }
+    rows
+}
+
+/// What is cast in the elements `members`: per kind and size how many, and in what.
+fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<String>> {
+    let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
+    let mut kinds: BTreeMap<(String, String, String), (usize, Vec<String>)> = BTreeMap::new();
+    for e in members.iter().filter_map(|id| model.get(*id)) {
+        let (Some(c), Shape::Point(p)) = (&e.cast_in, &e.shape) else { continue };
+        let said = if c.designation.is_empty() { c.kind.designation(p.size) } else { c.designation.clone() };
+        let (count, hosts) = kinds.entry((c.kind.name(l == Language::Dutch).to_string(), said, mm(p.size.z))).or_default();
+        *count += 1;
+        let host = model.get(c.host).map_or(String::new(), |h: &Element| h.name.clone());
+        if !host.is_empty() && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    kinds.into_iter().map(|((kind, said, long), (count, mut hosts))| {
+        hosts.sort();
+        vec![kind, said, long, count.to_string(), hosts.join(", ")]
+    }).collect()
+}
+
+/// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
+/// the table, from the upper left corner at the origin.
+pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22]) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+    let of = &plan.presentation["schedule"];
+    let (what, group) = (of["of"].as_str()?.to_string(), of["group"].as_u64()?);
+    let l = crate::app::widgets::standalone_language();
+    let members = model.group(group).map(|g| g.members.clone()).unwrap_or_default();
+    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "bars" {
+        // by its mark first: that is what the labels in the plan say
+        let own: Vec<_> = bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect();
+        let total: f64 = own.iter().map(|r| r.2).sum();
+        let mut rows = vec![vec![words[2], words[1], words[3], words[4], words[5], words[6], words[7], words[8], words[9], words[10]].into_iter().map(str::to_string).collect::<Vec<_>>()];
+        rows.extend(own.into_iter().map(|(_, mut cells, _)| {
+            cells.swap(0, 1);
+            cells.to_vec()
+        }));
+        let mut last = vec![String::new(); 10];
+        (last[1], last[9]) = (l.text("totaal", "total").to_string(), format!("{total:.1}"));
+        rows.push(last);
+        (words[0], rows, &[3, 4, 6, 7, 8, 9])
+    } else {
+        let mut rows = vec![[l.text("Soort", "Kind"), l.text("Aanduiding", "Designation"), l.text("Lengte (mm)", "Length (mm)"), l.text("Aantal", "Number"), l.text("In", "In")].map(str::to_string).to_vec()];
+        rows.extend(cast_in_rows(model, &members, l));
+        (l.text("Instortvoorzieningen", "Cast-in items"), rows, &[2, 3])
+    };
+    if rows.len() == 1 {
+        rows.push(vec![l.text("geen", "none").to_string()]);
+    }
+    let face = crate::typeface::Face::default();
+    let wide = |text: &str| f64::from(face.measure(text, (NOTE_HEIGHT * 10_000.0) as f32)) / 10.0;
+    let columns = rows[0].len();
+    let widths: Vec<f64> = (0..columns).map(|c| rows.iter().filter_map(|r| r.get(c)).map(|t| wide(t)).fold(0.0, f64::max) + 2.0 * PAD).collect();
+    let edge: Vec<f64> = std::iter::once(0.0).chain(widths.iter().scan(0.0, |x, w| { *x += w; Some(*x) })).collect();
+    let full = edge[columns];
+    // millimetres on paper, down from the top, in metres of the drawing
+    let unit = plan.scale / 1000.0;
+    let at = |x: f64, y: f64| [x * unit, -y * unit];
+    let note = |x: f64, y: f64, text: &str, size: f64, align: Align| Note { at: at(x, y), text: text.to_string(), size, align, angle: 0.0, level: false, ty: None, face: face.clone() };
+    let mut notes = vec![note(0.0, 5.0, title, TITLE, Align::Left)];
+    let top = 8.0;
+    let bottom = top + rows.len() as f64 * ROW;
+    for (r, row) in rows.iter().enumerate() {
+        let foot = top + (r + 1) as f64 * ROW - 1.4;
+        for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
+            // (figures stand under each other by their last)
+            let (x, align) = if numbers.contains(&c) { (edge[c + 1] - PAD, Align::Right) } else { (edge[c] + PAD, Align::Left) };
+            notes.push(note(x, foot, text, NOTE_HEIGHT, align));
+        }
+    }
+    let mut lines: Vec<[[f64; 2]; 2]> = edge.iter().map(|x| [at(*x, top), at(*x, bottom)]).collect();
+    lines.extend((0..=rows.len()).map(|r| top + r as f64 * ROW).map(|y| [at(0.0, y), at(full, y)]));
+    // (a hair of room, so the outer lines are not cut by the crop)
+    plan.crop = Some((at(-0.2, bottom + 0.2), at(full + 0.2, 0.0)));
+    Some((notes, lines))
+}

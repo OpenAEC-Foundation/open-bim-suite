@@ -41,7 +41,7 @@ impl Studio {
         } };
         let screen = column![
             self.title_bar(look),
-            w::ribbon_tabs(look, l.text("Bestand", "File"), Some(Msg::Backstage(!self.backstage)), &tabs, if folded { usize::MAX } else { self.ribbon_tab.min(tabs.len() - 1) }, Msg::RibbonTab),
+            self.ribbon_tab_row(look, &tabs, folded),
             // Bestand takes the place of the ribbon and the documents until it closes
             if self.backstage {
                 self.backstage_view(look)
@@ -62,6 +62,33 @@ impl Studio {
         }
         // the window has no system frame (the shell draws the title bar), so its edges resize it here
         crate::resize_frame::resize_frame(iced::widget::Stack::with_children(layers), !self.maximized && cfg!(not(target_arch = "wasm32")), Msg::ResizeEdge)
+    }
+
+    /// The tabs of the ribbon, which can be dragged into another order, and at the right the fields
+    /// of work the Modeller's ribbon is set for.
+    fn ribbon_tab_row<'a>(&'a self, look: Look, names: &[&'a str], folded: bool) -> Element<'a, Msg> {
+        let l = self.l();
+        let c = look.color;
+        let tabs = w::ribbon_tabs(look, l.text("Bestand", "File"), Some(Msg::Backstage(!self.backstage)), names, if folded { usize::MAX } else { self.ribbon_tab.min(names.len() - 1) }, Msg::RibbonTab);
+        if self.compact() {
+            return tabs;
+        }
+        let tabs = super::reorder::reorder(tabs, super::reorder::Items { count: names.len(), first: 1, step: 1 }, c.accent, Msg::RibbonTabMove);
+        // (in a narrow window they are on the Ribbon page of the settings)
+        if self.product() != Product::Modeller || self.width < 1000.0 {
+            return tabs;
+        }
+        let checks = container(self.discipline_checks(look, true)).height(openaec_ui::design::tokens::shell::RIBBON_TABS).align_y(iced::Alignment::Center).padding([0, 10]).style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() });
+        row![tabs, checks].into()
+    }
+
+    /// A check mark for every field of work, and one for all of them.
+    fn discipline_checks(&self, look: Look, in_row: bool) -> Element<'_, Msg> {
+        let l = self.l();
+        let every = Discipline::ALL.iter().all(|d| self.discipline_on(*d));
+        let mut checks: Vec<Element<'_, Msg>> = Discipline::ALL.iter().map(|&d| w::checkbox(look, d.label(l), self.discipline_on(d), Some(move |on| Msg::Discipline(Some(d), on)))).collect();
+        checks.push(w::checkbox(look, l.text("Alles", "All"), every, Some(|on| Msg::Discipline(None, on))));
+        if in_row { row(checks).spacing(12).align_y(iced::Alignment::Center).into() } else { column(checks).spacing(8).into() }
     }
 
     /// The snaps of the Modeller at the right of the status bar, each a switch: on in the accent
@@ -288,15 +315,25 @@ impl Studio {
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
                 (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
-                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"])]),
+                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
-                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["selection.layer"])]),
+                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["object.reveal-hidden", "object.unhide"]), smalls(&["selection.layer", "selection.instances", "selection.instances-view"])]),
                 // (the section that is drawn as a view first: two clicks in the plan or the model)
                 (l.text("Doorsnede", "Section"), vec![large("annotate.section"), large("section.box"), large("section.plane"), smalls(&["section.flip", "section.selection", "section.fill"]), smalls(&["section.reset"])]),
                 (l.text("Meten", "Measure"), measure),
                 (l.text("Extra", "More"), vec![large("view.explode"), smalls(&["view.left", "view.right"])]),
             ]
+        };
+        // what is done with what is selected, at the right of a modelling tab: selecting, the
+        // changes, the tools of two lines and the offset (on the plan shown), and grouping
+        let modify = |grouping: bool| {
+            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split"])];
+            if grouping {
+                parts.push(smalls(&["model.group", "model.ungroup"]));
+            }
+            parts.push(large("model.delete"));
+            (l.text("Wijzigen", "Modify"), parts)
         };
         let groups: Vec<(&'static str, Vec<RibbonPart>)> = match page {
             RibbonPage::Home => {
@@ -323,25 +360,28 @@ impl Studio {
             // two selected elements, and changes. New, open and save are on the File page and in
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
-                (l.text("Selecteren", "Select"), vec![large("model.select")]),
-                // the changes come right after selecting, where they show in a narrow window too: move,
-                // copy, the array and the rest are what is done with what was just selected
-                // (with the tools of two lines and the offset, which work on the plan shown: the
-                // changes have one heading on this tab, as they have one row of letters)
-                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), large("model.delete")]),
-                // what the building is set out on: its grid lines and its levels
-                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), smalls(&["model.ceiling", "model.ceiling-room", "model.ramp"])]),
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
+                // a door and a window are one button, the Frame; the stair is an object too
+                (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair"), smalls(&["studio.quick-frame", "studio.quick-stair"]), smalls(&["stair.place", "stair.detail", "stair.export"])]),
+                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
-                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
-                (l.text("Puntvormig", "Point"), vec![large("model.point")]),
-                // a door and a window are one button, the Frame; the stair is an object too
-                (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
-                (l.text("Snel plaatsen","Quick place"), vec![smalls(&["studio.quick-stair", "studio.quick-frame"]),smalls(&["stair.place", "stair.detail", "stair.export"])]),
                 (l.text("Verbinding", "Connection"), vec![large("model.connector"), large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
+                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in")]),
+                // what the building is set out on: its grid lines and its levels
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
+                (l.text("Nummering", "Numbering"), vec![large("model.number")]),
+                modify(true),
+            ],
+            // drawing in 3D without choosing what it is: a face on the work plane, pushed up to a
+            // body, and what is done with what was made
+            RibbonPage::Free => vec![
+                (l.text("Tekenen", "Draw"), ["free.line", "free.rectangle", "free.circle", "free.arc"].map(large).into()),
+                (l.text("Vorm", "Shape"), vec![large("free.push"), large("sketch.finish"), large("sketch.cancel")]),
+                (l.text("Groep", "Group"), vec![large("model.group"), large("model.ungroup")]),
+                modify(false),
             ],
             // building services, by discipline as other BIM modellers have them: air, water and
             // power. Where two runs of one kind meet, their fitting (a bend, a tee) is a connection
@@ -355,7 +395,7 @@ impl Studio {
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
                 (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.cut", "model.apart"])]),
-                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "model.delete"])]),
+                modify(true),
             ],
             // the project as its IFCX file has it: the ways to look at it, and saving it
             RibbonPage::Ifcx => vec![
@@ -366,7 +406,7 @@ impl Studio {
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
                 (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
-                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"])]),
+                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"]), smalls(&["project.isometric"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
             ],
@@ -375,8 +415,8 @@ impl Studio {
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
                 (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"])]),
-                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.region", "draw.mask"])]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.edit", "model.delete"])]),
                 (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
             ],
@@ -433,7 +473,7 @@ impl Studio {
             RibbonPage::Platform => vec![
                 (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add"])]),
                 (l.text("Camera", "Camera"), vec![large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"])]),
-                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"])]),
+                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["object.reveal-hidden", "object.unhide"])]),
                 (l.text("Doorsnede", "Section"), vec![large("section.box"), smalls(&["section.plane", "section.reset"])]),
                 (l.text("Meten", "Measure"), vec![smalls(first_tools), smalls(&["measure.clear"])]),
             ],
@@ -474,9 +514,11 @@ impl Studio {
             ],
         };
         let mut groups = groups;
-        // a floor, roof or zone selected: the way into its sketch, in the group its tools take
+        // a floor, roof or zone selected: the way into its sketch, among what is done with it
         if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_none() && self.app.has_sketch_selection() {
-            groups.insert(0, (l.text("Schets", "Sketch"), vec![large("sketch.edit")]));
+            if let Some((_, parts)) = groups.iter_mut().find(|g| is_modify(g)) {
+                parts.insert(2, large("sketch.edit"));
+            }
         }
         groups
     }
@@ -484,7 +526,7 @@ impl Studio {
     fn ribbon(&self, look: Look) -> Element<'_, Msg> {
         let _timing = crate::frame_log::canvas("ribbon");
         // without the groups switched off in the settings
-        let groups: Vec<(&'static str, Vec<RibbonPart>)> = self.ribbon_groups().into_iter().filter(|g| !self.prefs.ribbon_hidden.iter().any(|k| k == group_key(g))).collect();
+        let mut groups = self.ribbon_groups_shown();
         // drawn to fit the window: where the ribbon is wider, its groups show their small
         // buttons as icons only, from the last group back; narrower still, it scrolls sideways
         let commands = self.commands_of_view();
@@ -503,10 +545,23 @@ impl Studio {
         let folded_width = |label: &str| (label.chars().count() as f32 * 6.6).max(56.0) + 13.0;
         let mut icons = vec![false; groups.len()];
         let mut folded = vec![false; groups.len()];
+        // while something is selected its changes are large buttons, where the window has room for
+        // them beside the other groups (folded, if need be)
+        let changes = groups.iter().position(is_modify);
+        if let Some(k) = changes.filter(|_| !self.compact() && self.has_selection()) {
+            let big = large_modify(&groups[k]);
+            let others: f32 = groups.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, g)| folded_width(g.0).min(group_width(g, true))).sum();
+            if others + group_width(&big, false) <= self.width {
+                groups[k] = big;
+            }
+        }
+        let groups = groups;
+        // from the last group back, the changes last of all: they are what a selection is for
+        let back: Vec<usize> = (0..groups.len()).rev().filter(|k| Some(*k) != changes).chain(changes).collect();
         let width = |icons: &[bool], folded: &[bool]| {
             groups.iter().zip(icons).zip(folded).map(|((g, i), f)| if *f { folded_width(g.0) } else { group_width(g, *i) }).sum::<f32>()
         };
-        for k in (0..groups.len()).rev() {
+        for &k in &back {
             if width(&icons, &folded) <= self.width {
                 break;
             }
@@ -514,17 +569,21 @@ impl Studio {
         }
         // narrower still: the groups fold into one button each, from the last group back; the
         // button opens the group's tools as a menu
-        for k in (0..groups.len()).rev() {
+        // (what is built with most, the walls and floors and the columns and beams, folds last)
+        let core = |k: &usize| matches!(group_key(&groups[*k]), "model.wall" | "model.column");
+        for &k in back.iter().filter(|k| !core(k)).chain(back.iter().filter(|k| core(k))).filter(|k| Some(**k) != changes) {
             if width(&icons, &folded) <= self.width {
                 break;
             }
-            // Keep the two linked editors directly accessible on compact ribbons.
-            if group_key(&groups[k]) != "model.frame" && folded_width(groups[k].0) < group_width(&groups[k], icons[k]) {
+            if folded_width(groups[k].0) < group_width(&groups[k], icons[k]) {
                 folded[k] = true;
             }
         }
         let fits = width(&icons, &folded) <= self.width;
-        let groups: Vec<Element<'_, Msg>> = groups
+        let count = groups.len();
+        let scrolls = self.compact() || !fits;
+        let at_right = !scrolls && count > 1 && changes == Some(count - 1);
+        let mut groups: Vec<Element<'_, Msg>> = groups
             .iter()
             .zip(icons.iter().zip(&folded))
             .map(|(group, (icons, folded))| {
@@ -565,7 +624,13 @@ impl Studio {
                 w::ribbon_group(look, label, parts)
             })
             .collect();
-        if self.compact() || !fits {
+        // the changes stand at the right of the window
+        if at_right {
+            if let Some(changes) = groups.pop() {
+                groups.push(row![Space::new().width(Length::Fill), changes].height(Length::Fill).into());
+            }
+        }
+        if scrolls {
             // narrower than the ribbon: it scrolls sideways (a finger drags it)
             use iced::widget::scrollable::{Direction, Scrollbar};
             let c = look.color;
@@ -577,7 +642,13 @@ impl Studio {
                 .style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() })
                 .into();
         }
-        w::ribbon(look, groups)
+        // a group is dragged to another place by any part of it
+        super::reorder::reorder(w::ribbon(look, groups), super::reorder::Items { count, first: 0, step: 2 }, look.color.accent, Msg::RibbonMove)
+    }
+
+    /// Whether something the ribbon's changes work on is selected.
+    fn has_selection(&self) -> bool {
+        !self.app.selected_modelled().is_empty() || self.app.drawn_picked().is_some() || !self.app.picked_modelled_grids().is_empty() || self.app.mark_to_transform().is_some() || self.app.picked_level_now().is_some()
     }
 
     fn tool_id(tool: Tool) -> &'static str {
@@ -1017,6 +1088,15 @@ impl Studio {
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
                         w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::mono_label(look, "Gizmo"),
+                        {
+                            use crate::app::kinds::modeller::gizmo::GizmoSwitch;
+                            let parts = self.app.gizmo_parts;
+                            std::iter::once(GizmoSwitch::Shown).chain(GizmoSwitch::PARTS).fold(column![].spacing(6), |rows, switch| {
+                                let on = (switch == GizmoSwitch::Shown || parts.shown).then_some(move |_| Msg::App(Message::ToggleGizmo(switch)));
+                                rows.push(w::checkbox(look, switch.label(l), parts.has(switch), on))
+                            })
+                        },
                         w::mono_label(look, l.text("Muisknoppen", "Mouse buttons")),
                         mouse_button_row(look, l, l.text("Linkermuisknop slepen", "Left button drag"), buttons.left, move |a| MouseButtons { left: a, ..buttons }),
                         mouse_button_row(look, l, l.text("Wiel ingedrukt slepen", "Wheel pressed drag"), buttons.middle, move |a| MouseButtons { middle: a, ..buttons }),
@@ -1043,7 +1123,12 @@ impl Studio {
                             let shown = !hidden.iter().any(|k| k == key);
                             list = list.push(w::checkbox(look, group.0, shown, Some(move |on| Msg::RibbonGroup(key, on))));
                         }
-                        settings_scrolled(list.push(w::button(look, l.text("Alle groepen tonen", "Show all groups"), K::Secondary, D::Compact, None, (!hidden.is_empty()).then_some(Msg::RibbonReset))).into())
+                        if self.product() == Product::Modeller {
+                            list = list.push(w::secondary(look, l.text("De vakgebieden waarvoor het lint van de Modeller is ingericht.", "The fields of work the Modeller's ribbon is set for."))).push(self.discipline_checks(look, false));
+                        }
+                        list = list.push(w::secondary(look, l.text("Sleep een tabblad of een groep van het lint om de volgorde te veranderen.", "Drag a tab or a group of the ribbon to change the order.")));
+                        let changed = !hidden.is_empty() || !self.prefs.ribbon_order.is_empty();
+                        settings_scrolled(list.push(w::button(look, l.text("Lint herstellen", "Reset the ribbon"), K::Secondary, D::Compact, None, changed.then_some(Msg::RibbonReset))).into())
                     }
                     // the extension manager: every integrated tool, on the switch or not
                     SettingsPage::Extensions => {

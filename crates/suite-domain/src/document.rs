@@ -110,19 +110,23 @@ impl Document {
                 let elevation = micrometres(*z as f64);
                 // the path the file names the level by, so its elements and plans still find it
                 let named = model.project.level_paths.iter().find(|(n, _)| n == name).map(|(_, path)| path.clone());
-                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{elevation}"))), name: name.clone(), elevation, added: false }
+                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{elevation}"))), name: name.clone(), elevation, added: false, area: None }
             })
             .collect();
         let branches = &model.project.level_branches;
         if !branches.is_empty() {
             levels.retain(|l| !branches.values().any(|b| b.name == l.name && micrometres(b.elevation as f64) == l.elevation));
             levels.extend(branches.iter().map(|(path,b)| Level {
-                path: path.clone(), name:b.name.clone(), elevation:micrometres(b.elevation as f64), added:false,
+                path: path.clone(), name:b.name.clone(), elevation:micrometres(b.elevation as f64), added:false, area: None,
             }));
         }
         // Repeated storey references would traverse the same subtree twice on reopen.
         let mut paths = std::collections::HashSet::new();
         levels.retain(|level| paths.insert(level.path.clone()));
+        // how far they reach is the document's own
+        for level in &mut levels {
+            level.area = self.levels.iter().find(|l| l.path == level.path).and_then(|l| l.area);
+        }
         let taken = |name: &str, levels: &[Level]| levels.iter().any(|l| same_name(&l.name, name));
         let kept: Vec<Level> = self.levels.drain(..).filter(|l| l.added).collect();
         for level in kept {
@@ -139,7 +143,7 @@ impl Document {
             self.reference_height = Some(micrometres(height));
         }
         self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
-        self.retext_level_marks();
+        self.retext_level_marks(true);
     }
 
     fn sort(&mut self) {

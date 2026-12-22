@@ -49,8 +49,56 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
             Shape::Planar(p @ bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { .. }, .. }) => Some(format!("{:.0}", p.total_thickness() * 1000.0)),
             _ => None,
         },
+        LabelField::Designation => element.cast_in.as_ref().map(|c| if c.designation.is_empty() { element.name.clone() } else { c.designation.clone() }),
+        // (with its mark, which takes the whole model: see `said_of`)
+        LabelField::Reinforcement => reinforcement(element, None),
         LabelField::Text(text) => Some(text),
     }
+}
+
+/// The nets of a slab or a wall ("(3) #Ø8-150", a second net after a slash; `mark` is its first in
+/// the bending schedule), then on lines of their own the starter bars at its foot and the hairpins
+/// over its head. `None` for an element without nets.
+fn reinforcement(element: &Element, mark: Option<usize>) -> Option<String> {
+    use bim_core::reinforcement::{Extra, Net};
+    let l = crate::app::widgets::standalone_language();
+    let nets = element.nets.as_ref()?;
+    let pitch = |diameter: f64, spacing: f64| format!("Ø{:.0}-{:.0}", diameter * 1000.0, spacing * 1000.0);
+    let net = |n: &Net| format!("#{}", pitch(n.diameter, n.spacing));
+    let mut said = mark.map_or(String::new(), |m| format!("({m}) ")) + &net(&nets.bottom);
+    if let Some(top) = &nets.top {
+        said += &format!(" / {}", net(top));
+    }
+    for extra in &element.extras {
+        match extra {
+            Extra::Starters { diameter, spacing, .. } | Extra::HeadHairpins { diameter, spacing, .. } | Extra::Line { diameter, spacing, .. } => said += &format!("\n+ {} {}", crate::element_props::sort_name(extra.sort(), l), pitch(*diameter, *spacing)),
+            _ => {}
+        }
+    }
+    Some(said)
+}
+
+/// The first mark every reinforced element has in the bending schedule.
+fn first_marks(model: &bim_core::Model) -> std::collections::HashMap<ElementId, usize> {
+    let mut next = 1;
+    model.iter().filter_map(|e| {
+        let rows = crate::element_props::bars_of(model, e)?.ok()?.len();
+        next += rows;
+        Some((e.id, next - rows))
+    }).collect()
+}
+
+/// [`field_value`], with the marks of the bending schedule.
+fn said_of(element: &Element, field: LabelField, levels: &[(String, String)], grid: &bim_core::TileGrid, marks: &std::collections::HashMap<ElementId, usize>) -> Option<String> {
+    match field {
+        LabelField::Reinforcement => reinforcement(element, marks.get(&element.id).copied()),
+        field => field_value(element, field, levels, grid),
+    }
+}
+
+/// How many letters the longest line of a text has.
+fn longest(text: &str) -> usize {
+    text.lines().map(|line| line.chars().count()).max().unwrap_or(0)
 }
 
 /// What `field` says of an element that was read from a file: of its properties (the first of the
@@ -68,6 +116,8 @@ pub fn read_field_value(props: &[(String, String)], size: [f64; 3], field: Label
         LabelField::Length => Some(format!("{:.2}", size[0])),
         LabelField::Height => Some(format!("{:.2}", size[2])),
         LabelField::Thickness => Some(format!("{:.0}", size[1] * 1000.0)),
+        LabelField::Reinforcement => prop(&["Reinforcement"]),
+        LabelField::Designation => prop(&["Designation", "Reference", "Name"]),
         LabelField::Text(text) => Some(text),
     }
 }
@@ -198,7 +248,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None };
     let mut lines = Vec::new();
     let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
-    let (half_w, half_h) = (said.chars().count() as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
+    let (half_w, half_h) = (longest(&said) as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
     if ty.frame {
         let corner = |x: f64, y: f64| (at + turn * x + up * y).to_array();
         let (a, b, c, d) = (corner(-half_w, -half_h), corner(half_w, -half_h), corner(half_w, half_h), corner(-half_w, half_h));
@@ -267,6 +317,39 @@ pub impl App {
             self.document.set_label_type(ty);
         }
         set.labels.len()
+    }
+
+    /// The marks of the bending schedule, when one of `labels` says them; else none, as they take
+    /// the bars of the whole model.
+    fn marks_said<'a>(&self, labels: impl IntoIterator<Item = &'a Label>, types: &[LabelType]) -> std::collections::HashMap<ElementId, usize> {
+        let says = |label: &Label| types.iter().any(|t| t.name == label.ty && t.fields.contains(&LabelField::Reinforcement));
+        if labels.into_iter().any(says) { first_marks(&self.modeller.model) } else { Default::default() }
+    }
+
+    /// See [`App::label_says`].
+    fn label_says_impl(&self, element: ElementId, ty: &str) -> String {
+        let (Some(e), Some(ty)) = (self.modeller.model.get(element), self.document.label_type(ty)) else { return String::new() };
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let marks = if ty.fields.contains(&LabelField::Reinforcement) { first_marks(&self.modeller.model) } else { Default::default() };
+        ty.text(|f| said_of(e, f, &levels, &self.modeller.model.grid, &marks))
+    }
+
+    /// See [`App::place_label`].
+    fn place_label_impl(&mut self, view: &str, element: ElementId, ty: &str, centre: [f64; 2], angle: f64) -> bool {
+        let said = self.label_says_impl(element, ty);
+        let (Some(e), Some(look), Some(scale)) = (self.modeller.model.get(element), self.document.label_type(ty), self.document.plan(view).map(|p| p.scale)) else { return false };
+        let anchor = place_of(&e.shape_in_project(&self.modeller.model.grid));
+        if said.is_empty() || anchor.is_none() || !self.document.add_label(view, element.0, ty) {
+            return false;
+        }
+        let Some(label) = self.document.view_labels_mut(view).and_then(|l| l.last_mut()) else { return false };
+        label.angle = Some(angle);
+        let lines = said.lines().count() as f64;
+        let (Some(note), _) = draw_label(label, &look, Some(said), anchor, scale, DVec2::ZERO) else { return false };
+        // the foot of its first line, so that the middle of all its lines is at `centre`
+        let foot = DVec2::from(centre) + DVec2::from_angle(angle).perp() * (look.size * scale * (0.65 * (lines - 1.0) - 0.35));
+        label.offset = (foot - DVec2::from(note.at)).to_array();
+        true
     }
 
     /// Labels `element` on floor plan `view` with label type `ty`; false when it is no element,
@@ -465,18 +548,19 @@ pub impl App {
             }
         }
         let types = self.document.label_types();
+        let marks = self.marks_said(self.document.view_labels(view), &types);
         // each label as it would stand with no nudge: its box, and whether the rules may move it
         let mut boxes: Vec<(Boxed, bool)> = Vec::new();
         for label in self.document.view_labels(view) {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
             let element = self.modeller.model.get(ElementId(label.element));
-            let text = element.map(|e| ty.text(|f| field_value(e, f, &levels, &grid)));
+            let text = element.map(|e| ty.text(|f| said_of(e, f, &levels, &grid, &marks)));
             let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
             let mut bare = label.clone();
             bare.nudge = [0.0, 0.0];
             let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
             let Some(note) = note else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
-            boxes.push((Boxed::of_text(DVec2::from(note.at), note.text.chars().count(), note.size, scale, note.angle), !label.touched()));
+            boxes.push((Boxed::of_text(DVec2::from(note.at), longest(&note.text), note.size, scale, note.angle), !label.touched()));
         }
         // the user's own labels stand first, then the rules' in order
         let mut taken: Vec<Boxed> = boxes.iter().filter(|(_, free)| !free).map(|(b, _)| *b).collect();
@@ -569,6 +653,7 @@ pub impl App {
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let types = self.document.label_types();
         let (read_from, shown) = (self.model.clone(), self.model_matrix());
+        let marks = self.marks_said(self.document.plans().iter().flat_map(|p| &p.labels), &types);
         self.document.add_plan_label_tags(|plan: &mut PlanView| {
             let scale = plan.scale;
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
@@ -595,7 +680,7 @@ pub impl App {
                     continue;
                 }
                 let element = model.get(ElementId(label.element));
-                let text = element.map(|e| ty.text(|f| field_value(e, f, &levels, &grid)));
+                let text = element.map(|e| ty.text(|f| said_of(e, f, &levels, &grid, &marks)));
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
                     label.last.clone_from(t);
                 }
@@ -625,7 +710,7 @@ pub impl App {
 /// leader stays as it is, and the others keep clear of it.
 fn draw_read_labels(labels: &mut [Label], of_read: &[(usize, String, DVec2, Option<DVec2>)], types: &[LabelType], standing: &[Note], scale: f64) -> (Vec<Note>, Vec<[[f64; 2]; 2]>, Vec<usize>) {
     use crate::annotate::{nudge_clear, Boxed};
-    let boxed = |note: &Note| Boxed::of_text(DVec2::from(note.at), note.text.chars().count(), note.size, scale, note.angle);
+    let boxed = |note: &Note| Boxed::of_text(DVec2::from(note.at), longest(&note.text), note.size, scale, note.angle);
     let own = |label: &Label| label.offset != [0.0, 0.0] || label.angle.is_some() || label.leader.is_some();
     let ty_of = |label: &Label| types.iter().find(|t| t.name == label.ty);
     let mut taken: Vec<Boxed> = standing.iter().map(boxed).collect();

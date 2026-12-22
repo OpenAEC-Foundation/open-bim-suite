@@ -84,10 +84,24 @@ impl Studio {
                 .icon(small("measure.distance"), large("measure.distance"))
                 .toggle(app.grid_dims && has_grids)
                 .enabled(has_grids),
+            Command::new("view.crop", l.text("Uitsnede", "Crop view"), go(Message::ToggleCropView))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Snijdt het aanzicht bij tot zijn kader: wat erbuiten valt wordt niet getekend. Nog een keer toont alles weer.", "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again."))
+                .toggle(app.shown_crop().is_some())
+                .enabled(app.shown_view().is_some()),
+            Command::new("view.crop-region", l.text("Kader tonen", "Show crop region"), go(Message::ToggleCropShown))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Toont het kader van de uitsnede in het aanzicht; sleep een greep op een zijde om het kader te verzetten.", "Shows the frame of the crop in the view; drag the grip on a side to move that side."))
+                .toggle(app.crop_shown)
+                .enabled(app.shown_view().is_some()),
             Command::new("view.levels-3d", l.text("Peilen in 3D", "Levels in 3D"), go(Message::ToggleLevels3d))
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)
                 .enabled(loaded),
+            Command::new("view.gizmo", "Gizmo", go(Message::ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch::Shown)))
+                .icon(small("modeller.axis"), large("modeller.axis"))
+                .detail(l.text("De pijlen en ringen van een groep of een selectie tonen. De onderdelen gaan apart aan en uit in de instellingen en rechts bij een groep.", "Show the arrows and rings of a group or a selection. Its parts are switched in the settings and at the right with a group."))
+                .toggle(app.gizmo_parts.shown),
             Command::new("view.3d", "3D", Msg::ShowModel3d).icon(small("view.isometric"), large("view.isometric")).detail(l.text("Open de 3D-weergave van het huidige project.", "Open the current project’s 3D view.")),
             Command::new("view.views-3d", l.text("Weergaven in 3D", "Views in 3D"), go(Message::ToggleViewsIn3d))
                 .icon(small("view.saved"), large("view.saved"))
@@ -126,6 +140,14 @@ impl Studio {
             Command::new("selection.layer", l.text("Laag selecteren", "Select layer"), go(Message::SelectLayerOfSelection))
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .enabled(!app.sel.is_empty()),
+            Command::new("selection.instances", l.text("Alle exemplaren selecteren", "Select all instances"), go(Message::ContextMenu(crate::app::MenuItem::SelectInstances)))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Selecteert alle elementen van hetzelfde type als wat geselecteerd is, in het hele project: alle deuren van dit deurtype, alle wanden van dit wandtype.", "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type."))
+                .enabled(app.instance_key().is_some()),
+            Command::new("selection.instances-view", l.text("Exemplaren in aanzicht", "Instances in view"), go(Message::ContextMenu(crate::app::MenuItem::SelectInstancesInView)))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Selecteert alle elementen van hetzelfde type die het aanzicht nu toont.", "Selects every element of the same type that the view shows now."))
+                .enabled(app.instance_key().is_some()),
             Command::new("object.hide", l.text("Verbergen", "Hide"), go(Message::HideSelection))
                 .icon(small("object.hide"), large("object.hide"))
                 .shortcut(key('h'))
@@ -138,6 +160,15 @@ impl Studio {
                 .icon(small("object.show"), large("object.show"))
                 .shortcut(Shortcut::ctrl_shift('h'))
                 .enabled(!app.hidden.is_empty()),
+            Command::new("object.reveal-hidden", l.text("Verborgen elementen tonen", "Reveal hidden elements"), go(Message::ToggleRevealHidden))
+                .icon(small("object.show"), large("object.show"))
+                .detail(l.text("Toont wat verborgen is in magenta en de rest vervaagd, zodat je ziet wat het aanzicht weglaat. Selecteer een verborgen element en kies Zichtbaar maken om het terug te halen.", "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back."))
+                .toggle(app.reveal_hidden)
+                .enabled(loaded),
+            Command::new("object.unhide", l.text("Zichtbaar maken", "Unhide"), go(Message::UnhideSelection))
+                .icon(small("object.show"), large("object.show"))
+                .detail(l.text("Haalt de geselecteerde verborgen elementen terug in het aanzicht.", "Brings the selected hidden elements back into the view."))
+                .enabled(app.selection_hidden()),
             Command::new("section.selection", l.text("Om selectie", "To selection"), go(Message::SectionToSelection))
                 .icon(small("section.fit-selection"), large("section.fit-selection"))
                 .enabled(!app.selection.is_empty()),
@@ -298,6 +329,19 @@ impl Studio {
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())
                 .enabled(app.wants_tab()),
+            Command::new("model.group", l.text("Groeperen", "Group"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Group, l)))
+                .icon(small("section.fit-selection"), large("section.fit-selection"))
+                .detail(l.text("Maakt van de geselecteerde elementen één groep: samen te selecteren, verplaatsen en kopiëren.", "Makes the selected elements one group: picked, moved and copied as one."))
+                .enabled(app.selected_modelled().len() > 1),
+            Command::new("model.ungroup", l.text("Groep opheffen", "Ungroup"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Ungroup, l)))
+                .icon(small("section.reset-box"), large("section.reset-box"))
+                .detail(l.text("Heft de groep van de selectie op; de elementen blijven staan.", "Takes the group of the selection apart; its elements stay."))
+                .enabled(app.selected_modelled().iter().any(|id| app.modeller.model.group_of(*id).is_some())),
+            Command::new("model.number", l.text("Nummeren", "Number"), go(Message::Explorer(crate::app::kinds::modeller::explorer::ExplorerMessage::Numbering(crate::app::kinds::modeller::numbering::NumberingMessage::Open(None)))))
+                .icon(small("data.table"), large("data.table"))
+                .detail(l.text("Geeft de selectie, of alle elementen, een nummer in de volgorde waarin ze in het gebouw staan.", "Gives the selection, or every element, a number in the order they stand in the building."))
+                .toggle(app.modeller.numbering.is_some())
+                .enabled(!app.modeller.model.is_empty()),
             Command::new("model.delete", l.text("Verwijderen", "Delete"), go(Message::DeletePicked))
                 .icon(small("edit.delete"), large("edit.delete"))
                 .enabled(!app.selected_modelled().is_empty() || !app.picked_modelled_grids().is_empty() || app.mark_pick.is_some()),
@@ -330,6 +374,28 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
+        list.push(
+            Command::new("model.ramp", l.text("Hellingbaan", "Ramp"), go(Message::RampTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik het onderste en het bovenste eind: de hellingbaan stijgt van dit niveau naar het volgende. De helling staat in de balk boven het aanzicht.", "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view."))
+                .toggle(app.modeller.ramp.is_some())
+                .enabled(loaded),
+        );
+        list.push(
+            Command::new("model.ceiling", l.text("Plafond", "Ceiling"), go(Message::CeilingTool(l.text("Plafond", "Ceiling"))))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Schetst een plafond zoals een vloer; het ligt op de plafondhoogte boven het niveau.", "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level."))
+                .mode(ceiling)
+                .enabled(loaded),
+        );
+        list.push(
+            Command::new("model.ceiling-room", l.text("Automatisch plafond", "Automatic ceiling"), go(Message::CeilingRoomTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik in een ruimte: het plafond volgt de wanden eromheen.", "Click in a room: the ceiling follows the walls around it."))
+                .toggle(app.modeller.ceiling_room)
+                .enabled(loaded),
+        );
         // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
         // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
         let sketch_tool = app.modeller.sketch.as_ref().map(|s| s.tool);
@@ -372,6 +438,23 @@ impl Studio {
                 .enabled(sketchable)
                 .detail(l.text("Opent de omtrek van het geselecteerde element als schets: lijnen kiezen, tekenen, trimmen, een gat of ellips toevoegen. Klaar maakt het element opnieuw.", "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.")),
         );
+        // free modelling: a face drawn on the work plane, and pushed up or down
+        let body = app.modeller.sketch.as_ref().is_some_and(|s| s.body);
+        for (id, label, tool, icon) in [
+            ("free.line", l.text("Lijn", "Line"), SketchTool::Line, "draw.line"),
+            ("free.rectangle", l.text("Vlak", "Face"), SketchTool::Rectangle, "draw.rectangle"),
+            ("free.circle", l.text("Cirkel", "Circle"), SketchTool::Circle, "draw.circle"),
+            ("free.arc", l.text("Boog", "Arc"), SketchTool::Arc, "draw.arc"),
+        ] {
+            list.push(Command::new(id, label, go(Message::BodyTool(tool))).icon(small(icon), large(icon)).mode(body && sketch_tool == Some(tool)).enabled(loaded && (body || !sketching)).detail(l.text("Tekent een gesloten vlak op het werkvlak. Klaar (Tab) maakt er een vorm van, die je meteen omhoog trekt.", "Draws a closed face on the work plane. Finish (Tab) makes it a body, which you pull up at once.")));
+        }
+        list.push(
+            Command::new("free.push", l.text("Duwen/trekken", "Push/pull"), go(Message::PushPull))
+                .icon(small("transform.extend"), large("transform.extend"))
+                .mode(app.edit_follows_cursor())
+                .enabled(!app.selected_modelled().is_empty())
+                .detail(l.text("Trekt de gekozen vorm of kolom omhoog of omlaag: klik waar hij eindigt of typ de afstand", "Pulls the selected body or column up or down: click where it ends or type the distance")),
+        );
         // a driving zone by its outline: the piles driven in it take its values
         let zoning = app.modeller.sketch.as_ref().is_some_and(|s| s.zone);
         list.push(
@@ -392,6 +475,13 @@ impl Studio {
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
         }));
+        list.push(
+            Command::new("model.split", l.text("Splitsen", "Split"), go(Message::SplitTool))
+                .icon(small("edit.cut"), large("edit.cut"))
+                .detail(l.text("Knipt een wand, ligger, kolom of getekende lijn in tweeën waar je klikt; elk deel houdt wat het geheel had.", "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had."))
+                .toggle(app.modeller.split)
+                .enabled(loaded),
+        );
         // move, copy, turn and mirror what is selected
         list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
@@ -401,6 +491,12 @@ impl Studio {
                     kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
                 } else {
                     !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
+                        // a dimension, a text or a section line on a drawing; a level; what a file brought
+                        || match kind {
+                            crate::app::transform::TransformKind::Move | crate::app::transform::TransformKind::Rotate => app.mark_to_transform().is_some() || app.can_edit_mesh(),
+                            crate::app::transform::TransformKind::Copy => app.picked_level_now().is_some() || app.can_edit_mesh(),
+                            _ => false,
+                        }
                 })
         }));
         // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
@@ -508,6 +604,12 @@ impl Studio {
             list.push(Command::new(kind.command(), kind.label(l), go(Message::DrawTool(Some(kind)))).icon(small(icon), large(icon)).toggle(on && drawable).enabled(drawable));
         }
         list.push(
+            Command::new("annotate.image", l.text("Afbeelding invoegen", "Insert image"), go(Message::InsertImage))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Legt een PNG of JPEG op de plattegrond: sleep hem op zijn plek, een hoek maakt hem groter of kleiner. Een PDF, DWG of DXF komt als onderlegger op het niveau.", "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay."))
+                .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some())),
+        );
+        list.push(
             Command::new("annotate.text", l.text("Tekst", "Text"), go(Message::NoteTool(!app.note_tool)))
                 .icon(small("draw.text"), large("draw.text"))
                 .toggle(app.note_tool && !app.level_tool && annotatable)
@@ -528,12 +630,16 @@ impl Studio {
                 .enabled(annotatable),
         );
         list.push(
+            Command::new("project.isometric", l.text("Isometrie", "Isometric"), go(Message::NewIsometric(l.text("Isometrie", "Isometric")))).icon(small("view.isometric"), large("view.isometric")).enabled(loaded)
+                .detail(l.text("Maakt een isometrie van het model, om op een blad te zetten", "Makes an isometric view of the model, to place on a sheet")),
+        );
+        list.push(
             Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))
                 .icon(small("drawing.section"), large("drawing.section"))
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
                 Msg::DesignStudio("stair")

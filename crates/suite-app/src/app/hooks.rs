@@ -19,6 +19,12 @@ pub struct Hooks {
     pub add_pile_legend: fn(&mut App, &str, &str) -> Option<String>,
     /// Provided by the Modeller; see [`App::anchor_last_dimension`].
     pub anchor_last_dimension: fn(&mut App, &str),
+    /// Provided by the Modeller; see [`App::hold_drawing`].
+    pub hold_drawing: fn(&mut App, &str, &[ElementId]),
+    /// Provided by the Modeller; see [`App::label_says`].
+    pub label_says: fn(&App, ElementId, &str) -> String,
+    /// Provided by the Modeller; see [`App::place_label`].
+    pub place_label: fn(&mut App, &str, ElementId, &str, [f64; 2], f64) -> bool,
     /// Provided by the Modeller; see [`App::dimension_value_field`].
     pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'a, Message>>,
     /// Provided by the Modeller; see [`App::drawn_picked`].
@@ -28,7 +34,9 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::level_added`].
     pub level_added: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::rebar_signs`].
-    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64, Option<&crate::units::UnitKeySet>) -> Vec<crate::drawing::Segment>,
+    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64, &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment>,
+    /// Provided by the Modeller; see [`App::rebar_lines`].
+    pub rebar_lines: fn(&App) -> Vec<(u64, [glam::DVec3; 2])>,
     /// Provided by the Modeller; see [`App::selected_modelled`].
     pub selected_modelled: fn(&App) -> Vec<ElementId>,
     /// Provided by the Modeller; see [`App::select_modelled`].
@@ -145,6 +153,25 @@ impl App {
         (hooks().anchor_last_dimension)(self, view)
     }
 
+    /// The dimensions of view `view` that a drawing maker added by their stations: every end that
+    /// holds on to nothing yet takes the face, the corner or the place of one of `members` that
+    /// lies at its station, so the dimension follows them.
+    pub fn hold_drawing(&mut self, view: &str, members: &[ElementId]) {
+        (hooks().hold_drawing)(self, view, members)
+    }
+
+    /// What a label of type `ty` says of `element`; empty when it says nothing.
+    pub fn label_says(&self, element: ElementId, ty: &str) -> String {
+        (hooks().label_says)(self, element, ty)
+    }
+
+    /// Labels `element` on floor plan `view` with label type `ty`, the middle of its text at
+    /// `centre` and turned by `angle`; false when it cannot have that label. The plans say it after
+    /// the next [`App::tag_plans`].
+    pub fn place_label(&mut self, view: &str, element: ElementId, ty: &str, centre: [f64; 2], angle: f64) -> bool {
+        (hooks().place_label)(self, view, element, ty, centre, angle)
+    }
+
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames
     /// them.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -188,9 +215,19 @@ impl App {
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
-    /// their concrete. Nor do those `hidden` in the view.
-    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64, hidden: Option<&crate::units::UnitKeySet>) -> Vec<crate::drawing::Segment> {
-        (hooks().rebar_signs)(self, from, to, depth, hidden)
+    /// their concrete.
+    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+        self.rebar_signs_without(from, to, depth, &Default::default())
+    }
+
+    /// The same, those of the modelled elements `without` left out.
+    pub(crate) fn rebar_signs_without(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
+        (hooks().rebar_signs)(self, from, to, depth, without)
+    }
+
+    /// The centre lines of the bars in every reinforced element of the model, by the element.
+    pub fn rebar_lines(&self) -> Vec<(u64, [glam::DVec3; 2])> {
+        (hooks().rebar_lines)(self)
     }
 
     /// Makes the index of the work packages of the model shown again.

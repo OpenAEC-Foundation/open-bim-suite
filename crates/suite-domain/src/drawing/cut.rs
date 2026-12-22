@@ -661,6 +661,32 @@ pub fn section_at(model: &Model, shown: Shown, from: [f64; 2], to: [f64; 2], dep
         let (x, y) = (p[0] as f64 - from[0], p[1] as f64 - from[1]);
         [(x * d[0] + y * d[1]) as f32, p[2], (x * n[0] + y * n[1]) as f32]
     };
+    beyond_plane(model, shown, map, depth)
+}
+
+/// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for
+/// its u and v): the outlines and creases of what is shown, seen from a corner and from above
+/// along the way to the left of `from` → `to`, left out where something nearer covers them.
+pub fn isometric_at(model: &Model, shown: Shown, view: &crate::document::SectionView) -> Cut {
+    use glam::DVec3;
+    let ([origin, u, v], f) = (view.frame().map(DVec3::from), DVec3::from(view.looks()));
+    // depths count from a plane in front of everything, so it cuts nothing
+    let (lo, hi) = (model.bounds.min.map(f64::from), model.bounds.max.map(f64::from));
+    let deep = (0..8).map(|k| (DVec3::from(std::array::from_fn(|i| if k >> i & 1 == 0 { lo[i] } else { hi[i] })) - origin).dot(f));
+    let (near, far) = deep.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
+    if near > far {
+        return Cut::default();
+    }
+    let map = move |p: [f32; 3]| {
+        let p = DVec3::from(p.map(f64::from)) - origin;
+        [p.dot(u) as f32, p.dot(v) as f32, (p.dot(f) - near + 1.0) as f32]
+    };
+    beyond_plane(model, shown, map, far - near + 2.0)
+}
+
+/// The drawing of what is shown in the frame `map` gives (its third coordinate the depth): cut
+/// at depth 0, and seen beyond it up to `depth`.
+fn beyond_plane(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy, depth: f64) -> Cut {
     let mut segments = Vec::new();
     let mut beyond = Vec::new();
     let mut faces = Faces::default();

@@ -1019,6 +1019,39 @@ fn component_colours_and_distinct_buildings_survive_a_round_trip() {
 }
 
 #[test]
+fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view() {
+    use crate::app::ext::*;
+    use crate::app::MenuItem;
+    let mut app = open_typed(typed_file());
+    let a = imported_beam(&app,10);
+    let b = imported_beam(&app,11);
+    app.select_modelled(a);
+    let copies = app.transform_elements(&[a],&suite_modeller::transform::Map::Shift(glam::DVec3::Y*8.),true);
+    let c = copies[0];
+    // SA with one beam selected: it and its copy, not the beam of another type
+    app.select_modelled(a);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.len()==2 && selected.contains(&a) && selected.contains(&c) && !selected.contains(&b), "{selected:?}");
+    // with beams of two types selected: all of both types
+    app.select_modelled_all(&[a,b]);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && selected.contains(&b) && selected.contains(&c), "{selected:?}");
+    // the copy hidden: in the view it is left out, in the entire project it is taken along
+    app.select_modelled(c);
+    let _ = app.update(Message::HideSelection);
+    app.select_modelled(a);
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstancesInView));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && !selected.contains(&c), "{selected:?}");
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstances));
+    assert!(app.selected_modelled().contains(&c));
+    // the letters S, A are that key
+    assert!(suite_modeller::keys::PAIRS.iter().any(|(pair, key)| *pair == "sa" && *key == suite_modeller::keys::ModelKey::SelectInstances));
+}
+
+#[test]
 fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
     use crate::app::ext::*;
     use crate::app::MenuItem;
@@ -1396,4 +1429,77 @@ fn imported_view_workflow() {
     );
     let now = app.document.plan(&path).unwrap();
     assert!((now.tags[0].at[0] - tag.at[0] - 0.3).abs() < 1e-5);
+}
+
+#[test]
+fn a_dimension_type_holds_its_unit_and_its_name_for_every_dimension_of_it() {
+    use crate::app::marks::{LookEdit, MarkPick};
+    use crate::document::DimensionUnit;
+    let (mut app, plan) = plan_with_marks();
+    assert!(app.document.add_dimension(&plan, [0.0, 1.0], [1.5, 1.0]));
+    // a type of its own, that both have
+    app.pick_mark(Some(MarkPick::Dimension(0)));
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    app.pick_mark(Some(MarkPick::Dimension(1)));
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("Standard 2".into()))));
+    assert_eq!(dimension_style(&app, &plan), 2);
+    let figures = |app: &App| app.document.view_marks(&plan).unwrap().0.iter().map(|d| app.document.dimension_style(d.style).figure(d.length())).collect::<Vec<_>>();
+    assert_eq!(figures(&app), ["4000", "1500"]);
+    let _ = app.update(Message::DimensionLook(LookEdit::Unit(DimensionUnit::Centimetres)));
+    assert_eq!(figures(&app), ["400.0", "150.0"], "both are of the type");
+    let _ = app.update(Message::DimensionLook(LookEdit::Decimals(0)));
+    assert_eq!(figures(&app), ["400", "150"]);
+    app.undo_step();
+    assert_eq!(figures(&app), ["400.0", "150.0"], "one step back");
+    app.undo_step();
+    assert_eq!(figures(&app), ["4000", "1500"]);
+    // its name; one that another type has is refused
+    app.pick_mark(Some(MarkPick::Dimension(0)));
+    let _ = app.update(Message::DimensionTypeName("Standard".into()));
+    let _ = app.update(Message::DimensionTypeNameApply);
+    assert_eq!(app.document.dimension_style(2).name, "Standard 2");
+    let _ = app.update(Message::DimensionTypeName("Vormmaten".into()));
+    let _ = app.update(Message::DimensionTypeNameApply);
+    assert_eq!(app.document.dimension_style(2).name, "Vormmaten");
+    assert_eq!(dimension_style(&app, &plan), 2, "the dimension keeps its type");
+    app.undo_step();
+    assert_eq!(app.document.dimension_style(2).name, "Standard 2");
+}
+
+#[test]
+fn witness_lines_are_added_and_taken_away_one_step_each_until_escape() {
+    use crate::app::marks::{witness_at, witness_click, MarkPick};
+    let (mut app, plan) = plan_with_marks();
+    let view: std::sync::Arc<str> = plan.as_str().into();
+    app.pick_mark(Some(MarkPick::Dimension(0)));
+    let _ = app.update(Message::ArmDimensionReference(Some((view.clone(), 0))));
+    // 100 pixels to the metre, y down; the dimension line 20 pixels off
+    let px = |q: [f64; 2]| Some(iced::Point::new(q[0] as f32 * 100.0, 500.0 - q[1] as f32 * 100.0));
+    let click = |app: &mut App, at: [f64; 2]| {
+        let d = app.document.view_marks(&plan).unwrap().0[0].clone();
+        let hit = witness_at(&d, &px, 20.0, px(at).unwrap());
+        if let Some(message) = witness_click(&view, 0, &d, hit, at) {
+            let _ = app.update(message);
+        }
+    };
+    let stations = |app: &App| app.document.view_marks(&plan).unwrap().0[0].references().map(|(q, _)| q[0]).collect::<Vec<_>>();
+    // the last two witness lines stay
+    click(&mut app, [4.0, 0.1]);
+    assert_eq!(stations(&app), [0.0, 4.0]);
+    click(&mut app, [1.0, 0.0]);
+    click(&mut app, [2.5, 0.0]);
+    assert_eq!(stations(&app), [0.0, 1.0, 2.5, 4.0]);
+    // on a witness line, between the point and the dimension line: that one goes
+    click(&mut app, [1.02, 0.1]);
+    assert_eq!(stations(&app), [0.0, 2.5, 4.0]);
+    app.undo_step();
+    assert_eq!(stations(&app), [0.0, 1.0, 2.5, 4.0]);
+    let _ = app.update(Message::ArmDimensionReference(Some((view.clone(), 0))));
+    let _ = app.update(Message::Escape);
+    assert!(app.reference_target.is_none());
+    // and the line itself is moved without its witness points
+    let _ = app.update(Message::ShiftMark(view.clone(), MarkPick::Dimension(0), [0.0, 0.5]));
+    let d = &app.document.view_marks(&plan).unwrap().0[0];
+    assert_eq!(d.measured_ends()[0][1], 0.5);
+    assert_eq!(d.from, [0.0, 0.0]);
 }

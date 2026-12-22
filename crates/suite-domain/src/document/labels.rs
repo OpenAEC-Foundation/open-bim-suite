@@ -21,13 +21,18 @@ pub enum LabelField {
     Height,
     /// Its thickness, in millimetres.
     Thickness,
+    /// Its nets with their mark in the bending schedule, then what stands at its foot and over
+    /// its head, each on a line of its own.
+    Reinforcement,
+    /// What something cast in is called in a list: "M30".
+    Designation,
     /// A fixed text ("d=").
     Text(String),
 }
 
 impl LabelField {
     /// The fields that read the element (a fixed text reads nothing).
-    pub const ALL: [LabelField; 9] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness];
+    pub const ALL: [LabelField; 11] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness, Self::Reinforcement, Self::Designation];
 
     /// How the file names it: its word, a fixed text as `text:` and the text.
     pub fn key(&self) -> String {
@@ -41,6 +46,8 @@ impl LabelField {
             Self::Length => "length".into(),
             Self::Height => "height".into(),
             Self::Thickness => "thickness".into(),
+            Self::Reinforcement => "reinforcement".into(),
+            Self::Designation => "designation".into(),
             Self::Text(text) => format!("text:{text}"),
         }
     }
@@ -82,6 +89,10 @@ impl LabelType {
         format!("{}{}{}", self.prefix, parts.join(&self.separator), self.suffix)
     }
 
+    /// The label types an assembly drawing says its reinforcement and its cast-in items with.
+    pub const REINFORCEMENT: &'static str = "Reinforcement";
+    pub const CAST_IN: &'static str = "Cast-in";
+
     /// The label types a document has before it is given others.
     pub fn defaults() -> Vec<LabelType> {
         let t = |name: &str, fields: &[LabelField], along: bool, frame: bool| LabelType {
@@ -91,6 +102,8 @@ impl LabelType {
             t("Profile", &[LabelField::Profile, LabelField::Grade], true, false),
             t("Name and level", &[LabelField::Name, LabelField::Level], false, false),
             t("Mark", &[LabelField::Mark], false, true),
+            t(Self::REINFORCEMENT, &[LabelField::Reinforcement], true, false),
+            t(Self::CAST_IN, &[LabelField::Designation], false, false),
         ]
     }
 

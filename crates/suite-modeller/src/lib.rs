@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -77,6 +77,10 @@ pub use trace::TraceExt;
 pub mod grids;
 pub use grids::GridsExt;
 pub mod grid_name;
+pub mod groups;
+pub mod numbering;
+pub use numbering::NumberingExt;
+pub use groups::GroupsExt;
 pub use grid_name::GridNameExt;
 pub mod browser;
 pub use browser::BrowserExt;
@@ -99,6 +103,8 @@ pub mod explorer;
 pub use explorer::ExplorerExt;
 pub mod grab;
 pub use grab::GrabExt;
+pub mod gizmo;
+pub use gizmo::GizmoExt;
 mod file_floor;
 mod file_members;
 mod file_objects;
@@ -177,6 +183,7 @@ pub impl App {
         // are looked at, the definitions of the options are not its own
         let composed = model.project.elements.iter().any(|d| d.get(crate::export::ifcx::VARIANT).is_some() || d.get(crate::export::ifcx::OPTION_LAYER).is_some());
         let mut options = None;
+        let mut groups: Vec<bim_core::Group> = Vec::new();
         self.modeller.authored_paths.extend(model.project.authored_paths.clone());
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
@@ -196,6 +203,17 @@ pub impl App {
                 }
             } else if let Some(o) = definition.get(crate::export::ifcx::OPTIONS) {
                 options = Some(o);
+            } else if let Some(listed) = definition.get(crate::export::ifcx::GROUPS) {
+                // (put back once the elements they are of are in)
+                match serde_json::from_value::<Vec<bim_core::Group>>(listed.clone()) {
+                    Ok(listed) => groups = listed,
+                    Err(_) => unread += 1,
+                }
+            } else if let Some(rules) = definition.get(crate::export::ifcx::NUMBERINGS) {
+                match serde_json::from_value::<Vec<bim_core::numbering::Rule>>(rules.clone()) {
+                    Ok(rules) => for rule in rules { self.modeller.model.keep_numbering(rule, None); },
+                    Err(_) => unread += 1,
+                }
             } else if definition.get(crate::export::ifcx::VARIANT).is_some() || definition.get(crate::export::ifcx::OPTION_LAYER).is_some() {
             } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
                 match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
@@ -211,6 +229,9 @@ pub impl App {
             } else {
                 unread += 1;
             }
+        }
+        for group in groups {
+            self.modeller.model.insert_group(group);
         }
         file_floor::register(model, &mut self.library);
         let adopt = self.modeller.in_modeller && !composed && self.models.len() == 1;
@@ -276,6 +297,9 @@ pub impl App {
     /// Switches a tool on (its elements named `name`), or off.
     fn set_model_tool_impl(&mut self, tool: Option<(ModelTool, &'static str)>) {
         self.modeller.grid_edit = None;
+        self.modeller.ceiling_room = false;
+        self.modeller.split = false;
+        self.modeller.ramp = None;
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;
@@ -856,6 +880,15 @@ pub impl App {
             }));
         }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
+        if tool == ModelTool::CastIn {
+            // on the face of the wall or slab under the point, in plan
+            let before = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);
+            self.place_cast_in_plan(DVec2::new(x, y));
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            let created: Vec<_> = self.modeller.model.iter().filter(|e| e.id.0 > before).map(|e| e.id.0).collect();
+            if created.is_empty() { return Err("No wall or slab under that point".into()) }
+            return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": created}));
+        }
         if tool.opens() {
             // a door or a window with the way its width runs given: it stands there, its foot's
             // middle at the point, and cuts the walls it stands in
@@ -885,6 +918,9 @@ pub impl App {
         let Some((tool, _)) = self.modeller.tool else { return };
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
+        }
+        if tool == ModelTool::CastIn {
+            return self.place_cast_in(x, y, width, height);
         }
         let _ = self.click_work_plane(tool, x, y, width, height);
     }
@@ -1413,6 +1449,14 @@ pub impl App {
         if !self.modeller.rooms.is_empty() {
             built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
         }
+        // and the numberings kept with it
+        if !self.modeller.model.numberings().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-numberings", "attributes": { crate::export::ifcx::NUMBERINGS: self.modeller.model.numberings() } }));
+        }
+        // and its groups and assemblies
+        if !self.modeller.model.groups().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-groups", "attributes": { crate::export::ifcx::GROUPS: self.modeller.model.groups() } }));
+        }
         // and its design options and variants
         built.project.types.extend(self.options_node_of_file());
         // a variant's own file is what its tab is named after
@@ -1530,6 +1574,8 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
     match tool {
         // an opening tool places none of its own (see `openings`): an object stands for it
         ModelTool::Appliance => Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: s.appliance }),
+        // (a cast-in item is placed on a face by its own tool, see `openings`; this is its size)
+        ModelTool::CastIn => Shape::Point(PointDef { at: a, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.cast_in.usual().z)), opening: None, mirrored: false, role: bim_core::PointRole::CastIn }),
         ModelTool::Point | ModelTool::Door | ModelTool::Window => {
             Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
         }
@@ -1716,11 +1762,17 @@ fn class_colour(class: &str) -> [f32; 3] {
         // a stair as concrete is
         "IfcStair" => [0.74, 0.74, 0.72],
         "IfcSpaceHeater" | "IfcSanitaryTerminal" => [0.94, 0.94, 0.95],
+        // steel cast into concrete
+        "IfcDiscreteAccessory" => [0.52, 0.55, 0.60],
         "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" => [0.72, 0.74, 0.78],
         "IfcAirTerminal" | "IfcOutlet" | "IfcLightFixture" => [0.90, 0.90, 0.86],
         _ => [0.90, 0.60, 0.30],
     }
 }
+
+/// Between the class of an element and the class of the parts it shows on a layer of their own:
+/// the Layers tab lists those under the class, which switches them together.
+const SUB_LAYER: &str = crate::app::LAYER_GROUP;
 
 /// The viewer model of modelled elements: one layer per IFC class, every element's parts as its
 /// triangles (each part in the colour of its own class: a curtain wall's members and panels), its
@@ -1787,18 +1839,26 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     let mut of_assemblies: Vec<crate::model::Assembly> = Vec::new();
     let mut bars: Vec<(usize, u32, u32)> = Vec::new();
     let mut symbolised: Vec<(usize, u32, u32)> = Vec::new();
+    // every reinforcing bar, a loose one and those elements carry in their concrete, is on one
+    // layer, the last: so the bars go on and off apart from the concrete
+    let mut bar_layer: Option<Layer> = None;
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
-        let Some(shown) = shown else { continue };
-        let class = shown.class;
-        let k = match layers.iter().position(|l| l.name == class) {
-            Some(k) => k,
-            None => {
-                layers.push(Layer { name: class.into(), hidden: class == "IfcReinforcingBar" && !has_rebar_areas, color: class_colour(class), ..Layer::default() });
+        let Some(pieces) = shown else { continue };
+        for shown in pieces.iter() {
+        let class = shown.part.unwrap_or(shown.class);
+        let made = |name: String| Layer { name, color: class_colour(class), ..Layer::default() };
+        let is_bars = shown.class == bim_core::reinforcement::BAR_CLASS;
+        let name = shown.part.map_or_else(|| shown.class.to_string(), |part| format!("{}{SUB_LAYER}{part}", shown.class));
+        let k = if is_bars {
+            usize::MAX
+        } else {
+            layers.iter().position(|l| l.name == name).unwrap_or_else(|| {
+                layers.push(made(name.clone()));
                 layers.len() - 1
-            }
+            })
         };
-        let layer = &mut layers[k];
+        let layer = if is_bars { bar_layer.get_or_insert_with(|| made(name)) } else { &mut layers[k] };
         let first = layer.indices.len() as u32;
         let base = (layer.positions.len() / 3) as u32;
         layer.positions.extend_from_slice(&shown.positions);
@@ -1815,7 +1875,16 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         symbolised.extend(shown.symbol.map(|(symbol_first, count)| (k, base + symbol_first, count)));
         of_assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { layer: k, first: first + a.first, ..a.clone() }));
         layer.elements.push((element.id.0, first, shown.indices.len() as u32));
-        layer.props.push((element.id.0, shown.props.clone()));
+        if !shown.props.is_empty() {
+            layer.props.push((element.id.0, shown.props.clone()));
+        }
+        }
+    }
+    if let Some(mut layer) = bar_layer {
+        // loose bars alone start switched off, as before
+        layer.hidden = bars.is_empty() && !has_rebar_areas;
+        bars.iter_mut().for_each(|run| run.0 = layers.len());
+        layers.push(layer);
     }
     of_parts.sort_unstable();
     of_assemblies.sort_by_key(|a| (a.layer, a.first));
@@ -1826,7 +1895,7 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
 
 /// What `element` shows; `None` for one without a body (a connection without parts, one that
 /// cannot be made).
-fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Shown> {
+fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Vec<Shown>> {
     let grid = model.grid;
     let mut parts = model.evaluate(element.id).ok()?;
     if parts.is_empty() {
@@ -1844,8 +1913,14 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let mut unit_firsts: Vec<u32> = Vec::with_capacity(ends.len() + 1);
-    let mut shown = Shown { class: element.class(), positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks, props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), props: String::new() };
+    // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
+    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack));
+    let mut pieces: Vec<Shown> = Vec::new();
+    // of each piece, where the prefab unit under way begins in it
+    let mut unit_firsts: Vec<u32> = Vec::new();
+    let mut unit = 0;
+    let mut from = 0;
     // of several materials: each part is told from the others where it is cut
     // (its reinforcing bars are no part of that: no drawing cuts them)
     let bar = |p: &bim_core::Part| p.class == bim_core::reinforcement::BAR_CLASS;
@@ -1855,15 +1930,19 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         _ => None,
     };
     for (n, part) in parts.iter().enumerate() {
-        if n == 0 || ends.contains(&n) {
-            unit_firsts.push(shown.indices.len() as u32);
-        }
         let Ok(mesh) = Mesh::of(&part.solid) else { continue };
+        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
+        let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
+            pieces.push(empty(on.0, on.1));
+            unit_firsts.push(0);
+            pieces.len() - 1
+        });
+        let shown = &mut pieces[at];
         let part_first = shown.indices.len() as u32;
         // tile-local f64 to the scene's f32, through the tile origin in f64
         let origin = grid.origin(part.tile);
         let base = (shown.positions.len() / 3) as u32;
-        if part.class == bim_core::reinforcement::BAR_CLASS {
+        if part.class == bim_core::reinforcement::BAR_CLASS && element.class() != bim_core::reinforcement::BAR_CLASS {
             shown.bars.push((base, mesh.positions.len() as u32));
         }
         // what fills a door or a window (the last of its solids, see `opening_solids`)
@@ -1883,18 +1962,25 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         if let Some(material) = part.material.as_deref().filter(|_| several && !bar(part)).and_then(|key| library.materials.iter().position(|m| m.key == key)) {
             shown.parts.push((part_first, shown.indices.len() as u32 - part_first, material as u32));
         }
-    }
-    unit_firsts.push(shown.indices.len() as u32);
-    if !ends.is_empty() {
-        let mut from = 0;
-        for ((u, range), &to) in units.iter().zip(unit_firsts.windows(2)).zip(&ends) {
-            shown.assemblies.push(crate::model::Assembly { layer: 0, first: range[0], count: range[1] - range[0], element: element.id.0, number: u.number as u32, of: units.len() as u32, mark: u.mark(element), length: u.length(), parts: (to - from) as u32 });
-            from = to;
+        // the last part of a prefab unit: what each piece has of it
+        while ends.get(unit).is_some_and(|&to| to <= n + 1) {
+            let (u, to) = (&units[unit], ends[unit]);
+            for (shown, first) in pieces.iter_mut().zip(&mut unit_firsts) {
+                let end = shown.indices.len() as u32;
+                if end > *first {
+                    shown.assemblies.push(crate::model::Assembly { layer: 0, first: *first, count: end - *first, element: element.id.0, number: u.number as u32, of: units.len() as u32, mark: u.mark(element), length: u.length(), parts: (to - from) as u32 });
+                }
+                *first = end;
+            }
+            (from, unit) = (to, unit + 1);
         }
     }
     let level = element.level.as_deref().and_then(|path| levels.iter().find(|(p, _)| p == path)).map(|(_, name)| name.as_str());
-    shown.props = properties(model, element, &parts, level, library);
-    Some(shown)
+    // the element's own layer first: its properties are told there
+    pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
+    let first = pieces.first_mut()?;
+    (first.planks, first.props) = (planks, properties(model, element, &parts, level, library));
+    Some(pieces)
 }
 
 /// The NL-SfB code of an element: of its build-up, its linear type (found by the name its
@@ -1961,6 +2047,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
+    if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
     match e.shape_in_project(&grid) {
         Shape::Point(p) => {
             put("Size", format!("{} × {} × {}", m(p.size.x), m(p.size.y), m(p.size.z)));

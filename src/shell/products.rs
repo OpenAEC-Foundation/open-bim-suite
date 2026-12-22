@@ -108,11 +108,47 @@ impl Studio {
     /// The tabs of the ribbon: the product's, and while a sketch is open in the Modeller the
     /// Sketch tab after them.
     pub(super) fn ribbon_pages(&self) -> Vec<RibbonPage> {
-        let mut pages = self.product().pages().to_vec();
-        if self.product() == Product::Modeller && self.app.modeller.sketch.is_some() {
-            pages.push(RibbonPage::Sketch);
+        let product = self.product();
+        let kept = self.prefs.ribbon_order.get(&format!("tabs:{}", product.key())).map_or(&[][..], |o| &o[..]);
+        let mut pages = in_order(product.pages().to_vec(), |p| format!("{p:?}"), kept);
+        if product == Product::Modeller {
+            pages.retain(|p| *p != RibbonPage::Mep || self.discipline_on(Discipline::Mep));
+            // (a free body is drawn on its own tab, which has the tools and Finish)
+            if self.app.modeller.sketch.as_ref().is_some_and(|s| !s.body) {
+                pages.push(RibbonPage::Sketch);
+            }
         }
         pages
+    }
+
+    /// Whether the Modeller's ribbon shows what this field of work uses.
+    pub(super) fn discipline_on(&self, discipline: Discipline) -> bool {
+        !self.prefs.disciplines_off.iter().any(|k| k == discipline.key())
+    }
+
+    /// Selects ribbon tab `page` where it stands now, or the first when it is gone.
+    pub(super) fn show_ribbon_page(&mut self, page: RibbonPage) {
+        self.ribbon_tab = self.ribbon_pages().iter().position(|p| *p == page).unwrap_or(0);
+    }
+
+    /// The groups of a ribbon tab in the order they were dragged into.
+    pub(super) fn ribbon_groups_ordered(&self, page: RibbonPage) -> Vec<(&'static str, Vec<RibbonPart>)> {
+        let kept = self.prefs.ribbon_order.get(&format!("{page:?}")).map_or(&[][..], |o| &o[..]);
+        in_order(self.ribbon_groups_of(page), |g| group_key(g).to_string(), kept)
+    }
+
+    /// The groups the ribbon shows: without those switched off, and on the Model tab those of the
+    /// fields of work that are on.
+    pub(super) fn ribbon_groups_shown(&self) -> Vec<(&'static str, Vec<RibbonPart>)> {
+        let page = self.ribbon_page();
+        self.ribbon_groups_ordered(page)
+            .into_iter()
+            .filter(|g| !self.prefs.ribbon_hidden.iter().any(|k| k == group_key(g)))
+            .filter(|g| {
+                let used = Discipline::of_group(group_key(g));
+                page != RibbonPage::Model || used.is_empty() || used.iter().any(|d| self.discipline_on(*d))
+            })
+            .collect()
     }
 
     /// The ribbon tab shown.
@@ -178,6 +214,7 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.gizmo_parts = self.prefs.gizmo;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);

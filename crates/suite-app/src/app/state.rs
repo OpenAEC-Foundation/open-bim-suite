@@ -273,7 +273,13 @@ pub struct App {
     /// their marks.
     pub grid_heads_hidden: bool,
     pub grid_dims: bool,
+    /// The crop of the view shown stands as a frame in its tab, with a grip on each side to drag.
+    pub crop_shown: bool,
+    /// The crop a view had when cropping it was switched off: switched on again it has it back.
+    pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
+    /// Which parts of the gizmo of a selection show.
+    pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
     pub front_cut: bool,
     /// Which heads are seen (per grid, its two ends), and for what view they were worked out.
@@ -288,6 +294,9 @@ pub struct App {
     pub sheet_export: sheet_export::State,
     /// The dimension tool of the sheets is on.
     pub dimension_tool: bool,
+    /// The dimension tool measures along the line between its two points (aligned); off, as it
+    /// starts: level or plumb, whichever the points lie further apart in (linear).
+    pub dimension_aligned: bool,
     /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
     /// element of its kind on the level (`true`).
     pub label_tool: Option<bool>,
@@ -312,6 +321,15 @@ pub struct App {
     pub note_tool: bool,
     /// The text tool places level marks (the Level mark tool): only with `note_tool` on.
     pub level_tool: bool,
+    /// The basis the Level mark tool says heights on (`None`: the document's, see
+    /// `Document::level_basis`).
+    pub spot_basis: Option<bim_core::LevelBasis>,
+    /// The level picked on the section or elevation shown (its path): its name and elevation can
+    /// be changed, it can be copied and removed.
+    pub picked_level: Option<String>,
+    /// A copy of the picked level is under way: the distance typed for it (millimetres, up or
+    /// down from the level), or a height clicked on the view.
+    pub level_copy: Option<String>,
     /// The text tool writes the place it is clicked at on a floor plan (x and y of the model).
     pub coordinate_tool: bool,
     /// The views of this window may be made and marked from outside it (the command
@@ -321,6 +339,9 @@ pub struct App {
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// The text of the view shown that is typed into where it stands (its index): a double click
+    /// on it began that.
+    pub note_edit: Option<usize>,
     /// What is picked on the view shown in its tab: a dimension or a text.
     pub mark_pick: Option<marks::MarkPick>,
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
@@ -421,6 +442,9 @@ pub struct App {
     /// Elements (and the rest of layers) hidden with Hide or Isolate, by keys that stay when a
     /// model is added.
     pub hidden: Arc<UnitKeySet>,
+    /// Reveal hidden elements is on: what is hidden shows in one colour and the rest faint, so
+    /// what the view leaves out can be seen and picked, and made to show again.
+    pub reveal_hidden: bool,
     /// Undo and redo of what is shown: hidden elements and layer and model switches.
     pub history: History<ViewState>,
     /// Which history each step went into, in the order they were made (true: the modelled
@@ -477,8 +501,13 @@ pub enum MenuItem {
     Hide,
     Isolate,
     ShowAll,
+    /// Reveal hidden elements on or off, and make the selected ones show again.
+    RevealHidden,
+    Unhide,
     SelectLayer,
     SelectInstances,
+    /// All instances of the selected types that the view shows now.
+    SelectInstancesInView,
     CreateSimilar,
     ClearSelection,
     /// The point under the menu is the one to orbit about (shown) until let go.
@@ -609,7 +638,10 @@ impl Default for App {
             cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
             grid_dims: true,
+            crop_shown: false,
+            crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
+            gizmo_parts: Default::default(),
             front_cut: false,
             heads_seen: (None, Vec::new()),
             marks_seen: (Vec::new(), Vec::new()),
@@ -618,6 +650,7 @@ impl Default for App {
             export_menu: false,
             sheet_export: Default::default(),
             dimension_tool: false,
+            dimension_aligned: false,
             label_tool: None,
             label_type: String::new(),
             reference_target: None,
@@ -629,10 +662,14 @@ impl Default for App {
             dragging_view: None,
             note_tool: false,
             level_tool: false,
+            spot_basis: None,
+            picked_level: None,
+            level_copy: None,
             coordinate_tool: false,
             marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
+            note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
             open_layer_groups: HashSet::new(),
@@ -685,6 +722,7 @@ impl Default for App {
             units: Arc::default(),
             unit_looks: Arc::default(),
             hidden: Arc::default(),
+            reveal_hidden: false,
             history: History::new(),
             undo_trail: Vec::new(),
             redo_trail: Vec::new(),
@@ -733,6 +771,7 @@ impl App {
         app.measure.units = self.measure.units.clone();
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.gizmo_parts = self.gizmo_parts;
         app.front_cut = self.front_cut;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;

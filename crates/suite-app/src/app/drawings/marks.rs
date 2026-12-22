@@ -100,6 +100,8 @@ pub(crate) const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 pub(crate) const OFFSET: f64 = 0.006;
 /// The height of a dimension's figures, and of a text being placed, on paper (metres).
 pub(crate) const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
+/// The field a text is typed into where it stands.
+const NOTE_FIELD: &str = "view-note-text";
 /// The smallest a text is drawn (logical pixels).
 pub const SMALLEST: f32 = 1.0;
 /// How long the arrows of a section's mark are on a floor plan's tab (logical pixels).
@@ -116,6 +118,8 @@ pub enum MarkPick {
     Line(usize),
     /// The mark of a section or an elevation on a floor plan (its place among the document's).
     Section(usize),
+    /// An image laid on the floor plan (its index).
+    Image(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,10 +149,24 @@ pub enum DrawKind {
     /// About the first click: the second is the end of one axis, the third how far the other
     /// reaches.
     Ellipse,
+    /// A closed outline through every click, filled in.
+    Region,
+    /// A closed outline through every click that hides what the view draws within it.
+    Mask,
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 6] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse];
+    pub const ALL: [DrawKind; 8] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Region, DrawKind::Mask];
+
+    /// Whether it goes through as many clicks as it is given, until it is ended or closed.
+    pub fn through(self) -> bool {
+        matches!(self, DrawKind::Polyline | DrawKind::Region | DrawKind::Mask)
+    }
+
+    /// Whether what it draws is a closed outline that is filled.
+    pub fn fills(self) -> bool {
+        matches!(self, DrawKind::Region | DrawKind::Mask)
+    }
 
     /// How many chords a circle is drawn in.
     const CHORDS: usize = 48;
@@ -161,6 +179,8 @@ impl DrawKind {
             DrawKind::Circle => l.text("Cirkel", "Circle"),
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
+            DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
+            DrawKind::Mask => l.text("Maskering", "Masking region"),
         }
     }
 
@@ -173,6 +193,8 @@ impl DrawKind {
             DrawKind::Circle => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
+            DrawKind::Region => "draw.region",
+            DrawKind::Mask => "draw.mask",
         }
     }
 
@@ -185,6 +207,9 @@ impl DrawKind {
             DrawKind::Circle => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
+            // an outline, as the polyline and the rectangle are
+            DrawKind::Region => "draw.polyline",
+            DrawKind::Mask => "draw.rectangle",
         }
     }
 
@@ -200,6 +225,14 @@ impl DrawKind {
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
             DrawKind::Ellipse => l.text("Klik het middelpunt, het eind van de ene as en hoe ver de andere reikt.", "Click the centre, the end of one axis and how far the other reaches."),
+            DrawKind::Region => l.text(
+                "Klik de hoeken van het gebied. Enter of een klik op het eerste punt sluit het; het wordt gevuld.",
+                "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.",
+            ),
+            DrawKind::Mask => l.text(
+                "Klik de hoeken van de maskering. Enter of een klik op het eerste punt sluit haar; wat eronder ligt is niet meer te zien.",
+                "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
+            ),
         }
     }
 
@@ -208,7 +241,7 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle => Some(2),
             DrawKind::Arc | DrawKind::Ellipse => Some(3),
-            DrawKind::Polyline => None,
+            DrawKind::Polyline | DrawKind::Region | DrawKind::Mask => None,
         }
     }
 
@@ -222,6 +255,8 @@ impl DrawKind {
             DrawKind::Circle => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
+            DrawKind::Region => Some(ShapeKind::Region),
+            DrawKind::Mask => Some(ShapeKind::Mask),
         }
     }
 
@@ -231,7 +266,7 @@ impl DrawKind {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
             (_, [] | [_]) => Vec::new(),
-            (DrawKind::Polyline, points) => chain(points),
+            (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask, points) => chain(points),
             (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
@@ -288,7 +323,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Region | DrawKind::Mask => vec![[a, b]],
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
                 (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
@@ -305,19 +340,83 @@ impl DrawKind {
     }
 }
 
-/// A change to the look of the picked dimension, from the bar.
+/// A change to the type of the picked dimension (its style): every dimension of the type follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LookEdit {
-    /// The dimension takes the document's next style.
-    NextStyle,
-    /// Its style marks the ends of the line the next way.
-    NextTick,
-    /// Its style writes the figure in the other unit.
-    NextUnit,
-    NextFont,
-    /// Its style's figures half a millimetre smaller, or larger.
+    /// How it marks the ends of its line.
+    Tick(Tick),
+    /// The unit it writes its figure in, with the decimals usual for that unit.
+    Unit(DimensionUnit),
+    Decimals(u8),
+    /// The typeface: one of [`DIMENSION_FACES`].
+    Font(&'static str),
+    /// Whether the figure reads along the line.
+    Aligned(bool),
+    /// Its figures half a millimetre smaller, or larger.
     Smaller,
     Larger,
+}
+
+/// The typefaces a dimension type can be given.
+const DIMENSION_FACES: [&str; 3] = [crate::typeface::ARIAL_NARROW, "Segoe UI", "Inter"];
+
+/// A choice in a list of the dimension type: its value, and how the list says it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Said<T>(T, &'static str);
+
+impl<T> std::fmt::Display for Said<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// Which witness line of `d` is under the pointer, as the place of its reference: the line from
+/// the point it measures to the dimension line, within [`PICK`] pixels, the nearest first. `px`
+/// puts a point of the drawing on screen; `offset` is how far the line stands off (pixels).
+pub fn witness_at(d: &Dimension, px: &dyn Fn([f64; 2]) -> Option<Point>, offset: f32, pointer: Point) -> Option<usize> {
+    witnesses(d, px, offset).into_iter().enumerate()
+        .filter_map(|(i, line)| line.map(|[a, b]| (i, near(a, b, pointer))))
+        .filter(|(_, off)| *off <= PICK)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The witness lines of `d` on screen, one to each of its references: from the point measured to
+/// the dimension line.
+pub(crate) fn witnesses(d: &Dimension, px: &dyn Fn([f64; 2]) -> Option<Point>, offset: f32) -> Vec<Option<[Point; 2]>> {
+    let axis = d.axis();
+    let origin = d.measured_ends()[0];
+    d.references().map(|(q, _)| {
+        let t = (q[0] - origin[0]) * axis[0] + (q[1] - origin[1]) * axis[1];
+        let foot = px([origin[0] + axis[0] * t, origin[1] + axis[1] * t])?;
+        let ahead = px([origin[0] + axis[0] * (t + 1.0), origin[1] + axis[1] * (t + 1.0)])? - foot;
+        let run = (ahead.x * ahead.x + ahead.y * ahead.y).sqrt().max(1e-6);
+        // to the left of the way it measures (the screen's y runs down)
+        Some([px(q)?, foot + iced::Vector::new(ahead.y / run * offset, -ahead.x / run * offset)])
+    }).collect()
+}
+
+/// What a click means while the witness lines of `d` are edited: on one, that goes (a dimension
+/// keeps two); elsewhere, one is added at `at`.
+pub fn witness_click(view: &Arc<str>, index: usize, d: &Dimension, hit: Option<usize>, at: [f64; 2]) -> Option<Message> {
+    match hit {
+        Some(_) if d.references().count() <= 2 => None,
+        Some(k) => Some(Message::RemoveDimensionReference(view.clone(), index, k)),
+        None => Some(Message::InsertDimensionReference(view.clone(), index, at)),
+    }
+}
+
+/// The grips of the witness lines being edited, one where each measures from; `lit` is the one
+/// under the pointer, that a click takes away.
+pub(crate) fn draw_witness_grips(frame: &mut Frame, lines: &[Option<[Point; 2]>], lit: Option<usize>, accent: Color, paper: Color) {
+    for (i, [at, foot]) in lines.iter().enumerate().filter_map(|(i, l)| Some((i, (*l)?))) {
+        if lit == Some(i) {
+            frame.stroke(&Path::line(at, foot), Stroke::default().with_color(accent).with_width(3.0));
+        }
+        let grip = Path::rectangle(Point::new(at.x - 4.0, at.y - 4.0), Size::new(8.0, 8.0));
+        frame.fill(&grip, if lit == Some(i) { accent } else { paper });
+        frame.stroke(&grip, Stroke::default().with_color(accent).with_width(1.5));
+    }
 }
 
 /// A view's drawing in the model: the model point of its origin and the model directions of its
@@ -355,9 +454,8 @@ impl App {
             let cut = self.document.cut_height(plan)?;
             return Some(DrawingFrame { origin: Vec3::new(0.0, 0.0, cut as f32), u: Vec3::X, v: Vec3::Y });
         }
-        let s = self.document.section(path)?;
-        let (along, _) = s.axes();
-        Some(DrawingFrame { origin: Vec3::new(s.from[0] as f32, s.from[1] as f32, 0.0), u: Vec3::new(along[0] as f32, along[1] as f32, 0.0), v: Vec3::Z })
+        let [origin, u, v] = self.document.section(path)?.frame().map(|p| Vec3::from(p.map(|x| x as f32)));
+        Some(DrawingFrame { origin, u, v })
     }
 
     /// Symbols can represent elements outside the 3D cut or on a deliberately
@@ -424,10 +522,13 @@ impl App {
             // its own texts and lines, then what the model says and draws on it by itself
             notes: self.document.view_notes(view)?.iter().chain(self.document.view_tags(view)).cloned().collect(),
             lines: self.document.view_lines(view).iter().chain(self.document.view_symbols(view)).copied().collect(),
+            images: self.document.view_images(view).to_vec(),
             image: self.document.plan(view).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(self.document.view_marks(view).and_then(|(_, crop)| crop), |q| q)),
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
             crop,
+            crop_frame: self.crop_shown,
+            splitting: self.modeller.split,
             measuring: self.dimension_tool,
             chain: self.modeller.dimension_chain.as_ref().filter(|(path, i)| path.as_ref() == view && self.dimension_tool && *i < dimensions.len()).map(|(_, i)| *i),
             reference_index: self.reference_target.as_ref().and_then(|(path, i)|
@@ -437,6 +538,10 @@ impl App {
             coordinating: self.note_tool && self.coordinate_tool && is_plan,
             labelling: self.label_tool.filter(|_| is_plan),
             heights: (self.document.reference_height(), self.document.level_basis()),
+            spot_basis: self.spot_basis,
+            level_hits: if self.annotates && self.modeller.in_modeller { self.level_hits(view) } else { Vec::new() },
+            picked_level: self.picked_level.as_ref().and_then(|p| self.document.level(p)).map(|l| l.name.clone()),
+            level_copying: self.annotates && self.level_copy.is_some() && self.picked_level.as_ref().is_some_and(|p| self.document.level(p).is_some()),
             cutting: self.section_tool && is_plan,
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
@@ -463,6 +568,7 @@ impl App {
             datums: if self.drawing_on_paper { self.view_datums(view) } else { Vec::new() },
             picked_grids: self.picked_grid_names(),
             locked_grids: self.locked_grid_names(),
+            grid_grips: if is_plan && self.drawing_on_paper { self.grid_end_grips() } else { Vec::new() },
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
@@ -494,6 +600,13 @@ impl App {
             } else {
                 l.text("Klik twee punten; ze springen naar de uiteinden van de lijnen. Daarna maakt elke klik de maat een schakel langer in een ketting. Esc breekt af.", "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.")
             }));
+            // level or plumb as it starts, so a wall drawn a hair off true still reads its true
+            // length; aligned measures along the line between the points
+            rows = rows.push(hint(l.text("Soort maat", "Kind of dimension")));
+            rows = rows.push(choices(vec![
+                tool(l.text("Lineair (horizontaal of verticaal)", "Linear (level or plumb)"), !self.dimension_aligned, Message::DimensionAligned(false)),
+                tool(l.text("Uitgelijnd (langs de lijn)", "Aligned (along the line)"), self.dimension_aligned, Message::DimensionAligned(true)),
+            ]));
             if self.modeller.in_modeller && is_plan {
                 use crate::app::kinds::modeller::base::DimensionReference as R;
                 let mine = self.modeller.dimension_reference;
@@ -528,6 +641,10 @@ impl App {
             } else {
                 l.text("Klik het punt waarvan je de hoogte wilt tonen. Esc stopt.", "Click the point whose height it shows. Esc stops.")
             }));
+            if !is_plan {
+                rows = rows.push(hint(l.text("De maat zegt", "The mark says")));
+                rows = rows.push(self.spot_basis_choice(p, l, self.spot_basis.unwrap_or(self.document.level_basis()), |b| Message::SpotBasis(Some(b))));
+            }
         } else if self.annotates && self.note_tool {
             rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
             rows = rows.push(hint(l.text("Klik waar de tekst komt.", "Click where the text goes.")));
@@ -540,38 +657,25 @@ impl App {
         }
         match self.mark_pick.filter(|_| self.annotates) {
             Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {}
+            Some(MarkPick::Image(_)) => {
+                rows = rows.push(hint(l.text("Sleep de afbeelding op zijn plek; een hoek maakt hem groter of kleiner.", "Drag the image into place; a corner sizes it.")));
+                rows = rows.push(tool(l.text("Afbeelding verwijderen", "Remove image"), false, Message::RemoveMark));
+            }
+            Some(MarkPick::Note(k)) if self.document.view_notes(view).and_then(|n| n.get(k)).is_some_and(|n| n.level) => {
+                // a level mark says its height, on the basis chosen for it
+                let basis = self.document.view_notes(view).and_then(|n| n.get(k)).map_or(self.document.level_basis(), |n| if self.document.reference_height().is_some() { crate::document::level_text_basis(&n.text) } else { self.document.level_basis() });
+                rows = rows.push(hint(l.text("De maat zegt", "The mark says")));
+                let view: Arc<str> = Arc::from(view);
+                rows = rows.push(self.spot_basis_choice(p, l, basis, move |b| Message::LevelMarkBasis(view.clone(), k, b)));
+                rows = rows.push(tool(l.text("Maat verwijderen", "Remove mark"), false, Message::RemoveMark));
+            }
             Some(MarkPick::Note(_)) => {
                 rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
             }
             Some(MarkPick::Dimension(k)) => {
-                let style = self.document.view_marks(view).and_then(|(d, _)| d.get(k)).map_or(0, |d| d.style);
-                let style = self.document.dimension_style(style);
-                let named = |label: String, edit: LookEdit| -> Element<'static, Message> {
-                    button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit)).into()
-                };
-                let family = style.font_family.as_deref().unwrap_or(l.text("Standaard", "Default"));
-                rows = rows.push(named(format!("{}: {family}", l.text("Lettertype", "Typeface")), LookEdit::NextFont));
-                let tick = match style.tick {
-                    Tick::Slash => l.text("Streepje", "Slash"),
-                    Tick::Arrow => l.text("Pijl", "Arrow"),
-                    Tick::Dot => l.text("Stip", "Dot"),
-                    Tick::None => l.text("Geen eindteken", "No end mark"),
-                };
-                rows = rows.push(choices(vec![
-                    named(format!("{}: {}", l.text("Stijl", "Style"), style.name), LookEdit::NextStyle),
-                    named(tick.to_string(), LookEdit::NextTick),
-                    named(style.unit.key().to_string(), LookEdit::NextUnit),
-                ]));
-                rows = rows.push(
-                    Row::new()
-                        .spacing(6)
-                        .align_y(Center)
-                        .push(named("A−".to_string(), LookEdit::Smaller))
-                        .push(text(style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"))).size(12).color(p.text_secondary))
-                        .push(named("A+".to_string(), LookEdit::Larger)),
-                );
                 rows = rows.push(self.dimension_value_field(view, k)).push(self.reference_controls(view, k, l));
+                rows = rows.push(self.dimension_type_controls(view, k, p, l));
                 rows = rows.push(choices(vec![tool(l.text("Andere kant", "Other side"), false, Message::FlipDimension), tool(l.text("Maat verwijderen", "Remove dimension"), false, Message::RemoveMark)]));
             }
             Some(MarkPick::Section(k)) => {
@@ -602,6 +706,8 @@ impl App {
                             ShapeKind::Circle => DrawKind::Circle,
                             ShapeKind::Arc => DrawKind::Arc,
                             ShapeKind::Ellipse => DrawKind::Ellipse,
+                            ShapeKind::Region => DrawKind::Region,
+                            ShapeKind::Mask => DrawKind::Mask,
                         };
                         rows = rows.push(hint(drew.label(l)));
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
@@ -619,6 +725,12 @@ impl App {
                 if let Some(typed) = &self.modeller.offset {
                     rows = rows.push(hint(l.text("Afstand van de offset (mm)", "Offset distance (mm)")));
                     rows = rows.push(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]));
+                }
+            }
+            // a level picked: its properties come first
+            None if self.picked_level_now().is_some() && self.annotates => {
+                if let Some(level_rows) = self.level_properties(p, l) {
+                    rows = rows.push(level_rows);
                 }
             }
             None => {
@@ -714,12 +826,18 @@ impl App {
         let target = (path.clone(), index);
         let armed = self.reference_target.as_ref() == Some(&target);
         let caption = if armed {
-            l.text("Klik de referentie in de tekening (Esc annuleert)", "Click the reference in the drawing (Esc cancels)")
+            l.text("Hulplijnen klaar", "Finish witness lines")
         } else {
-            l.text("Referentie toevoegen", "Add reference")
+            l.text("Hulplijnen bewerken", "Edit witness lines")
         };
         let mut controls = column![button(text(caption).size(12))
             .on_press(Message::ArmDimensionReference((!armed).then_some(target)))].spacing(4);
+        if armed {
+            controls = controls.push(text(l.text(
+                "Klik een lijn of punt om een hulplijn toe te voegen, klik een hulplijn om hem weg te halen. Esc of Enter: klaar.",
+                "Click a line or a point to add a witness line, click a witness line to take it away. Esc or Enter: done.",
+            )).size(11));
+        }
         if let Some(dimension) = self.document.view_marks(view).and_then(|(dims, _)| dims.get(index)) {
             let choices: Vec<_> = dimension.references().enumerate().map(|(i, (at, _))| ReferenceChoice(i, at)).collect();
             if choices.len() > 2 {
@@ -727,10 +845,62 @@ impl App {
                     .on_press(Message::AddChainTotal(path.clone(), index)));
                 controls = controls.push(pick_list(choices, None::<ReferenceChoice>, move |r|
                     Message::RemoveDimensionReference(path.clone(), index, r.0))
-                    .placeholder(l.text("Referentie verwijderen...", "Remove reference...")).text_size(12));
+                    .placeholder(l.text("Hulplijn verwijderen...", "Remove witness line...")).text_size(12));
             }
         }
         controls.into()
+    }
+
+    /// The type of dimension `index` of `view` in the pane: its name, the unit and the decimals of
+    /// its figure, its end marks, its letters. A change counts for every dimension of the type.
+    pub fn dimension_type_controls(&self, view: &str, index: usize, p: Palette, l: Language) -> Element<'static, Message> {
+        use iced::widget::column;
+        use openaec_ui::design::a11y::menu::pick_list;
+        let Some(at) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)).map(|d| d.style) else { return iced::widget::Space::new().into() };
+        let style = self.document.dimension_style(at);
+        let hint = |words: String| text(words).size(11).color(p.text_secondary);
+        let line = |name: &'static str, field: Element<'static, Message>| -> Element<'static, Message> {
+            iced::widget::row![container(text(name).size(12).color(p.text_secondary)).width(92), field].spacing(4).align_y(Center).into()
+        };
+        let ticks = [
+            Said(Tick::Slash, l.text("Streepje", "Slash")),
+            Said(Tick::Arrow, l.text("Pijl", "Arrow")),
+            Said(Tick::Dot, l.text("Stip", "Dot")),
+            Said(Tick::None, l.text("Geen eindteken", "No end mark")),
+        ];
+        let units = DimensionUnit::ALL.map(|u| Said(u, u.key()));
+        let decimals: Vec<Said<u8>> = ["0", "1", "2", "3"].into_iter().zip(0..).map(|(word, n)| Said(n, word)).collect();
+        let reads = [Said(false, l.text("Horizontaal", "Horizontal")), Said(true, l.text("Langs de maatlijn", "Along the line"))];
+        let face = style.font_family.as_deref().and_then(|f| DIMENSION_FACES.into_iter().find(|k| *k == f));
+        // the standard type keeps its name: a dimension that names no type has it
+        let name: Element<'static, Message> = if at == 0 {
+            text(style.name.clone()).size(12).into()
+        } else {
+            text_input("", self.modeller.dimension_type_name.as_ref().unwrap_or(&style.name))
+                .on_input(Message::DimensionTypeName).on_submit(Message::DimensionTypeNameApply).size(12).padding([3, 6]).into()
+        };
+        let step = |word: &'static str, edit: LookEdit| button(text(word).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit));
+        let height = style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"));
+        column![
+            hint(l.text("Maattype (geldt voor alle maten van dit type)", "Dimension type (counts for every dimension of this type)").to_string()),
+            line(l.text("Naam", "Name"), name),
+            line(l.text("Eenheid", "Unit"), pick_list(units.to_vec(), units.into_iter().find(|u| u.0 == style.unit), |u| Message::DimensionLook(LookEdit::Unit(u.0))).text_size(12).into()),
+            line(l.text("Decimalen", "Decimals"), pick_list(decimals.clone(), decimals.into_iter().find(|d| d.0 == style.decimals), |d| Message::DimensionLook(LookEdit::Decimals(d.0))).text_size(12).into()),
+            line(l.text("Eindteken", "End mark"), pick_list(ticks.to_vec(), ticks.into_iter().find(|t| t.0 == style.tick), |t| Message::DimensionLook(LookEdit::Tick(t.0))).text_size(12).into()),
+            line(l.text("Lettertype", "Typeface"), pick_list(DIMENSION_FACES.to_vec(), face, |f| Message::DimensionLook(LookEdit::Font(f))).placeholder(l.text("Standaard", "Default")).text_size(12).into()),
+            line(l.text("Letterhoogte", "Text height"), iced::widget::row![step("A−", LookEdit::Smaller), text(height).size(12), step("A+", LookEdit::Larger)].spacing(6).align_y(Center).into()),
+            line(l.text("Cijfers", "Figures"), pick_list(reads.to_vec(), reads.into_iter().find(|r| r.0 == style.aligned_text), |r| Message::DimensionLook(LookEdit::Aligned(r.0))).text_size(12).into()),
+        ].spacing(6).into()
+    }
+
+    /// Enter in the name of the picked dimension's type: the type is called that, unless another
+    /// is.
+    pub fn apply_dimension_type_name(&mut self) {
+        let Some(name) = self.modeller.dimension_type_name.take() else { return };
+        let Some((view, k)) = self.picked_dimension() else { return };
+        if let Some(at) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) {
+            self.document.rename_dimension_style(at, &name);
+        }
     }
 
     pub fn shift_mark(&mut self, view: &str, pick: MarkPick, d: [f64; 2]) {
@@ -757,6 +927,11 @@ impl App {
                 }
             }
             MarkPick::Section(_) => {}
+            MarkPick::Image(k) => {
+                if let Some([lo, hi]) = self.document.view_images(view).get(k).map(|i| i.bounds) {
+                    self.document.place_view_image(view, k, [translate(lo), translate(hi)]);
+                }
+            }
         }
     }
 
@@ -768,12 +943,131 @@ impl App {
         }
         self.reference_target = None;
         self.mark_pick = pick;
+        self.note_edit = self.note_edit.filter(|k| pick == Some(MarkPick::Note(*k)));
+        if pick.is_some() {
+            self.let_go_level();
+        }
         self.more_marks.clear();
         self.modeller.dimension_value = None;
+        self.modeller.dimension_type_name = None;
         if let (Some(MarkPick::Note(k)), Some(view)) = (pick, self.shown_view()) {
             if let Some(note) = self.document.view_notes(view).and_then(|n| n.get(k)) {
                 self.note_text = note.text.clone();
             }
+        }
+    }
+
+    /// Types into text `k` of the view shown where it stands: it is picked, and a field over it
+    /// holds its wording, all of it selected. A tag says what its element says, so it has none.
+    pub fn edit_note(&mut self, k: usize) -> iced::Task<Message> {
+        self.pick_mark(Some(MarkPick::Note(k)));
+        let own = self.shown_view().and_then(|view| self.document.view_notes(view)).is_some_and(|n| n.get(k).is_some_and(|n| !n.level));
+        if !own || !self.annotates {
+            return iced::Task::none();
+        }
+        self.note_edit = Some(k);
+        iced::widget::operation::focus(NOTE_FIELD).chain(iced::widget::operation::select_all(NOTE_FIELD))
+    }
+
+    /// The field over the text typed into where it stands: as wide as the text and a little more.
+    pub fn note_edit_field(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+        let k = self.note_edit.filter(|k| self.mark_pick == Some(MarkPick::Note(*k)))?;
+        let marks = self.marks_layer(p, l)?;
+        let (w, h) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
+        let screen = marks.screen(Rectangle::new(Point::ORIGIN, iced::Size::new(w, h)));
+        let on = marks.note_box(&screen, k)?;
+        let size = on.height.clamp(12.0, 28.0);
+        let width = (on.width + 4.0 * size).clamp(140.0, (w - 8.0).max(140.0));
+        let left = (on.x - 6.0).clamp(0.0, (w - width).max(0.0));
+        let top = (on.y + (on.height - size) / 2.0 - 5.0).clamp(0.0, (h - size - 12.0).max(0.0));
+        let field = text_input(l.text("Tekst", "Text"), &self.note_text)
+            .id(NOTE_FIELD)
+            .on_input(Message::NoteText)
+            .on_submit(Message::NoteEditDone)
+            .size(size)
+            .padding([4, 6])
+            .width(width);
+        Some(container(field).padding(iced::Padding { top, left, ..iced::Padding::ZERO }).into())
+    }
+
+    /// The crop of the view shown, if it has one.
+    pub fn shown_crop(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.document.view_marks(self.shown_view()?).and_then(|(_, crop)| crop)
+    }
+
+    /// Crops the view shown, or shows all of it again. Cropped anew it has the crop it had, or
+    /// else a frame about all it draws, to drag in from there; its frame then stands to be seen.
+    pub fn toggle_crop_view(&mut self) {
+        let Some(view) = self.shown_view().map(str::to_string) else { return };
+        let next = match self.shown_crop() {
+            Some(crop) => {
+                self.crop_kept.insert(view.clone(), crop);
+                None
+            }
+            None => {
+                // about what its cut draws; a plan not cut yet: about the model
+                let drawn = self.cuts.get(&view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+                let model = || {
+                    self.document.plan(&view)?;
+                    let b = crate::app::SectionBox::around(&self.world_bounds()?);
+                    Some(([f64::from(b.min.x), f64::from(b.min.y)], [f64::from(b.max.x), f64::from(b.max.y)]))
+                };
+                let about = drawn.or_else(model).map(|(lo, hi)| (lo.map(|v| v - CROP_MARGIN), hi.map(|v| v + CROP_MARGIN)));
+                let Some(crop) = self.crop_kept.get(&view).copied().or(about) else { return };
+                Some(crop)
+            }
+        };
+        if self.document.set_crop(&view, next) {
+            self.crop_shown |= next.is_some();
+            self.tag_plans();
+            self.fit_plan_section(&view);
+        }
+    }
+
+    /// Asks for an image (PNG or JPEG) to lay on the floor plan shown, or for a drawing (DWG,
+    /// DXF, PDF) to lay under its level.
+    pub fn insert_image(&mut self) -> iced::Task<Message> {
+        let Some(view) = self.shown_view().filter(|v| self.document.plan(v).is_some()).map(Arc::<str>::from) else { return iced::Task::none() };
+        let level: Arc<str> = self.document.plan(&view).map(|p| Arc::from(p.level.as_str())).unwrap_or_else(|| Arc::from(""));
+        let dialog = rfd::AsyncFileDialog::new().set_title("Insert").add_filter("PNG, JPEG, PDF, DWG, DXF", &["png", "jpg", "jpeg", "pdf", "dwg", "dxf"]);
+        iced::Task::perform(
+            async move {
+                let file = dialog.pick_file().await?;
+                let name = file.file_name();
+                let bytes = file.read().await;
+                let lower = name.to_ascii_lowercase();
+                Some(if [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e)) {
+                    Message::ImageRead(view, bytes)
+                } else {
+                    // a drawing: its lines under the level of the plan, as from the Levels tab
+                    Message::UnderlayRead(level, name.clone(), crate::underlay::read(&name, &bytes))
+                })
+            },
+            std::convert::identity,
+        )
+        .and_then(iced::Task::done)
+    }
+
+    /// Lays the image read on `view`: in the middle of what the view shows, as large as it is on
+    /// paper at 96 dots an inch at the view's scale, and picked, to move and size from there.
+    pub fn image_read(&mut self, view: &str, bytes: Vec<u8>) {
+        let middle = [f64::from(self.camera.target.x), f64::from(self.camera.target.y)];
+        // its bounds are given once its pixels are known
+        let image = match crate::raster::PlacedImage::new(bytes, [[0.0, 0.0], [1.0, 1.0]]) {
+            Ok(image) => image,
+            Err(e) => {
+                self.status = crate::app::Status::Error(e);
+                return;
+            }
+        };
+        let scale = self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+        let per_pixel = 0.0254 / 96.0 * scale;
+        let (w, h) = (f64::from(image.pixels[0]) * per_pixel, f64::from(image.pixels[1]) * per_pixel);
+        let bounds = [[middle[0] - w / 2.0, middle[1] - h / 2.0], [middle[0] + w / 2.0, middle[1] + h / 2.0]];
+        let Some(k) = self.document.add_view_image(view, image) else { return };
+        self.document.place_view_image(view, k, bounds);
+        if self.shown_view() == Some(view) {
+            self.pick_mark(Some(MarkPick::Image(k)));
         }
     }
 
@@ -789,6 +1083,9 @@ impl App {
             }
             Some(MarkPick::Line(k)) => {
                 self.document.remove_view_line(&view, k);
+            }
+            Some(MarkPick::Image(k)) => {
+                self.document.remove_view_image(&view, k);
             }
             // a section is removed with its own button, not with Delete over its mark
             Some(pick @ MarkPick::Section(_)) => self.mark_pick = Some(pick),
@@ -823,7 +1120,7 @@ impl App {
                 }
             }
             (xs, ys)
-        } else if let Some(s) = self.document.section(view) {
+        } else if let Some(s) = self.document.section(view).filter(|s| !s.is_isometric()) {
             let (along, _) = s.axes();
             let us = grids.iter().filter_map(|g| {
                 // where the grid crosses the section's line, as u along it
@@ -898,39 +1195,20 @@ impl App {
         }
     }
 
-    /// Changes the look of the picked dimension: the style it has, or that style itself (and so
-    /// every dimension of it).
+    /// Changes the type of the picked dimension (its style), and so every dimension of it.
     pub fn edit_dimension_look(&mut self, edit: LookEdit) {
         let Some((view, k)) = self.picked_dimension() else { return };
         let Some(style) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) else { return };
         match edit {
-            LookEdit::NextStyle => {
-                let next = (style + 1) % self.document.dimension_styles().len().max(1);
-                self.document.set_dimension_style_of(&view, k, next);
-            }
-            LookEdit::NextFont => {
+            LookEdit::Font(face) => { self.document.edit_dimension_style(style, |s| s.font_family = Some(Arc::from(face))); }
+            LookEdit::Tick(tick) => { self.document.edit_dimension_style(style, |s| s.tick = tick); }
+            LookEdit::Unit(unit) => {
                 self.document.edit_dimension_style(style, |s| {
-                    s.font_family = Some(Arc::from(match s.font_family.as_deref() {
-                        Some(crate::typeface::ARIAL_NARROW) => "Segoe UI",
-                        Some("Segoe UI") => "Inter",
-                        _ => crate::typeface::ARIAL_NARROW,
-                    }));
+                    if s.unit != unit { (s.unit, s.decimals) = (unit, unit.usual_decimals()); }
                 });
             }
-            LookEdit::NextTick => {
-                self.document.edit_dimension_style(style, |s| {
-                    let at = Tick::ALL.iter().position(|t| *t == s.tick).unwrap_or(0);
-                    s.tick = Tick::ALL[(at + 1) % Tick::ALL.len()];
-                });
-            }
-            LookEdit::NextUnit => {
-                self.document.edit_dimension_style(style, |s| {
-                    (s.unit, s.decimals) = match s.unit {
-                        DimensionUnit::Millimetres => (DimensionUnit::Metres, 3),
-                        DimensionUnit::Metres => (DimensionUnit::Millimetres, 0),
-                    };
-                });
-            }
+            LookEdit::Decimals(n) => { self.document.edit_dimension_style(style, |s| s.decimals = n.min(6)); }
+            LookEdit::Aligned(on) => { self.document.edit_dimension_style(style, |s| s.aligned_text = on); }
             LookEdit::Smaller | LookEdit::Larger => {
                 let step: f64 = if edit == LookEdit::Larger { 0.0005 } else { -0.0005 };
                 self.document.edit_dimension_style(style, |s| {
@@ -976,11 +1254,17 @@ pub struct ViewMarks {
     pub lines: Vec<[[f64; 2]; 2]>,
     /// The regions of the view filled in one colour, under its lines.
     pub image: Option<crate::raster::PlacedImage>,
+    /// The images laid on the view by hand, as they lie (uncropped: a picked one shows whole).
+    pub images: Vec<crate::raster::PlacedImage>,
     pub fills: Vec<crate::document::Fill>,
     /// The view's lines, to snap to.
     pub cut: Option<Arc<Cut>>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
+    /// The crop stands as a frame, with a grip on each side that a drag takes along.
+    pub crop_frame: bool,
+    /// Split is on: a click on a line drawn on the view cuts it in two there.
+    pub splitting: bool,
     /// The dimension tool is on.
     pub measuring: bool,
     /// The dimension the tool is adding points to (its place in the view): a click is one more
@@ -997,6 +1281,15 @@ pub struct ViewMarks {
     pub labelling: Option<bool>,
     /// Where the project zero lies above NAP, and how heights are shown: what a level mark says.
     pub heights: (Option<f64>, bim_core::LevelBasis),
+    /// The basis the Level mark tool says a height on (`None`: the document's).
+    pub spot_basis: Option<bim_core::LevelBasis>,
+    /// The level lines of the view that can be picked: the level's path, what it says (its name
+    /// and height), and its line on the drawing.
+    pub level_hits: Vec<(String, String, [f64; 2], [f64; 2])>,
+    /// The name of the level picked on the view.
+    pub picked_level: Option<String>,
+    /// A copy of the picked level is under way: a click gives the height of the copy.
+    pub level_copying: bool,
     /// The section tool is on (a floor plan): two clicks draw a section.
     pub cutting: bool,
     /// The sections, drawn on a floor plan: name, line (plan).
@@ -1017,6 +1310,9 @@ pub struct ViewMarks {
     /// The names of the grid lines picked and of those locked (the modelled project's): they show so on the drawing.
     pub picked_grids: Vec<String>,
     pub locked_grids: Vec<String>,
+    /// The grips at the ends of the grid lines being edited (Tab): where each is on the drawing,
+    /// and whether it is selected.
+    pub grid_grips: Vec<([f64; 2], bool)>,
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
     pub note_height: f64,
@@ -1053,8 +1349,16 @@ pub struct MarksState {
     pub drag: Option<(usize, [f64; 2])>,
     /// A section's mark being dragged: its place, which part of it and where the pointer was last.
     pub section_drag: Option<(usize, SectionGrip, [f64; 2])>,
+    /// An end of the picked level's line being dragged: the level, whether it is its right end,
+    /// and how far along the section it is now.
+    pub level_drag: Option<(Arc<str>, bool, f64)>,
     /// The mark picked by the last click and when: a second click on it soon after is a double click.
     pub last_click: Option<(std::time::Instant, MarkPick)>,
+    /// The side of the crop's frame a drag has hold of.
+    pub crop_drag: Option<crate::app::paper::Side>,
+    /// The picked image being dragged: its index, the corner taken (none: all of it) and where
+    /// its lower left corner is from the pointer.
+    pub image_drag: Option<(usize, Option<usize>, [f64; 2])>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -1076,6 +1380,9 @@ pub enum SectionGrip {
 /// How near the pointer must come to an end of a picked section's mark to take hold of that end
 /// (logical pixels).
 const GRIP: f32 = 10.0;
+
+/// How far about all a view draws its crop first stands (metres).
+const CROP_MARGIN: f64 = 0.5;
 
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
@@ -1210,15 +1517,20 @@ impl ViewMarks {
         // the cut in its hatch and its lines: a layer of its own under the marks, kept while the
         // view only moves or zooms
         let under = CutUnder { paper_weights: self.paper_weights, hatch: self.hatch, frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
-        let Some(image) = self.image.clone() else {
+        // the photo under the view, then the images laid on it, each within the view's crop
+        let crop = self.crop;
+        let images: Vec<crate::raster::PlacedImage> = self.image.iter().cloned().chain(self.images.iter().filter_map(|i| i.placed(crop, |q| q))).collect();
+        if images.is_empty() {
             let paper = self.on_paper.then_some(paper_color);
             return crate::clip::clip(iced::widget::stack![crate::kept_canvas::moved(under, paper), canvas(self).width(Fill).height(Fill)]);
-        };
+        }
         let (camera, plane, paper) = (self.camera, self.frame, self.on_paper);
         let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
             if paper { frame.fill_rectangle(Point::ORIGIN, bounds.size(), paper_color); }
             let screen = Screen { view_proj: camera.view_proj(bounds.width / bounds.height.max(1.0)), size: (bounds.width, bounds.height) };
-            image.draw(frame, |q| screen.project(plane.world(q)).map(|p| Point::new(p.x, p.y)));
+            for image in &images {
+                image.draw(frame, |q| screen.project(plane.world(q)).map(|p| Point::new(p.x, p.y)));
+            }
         });
         crate::clip::clip(iced::widget::stack![canvas(background).width(Fill).height(Fill), crate::kept_canvas::moved(under, None), canvas(self).width(Fill).height(Fill)])
     }
@@ -1335,6 +1647,17 @@ impl ViewMarks {
         })
     }
 
+    /// The witness lines of dimension `k` on screen (see [`witnesses`]).
+    fn witness_lines(&self, screen: &Screen, k: usize) -> Vec<Option<[Point; 2]>> {
+        self.dimensions.get(k).map_or(Vec::new(), |d| witnesses(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32))
+    }
+
+    /// The witness line of dimension `k` under the pointer.
+    pub(crate) fn witness_hit(&self, screen: &Screen, k: usize, pointer: Point) -> Option<usize> {
+        let d = self.dimensions.get(k)?;
+        witness_at(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32, pointer)
+    }
+
     /// Where text `k` is on screen: from its point to the right and up.
     pub(crate) fn note_box(&self, screen: &Screen, k: usize) -> Option<Rectangle> {
         let note = self.notes.get(k)?;
@@ -1344,7 +1667,7 @@ impl ViewMarks {
     }
 
     /// The text or dimension under the pointer, the texts first.
-    pub(crate) fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
+    pub fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
         let note = (0..self.notes.len()).rev().find(|&k| {
             let note = &self.notes[k];
             self.px(screen, note.at).is_some_and(|at| note_contains(note, at, self.note_font_size(screen, note), pointer, PICK))
@@ -1381,6 +1704,33 @@ impl ViewMarks {
                 .map(|(k, _)| MarkPick::Line(k))
         })
         .or_else(|| self.section_at(screen, pointer).map(|(k, _)| MarkPick::Section(k)))
+        // an image last: what is drawn over it is picked before it; of images, the one on top
+        .or_else(|| {
+            let q = self.at(screen, pointer)?;
+            (0..self.images.len()).rev().find(|&k| self.images[k].contains(q)).map(MarkPick::Image)
+        })
+    }
+
+    /// The corners of the picked image, in the drawing: lower left, lower right, upper right,
+    /// upper left. None while no image is picked or a tool is on.
+    pub fn image_corners(&self) -> Option<(usize, [[f64; 2]; 4])> {
+        let Some(MarkPick::Image(k)) = self.pick.filter(|_| !self.busy() && !self.transforming) else { return None };
+        let [lo, hi] = self.images.get(k)?.bounds;
+        Some((k, [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]))
+    }
+
+    /// Image `k` with corner `corner` dragged to `q`: the opposite corner stays, and it keeps its
+    /// proportions, no smaller than a centimetre.
+    pub fn image_sized(&self, k: usize, corner: usize, q: [f64; 2]) -> Option<[[f64; 2]; 2]> {
+        let (_, corners) = self.image_corners().filter(|(picked, _)| *picked == k)?;
+        let fixed = corners[(corner + 2) % 4];
+        let was = corners[corner];
+        let (w, h) = ((was[0] - fixed[0]).abs(), (was[1] - fixed[1]).abs());
+        if w < 1e-9 || h < 1e-9 { return None; }
+        // the larger of the two ways the pointer went says how large
+        let factor = ((q[0] - fixed[0]).abs() / w).max((q[1] - fixed[1]).abs() / h).max(0.01 / w.min(h));
+        let to = [fixed[0] + (was[0] - fixed[0]) * factor, fixed[1] + (was[1] - fixed[1]) * factor];
+        Some([[fixed[0].min(to[0]), fixed[1].min(to[1])], [fixed[0].max(to[0]), fixed[1].max(to[1])]])
     }
 
     /// The section whose mark is under the pointer, and where it is on the screen: its start and
@@ -1403,21 +1753,50 @@ impl ViewMarks {
         Some((*from, *to))
     }
 
+    /// The grips of the crop's frame: the middle of each side, in the drawing. None while the
+    /// frame does not stand or a tool is on.
+    pub fn crop_grips(&self) -> Option<[(crate::app::paper::Side, [f64; 2]); 4]> {
+        use crate::app::paper::Side;
+        let (lo, hi) = self.crop.filter(|_| self.crop_frame && !self.busy() && !self.transforming)?;
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        Some([(Side::Left, [lo[0], mid[1]]), (Side::Right, [hi[0], mid[1]]), (Side::Bottom, [mid[0], lo[1]]), (Side::Top, [mid[0], hi[1]])])
+    }
+
+    /// The side of the crop's frame whose grip is under the pointer.
+    pub(crate) fn crop_grip_at(&self, screen: &Screen, pointer: Point) -> Option<crate::app::paper::Side> {
+        self.crop_grips()?.into_iter().find(|(_, q)| self.px(screen, *q).is_some_and(|p| p.distance(pointer) <= GRIP)).map(|(side, _)| side)
+    }
+
+    /// The crop with `side` taken to drawing point `q`: no narrower than a decimetre.
+    pub(crate) fn crop_with(&self, side: crate::app::paper::Side, q: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
+        use crate::app::paper::Side;
+        let (mut lo, mut hi) = self.crop?;
+        match side {
+            Side::Left => lo[0] = q[0].min(hi[0] - 0.1),
+            Side::Right => hi[0] = q[0].max(lo[0] + 0.1),
+            Side::Bottom => lo[1] = q[1].min(hi[1] - 0.1),
+            Side::Top => hi[1] = q[1].max(lo[1] + 0.1),
+        }
+        Some((lo, hi))
+    }
+
     pub fn busy(&self) -> bool {
-        self.measuring || self.cutting || self.noting.is_some() || self.labelling.is_some() || self.drawing.is_some()
+        self.measuring || self.cutting || self.noting.is_some() || self.labelling.is_some() || self.drawing.is_some() || self.level_copying
     }
 
     /// Ends the polyline being drawn: through the points clicked, and back to the first when it
     /// is closed. One point alone is let go.
     pub(crate) fn end_polyline(&self, state: &mut MarksState, closed: bool) -> Option<canvas::Action<Message>> {
         let mut points = std::mem::take(&mut state.points);
-        if points.len() < 2 {
+        let kind = self.drawing.filter(|k| k.through()).unwrap_or(DrawKind::Polyline);
+        // a region or a mask is always closed, and has three corners at least
+        if points.len() < if kind.fills() { 3 } else { 2 } {
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        if closed {
+        if closed || kind.fills() {
             points.push(points[0]);
         }
-        Some(canvas::Action::publish(Message::AddShape(self.view.clone(), DrawKind::Polyline, DrawKind::Polyline.shape_lines(&points))).and_capture())
+        Some(canvas::Action::publish(Message::AddShape(self.view.clone(), kind, kind.shape_lines(&points))).and_capture())
     }
 
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
@@ -1435,7 +1814,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Region | DrawKind::Mask));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {
@@ -1733,11 +2112,11 @@ impl canvas::Program<Message> for ViewMarks {
             state.drawing = self.drawing;
             state.points.clear();
         }
-        if !self.busy() {
+        if !self.busy() && self.reference_index.is_none() {
             state.aim = None;
         }
         let pointer = cursor.position_in(bounds);
-        let picked = self.pick.filter(|_| !self.busy() && !self.transforming);
+        let picked = self.pick.filter(|_| !self.busy() && !self.transforming && self.reference_index.is_none());
         let target = picked.and_then(|m| match m {
             MarkPick::Note(k) => Some((self.view.clone(), k, 0, 1)),
             MarkPick::Dimension(k) => Some((self.view.clone(), k, 0, 2)),
@@ -1748,6 +2127,24 @@ impl canvas::Program<Message> for ViewMarks {
             |d| Message::ShiftMark(self.view.clone(), picked.unwrap(), d)) { return Some(a); }
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // a side of the crop's frame follows the pointer
+                if let (Some(side), Some(p)) = (state.crop_drag, pointer) {
+                    let crop = self.crop_with(side, self.at(&screen, p)?)?;
+                    return Some(canvas::Action::publish(Message::CropPlan(self.view.clone(), Some(crop))).and_capture());
+                }
+                // the picked image: a corner dragged sizes it, the image itself moves
+                if let (Some((k, corner, grip)), Some(p)) = (state.image_drag, pointer) {
+                    let q = self.at(&screen, p)?;
+                    let bounds = match corner {
+                        Some(corner) => self.image_sized(k, corner, q)?,
+                        None => {
+                            let [lo, hi] = self.images.get(k)?.bounds;
+                            let to = [q[0] + grip[0], q[1] + grip[1]];
+                            [to, [to[0] + hi[0] - lo[0], to[1] + hi[1] - lo[1]]]
+                        }
+                    };
+                    return Some(canvas::Action::publish(Message::PlaceImage(self.view.clone(), k, bounds)).and_capture());
+                }
                 if let (Some((k, grip, last)), Some(p)) = (state.section_drag, pointer) {
                     let (from, to) = self.section_line(k)?;
                     let q = if grip == SectionGrip::Line { self.at(&screen, p)? } else { self.snap(&screen, p)? };
@@ -1762,14 +2159,22 @@ impl canvas::Program<Message> for ViewMarks {
                     state.section_drag = Some((k, grip, q));
                     return Some(canvas::Action::publish(Message::SetSectionLine(k, from, to)).and_capture());
                 }
+                if let (Some((_, _, u)), Some(p)) = (state.level_drag.as_mut(), pointer) {
+                    *u = self.level_end_at(&screen, p)?;
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((k, grip)), Some(p)) = (state.drag, pointer) {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, [q[0] + grip[0], q[1] + grip[1]])).and_capture());
                 }
+                if self.reference_index.is_some() {
+                    state.aim = pointer.and_then(|p| self.snap(&screen, p));
+                    return Some(canvas::Action::request_redraw());
+                }
                 if self.busy() {
                     let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, &state.points)) } else { None };
                     state.osnap = drawn.and_then(|(_, kind)| kind);
-                    state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling { self.snap(&screen, p) } else { self.at(&screen, p) });
+                    state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling || self.level_copying { self.snap(&screen, p) } else { self.at(&screen, p) });
                     // a section follows the directions it is held to while it is aimed, too
                     if let (true, Some(from), Some(aim)) = (self.cutting, state.first, state.aim) {
                         state.aim = Some(self.section_end(from, aim));
@@ -1785,13 +2190,38 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.transforming => None,
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = pointer?;
+                // Split: a line drawn here is cut where it is clicked; else the click is the model's
+                if self.splitting && !self.busy() {
+                    return match (self.mark_at(&screen, p), self.at(&screen, p)) {
+                        (Some(MarkPick::Line(k)), Some(q)) => Some(canvas::Action::publish(Message::SplitLine(self.view.clone(), k, q)).and_capture()),
+                        _ => None,
+                    };
+                }
+                // a grip of the crop's frame: a drag takes that side along
+                if let Some(side) = self.crop_grip_at(&screen, p) {
+                    state.crop_drag = Some(side);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // a corner of the picked image, or the image itself: a drag takes it along
+                if let Some((k, corners)) = self.image_corners() {
+                    let q = self.at(&screen, p)?;
+                    let corner = (0..4).find(|c| self.px(&screen, corners[*c]).is_some_and(|at| at.distance(p) <= GRIP));
+                    if corner.is_some() || (self.images[k].contains(q) && self.mark_at(&screen, p) == Some(MarkPick::Image(k))) {
+                        state.image_drag = Some((k, corner, [corners[0][0] - q[0], corners[0][1] - q[1]]));
+                        return Some(canvas::Action::request_redraw().and_capture());
+                    }
+                }
                 if let Some(i) = self.reference_index {
-                    return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
+                    let d = self.dimensions.get(i)?;
+                    return Some(match witness_click(&self.view, i, d, self.witness_hit(&screen, i, p), self.snap(&screen, p)?) {
+                        Some(message) => canvas::Action::publish(message).and_capture(),
+                        None => canvas::Action::capture(),
+                    });
                 }
                 if let Some(kind) = self.drawing {
                     let (q, _) = self.draw_snap(&screen, p, &state.points)?;
                     // a polyline: a click on its last point ends it, one on its first closes it
-                    if kind == DrawKind::Polyline {
+                    if kind.through() {
                         let on = |a: [f64; 2]| self.px(&screen, a).zip(self.px(&screen, q)).is_some_and(|(a, b)| a.distance(b) <= 2.0 * PICK);
                         let (first, last) = (state.points.first().copied(), state.points.last().copied());
                         if state.points.len() >= 2 && last.is_some_and(on) {
@@ -1826,6 +2256,10 @@ impl canvas::Program<Message> for ViewMarks {
                         Some(from) => Some(canvas::Action::publish(Message::AddDimension(self.view.clone(), from, q)).and_capture()),
                     };
                 }
+                if self.level_copying {
+                    let q = self.snap(&screen, p)?;
+                    return Some(canvas::Action::publish(Message::LevelCopyAt(self.view.clone(), q)).and_capture());
+                }
                 if self.levelling {
                     // on the end of a line when near one, so it says that corner's height exactly
                     let q = self.snap(&screen, p)?;
@@ -1844,6 +2278,11 @@ impl canvas::Program<Message> for ViewMarks {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, wording.clone())).and_capture());
                 }
+                // a grip of the level picked: that end follows the pointer
+                if let Some((path, right, at)) = self.level_grips(&screen).into_iter().find(|(.., at)| at.distance(p) <= GRIP) {
+                    state.level_drag = Some((path, right, self.at(&screen, at)?[0]));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 match self.mark_at(&screen, p) {
                     Some(MarkPick::Section(k)) => {
                         let again = state.last_click.is_some_and(|(when, last)| last == MarkPick::Section(k) && when.elapsed() < std::time::Duration::from_millis(500));
@@ -1861,30 +2300,49 @@ impl canvas::Program<Message> for ViewMarks {
                         Some(canvas::Action::publish(Message::PickMark(Some(MarkPick::Section(k)))).and_capture())
                     }
                     Some(pick) => {
+                        let again = state.last_click.is_some_and(|(when, last)| last == pick && when.elapsed() < std::time::Duration::from_millis(500));
+                        state.last_click = Some((std::time::Instant::now(), pick));
+                        // a double click on a text types into it where it stands
+                        if let (true, MarkPick::Note(k)) = (again, pick) {
+                            state.last_click = None;
+                            return Some(canvas::Action::publish(Message::EditNote(k)).and_capture());
+                        }
                         if let (MarkPick::Note(k), Some(q)) = (pick, self.at(&screen, p)) {
                             let at = self.notes[k].at;
                             state.drag = Some((k, [at[0] - q[0], at[1] - q[1]]));
                         }
                         Some(canvas::Action::publish(Message::PickMark(Some(pick))).and_capture())
                     }
-                    // not taken: the click still picks in the model
-                    None => self.pick.is_some().then(|| canvas::Action::publish(Message::PickMark(None))),
+                    // a level line or its mark picks the level
+                    None => match self.level_at(&screen, p) {
+                        Some(path) => Some(canvas::Action::publish(Message::PickLevel(Some(path))).and_capture()),
+                        // not taken: the click still picks in the model
+                        None if self.picked_level.is_some() => Some(canvas::Action::publish(Message::PickLevel(None))),
+                        None => self.pick.is_some().then(|| canvas::Action::publish(Message::PickMark(None))),
+                    },
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                let dragged = state.section_drag.take().is_some();
+                if let Some((path, right, u)) = state.level_drag.take() {
+                    return Some(canvas::Action::publish(Message::LevelEnd(self.view.clone(), path, right, u)).and_capture());
+                }
+                let dragged = state.section_drag.take().is_some() | state.crop_drag.take().is_some() | state.image_drag.take().is_some();
                 state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
             }
-            // the right button and Enter end the chain being made, or the polyline being drawn
+            // the right button and Enter end the witness lines being edited, the chain being
+            // made, or the polyline being drawn
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.reference_index.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.reference_index.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() => self.end_polyline(state, false),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
+                if self.level_copying { return Some(canvas::Action::publish(Message::LevelCopyCancel).and_capture()); }
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
                 if self.chain.is_some() { return Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()); }
                 // Esc keeps the polyline drawn so far, and lets go of any other shape begun
-                if self.drawing == Some(DrawKind::Polyline) && state.points.len() >= 2 {
+                if self.drawing.is_some_and(DrawKind::through) && state.points.len() >= 2 {
                     return self.end_polyline(state, false);
                 }
                 if !state.points.is_empty() {
@@ -1912,12 +2370,30 @@ impl canvas::Program<Message> for ViewMarks {
         }
     }
 
-    fn draw(&self, state: &MarksState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+    fn draw(&self, state: &MarksState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("ViewMarks");
         let p = self.palette;
         let screen = self.screen(bounds);
         let ink = p.text;
         let mut frame = Frame::new(renderer, bounds.size());
+        // the regions and masks drawn on the view, under all its marks: a mask in the colour of
+        // what the view stands on, so what lies under it no longer shows; a region in its ink
+        for shape in self.shapes.iter().filter(|s| s.kind.fills()) {
+            let Some(lines) = self.lines.get(shape.run()) else { continue };
+            let on: Vec<Point> = lines.iter().filter_map(|line| self.px(&screen, line[0])).collect();
+            if on.len() < 3 || on.len() != lines.len() {
+                continue;
+            }
+            let outline = Path::new(|path| {
+                path.move_to(on[0]);
+                for q in &on[1..] {
+                    path.line_to(*q);
+                }
+                path.close();
+            });
+            let color = if shape.kind == crate::document::ShapeKind::Mask { if self.on_paper { Color::WHITE } else { p.viewport } } else { Color { a: 0.32, ..ink } };
+            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+        }
         // the sections drawn on the plan: with the section tool, or over the model (as on a sheet
         // the view shows the marks it has itself)
         for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
@@ -1941,12 +2417,42 @@ impl canvas::Program<Message> for ViewMarks {
         // the grid lines and levels of the view, as its drawing has them
         for d in &self.datums {
             // a grid line runs on past its ends to its bubbles
-            let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+            let (mut da, mut db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+            // an end being dragged shows where it is going
+            if let Some((_, right, u)) = state.level_drag.as_ref().filter(|_| d.level.is_some() && self.picked_level.as_deref() == Some(d.name.as_str())) {
+                if (da[0] > db[0]) == *right { da[0] = *u } else { db[0] = *u }
+            }
             if let (Some(a), Some(b)) = (self.px(&screen, da), self.px(&screen, db)) {
-                let mark = GridMark { picked: d.level.is_none() && self.picked_grids.contains(&d.name), locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
+                let mark = GridMark { picked: if d.level.is_none() { self.picked_grids.contains(&d.name) } else { self.picked_level.as_deref() == Some(d.name.as_str()) }, locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
                 // a level says its name and its height, on the basis the document shows heights on
                 let label = datum_label(&d.name, d.level, self.heights);
-                draw_datum(&mut frame, a, b, &label, d.level.is_some(), self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+                draw_datum(&mut frame, a, b, &label, d.level.is_some(), d.one_head, self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+            }
+        }
+        // over the model the viewport draws the levels; the one picked is lit here
+        if let (false, Some(name)) = (self.on_paper, &self.picked_level) {
+            for (_, label, a, b) in self.level_hits.iter().filter(|(_, label, ..)| label.starts_with(name.as_str())) {
+                let _ = label;
+                if let (Some(a), Some(b)) = (self.px(&screen, *a), self.px(&screen, *b)) {
+                    frame.stroke(&Path::line(a, b), Stroke::default().with_color(crate::annotations::PICKED).with_width(2.0));
+                }
+            }
+        }
+        // the grips of the level picked, on its ends
+        for (_, right, at) in self.level_grips(&screen) {
+            let at = match state.level_drag.as_ref().filter(|(_, r, _)| *r == right).and_then(|(_, _, u)| self.px(&screen, [*u, self.at(&screen, at)?[1]])) {
+                Some(moved) => moved,
+                None => at,
+            };
+            let grip = Path::rectangle(Point::new(at.x - 5.0, at.y - 5.0), Size::new(10.0, 10.0));
+            frame.fill(&grip, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(2.0));
+        }
+        for (at, selected) in &self.grid_grips {
+            if let Some(at) = self.px(&screen, *at) {
+                let grip = Path::rectangle(Point::new(at.x - 5.0, at.y - 5.0), Size::new(10.0, 10.0));
+                frame.fill(&grip, if *selected { p.accent } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+                frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(2.0));
             }
         }
         for (k, d) in self.dimensions.iter().enumerate() {
@@ -1958,6 +2464,30 @@ impl canvas::Program<Message> for ViewMarks {
                 let mut look = self.look(&screen, from, d.style);
                 look.offset = look.paper * d.paper_offset() as f32;
                 draw_interval_px(&mut frame, a, b, [first, last], i == 0, d.interval_value(from,to,look.style), color, look);
+            }
+        }
+        // the picked image: its frame, and a grip on each corner
+        if let Some((_, corners)) = self.image_corners() {
+            let on: Vec<Point> = corners.iter().filter_map(|q| self.px(&screen, *q)).collect();
+            if on.len() == 4 {
+                let boxed = Path::new(|b| {
+                    b.move_to(on[0]);
+                    for q in &on[1..] { b.line_to(*q); }
+                    b.close();
+                });
+                frame.stroke(&boxed, Stroke::default().with_color(p.accent).with_width(1.5));
+                for at in &on {
+                    let grip = Path::rectangle(Point::new(at.x - 4.5, at.y - 4.5), Size::new(9.0, 9.0));
+                    frame.fill(&grip, Color::WHITE);
+                    frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(1.5));
+                }
+            }
+        }
+        if let Some(k) = self.reference_index {
+            let lit = cursor.position_in(bounds).and_then(|at| self.witness_hit(&screen, k, at));
+            draw_witness_grips(&mut frame, &self.witness_lines(&screen, k), lit, p.accent, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            if let (None, Some(c)) = (lit, state.aim.and_then(|q| self.px(&screen, q))) {
+                frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
         // what is selected: the whole of each cut face of it, filled and outlined
@@ -2023,6 +2553,27 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             }
         }
+        // the crop's frame: a dashed box, and a grip in the middle of each side
+        if let Some((lo, hi)) = self.crop.filter(|_| self.crop_frame) {
+            let corners: Option<Vec<Point>> = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].iter().map(|q| self.px(&screen, *q)).collect();
+            if let Some(c) = corners {
+                let boxed = Path::new(|b| {
+                    b.move_to(c[0]);
+                    for q in &c[1..] { b.line_to(*q); }
+                    b.close();
+                });
+                let mut line = Stroke::default().with_color(p.accent).with_width(1.5);
+                line.line_dash = canvas::LineDash { segments: &[8.0, 4.0], offset: 0 };
+                frame.stroke(&boxed, line);
+            }
+            for (_, q) in self.crop_grips().into_iter().flatten() {
+                if let Some(at) = self.px(&screen, q) {
+                    let grip = Path::rectangle(Point::new(at.x - 4.5, at.y - 4.5), Size::new(9.0, 9.0));
+                    frame.fill(&grip, Color::WHITE);
+                    frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(1.5));
+                }
+            }
+        }
         for (k, note) in self.notes.iter().enumerate() {
             let Some(at) = self.px(&screen, note.at) else { continue };
             let picked = self.pick == Some(MarkPick::Note(k));
@@ -2042,7 +2593,16 @@ impl canvas::Program<Message> for ViewMarks {
                 (Some(_), _) if self.levelling => {
                     let (size, ink) = (self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent });
                     let at = draw_level_mark(&mut frame, c, size, ink);
-                    draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), size, ink, Align::Left, 0.0);
+                    draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.spot_basis.unwrap_or(self.heights.1)), size, ink, Align::Left, 0.0);
+                }
+                // the copy of a level: a line at the height the pointer is at
+                (None, None) if self.level_copying => {
+                    let ink = Color { a: 0.8, ..p.accent };
+                    let dash = [6.0, 4.0];
+                    let mut stroke = Stroke::default().with_color(ink).with_width(1.5);
+                    stroke.line_dash = canvas::LineDash { segments: &dash, offset: 0 };
+                    frame.stroke(&Path::line(Point::new(0.0, c.y), Point::new(bounds.width, c.y)), stroke);
+                    draw_note(&mut frame, Point::new(c.x + 6.0, c.y - 4.0), &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), 12.0, ink, Align::Left, 0.0);
                 }
                 (Some(wording), _) => draw_note(&mut frame, c, wording, self.note_size(&screen, aim, self.note_height), Color { a: 0.6, ..p.accent }, Align::Left, 0.0),
                 (None, Some(from)) if self.cutting => self.draw_section(&mut frame, &screen, from, aim, String::new(), p.accent),
@@ -2252,14 +2812,16 @@ pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
     (mm as f32 * px_per_mm).max(1.0)
 }
 
-pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, one_head: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
     }
     let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
     let at = |d: f32| Point::new(a.x + ux * d, a.y + uy * d);
-    let dash: Vec<f32> = grid.dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
+    // its dashes fitted, so it reaches its bubbles
+    let dash: Vec<f32> = crate::drawing2d::fitted_dashes(grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
     let weight = pen_px(grid.width, px_per_mm);
     let ink = if mark.picked {
         crate::annotations::PICKED
@@ -2293,7 +2855,7 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     }
     let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
     let bubble = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
-    for centre in [at(-bubble), at(length + bubble)] {
+    for centre in [at(-bubble), at(length + bubble)].into_iter().skip(usize::from(one_head)) {
         let circle = Path::circle(centre, bubble);
         frame.fill(&circle, paper);
         frame.stroke(&circle, Stroke::default().with_color(ink).with_width(weight));

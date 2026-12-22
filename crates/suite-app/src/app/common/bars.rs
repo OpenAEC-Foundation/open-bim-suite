@@ -8,7 +8,15 @@ use bim_core::{Element, Shape};
 pub fn bars_of(model: &bim_core::Model, e: &Element) -> Option<Result<Vec<bim_core::reinforcement::BarRow>, bim_core::Refusal>> {
     match (&e.reinforcement, &e.nets, &e.shape) {
         (Some(r), _, Shape::Linear(l)) => Some(l.profile.profile().and_then(|profile| r.rows_cut(&profile, (l.end - l.start).length(), &e.extras, &model.tongues(e.id)))),
-        (_, Some(n), Shape::Planar(p)) => Some(n.laid(p, &model.openings_of(e.id), &e.extras).map(|bars| bim_core::reinforcement::net_rows(&bars))),
+        (_, Some(n), Shape::Planar(p)) => {
+            let openings = model.openings_of(e.id);
+            // the rows of the nets, then those of the starters and head hairpins of a wall
+            Some(n.laid(p, &openings, &e.extras).and_then(|bars| {
+                let mut rows = bim_core::reinforcement::net_rows(&bars);
+                rows.extend(bim_core::reinforcement::bent_rows(&n.bent(p, &openings, &e.extras, model.footing_of(e).as_ref())?));
+                Ok(rows)
+            }))
+        }
         _ => None,
     }
 }

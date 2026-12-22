@@ -30,9 +30,8 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("plan/{}/{level}", self.added));
-        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        let path = self.new_path("plan", level);
+        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -83,8 +82,7 @@ impl Document {
         if !finite || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 || depth <= 0.0 {
             return None;
         }
-        self.added += 1;
-        let path = uuid(&format!("section/{}/{name}", self.added));
+        let path = self.new_path("section", name);
         self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
@@ -176,8 +174,7 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("view3d/{}/{name}", self.added));
+        let path = self.new_path("view3d", &name);
         self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, discipline: None, analysis: None });
         path
     }
@@ -388,6 +385,38 @@ impl Document {
             p.tags.extend(legend);
             p.append_sounding_marks();
         }
+    }
+
+    /// The images laid on a floor plan by hand, the first under the others.
+    pub fn view_images(&self, path: &str) -> &[crate::raster::PlacedImage] {
+        self.plan(path).map_or(&[], |p| &p.images[..])
+    }
+
+    /// Lays an image on a floor plan, over the ones it has; gives its place among them. None
+    /// when the view is no floor plan.
+    pub fn add_view_image(&mut self, path: &str, image: crate::raster::PlacedImage) -> Option<usize> {
+        let plan = self.plans.iter_mut().find(|p| p.path == path)?;
+        plan.images.push(image);
+        Some(plan.images.len() - 1)
+    }
+
+    /// Gives image `k` of a floor plan the rectangle it lies in (its lower left and upper right
+    /// corners); false when there is none or the rectangle is none.
+    pub fn place_view_image(&mut self, path: &str, k: usize, bounds: [[f64; 2]; 2]) -> bool {
+        let [lo, hi] = bounds;
+        if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.01 && hi[1] - lo[1] >= 0.01) {
+            return false;
+        }
+        let Some(image) = self.plans.iter_mut().find(|p| p.path == path).and_then(|p| p.images.get_mut(k)) else { return false };
+        (image.bounds, image.clip) = (bounds, bounds);
+        true
+    }
+
+    /// Takes image `k` off a floor plan; false when there is none.
+    pub fn remove_view_image(&mut self, path: &str, k: usize) -> bool {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path).filter(|p| k < p.images.len()) else { return false };
+        plan.images.remove(k);
+        true
     }
 
     /// The regions of a view filled in one colour that are no model, drawn under its lines.

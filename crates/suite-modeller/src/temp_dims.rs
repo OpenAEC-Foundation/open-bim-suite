@@ -10,6 +10,11 @@
 //!   far from the other line; what it is measured to stays. The walls joined to it follow, as
 //!   when its middle grip is dragged. It is one step to take back; what the kernel refuses moves
 //!   nothing and the banner says why.
+//! - **Length and height.** Besides those, the wall shows its length (along its axis, from its start
+//!   to its end) and, where its top handle shows (not from straight above), its height, upright
+//!   at its start. Typing a length moves the end along the wall's own direction, as dragging the
+//!   end grip would; typing a height gives it that height, as dragging the top handle does (a top
+//!   that lands on a level follows it).
 //! - They show with the Select tool, outside edit mode and sketches, while nothing is dragged.
 
 use crate::ext::modeller::*;
@@ -31,7 +36,7 @@ const BESIDE: f64 = 0.5;
 /// The width of a dimension's field (logical pixels).
 const FIELD: f32 = 64.0;
 
-pub use crate::app::kinds::modeller::temp_dims::TempDim;
+pub use crate::app::kinds::modeller::temp_dims::{TempDim, TempDimKind};
 
 pub use crate::app::kinds::modeller::temp_dims::TempDimMessage;
 
@@ -83,24 +88,54 @@ pub impl App {
             }
         }
         let nearest = |side: f64| offsets.iter().copied().filter(|s| s * side > 1e-6).min_by(|x, y| x.abs().total_cmp(&y.abs()));
-        [1.0, -1.0]
+        let mut dims: Vec<TempDim> = [1.0, -1.0]
             .into_iter()
             .filter_map(|side| {
                 let s = nearest(side)?;
-                Some(TempDim { from: middle.extend(base), to: (middle + left * s).extend(base), distance: s.abs(), toward: left * side })
+                Some(TempDim { kind: TempDimKind::Distance, from: middle.extend(base), to: (middle + left * s).extend(base), distance: s.abs(), toward: left * side })
             })
-            .collect()
+            .collect();
+        // its length along its axis, and its height upright at its start where the top handle shows
+        let length = a.distance(b);
+        dims.push(TempDim { kind: TempDimKind::Length, from: a.extend(base), to: b.extend(base), distance: length, toward: along });
+        let shape = self.modeller.model.get(id).map(|e| e.shape_in_project(&grid));
+        if let Some((height, true)) = shape.as_ref().and_then(|s| Some((crate::shape_handles::stands(s)?.1, self.height_grip(s).is_some()))) {
+            dims.push(TempDim { kind: TempDimKind::Height, from: a.extend(base), to: a.extend(base + height), distance: height, toward: DVec2::ZERO });
+        }
+        dims
     }
 
-    /// Gives temporary dimension `index` the value `distance` (metres): the selected wall moves
-    /// square to itself until it stands that far from the line measured to. False when there is
-    /// no such dimension or the value is below zero.
+    /// Gives temporary dimension `index` the value `distance` (metres): a distance moves the
+    /// selected wall square to itself until it stands that far from the line measured to; a length
+    /// moves its end along its direction; a height gives it that height. False when there is no
+    /// such dimension or the value is below zero.
     fn set_temp_dim(&mut self, index: usize, distance: f64) -> bool {
         let (Some(element), Some(dim)) = (self.temp_dimmed(), self.temp_dims().get(index).copied()) else { return false };
         if distance < 0.0 {
             return false;
         }
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return false };
+        match dim.kind {
+            TempDimKind::Distance => {}
+            TempDimKind::Length => {
+                let (points, _) = edit_points(&shape);
+                let mut moved: Vec<DVec3> = points.to_vec();
+                moved[1] = points[0] + (points[1] - points[0]).normalize_or_zero() * distance;
+                // as the end grip dragged along the wall: only this wall changes, the kernel recuts the joins
+                self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![1], grab: None, grips: true });
+                self.put_grip_down(moved.clone(), moved[1] != points[1]);
+                return true;
+            }
+            TempDimKind::Height => {
+                // as the top handle dragged to that height: a top near a level goes to the level
+                self.begin_height_drag(element);
+                if let Some(grab) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
+                    grab.delta.z = distance - dim.distance;
+                }
+                self.put_height_down();
+                return true;
+            }
+        }
         let step = (dim.toward * (dim.distance - distance)).extend(0.0);
         let (points, _) = edit_points(&shape);
         let moved: Vec<DVec3> = points.iter().map(|p| *p + step).collect();

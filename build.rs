@@ -4,13 +4,6 @@ mod build_number;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icons/icon.ico");
-    // a dev build shows its own number (scripts/dev-number.ps1 gives it, in the environment)
-    println!("cargo:rerun-if-env-changed=O3V_DEV_BUILD");
-    if let Ok(number) = std::env::var("O3V_DEV_BUILD") {
-        if !number.trim().is_empty() {
-            println!("cargo:rustc-env=O3V_DEV_BUILD={}", number.trim());
-        }
-    }
     // An 8 MiB main stack on Windows (the default is 1 or 2 MiB), as the tests and the web build
     // have: laying out the whole interface in a debug build needs more than the default.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -24,6 +17,19 @@ fn main() {
     let build = build_number::current(base).expect("Cannot determine the local build number");
     let version = format!("{base}.{build}");
     println!("cargo:rustc-env=O3V_BUILD_VERSION={version}");
+    // the window names the branch a build comes from, but for main: a number alone is main's
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8(out.stdout).ok()?.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        println!("cargo:rerun-if-changed={head}");
+    }
+    let shown = match git(&["rev-parse", "--abbrev-ref", "HEAD"]) {
+        Some(branch) if branch != "main" && branch != "HEAD" => format!("{version} ({branch})"),
+        _ => version.clone(),
+    };
+    println!("cargo:rustc-env=O3V_SHOWN_VERSION={shown}");
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let packed = version.split('.').fold(0u64, |v, n| {

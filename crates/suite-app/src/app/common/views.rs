@@ -243,11 +243,11 @@ impl App {
         }
         let section = self.document.section(path)?;
         let world = self.world_bounds()?;
-        let (_, n) = section.axes();
+        let looks = section.looks().map(|v| v as f32);
         let middle = [(section.from[0] + section.to[0]) / 2.0, (section.from[1] + section.to[1]) / 2.0];
         let camera = crate::model::ViewCamera {
-            eye: [(middle[0] - n[0]) as f32, (middle[1] - n[1]) as f32, (world.min[2] + world.max[2]) / 2.0],
-            forward: [n[0] as f32, n[1] as f32, 0.0],
+            eye: [middle[0] as f32 - looks[0], middle[1] as f32 - looks[1], (world.min[2] + world.max[2]) / 2.0],
+            forward: looks,
             perspective: false,
             fov_y: None,
         };
@@ -257,7 +257,8 @@ impl App {
     /// The box a section or elevation shows: beyond its line up to its depth, within its crop
     /// (u along the line, v up), else the model's height.
     pub(crate) fn section_box(&self, path: &str) -> Option<SectionBox> {
-        let section = self.document.section(path)?;
+        // (an isometric view sees all of the model)
+        let section = self.document.section(path).filter(|s| !s.is_isometric())?;
         let world = self.world_bounds()?;
         let (d, n) = section.axes();
         let (u, v) = match section.crop {
@@ -369,6 +370,7 @@ impl App {
         let structural = structural || leaves_out(&self.active_plan) || leaves_out(&target);
         self.active_plan = target;
         self.mark_pick = None;
+        self.let_go_level();
         // into or out of a structural plan: what carries nothing goes or comes back
         if structural {
             self.update_units();
@@ -528,7 +530,7 @@ impl App {
             }
             let mut any = false;
             for level in document.levels().iter().rev() {
-                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind) {
+                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && self.assembly_of_view(&plan.path).is_none()) {
                     any = true;
                     let active = self.active_plan.as_deref() == Some(plan.path.as_str());
                     let name = text(plan.name.clone())
@@ -590,10 +592,11 @@ impl App {
         }
 
         // sections, drawn on a sheet; elevations, the four at once
-        for kind in [SectionKind::Section, SectionKind::Elevation] {
+        for kind in [SectionKind::Section, SectionKind::Elevation, SectionKind::Isometric] {
             body = body.push(match kind {
                 SectionKind::Section => self.view_group_header(p, kind.key(), l.text("Doorsneden", "Sections")),
                 SectionKind::Elevation => self.view_group_header(p, kind.key(), l.text("Aanzichten", "Elevations")),
+                SectionKind::Isometric => self.view_group_header(p, kind.key(), l.text("Isometrieën", "Isometric views")),
             });
             if self.collapsed_view_groups.contains(kind.key()) { continue; }
             body = self.section_rows(p, body, kind);
@@ -601,6 +604,16 @@ impl App {
                 SectionKind::Section => {
                     let hint = l.text("Een doorsnede teken je op een blad: Doorsnede, dan twee punten op een plattegrond.", "Draw a section on a sheet: Section, then two points on a floor plan.");
                     container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]).into()
+                }
+                SectionKind::Isometric => {
+                    let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
+                    Element::from(
+                        button(row![plus, text(l.text("Isometrie maken", "Make an isometric view")).size(12).color(p.text)].spacing(6).align_y(Center))
+                            .padding([4, 8])
+                            .width(Fill)
+                            .style(move |_, s| p.row_button(s))
+                            .on_press(Message::NewIsometric(l.text("Isometrie", "Isometric"))),
+                    )
                 }
                 SectionKind::Elevation => {
                     let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
@@ -616,6 +629,28 @@ impl App {
             });
         }
 
+        // the drawings of the assemblies, apart from those of the model: of each its sheets and its views
+        let assemblies = self.assembly_drawings();
+        if !assemblies.is_empty() {
+            body = body.push(self.view_group_header(p, "assemblies", l.text("Assemblies", "Assemblies")));
+            for of in assemblies.into_iter().filter(|_| !self.collapsed_view_groups.contains("assemblies")) {
+                body = body.push(container(text(of.title).size(12).font(FONT_BOLD).color(p.text)).padding(Padding { top: 4.0, right: 6.0, bottom: 2.0, left: 14.0 }));
+                let sheets = of.sheets.into_iter().map(|(path, name)| (path, name, true));
+                for (path, name, sheet) in sheets.chain(of.views.into_iter().map(|(path, name)| (path, name, false))) {
+                    let active = if sheet { self.active_doc_sheet.as_deref() } else { self.active_plan.as_deref() } == Some(path.as_str());
+                    let label = text(name).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
+                    let label: Element<'_, Message> = if sheet { label.into() } else { draggable(label, &path) };
+                    let at: Arc<str> = Arc::from(path.as_str());
+                    let open = button(label)
+                        .padding([3, 6])
+                        .width(Fill)
+                        .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
+                        .on_press(if sheet { Message::OpenDocSheet(at) } else { Message::OpenPlan(at) });
+                    body = body.push(container(open).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 16.0 }));
+                }
+            }
+        }
+
         // the sheets, then a new one
         body = body.push(self.view_group_header(p, "sheets", l.text("Tekenbladen", "Sheets")));
         if !self.collapsed_view_groups.contains("sheets") { body = crate::app::paper::sheets_list(self, p, l, body); }
@@ -625,7 +660,7 @@ impl App {
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
     pub(crate) fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
-        for section in self.document.sections().iter().filter(|s| s.kind == kind) {
+        for section in self.document.sections().iter().filter(|s| s.kind == kind && self.assembly_of_view(&s.path).is_none()) {
             let active = self.active_plan.as_deref() == Some(section.path.as_str());
             let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
             let open = button(draggable(name, &section.path))
