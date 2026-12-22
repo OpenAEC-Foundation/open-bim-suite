@@ -1929,17 +1929,12 @@ version = "0.1.0"
 source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=55bfffd374a6a2eb99c225ce15d960547efe92d6#55bfffd374a6a2eb99c225ce15d960547efe92d6"
 
 [[package]]
-name = "fem-model"
-version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=a511ec287e8f0005febdb9276ba9742ad7f58218#a511ec287e8f0005febdb9276ba9742ad7f58218"
-
-[[package]]
 name = "fem-read"
 version = "0.1.0"
 source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=55bfffd374a6a2eb99c225ce15d960547efe92d6#55bfffd374a6a2eb99c225ce15d960547efe92d6"
 dependencies = [
  "base64 0.22.1",
- "fem-model 0.1.0 (git+https://github.com/OpenAEC-Foundation/fem-dll?rev=55bfffd374a6a2eb99c225ce15d960547efe92d6)",
+ "fem-model",
  "quick-xml 0.41.0",
  "vtkio",
 ]
@@ -5876,10 +5871,10 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "saf-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/saf-dll?rev=120ec7824355f83e6771b80d6f99913904db7092#120ec7824355f83e6771b80d6f99913904db7092"
+source = "git+https://github.com/OpenAEC-Foundation/saf-dll?rev=d431b146148b041d58a6bf2abde9828dd82f9622#d431b146148b041d58a6bf2abde9828dd82f9622"
 dependencies = [
  "calamine",
- "fem-model 0.1.0 (git+https://github.com/OpenAEC-Foundation/fem-dll?rev=a511ec287e8f0005febdb9276ba9742ad7f58218)",
+ "fem-model",
 ]
 
 [[package]]

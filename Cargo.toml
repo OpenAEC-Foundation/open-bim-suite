@@ -152,7 +152,7 @@ svx-model = { git = "https://github.com/OpenAEC-Foundation/svx-dll", rev = "c868
 fem-read = { git = "https://github.com/OpenAEC-Foundation/fem-dll", rev = "55bfffd374a6a2eb99c225ce15d960547efe92d6" }
 # SAF, the open Structural Analysis Format (.xlsx), through the public saf-dll library; it shares
 # fem-model with fem-read, so both pin the same fem-dll revision
-saf-read = { git = "https://github.com/OpenAEC-Foundation/saf-dll", rev = "120ec7824355f83e6771b80d6f99913904db7092" }
+saf-read = { git = "https://github.com/OpenAEC-Foundation/saf-dll", rev = "d431b146148b041d58a6bf2abde9828dd82f9622" }
 # 3MF (.3mf) with its extensions and slicer project files, through the 3mf-dll library; pure Rust on bytes
 threemf-read = { git = "https://github.com/OpenAEC-Foundation/3mf-dll", rev = "4dd4a40b654cd3d87fd955190dc15d8d97bad413" }
 # 3D Gaussian splat scenes: splat PLY, SPZ and glTF with KHR_gaussian_splatting (LGPL-3.0-or-later, public)
