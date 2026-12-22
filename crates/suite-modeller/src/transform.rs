@@ -239,7 +239,7 @@ pub impl App {
         let copy_component = if kind == TransformKind::Copy && elements.is_empty() && grids.is_empty() && drawn.is_none() {
             self.copy_file_component()
         } else { None };
-        let copy_faces = if kind == TransformKind::Copy || kind.arrays() {
+        let copy_faces = if kind.previews() {
             self.modeller.cursor = None;
             self.modeller.snap_mark = None;
             if let Some(e) = copy_component.as_ref() {
@@ -310,14 +310,14 @@ pub impl App {
         if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() {
             let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return };
             let source = vec![ElementId(anchor.element)];
-            let copy_faces = if t.kind == TransformKind::Copy || t.kind.arrays() { self.copy_source_faces(&source, None, None) } else { Vec::new() };
+            let copy_faces = if t.kind.previews() { self.copy_source_faces(&source, None, None) } else { Vec::new() };
             if let Some(t) = self.modeller.transform.as_mut() {
                 t.elements = source;
                 t.copy_faces = copy_faces;
             }
         }
         let Some(t) = self.modeller.transform.as_mut() else { return };
-        if t.kind == TransformKind::Copy || t.kind.arrays() { self.modeller.cursor = Some(p); }
+        if t.kind.previews() { self.modeller.cursor = Some(p); }
         t.points.push(p);
         if t.points.len() < t.kind.clicks() {
             return;

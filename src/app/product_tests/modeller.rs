@@ -6769,6 +6769,42 @@ pub mod transform {
     }
 
     #[test]
+    fn a_mirror_shows_its_axis_and_the_image_across_it_before_the_second_click() {
+        let (mut app, id) = a_wall();
+        let hover = |app: &mut App, x: f64, y: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        };
+        let _ = app.update(Message::Transform(TransformKind::Mirror));
+        // before the first click the cursor's point shows, and nothing else
+        hover(&mut app, -1.0, 3.3);
+        let before = app.placing_overlay(iced::Color::BLACK).expect("the cursor");
+        assert!(before.faces.is_empty() && before.points.is_empty());
+        // the axis from the first point to the cursor, and the wall's image across it
+        click(&mut app, -1.0, 3.3);
+        hover(&mut app, 5.3, 3.3);
+        let shown = app.placing_overlay(iced::Color::BLACK).expect("the axis");
+        assert_eq!(shown.points.len(), 1);
+        let axis = shown.faces.last().unwrap();
+        assert_eq!(axis.len(), 1);
+        assert!((axis[0][0] - Vec3::new(-1.0, 3.3, 0.0)).length() < 1e-3 && (axis[0][1] - Vec3::new(5.3, 3.3, 0.0)).length() < 1e-3, "{axis:?}");
+        let image: Vec<Vec3> = shown.faces[..shown.faces.len() - 1].iter().flatten().flatten().copied().collect();
+        assert!(!image.is_empty(), "the wall across the axis");
+        let (lo, hi) = image.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+        assert!(lo > 6.0 && hi < 7.2, "about y = 6.6: {lo} to {hi}");
+        // it turns with the cursor: an upright axis puts the image to the other side
+        hover(&mut app, -1.0, 8.0);
+        let turned = app.placing_overlay(iced::Color::BLACK).unwrap();
+        let xs: Vec<f32> = turned.faces[..turned.faces.len() - 1].iter().flatten().flatten().map(|p| p.x).collect();
+        assert!(xs.iter().all(|x| *x < -1.9 && *x > -6.1), "{xs:?}");
+        // the second click makes what was shown, and the preview is gone
+        click(&mut app, -1.0, 8.0);
+        assert!(app.modeller.transform.is_none() && app.placing_overlay(iced::Color::BLACK).is_none());
+        assert_eq!(app.modeller.model.len(), 2);
+        assert!(near(ends(&app, id).0, [0.0, 0.0]), "the wall itself stays");
+    }
+
+    #[test]
     fn an_array_makes_a_row_of_copies_a_step_apart_and_is_one_step_to_take_back() {
         let (mut app, _) = a_wall();
         let _ = app.update(Message::Transform(TransformKind::Array));

@@ -616,6 +616,12 @@ impl TransformKind {
         matches!(self, TransformKind::Array | TransformKind::ArrayRadial)
     }
 
+    /// Whether what it will make shows while its points are clicked: the copy at the cursor, the
+    /// row or ring of an array, the mirror image across the axis being drawn.
+    pub fn previews(self) -> bool {
+        matches!(self, TransformKind::Copy | TransformKind::Mirror) || self.arrays()
+    }
+
     /// Whether it leaves what was selected where it is and makes new elements.
     pub fn copies(self) -> bool {
         matches!(self, TransformKind::Copy | TransformKind::Mirror | TransformKind::Array | TransformKind::ArrayRadial)
