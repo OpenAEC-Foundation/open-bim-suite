@@ -1,6 +1,7 @@
 //! Shared parts of the products: layers, levels, views, navigation, grids, undo, the project file and the IFC data.
 
 pub mod layers;
+pub mod frames;
 pub mod levels;
 pub mod views;
 pub mod view_props;

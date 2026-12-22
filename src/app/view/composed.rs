@@ -243,11 +243,13 @@ pub impl App {
         if geo {
             tabs = tabs.push(tab("GIS", SideTab::Gis)).push(tab("Geo", SideTab::Geo));
         }
+        tabs = tabs.push(tab(l.text("Kozijnen", "Frames"), SideTab::Frames));
         let body = match shown {
             SideTab::Properties => self.properties_tab(p, l),
             SideTab::Layers => self.layers_tab(p, l),
             SideTab::Gis => self.gis_tab(p, l),
             SideTab::Geo => self.geo_tab(p, l),
+            SideTab::Frames => self.frames_tab(p, l),
         };
         column![tabs, rule::horizontal(1), body].spacing(6).into()
     }
