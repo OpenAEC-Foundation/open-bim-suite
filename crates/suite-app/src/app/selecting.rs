@@ -1,5 +1,8 @@
 use super::*;
 
+/// The colour of hidden elements while they are revealed: magenta, as the reference modeller's.
+pub const REVEALED: [u8; 3] = [230, 0, 190];
+
 impl App {
     /// The modelled element the Definition section shows: the one selected, alone.
     pub fn defined(&self) -> Option<&bim_core::Element> {
@@ -188,10 +191,15 @@ impl App {
                 *f |= UNIT_SELECTED;
             }
         }
+        // what Hide and Isolate left out; revealed, it is drawn all the same, in a colour of its own
+        let mut revealed = vec![false; if self.reveal_hidden { index.len() } else { 0 }];
         if !self.hidden.is_empty() {
             for (u, f) in flags.iter_mut().enumerate().skip(1) {
                 if index.owner(u).is_some_and(|o| self.hidden.contains(&self.unit_key(o))) {
-                    *f |= UNIT_HIDDEN;
+                    match revealed.get_mut(u) {
+                        Some(shown) => *shown = true,
+                        None => *f |= UNIT_HIDDEN,
+                    }
                 }
             }
         }
@@ -272,6 +280,21 @@ impl App {
         // facility management: the elements with sensors in the colour of their latest value
         if let Some(fm) = self.fm_looks(index.len(), |u| index.owner(u)) {
             looks = fm;
+        }
+        // hidden elements revealed: they in the colour that says so, all else faint
+        if self.reveal_hidden {
+            looks.resize(index.len(), [0.0; 4]);
+            // (a look's colours are 0xRRGGBB + 1: its surfaces and its lines both)
+            let [r, g, b] = REVEALED;
+            let colour = ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;
+            let hidden = [colour, colour, 0.0, 0.0];
+            for (u, look) in looks.iter_mut().enumerate().skip(1) {
+                if revealed[u] {
+                    *look = hidden;
+                } else {
+                    look[3] = 1.0;
+                }
+            }
         }
         self.unit_looks = Arc::new(looks);
         self.units = Arc::new(unit_state(&self.explode_offsets, &flags));
@@ -437,6 +460,31 @@ impl App {
             self.hidden = Arc::default();
             self.update_units();
         }
+    }
+
+    /// Reveal hidden elements on, or off again: on, what Hide and Isolate left out is drawn in
+    /// one colour and the rest faint, and can be picked to make it show again.
+    pub fn toggle_reveal_hidden(&mut self) {
+        self.reveal_hidden = !self.reveal_hidden;
+        self.sel.clear();
+        self.selection_changed();
+        self.update_units();
+    }
+
+    /// Whether something selected is hidden: it can be made to show again.
+    pub fn selection_hidden(&self) -> bool {
+        !self.hidden.is_empty() && self.selection_keys().any(|k| self.hidden.contains(&k))
+    }
+
+    /// Unhide: the selected elements show in the view again. They stay selected.
+    pub fn unhide_selection(&mut self) {
+        if !self.selection_hidden() {
+            return;
+        }
+        let back: UnitKeySet = self.selection_keys().collect();
+        let hidden: UnitKeySet = self.hidden.iter().filter(|k| !back.contains(*k)).cloned().collect();
+        self.hidden = Arc::new(hidden);
+        self.update_units();
     }
 
     /// Whether vertex `v` of layer `l` belongs to a hidden unit, as drawn now.

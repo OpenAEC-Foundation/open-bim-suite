@@ -2631,6 +2631,12 @@
     "Ramp: click its upper end": "Rampa: üst ucuna tıklayın",
     "Ramp: click its upper end · Esc: stop": "Rampa: üst ucuna tıklayın · Esc: durdur",
     "Ramp: click its lower end · Esc: stop": "Rampa: alt ucuna tıklayın · Esc: durdur",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Alt ve üst uca tıklayın: rampa bu kattan bir sonrakine yükselir. Eğimi görünümün üstündeki çubukta görünür."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Alt ve üst uca tıklayın: rampa bu kattan bir sonrakine yükselir. Eğimi görünümün üstündeki çubukta görünür.",
+    "Reveal hidden elements": "Gizli öğeleri göster",
+    "Unhide": "Görünür yap",
+    "Stop revealing hidden elements": "Gizli öğeleri göstermeyi bırak",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Gizli olanı macenta, geri kalanı soluk gösterir; böylece görünümün neyi dışarıda bıraktığını görürsünüz. Geri getirmek için gizli bir öğe seçip Görünür yap'ı seçin.",
+    "Brings the selected hidden elements back into the view.": "Seçili gizli öğeleri görünüme geri getirir.",
+    "Hidden elements revealed · select one and choose Unhide": "Gizli öğeler gösteriliyor · birini seçip Görünür yap'ı seçin"
   }
 }

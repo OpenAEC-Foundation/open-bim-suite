@@ -439,6 +439,9 @@ pub struct App {
     /// Elements (and the rest of layers) hidden with Hide or Isolate, by keys that stay when a
     /// model is added.
     pub hidden: Arc<UnitKeySet>,
+    /// Reveal hidden elements is on: what is hidden shows in one colour and the rest faint, so
+    /// what the view leaves out can be seen and picked, and made to show again.
+    pub reveal_hidden: bool,
     /// Undo and redo of what is shown: hidden elements and layer and model switches.
     pub history: History<ViewState>,
     /// Which history each step went into, in the order they were made (true: the modelled
@@ -495,6 +498,9 @@ pub enum MenuItem {
     Hide,
     Isolate,
     ShowAll,
+    /// Reveal hidden elements on or off, and make the selected ones show again.
+    RevealHidden,
+    Unhide,
     SelectLayer,
     SelectInstances,
     CreateSimilar,
@@ -710,6 +716,7 @@ impl Default for App {
             units: Arc::default(),
             unit_looks: Arc::default(),
             hidden: Arc::default(),
+            reveal_hidden: false,
             history: History::new(),
             undo_trail: Vec::new(),
             redo_trail: Vec::new(),

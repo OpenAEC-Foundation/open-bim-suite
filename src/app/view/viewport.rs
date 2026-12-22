@@ -397,12 +397,21 @@ pub impl App {
             .push(temp_marks)
             .width(Fill)
             .height(Fill);
+        // hidden elements revealed: a frame about the view in their colour says so, with what to do
+        let revealing = self.reveal_hidden.then(|| {
+            let [r, g, b] = suite_app::app::selecting::REVEALED;
+            let ink = iced::Color::from_rgb8(r, g, b);
+            let words = text(l.text("Verborgen elementen getoond · selecteer er een en kies Zichtbaar maken", "Hidden elements revealed · select one and choose Unhide")).size(12).color(iced::Color::WHITE);
+            let label = container(words).padding([2, 8]).style(move |_| container::Style { background: Some(ink.into()), ..Default::default() });
+            container(label).width(Fill).height(Fill).style(move |_| container::Style { border: iced::Border { color: ink, width: 3.0, radius: 0.0.into() }, ..Default::default() })
+        }).filter(|_| overlay.is_none());
         stack![under_grips]
             .push(editing)
             .push(temp_fields)
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
             .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
+            .push(revealing)
             .push(boxed)
             .push(picking)
             .push(cube)
@@ -434,6 +443,8 @@ pub impl App {
             item(l.text("Verbergen in aanzicht", "Hide in view"), key('h'), MenuItem::Hide, selected),
             item(l.text("Isoleren", "Isolate"), key('i'), MenuItem::Isolate, selected),
             item(l.text("Alles tonen", "Show all"), Shortcut::ctrl_shift('h').label(), MenuItem::ShowAll, !self.hidden.is_empty()),
+            item(if self.reveal_hidden { l.text("Verborgen elementen niet meer tonen", "Stop revealing hidden elements") } else { l.text("Verborgen elementen tonen", "Reveal hidden elements") }, "", MenuItem::RevealHidden, true),
+            item(l.text("Zichtbaar maken", "Unhide"), "", MenuItem::Unhide, self.selection_hidden()),
             rule::horizontal(1),
             item(l.text("Alle exemplaren selecteren", "Select all instances"), "", MenuItem::SelectInstances, self.instance_key().is_some()),
             item(l.text("Vergelijkbaar maken", "Create Similar"), "CS", MenuItem::CreateSimilar, self.modeller.in_modeller && self.sel.items().len()==1),
