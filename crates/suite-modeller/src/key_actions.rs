@@ -19,6 +19,7 @@ pub impl ModelKey {
             ModelKey::Beam => ModelTool::Linear(bim_core::LinearKind::Beam).label(l),
             ModelKey::System => ModelTool::System.label(l),
             ModelKey::Object => ModelTool::Point.label(l),
+            ModelKey::CastIn => ModelTool::CastIn.label(l),
             ModelKey::Door => ModelTool::Door.label(l),
             ModelKey::Window => ModelTool::Window.label(l),
             ModelKey::Grid => l.text("Stramien", "Grid"),
@@ -69,6 +70,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Beam => "model.beam",
         ModelKey::System => "model.system",
         ModelKey::Object => "model.point",
+        ModelKey::CastIn => "model.cast-in",
         ModelKey::Door => "model.door",
         ModelKey::Window => "model.window",
         ModelKey::Grid => "project.grid",
@@ -228,6 +230,7 @@ pub impl App {
             ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
             ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
+            ModelKey::CastIn => self.set_model_tool(tool(ModelTool::CastIn)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),
             ModelKey::Window => self.set_model_tool(tool(ModelTool::Window)),
             // GR: the G before it grabbed the selection, which goes back where it was

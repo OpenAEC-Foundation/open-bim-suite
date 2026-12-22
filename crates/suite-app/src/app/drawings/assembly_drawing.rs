@@ -8,6 +8,8 @@
 //!   whole length, width and height.
 //! - **Reinforcement**: every element with nets says so at its middle in the plan, with its
 //!   mark in the bending schedule ("(3) #Ø8-150"); the sections show the bars they cut.
+//! - **What is cast in** (an anchor, a sleeve, a channel) is measured in a row of its own, to
+//!   its middle, and named in the plan ("M30").
 //! - **A text block** under the plan: its mark and name, how many elements it has, its sizes in
 //!   millimetres and its volume.
 //! - **The sheet** is named after the group; the views stand on it as a drawing has them: the
@@ -39,7 +41,8 @@ impl App {
         let Some(group) = self.modeller.model.group(id).cloned() else { return };
         let grid = self.modeller.model.grid;
         // each element's box in the project's frame, and what they hold together
-        let mut boxes: Vec<(DVec3, DVec3)> = Vec::new();
+        // (with whether it is something cast in: those are measured in a row of their own)
+        let mut all: Vec<(bim_core::ElementId, DVec3, DVec3, bool)> = Vec::new();
         let mut volume = 0.0;
         for member in &group.members {
             let Some(e) = self.modeller.model.get(*member) else { continue };
@@ -50,10 +53,14 @@ impl App {
             for part in parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS) {
                 let (a, b) = part.solid.bounds();
                 own = Some(own.map_or((a + origin, b + origin), |(lo, hi)| (lo.min(a + origin), hi.max(b + origin))));
-                volume += part.solid.volume();
+                if e.cast_in.is_none() {
+                    volume += part.solid.volume();
+                }
             }
-            boxes.extend(own);
+            all.extend(own.map(|(a, b)| (*member, a, b, e.cast_in.is_some())));
         }
+        let boxes: Vec<(DVec3, DVec3)> = all.iter().filter(|b| !b.3).map(|b| (b.1, b.2)).collect();
+        let cast: Vec<DVec3> = all.iter().filter(|b| b.3).map(|b| (b.1 + b.2) / 2.0).collect();
         let Some((lo, hi)) = boxes.iter().copied().reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))) else { return };
         let size = hi - lo;
         if size.x < 0.1 || size.y < 0.1 || size.z < 0.01 {
@@ -97,7 +104,7 @@ impl App {
         let step = scale * STEP;
         // what a view measures: its chain along the foot and up the side, then the whole sizes
         // outside them, and its crop around both
-        let mut measure = |app: &mut App, view: &str, lo: DVec2, hi: DVec2, across: Vec<f64>, up: Vec<f64>, under: f64| {
+        let measure = |app: &mut App, view: &str, lo: DVec2, hi: DVec2, across: Vec<f64>, up: Vec<f64>, items: (Vec<f64>, Vec<f64>), under: f64| {
             app.document.set_view_scale(view, scale);
             let (across, up) = (stations(across), stations(up));
             let mut rows = 1.0;
@@ -107,6 +114,14 @@ impl App {
                 rows = 2.0;
             }
             app.document.add_dimension(view, [hi.x, lo.y - (rows - 1.0) * step], [lo.x, lo.y - (rows - 1.0) * step]);
+            // what is cast in: where each lies between the ends, a row further out
+            let within = |at: Vec<f64>, from: f64, to: f64| -> Vec<f64> { stations(at.into_iter().filter(|v| *v > from + 0.001 && *v < to - 0.001).chain([from, to]).collect()) };
+            let placed = within(items.0, lo.x, hi.x);
+            if placed.len() > 2 {
+                let points: Vec<[f64; 2]> = placed.iter().rev().map(|&x| [x, lo.y - rows * step]).collect();
+                app.document.add_dimension_chain(view, &points);
+                rows += 1.0;
+            }
             let mut columns = 1.0;
             if up.len() > 2 {
                 let points: Vec<[f64; 2]> = up.iter().map(|&y| [lo.x, y]).collect();
@@ -114,6 +129,12 @@ impl App {
                 columns = 2.0;
             }
             app.document.add_dimension(view, [lo.x - (columns - 1.0) * step, lo.y], [lo.x - (columns - 1.0) * step, hi.y]);
+            let placed = within(items.1, lo.y, hi.y);
+            if placed.len() > 2 {
+                let points: Vec<[f64; 2]> = placed.iter().map(|&y| [lo.x - columns * step, y]).collect();
+                app.document.add_dimension_chain(view, &points);
+                columns += 1.0;
+            }
             app.document.set_crop(view, Some(([lo.x - (columns + 2.0) * step, lo.y - (rows + 2.0) * step - under], [hi.x + 2.0 * step, hi.y + 2.0 * step])));
         };
         // the text block under the plan
@@ -127,8 +148,8 @@ impl App {
         let xs = |b: &(DVec3, DVec3)| [b.0.x, b.1.x];
         let ys = |b: &(DVec3, DVec3)| [b.0.y, b.1.y];
         let zs = |b: &(DVec3, DVec3)| [b.0.z, b.1.z];
-        measure(self, &plan, lo.truncate(), hi.truncate(), boxes.iter().flat_map(xs).collect(), boxes.iter().flat_map(ys).collect(), block);
-        let top = lo.y - 4.0 * step;
+        measure(self, &plan, lo.truncate(), hi.truncate(), boxes.iter().flat_map(xs).collect(), boxes.iter().flat_map(ys).collect(), (cast.iter().map(|c| c.x).collect(), cast.iter().map(|c| c.y).collect()), block);
+        let top = lo.y - (if cast.is_empty() { 4.0 } else { 5.0 }) * step;
         for (k, row) in text.iter().enumerate() {
             self.document.add_note(&plan, [lo.x, top - (k + 1) as f64 * line], row);
         }
@@ -136,11 +157,18 @@ impl App {
         // bending schedule and its nets ("(3) #Ø8-150", with a second net after a slash)
         let net = |n: &bim_core::reinforcement::Net| format!("#\u{d8}{:.0}-{:.0}", n.diameter * 1000.0, n.spacing * 1000.0);
         let mut tags: Vec<([f64; 2], String)> = Vec::new();
-        for (member, (a, b)) in group.members.iter().zip(&boxes) {
-            let Some(nets) = self.modeller.model.get(*member).and_then(|e| e.nets) else { continue };
+        for (member, a, b, _) in all.iter().filter(|b| !b.3) {
+            let Some(e) = self.modeller.model.get(*member) else { continue };
+            let Some(nets) = e.nets else { continue };
+            // (with what stands at its foot and over its head)
+            let more: String = e.extras.iter().filter_map(|x| match x {
+                bim_core::reinforcement::Extra::Starters { diameter, spacing, .. } => Some(format!(" + {} \u{d8}{:.0}-{:.0}", l.text("stekken", "starters"), diameter * 1000.0, spacing * 1000.0)),
+                bim_core::reinforcement::Extra::HeadHairpins { diameter, spacing, .. } => Some(format!(" + {} \u{d8}{:.0}-{:.0}", l.text("hrspld", "hairpins"), diameter * 1000.0, spacing * 1000.0)),
+                _ => None,
+            }).collect();
             let said = match &nets.top {
-                Some(top) => format!("({}) {} / {}", self.first_mark(*member), net(&nets.bottom), net(top)),
-                None => format!("({}) {}", self.first_mark(*member), net(&nets.bottom)),
+                Some(top) => format!("({}) {} / {}{more}", self.first_mark(*member), net(&nets.bottom), net(top)),
+                None => format!("({}) {}{more}", self.first_mark(*member), net(&nets.bottom)),
             };
             let at = (*a + *b) / 2.0;
             // a tag that would stand on another moves a line down
@@ -150,12 +178,22 @@ impl App {
             }
             tags.push((at, said));
         }
+        // and what is cast in says what it is, beside where it lies
+        for (member, a, b, _) in all.iter().filter(|b| b.3) {
+            let Some(said) = self.modeller.model.get(*member).and_then(|e| e.cast_in.as_ref().map(|c| if c.designation.is_empty() { e.name.clone() } else { c.designation.clone() })) else { continue };
+            let at = (*a + *b) / 2.0;
+            let mut at = [at.x + 2.0 * line, at.y];
+            while tags.iter().any(|(q, _)| (q[0] - at[0]).abs() < 1.2 && (q[1] - at[1]).abs() < line) {
+                at[1] -= line;
+            }
+            tags.push((at, said));
+        }
         for (at, said) in &tags {
             self.document.add_note(&plan, *at, said);
         }
         // a section's own frame: along its line from its start, and the height
-        measure(self, &long, DVec2::new(0.0, lo.z), DVec2::new(size.x, hi.z), boxes.iter().flat_map(|b| xs(b).map(|x| x - lo.x)).collect(), boxes.iter().flat_map(zs).collect(), 0.0);
-        measure(self, &cross, DVec2::new(0.0, lo.z), DVec2::new(size.y, hi.z), boxes.iter().flat_map(|b| ys(b).map(|y| y - lo.y)).collect(), boxes.iter().flat_map(zs).collect(), 0.0);
+        measure(self, &long, DVec2::new(0.0, lo.z), DVec2::new(size.x, hi.z), boxes.iter().flat_map(|b| xs(b).map(|x| x - lo.x)).collect(), boxes.iter().flat_map(zs).collect(), (cast.iter().map(|c| c.x - lo.x).collect(), cast.iter().map(|c| c.z).collect()), 0.0);
+        measure(self, &cross, DVec2::new(0.0, lo.z), DVec2::new(size.y, hi.z), boxes.iter().flat_map(|b| ys(b).map(|y| y - lo.y)).collect(), boxes.iter().flat_map(zs).collect(), (cast.iter().map(|c| c.y - lo.y).collect(), cast.iter().map(|c| c.z).collect()), 0.0);
         // the group alone: the others of the model are hidden in these views
         let entry = if self.models.len() <= 1 { 0 } else { self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
         let others: std::sync::Arc<crate::units::UnitKeySet> = std::sync::Arc::new(

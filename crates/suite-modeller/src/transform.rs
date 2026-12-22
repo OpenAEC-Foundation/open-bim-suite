@@ -644,6 +644,45 @@ pub impl App {
     /// made there under the next number of its name. When the kernel refuses one, none changes
     /// and the banner says why. The joins follow, and what was moved or made is selected.
     fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
+        let done = self.transform_elements_alone(elements, map, copy);
+        if !copy && !done.is_empty() {
+            self.cast_ins_follow(elements, map);
+        }
+        done
+    }
+
+    /// What is cast into `hosts` (put through `map`) goes with them, and its axis turns or
+    /// mirrors with them; an item that was among `hosts` itself has been put through already
+    /// and only its axis is set.
+    fn cast_ins_follow(&mut self, hosts: &[ElementId], map: &Map) {
+        let grid = self.modeller.model.grid;
+        let mut changed = false;
+        let held: Vec<ElementId> = hosts.iter().flat_map(|h| self.modeller.model.cast_ins_of(*h)).chain(hosts.iter().copied()).collect();
+        let mut seen = Vec::new();
+        for id in held {
+            if seen.contains(&id) { continue }
+            seen.push(id);
+            let Some(e) = self.modeller.model.get(id).cloned() else { continue };
+            let Some(cast) = e.cast_in.as_ref() else { continue };
+            let own = hosts.contains(&id);
+            let now = e.shape_in_project(&grid);
+            let Shape::Point(was) = &now else { continue };
+            // where its axis points after the map (a map turns and mirrors directions the same
+            // wherever it is taken)
+            let axis = (map.point(was.at + cast.axis) - map.point(was.at)).normalize_or_zero();
+            let Some(mut shape) = (if own { Some(now.clone()) } else { transformed(&now, map) }) else { continue };
+            if let Shape::Point(p) = &mut shape {
+                // a roll about a horizontal axis is not turned by the plan's turn
+                if axis.z.abs() < 0.999 { p.rotation = was.rotation; }
+            }
+            let mut item = e.reshaped(&grid, shape);
+            if let Some(c) = &mut item.cast_in { c.axis = axis; }
+            changed |= self.modeller.model.replace(item).is_ok();
+        }
+        if changed { self.show_modelled(); }
+    }
+
+    fn transform_elements_alone(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
         let before = self.modeller.model.clone();
         let grid = self.modeller.model.grid;
         if let (false, Map::Shift(by)) = (copy,map) {

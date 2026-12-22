@@ -94,7 +94,7 @@ pub struct Modeller {
     pub pile_schedule: String,
     /// What the bar schedule, its columns and its kinds of bar are called, in the interface
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
-    pub bar_words: [&'static str; 19],
+    pub bar_words: [&'static str; 20],
     pub bar_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
@@ -264,6 +264,9 @@ pub enum ModelTool {
     Linear(bim_core::LinearKind),
     /// A terminal or an appliance of a building service: a radiator, a boiler, a wash basin.
     Appliance,
+    /// What is cast into a concrete element: a click on a face of a wall or a slab puts a coupler,
+    /// an anchor, a sleeve, a channel or a plate there, held by that element.
+    CastIn,
     /// A stair: two clicks draw a straight one along the line between them; its sketch draws one
     /// in an outline or along a line with landings (see `sketch`).
     Stair,
@@ -339,6 +342,8 @@ impl ModelTool {
     pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
+    /// The tools that place what is cast into concrete.
+    pub const CAST_INS: [ModelTool; 1] = [ModelTool::CastIn];
 
     /// The kind of linear element it places; none for a tool of another base element. The tools
     /// differ in how they are drawn, not in what they make: one linear element in another kind.
@@ -370,6 +375,7 @@ impl ModelTool {
             ModelTool::Door => "model.door",
             ModelTool::Window => "model.window",
             ModelTool::Appliance => "mep.appliance",
+            ModelTool::CastIn => "model.cast-in",
             ModelTool::Stair => "model.stair",
         }
     }
@@ -386,6 +392,7 @@ impl ModelTool {
             ModelTool::Door => l.text("Deur", "Door"),
             ModelTool::Window => l.text("Raam", "Window"),
             ModelTool::Appliance => l.text("Toestel", "Appliance"),
+            ModelTool::CastIn => l.text("Instortvoorziening", "Cast-in item"),
             ModelTool::Stair => l.text("Trap", "Stair"),
         }
     }
@@ -393,7 +400,7 @@ impl ModelTool {
     /// Its ribbon icon.
     pub fn icon(self) -> &'static str {
         match self {
-            ModelTool::Point | ModelTool::Appliance => "draw.coordinate",
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => "draw.coordinate",
             ModelTool::Linear(bim_core::LinearKind::Pile) => "pile.columns",
             ModelTool::Linear(kind) => LinearPreset::of(kind).icon,
             ModelTool::Wall => "construction.types",
@@ -409,7 +416,7 @@ impl ModelTool {
     pub fn base(self) -> bim_core::BaseKind {
         use bim_core::BaseKind;
         match self {
-            ModelTool::Point | ModelTool::Appliance => BaseKind::Point,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => BaseKind::Point,
             ModelTool::Linear(_) => BaseKind::Linear,
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window => BaseKind::Planar,
             ModelTool::System => BaseKind::System,
@@ -419,7 +426,7 @@ impl ModelTool {
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::Door | ModelTool::Window => 1,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Door | ModelTool::Window => 1,
             ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
@@ -435,6 +442,7 @@ impl ModelTool {
         match (self, placed) {
             (ModelTool::Point, _) => l.text("Klik waar het object staat · Esc: stoppen", "Click where the object stands · Esc: stop"),
             (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
+            (ModelTool::CastIn, _) => l.text("Klik op een vlak van een wand of vloer · Esc: stoppen", "Click a face of a wall or slab · Esc: stop"),
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
@@ -891,6 +899,8 @@ pub enum ElementField {
     ExtraDiameter(usize),
     ExtraAmount(usize),
     ExtraLength(usize),
+    /// How long the leg of a starter bar lying in the slab is.
+    ExtraInto(usize),
     /// A base plate's bed of grout, and how deep its anchors reach.
     Grout,
     AnchorLength,
@@ -1367,6 +1377,8 @@ pub enum PlaceMessage {
     Service(Option<bim_core::Service>),
     /// What the Appliance tool places; its fields take that one's usual size.
     Appliance(bim_core::PointRole),
+    /// What the Cast-in tool places; its fields take that one's usual size.
+    CastIn(bim_core::CastInKind),
     /// The Door tool hangs its doors the other way, or as usual.
     Mirrored(bool),
     /// The Stair tool gives its stairs a railing, or none.
@@ -1486,6 +1498,16 @@ impl std::fmt::Display for Appliance {
     }
 }
 
+/// A kind of cast-in item in the strip, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CastInChoice(pub bim_core::CastInKind, pub &'static str);
+
+impl std::fmt::Display for CastInChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
 /// What a tool's next element gets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -1515,6 +1537,8 @@ pub struct Settings {
     pub service: Option<bim_core::Service>,
     /// What the Appliance tool places.
     pub appliance: bim_core::PointRole,
+    /// What the Cast-in tool places.
+    pub cast_in: bim_core::CastInKind,
     /// The Stair tool gives its stairs a railing.
     pub railing: bool,
     /// The Door tool hangs its doors the other way: hinged at the end of their width.
@@ -1535,9 +1559,16 @@ impl Settings {
         Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
     }
 
+    /// These settings for cast-in item `kind`: its usual size, and a height above the level for
+    /// where it is clicked on a wall in a plan.
+    pub fn of_cast_in(self, kind: bim_core::CastInKind) -> Self {
+        let size = kind.usual();
+        Settings { width: size.x, depth: if kind.round() { size.x } else { size.y }, height: Some(size.z), round: kind.round(), offset: 1.0, cast_in: kind, ..self }
+    }
+
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, railing: true, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;
@@ -1564,6 +1595,7 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::System => plain(0.0, 0.0, None),
             ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
             ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
+            ModelTool::CastIn => Settings::default_for(ModelTool::Point).of_cast_in(bim_core::CastInKind::Coupler),
             ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
             ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
         }
@@ -1821,6 +1853,8 @@ pub enum ModelKey {
     Beam,
     System,
     Object,
+    /// IV: what is cast into a concrete element.
+    CastIn,
     Door,
     Window,
     Grid,

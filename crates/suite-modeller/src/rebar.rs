@@ -197,7 +197,7 @@ pub impl App {
                     readout = match extras[0] {
                         Extra::Stirrups { diameter, spacing, .. } => Some(format!("{} × Ø{}-{} · {stretch}", stirrups.len(), mm(diameter), mm(spacing))),
                         Extra::Bars { count, diameter, .. } => Some(format!("{count}Ø{} · {stretch}", mm(diameter))),
-                        Extra::Line { .. } => None,
+                        Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => None,
                     };
                 }
             }

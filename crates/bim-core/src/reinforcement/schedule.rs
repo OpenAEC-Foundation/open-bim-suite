@@ -70,6 +70,8 @@ pub enum BarShape {
     Stirrup(f64, f64),
     /// A hairpin, a U: the length of each leg, and how far they lie apart.
     Hairpin(f64, f64),
+    /// An L, a starter bar: the length of the leg standing up and of the leg lying.
+    Starter(f64, f64),
 }
 
 /// How the bars along a line in a slab are made.
@@ -98,6 +100,12 @@ pub enum Extra {
     /// `length` long (a hairpin: each leg). The line is given from the first corner of the
     /// slab's outline, along its first edge and square to it, so it moves and turns with the slab.
     Line { a: glam::DVec2, b: glam::DVec2, diameter: f64, spacing: f64, length: f64, form: LineForm },
+    /// In a wall: L-shaped starter bars along its foot, `spacing` apart, each with a leg `up`
+    /// standing in the wall and a leg `into` the slab it stands on, which lies to its left
+    /// (`left`) or to its right, seen from its start to its end.
+    Starters { diameter: f64, spacing: f64, up: f64, into: f64, left: bool },
+    /// In a wall: hairpins over its head, `spacing` apart, with a leg of `leg` down each face.
+    HeadHairpins { diameter: f64, spacing: f64, leg: f64 },
 }
 
 /// Equal bars of a member, as its bar schedule lists them.
@@ -276,7 +284,7 @@ impl Reinforcement {
                     }
                     rows.push(BarRow { kind: BarKind::Extra, diameter, count, length: end - start, shape: BarShape::Straight });
                 }
-                Extra::Line { .. } => {}
+                Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => {}
             }
         }
         Ok(rows)
@@ -666,6 +674,175 @@ pub fn net_rows(bars: &[NetBar]) -> Vec<BarRow> {
         .collect()
 }
 
+/// The slab a wall stands on, as far as the bars that tie the two together need it (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Footing {
+    /// The level of the slab's top face.
+    pub top: f64,
+    pub thickness: f64,
+    /// The cover of its nets, and the room its top net takes under its top face.
+    pub cover: f64,
+    pub top_net: f64,
+    /// Which side of the wall the slab lies on: `Some(true)` its left, `Some(false)` its right
+    /// (seen from its start to its end), `None` when it lies under it on both sides.
+    pub inward_left: Option<bool>,
+}
+
+/// A bar bent in the cross section of a wall (a starter bar, a hairpin over its head), standing
+/// `along` the wall from its start: a polyline of points given as (how far to the left of the
+/// wall's axis, how high above its base).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BentBar {
+    pub along: f64,
+    pub path: Vec<glam::DVec2>,
+    pub diameter: f64,
+    /// The entry of the element's extras it was drawn with.
+    pub extra: usize,
+}
+
+impl BentBar {
+    /// The length it is cut to: its legs, as long as its centre line.
+    pub fn length(&self) -> f64 {
+        self.path.windows(2).map(|w| w[0].distance(w[1])).sum()
+    }
+}
+
+impl Nets {
+    /// The bars of the starters and the head hairpins of the wall `def` (with `openings`) among
+    /// `extras`, on the slab `footing` it stands on (none: the lying leg of a starter lies the
+    /// cover under the wall's base). A starter's leg standing up lies inside the net of the face
+    /// its other leg points to, its lying leg under the top net of the slab; a hairpin's legs lie
+    /// inside the nets of the two faces under the head. Bars that would stand in an opening are
+    /// left out. A slab, or an element without these extras, has none. Refused when a size is not
+    /// positive, a bar does not fit in the wall or the slab, or none of a line's bars is left.
+    pub fn bent(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], footing: Option<&Footing>) -> Result<Vec<BentBar>, Refusal> {
+        use crate::element::PlanarForm;
+        use glam::DVec2;
+        let PlanarForm::Wall { start, end, base, height } = &def.form else { return Ok(Vec::new()) };
+        let (length, base, height, thickness) = (start.distance(*end), *base, *height, def.total_thickness());
+        let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
+        let mut bars = Vec::new();
+        for (k, e) in extras.iter().enumerate() {
+            let (diameter, spacing) = match *e {
+                Extra::Starters { diameter, spacing, up, into, .. } if positive(up) && positive(into) => (diameter, spacing),
+                Extra::HeadHairpins { diameter, spacing, leg } if positive(leg) => (diameter, spacing),
+                Extra::Starters { .. } | Extra::HeadHairpins { .. } => return Err(Refusal::NotPositive),
+                _ => continue,
+            };
+            if !positive(diameter) || !positive(spacing) || !positive(self.cover) || !positive(thickness) || !positive(height) {
+                return Err(Refusal::NotPositive);
+            }
+            // how far inside a face a leg lies: inside the cover and the net of that face (a wall's
+            // left face has the bottom net, its right face the top one)
+            let inside = |left: bool| self.cover + 2.0 * if left { Some(self.bottom) } else { self.top }.map_or(0.0, |n| n.diameter) + diameter / 2.0;
+            let across = |left: bool| if left { thickness / 2.0 - inside(true) } else { inside(false) - thickness / 2.0 };
+            let top = height - self.cover - diameter / 2.0;
+            let (z, make): (f64, Box<dyn Fn(f64) -> Vec<DVec2>>) = match *e {
+                Extra::Starters { up, into, left, .. } => {
+                    if inside(left) > thickness / 2.0 + 1e-9 {
+                        return Err(Refusal::BarsDoNotFit);
+                    }
+                    // the lying leg: under the top net of the slab, within its cover
+                    let lying = match footing {
+                        Some(f) => {
+                            let at = f.top - base - f.cover - f.top_net - diameter / 2.0;
+                            if at < f.top - base - f.thickness + f.cover + diameter / 2.0 - 1e-9 {
+                                return Err(Refusal::BarsDoNotFit);
+                            }
+                            at
+                        }
+                        None => -self.cover - diameter / 2.0,
+                    };
+                    if lying + up > top + 1e-9 {
+                        return Err(Refusal::BarsDoNotFit);
+                    }
+                    let (lat, way) = (across(left), if left { 1.0 } else { -1.0 });
+                    (lying, Box::new(move |_| vec![DVec2::new(lat, lying + up), DVec2::new(lat, lying), DVec2::new(lat + way * into, lying)]))
+                }
+                Extra::HeadHairpins { leg, .. } => {
+                    let (l, r) = (across(true), across(false));
+                    if l < r || top - leg < self.cover {
+                        return Err(Refusal::BarsDoNotFit);
+                    }
+                    (top - leg, Box::new(move |_| vec![DVec2::new(l, top - leg), DVec2::new(l, top), DVec2::new(r, top), DVec2::new(r, top - leg)]))
+                }
+                _ => unreachable!("only starters and head hairpins are bent"),
+            };
+            // along the wall, the cover inside its ends
+            let reach = length - 2.0 * self.cover;
+            if !positive(reach) {
+                return Err(Refusal::ZeroLength);
+            }
+            let count = (reach / spacing + 1e-9).floor() as usize + 1;
+            let first = self.cover + (reach - (count - 1) as f64 * spacing) / 2.0;
+            let head = matches!(e, Extra::HeadHairpins { .. });
+            let made = bars.len();
+            for i in 0..count {
+                let along = first + i as f64 * spacing;
+                // a bar that would stand in an opening at the height it reaches is left out
+                let blocked = openings.iter().any(|o| {
+                    let (from, to) = if head { (z.max(0.0), height) } else { (0.0, (z + match *e { Extra::Starters { up, .. } => up, _ => 0.0 }).max(0.0)) };
+                    along + diameter / 2.0 > o.along && along - diameter / 2.0 < o.along + o.width && o.sill < to && o.sill + o.height > from
+                });
+                if !blocked {
+                    bars.push(BentBar { along, path: make(along), diameter, extra: k });
+                }
+            }
+            if bars.len() == made {
+                return Err(Refusal::BarsDoNotFit);
+            }
+        }
+        Ok(bars)
+    }
+
+    /// The bars of [`Nets::bent`] as round rods in the element's own frame, one for each leg of
+    /// a bar (the bends are not made).
+    pub fn bent_solids(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], footing: Option<&Footing>) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
+        use crate::element::PlanarForm;
+        use crate::solid::{Axes, Solid};
+        let PlanarForm::Wall { start, end, base, .. } = &def.form else { return Ok(Vec::new()) };
+        let along = (*end - *start).normalize_or_zero();
+        let mut solids = Vec::new();
+        for bar in self.bent(def, openings, extras, footing)? {
+            let place = |p: glam::DVec2| (*start + along * bar.along + along.perp() * p.x).extend(base + p.y);
+            for leg in bar.path.windows(2) {
+                let (a, b) = (place(leg[0]), place(leg[1]));
+                let way = b - a;
+                let side = if way.cross(glam::DVec3::Z).length_squared() > 1e-12 { glam::DVec3::Z } else { glam::DVec3::X };
+                solids.push((BarKind::Extra, Solid::extrude(&Profile::circle(bar.diameter)?, &Axes::new(a, side, way)?, way.length())?));
+            }
+        }
+        Ok(solids)
+    }
+}
+
+/// `bars` of [`Nets::bent`] in the rows a bar schedule lists them in: those of one entry of the
+/// extras together, in the order they come.
+pub fn bent_groups(bars: &[BentBar]) -> Vec<Vec<BentBar>> {
+    let mut rows: Vec<Vec<BentBar>> = Vec::new();
+    for bar in bars {
+        match rows.last_mut().filter(|row| row[0].extra == bar.extra) {
+            Some(row) => row.push(bar.clone()),
+            None => rows.push(vec![bar.clone()]),
+        }
+    }
+    rows
+}
+
+/// `bars` of [`Nets::bent`] as a bar schedule lists them: a row for each of [`bent_groups`]
+/// (a bar of two legs, an L, is a starter; one of three legs is a hairpin).
+pub fn bent_rows(bars: &[BentBar]) -> Vec<BarRow> {
+    bent_groups(bars)
+        .iter()
+        .map(|row| {
+            let bar = &row[0];
+            let leg = |i: usize| bar.path[i].distance(bar.path[i + 1]);
+            let shape = if bar.path.len() == 3 { BarShape::Starter(leg(0), leg(1)) } else { BarShape::Hairpin(leg(0), leg(1)) };
+            BarRow { kind: BarKind::Extra, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,5 +1043,76 @@ mod tests {
         // a line outside the slab makes nothing, and is refused
         let outside = Extra::Line { a: p(0.0, -3.0), b: p(6.0, -3.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Bottom };
         assert_eq!(nets.laid(&slab, &[], &[outside]), Err(Refusal::BarsDoNotFit));
+    }
+
+    /// A wall of 5 × 3 along y from (2, 0), 200 thick, and the slab it stands on.
+    fn wall_on_a_slab() -> (crate::element::PlanarDef, Footing) {
+        use crate::element::{PlanarDef, PlanarForm};
+        use glam::DVec2;
+        let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::new(2.0, 0.0), end: DVec2::new(2.0, 5.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+        (wall, Footing { top: 0.0, thickness: 0.25, cover: 0.03, top_net: 0.016, inward_left: Some(true) })
+    }
+
+    #[test]
+    fn starter_bars_along_the_foot_of_a_wall_are_ls_inside_the_wall_and_its_slab() {
+        let (wall, footing) = wall_on_a_slab();
+        let nets = Nets::default();
+        let starters = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true };
+        let bars = nets.bent(&wall, &[], &[starters], Some(&footing)).unwrap();
+        // from the cover to the cover along 5 m, every 100: 50 bars
+        assert_eq!(bars.len(), 50);
+        for bar in &bars {
+            let [top, corner, end] = bar.path[..] else { panic!("an L has three points") };
+            // the leg standing up and the leg lying have the lengths asked
+            assert!((top.distance(corner) - 0.9).abs() < 1e-9 && (corner.distance(end) - 0.8).abs() < 1e-9);
+            // the standing leg lies inside the cover and the net of the left face, the lying one
+            // runs to the left under the top net of the slab, inside its cover
+            assert!((top.x - 0.046).abs() < 1e-9 && top.x == corner.x && end.x > corner.x && corner.y == end.y);
+            assert!((corner.y + 0.05).abs() < 1e-9 && corner.y - 0.004 >= -0.25 + 0.03);
+            assert!(top.y + 0.004 <= 3.0 - 0.03 && top.x + 0.004 <= 0.1 - 0.03);
+        }
+        // the schedule: one row of 50 bars cut to the sum of the legs, an L
+        let rows = bent_rows(&bars);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].kind == BarKind::Extra && rows[0].count == 50 && (rows[0].length - 1.7).abs() < 1e-9 && matches!(rows[0].shape, BarShape::Starter(up, into) if (up - 0.9).abs() < 1e-9 && (into - 0.8).abs() < 1e-9), "{:?}", rows[0]);
+        // two rods for each, and none of them leaves the wall except the leg lying in the slab
+        let solids = nets.bent_solids(&wall, &[], &[starters], Some(&footing)).unwrap();
+        assert_eq!(solids.len(), 100);
+        assert!(solids.iter().all(|(k, s)| *k == BarKind::Extra && s.bounds().1.z <= 3.0 - 0.03 && s.bounds().0.z >= -0.25 + 0.03 - 1e-9));
+        // pointing right, the lying leg goes the other way; without a slab it lies the cover under the base
+        let right = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: false };
+        let bars = nets.bent(&wall, &[], &[right], None).unwrap();
+        assert!(bars[0].path[2].x < bars[0].path[1].x && (bars[0].path[1].y + 0.034).abs() < 1e-9);
+        // a door in the wall takes the bars standing in it away
+        let door = crate::element::Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None };
+        assert_eq!(nets.bent(&wall, &[door], &[starters], Some(&footing)).unwrap().len(), 40);
+        // legs that do not fit are refused: a slab leg under the slab's own bottom, a leg out of the wall's head
+        let thin = Footing { thickness: 0.05, ..footing };
+        assert_eq!(nets.bent(&wall, &[], &[starters], Some(&thin)), Err(Refusal::BarsDoNotFit));
+        let tall = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 3.2, into: 0.8, left: true };
+        assert_eq!(nets.bent(&wall, &[], &[tall], Some(&footing)), Err(Refusal::BarsDoNotFit));
+    }
+
+    #[test]
+    fn hairpins_over_the_head_of_a_wall_have_a_leg_down_each_face() {
+        let (wall, footing) = wall_on_a_slab();
+        let nets = Nets::default();
+        let hairpins = Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3 };
+        let bars = nets.bent(&wall, &[], &[hairpins], Some(&footing)).unwrap();
+        assert_eq!(bars.len(), 50);
+        for bar in &bars {
+            let [a, b, c, d] = bar.path[..] else { panic!("a hairpin has four points") };
+            // 300 legs inside the nets of both faces, joined under the head's cover
+            assert!((a.distance(b) - 0.3).abs() < 1e-9 && (c.distance(d) - 0.3).abs() < 1e-9 && (b.y - 2.966).abs() < 1e-9 && b.y == c.y);
+            assert!(b.x > 0.0 && c.x < 0.0 && b.x + 0.004 <= 0.1 - 0.03 && -c.x + 0.004 <= 0.1 - 0.03);
+        }
+        let rows = bent_rows(&bars);
+        assert!(rows.len() == 1 && rows[0].count == 50 && (rows[0].length - 0.696).abs() < 1e-9 && matches!(rows[0].shape, BarShape::Hairpin(leg, apart) if (leg - 0.3).abs() < 1e-9 && (apart - 0.096).abs() < 1e-9), "{:?}", rows);
+        assert_eq!(nets.bent_solids(&wall, &[], &[hairpins], None).unwrap().len(), 150);
+        // a leg longer than the wall is high does not fit
+        assert_eq!(nets.bent(&wall, &[], &[Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 3.0 }], None), Err(Refusal::BarsDoNotFit));
+        // a slab has none of them
+        let slab = crate::element::PlanarDef { form: crate::element::PlanarForm::Slab { outline: vec![glam::DVec2::ZERO, glam::DVec2::X, glam::DVec2::ONE], holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None };
+        assert_eq!(nets.bent(&slab, &[], &[hairpins], None), Ok(Vec::new()));
     }
 }

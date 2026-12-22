@@ -4032,6 +4032,60 @@ pub mod rebar {
         click(&mut app, DVec3::new(3.0, 4.0, 0.0));
         assert!(app.modeller.rebar_on.is_none());
     }
+
+    #[test]
+    fn starter_bars_and_head_hairpins_given_to_a_wall_are_one_undo_step_each() {
+        let (mut app, _, slab) = model();
+        // a wall along the first edge of the slab, standing on it
+        let level = app.work_plane().2;
+        let wall = PlanarForm::Wall { start: DVec2::new(0.0, 2.0), end: DVec2::new(6.0, 2.0), base: 0.0, height: 3.0 };
+        let wall = app.add_element("Wall", level, Shape::Planar(PlanarDef { form: wall, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        // the wall itself is a step of its own, before the starters
+        let _ = app.update(Message::Escape);
+        app.select_modelled(wall);
+        let _ = app.update(Message::AddStarters);
+        assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let e = app.modeller.model.get(wall).unwrap().clone();
+        // the wall gets its usual nets first; the slab leg points into the slab, to the left of the wall
+        assert!(e.nets.is_some());
+        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true }]);
+        // they are listed with the bars of the wall: 60 of 1700, and rods stand in the model
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
+        assert_eq!(last, ["5", "extra", "8", "60", "starter", "900", "800", "1700"]);
+        // one undo takes the starters and the nets given with them away together
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        let e = app.modeller.model.get(wall).unwrap();
+        assert!(e.extras.is_empty() && e.nets.is_none());
+        let _ = app.update(Message::Redo);
+        app.select_modelled(wall);
+        assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
+        // hairpins over its head, a step of their own
+        let _ = app.update(Message::AddHeadHairpins);
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::Starters { .. }, Extra::HeadHairpins { diameter, spacing, leg }] if diameter == 0.008 && spacing == 0.1 && leg == 0.3));
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
+        let _ = app.update(Message::Redo);
+        app.select_modelled(wall);
+        // their sizes are typed in the properties, one step each, and the starters point the other way
+        app.type_element_field(ElementField::ExtraLength(0), "1".into());
+        app.type_element_field(ElementField::ExtraInto(0), "0,6".into());
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { up, into, .. } if up == 1.0 && into == 0.6));
+        let _ = app.update(Message::ExtraForm(0));
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { left: false, .. }));
+        // taken away, one step, and back
+        let _ = app.update(Message::ExtraRemove(0));
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::HeadHairpins { .. }]));
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { left: false, .. }));
+        // a slab is no wall: it gets none
+        app.select_modelled(slab);
+        let _ = app.update(Message::AddStarters);
+        assert!(app.modeller.model.get(slab).unwrap().extras.is_empty());
+    }
 }
 
 pub mod shape_handles {
@@ -11721,3 +11775,5 @@ pub mod stair_studio {
         assert!(straight(&project, Language::English).is_err());
     }
 }
+
+mod cast_in;

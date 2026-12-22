@@ -336,7 +336,7 @@ impl Studio {
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
                 (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
-                (l.text("Puntvormig", "Point"), vec![large("model.point")]),
+                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
                 (l.text("Snel plaatsen","Quick place"), vec![smalls(&["studio.quick-stair", "studio.quick-frame"]),smalls(&["stair.place", "stair.detail", "stair.export"])]),

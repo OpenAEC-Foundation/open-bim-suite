@@ -58,6 +58,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("fl", ModelKey::Slab),
     ("cw", ModelKey::System),
     ("ob", ModelKey::Object),
+    ("iv", ModelKey::CastIn),
     ("za", ModelKey::ZoomAll),
     ("lv", ModelKey::LevelMark),
     // BE is the beam as well as BM (the letters of the drawing commands elsewhere)

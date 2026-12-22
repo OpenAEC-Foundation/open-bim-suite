@@ -534,7 +534,7 @@ impl Studio {
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
                 Msg::DesignStudio("stair")

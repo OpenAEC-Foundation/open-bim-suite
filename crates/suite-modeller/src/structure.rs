@@ -197,7 +197,7 @@ mod legend;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
 /// said.
-pub const BAR_WORDS: [&str; 19] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin"];
+pub const BAR_WORDS: [&str; 20] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin", "starter"];
 
 /// What the precast schedule and its columns are called when the interface has not said.
 pub const PLANK_WORDS: [&str; 8] = ["Precast schedule", "Level", "Mark", "Type", "Length (mm)", "Width (mm)", "Thickness (mm)", "Number"];
@@ -375,6 +375,7 @@ pub impl crate::app::App {
                     BarShape::Straight => (words[16], None),
                     BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
                     BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
+                    BarShape::Starter(a, b) => (words[19], Some((a, b))),
                 };
                 let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
                 let cells = [

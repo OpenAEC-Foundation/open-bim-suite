@@ -63,6 +63,8 @@ struct Index {
     joints: std::collections::HashMap<ElementId, Vec<ElementId>>,
     /// The doors and windows, in id order.
     openings: Vec<ElementId>,
+    /// The cast-in items each element holds, in id order.
+    cast_ins: std::collections::HashMap<ElementId, Vec<ElementId>>,
     /// The walls by the cells of a square grid (in the project's own coordinates) their boxes,
     /// a little larger than they are, lie in; each cell's in id order.
     walls: std::collections::HashMap<(i64, i64), Vec<ElementId>>,
@@ -125,6 +127,9 @@ impl Model {
         self.index.0.get_or_init(|| {
             let mut index = Index::default();
             for e in self.elements.values() {
+                if let Some(c) = &e.cast_in {
+                    index.cast_ins.entry(c.host).or_default().push(e.id);
+                }
                 match &e.shape {
                     Shape::Connection(c) => {
                         let mut members: Vec<ElementId> = c.members().collect();
@@ -157,6 +162,11 @@ impl Model {
             }
             index
         })
+    }
+
+    /// The ids of the cast-in items element `host` holds, in id order.
+    pub fn cast_ins_of(&self, host: ElementId) -> Vec<ElementId> {
+        self.index().cast_ins.get(&host).cloned().unwrap_or_default()
     }
 
     /// The connections element `id` is a member of, in id order.
@@ -279,13 +289,13 @@ impl Model {
     /// Removes an element and the connections that join it (of any number of members); returns
     /// what was removed.
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
+        // what is cast into it goes with it
+        let held = self.cast_ins_of(id);
         let Some(element) = self.elements.remove(&id) else { return Vec::new() };
         self.index = Kept::default();
-        let joined: Vec<ElementId> = self
-            .elements
-            .values()
-            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id)))
-            .map(|e| e.id)
+        let joined: Vec<ElementId> = held
+            .into_iter()
+            .chain(self.elements.values().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id))).map(|e| e.id))
             .collect();
         let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect();
         self.ungroup_removed(&removed);
@@ -595,6 +605,16 @@ impl Model {
                 }
             }
         }
+        // the holes the sleeves cast in it leave; one that cannot be made leaves it as it is
+        let holes: Vec<Solid> = self.cast_ins_of(element.id).into_iter().filter_map(|id| self.elements.get(&id)).filter_map(|e| match (&e.shape, &e.cast_in) {
+            (Shape::Point(p), Some(c)) if c.kind.through() => crate::cast_in::hole(p, c).ok().map(|s| s.translated(self.grid.offset(e.tile, element.tile))),
+            _ => None,
+        }).collect();
+        if !holes.is_empty() {
+            if let Ok(rest) = take_out(&parts, &holes) {
+                parts = rest;
+            }
+        }
         // the line joins with other planar elements (a wall and a floor, two slabs); one that
         // cannot be made leaves it as it is
         for e in self.connections_of(element.id) {
@@ -615,6 +635,10 @@ impl Model {
         }
         if let (Some(nets), Shape::Planar(p)) = (&element.nets, &element.shape) {
             if let Ok(bars) = nets.solids(p, &self.openings_of(element.id), &element.extras) {
+                parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
+            }
+            // the starters and head hairpins of a wall, on the slab it stands on
+            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), &element.extras, self.footing_of(element).as_ref()) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
@@ -656,6 +680,46 @@ impl Model {
             out.push((e.id,Opening { along: left, sill, width: p.size.x, height: p.size.z.min(height - sill), framing: None }));
         }
         out
+    }
+
+    /// The floor slab wall `wall` stands on, as the bars that tie them together need it: one whose
+    /// top face lies at the wall's base (or whose thickness holds the base) and under whose
+    /// outline the wall's axis runs (on its edge counts). Which side of the wall the slab lies on
+    /// is told where it lies on one side only. `None` for what is no wall, or stands on no slab.
+    pub fn footing_of(&self, wall: &Element) -> Option<crate::reinforcement::Footing> {
+        use crate::predicates::{point_in_ring, Inside};
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
+        let along = (*end - *start).try_normalize()?;
+        let mid = (*start + *end) / 2.0;
+        for e in self.elements.values().filter(|e| e.id != wall.id) {
+            let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
+            if !role.is_floor() {
+                continue;
+            }
+            let shift = self.grid.offset(e.tile, wall.tile);
+            let (top, thickness) = (*top + shift.z, p.total_thickness());
+            if *base > top + 1e-3 || *base < top - thickness - 1e-3 {
+                continue;
+            }
+            let ring = crate::element::bowed(outline, bulges);
+            let at = |q: DVec2| {
+                let q = q - shift.truncate();
+                holes.iter().all(|h| point_in_ring(q, h) == Inside::Outside) && point_in_ring(q, &ring) != Inside::Outside
+            };
+            if ![0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f)) {
+                continue;
+            }
+            let (left, right) = (at(mid + along.perp() * 0.1), at(mid - along.perp() * 0.1));
+            let nets = e.nets;
+            return Some(crate::reinforcement::Footing {
+                top,
+                thickness,
+                cover: nets.map_or(0.03, |n| n.cover),
+                top_net: nets.and_then(|n| n.top).map_or(0.0, |n| 2.0 * n.diameter),
+                inward_left: if left != right { Some(left) } else { None },
+            });
+        }
+        None
     }
 
     /// The openings of wall or system `id`: its own and those of the doors and windows standing
@@ -814,6 +878,10 @@ impl Model {
     fn body_as_defined(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let class = element.class();
         let part = |solid: Solid| Part { class, tile: element.tile, solid, material: None };
+        // what is cast in: its steel, a tube for a sleeve
+        if let (Shape::Point(p), Some(cast)) = (&element.shape, &element.cast_in) {
+            return Ok(vec![Part { material: Some("steel".into()), ..part(crate::cast_in::solid(p, cast)?) }]);
+        }
         if let Some(design @ crate::studio::StudioDesign::Assembly { .. }) = element.studio.as_deref() {
             return Ok(design.assembly(&element.shape)?.into_iter().map(|(solid, glass)| {
                 if glass { Part { class: "IfcPlate", tile: element.tile, solid, material: Some("glass".into()) } }

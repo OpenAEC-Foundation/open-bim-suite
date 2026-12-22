@@ -8,6 +8,7 @@
 
 use crate::ext::modeller::*;
 use crate::app::App;
+use crate::ModelTool;
 use bim_core::{Element, Shape};
 use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
@@ -61,6 +62,13 @@ pub impl App {
             self.modeller.cursor = self.modeller.aim.as_ref().map(|a| a.hit);
             return true;
         }
+        // a cast-in item aims at the face of the wall or slab under the cursor
+        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) {
+            self.modeller.snap_mark = None;
+            self.modeller.aim = None;
+            self.modeller.cursor = self.cast_in_hit(x, y, width, height).map(|h| h.point);
+            return true;
+        }
         let (z, _, _) = self.work_plane();
         let at = self.plane_point(x, y, width, height, z).map(|p| self.snapped_as(p, x, y, width, height));
         self.modeller.cursor = at.map(|(p, _)| p);
@@ -81,7 +89,7 @@ pub impl App {
 
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
-        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens())?;
+        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && *t != ModelTool::CastIn)?;
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;

@@ -16,6 +16,7 @@
 //!   source of truth and never change the definitions.
 
 pub mod boolean;
+pub mod cast_in;
 pub mod datum;
 mod delta;
 pub mod element;
@@ -41,6 +42,7 @@ pub mod system;
 pub mod tile;
 
 pub use boolean::{boolean, BooleanOp};
+pub use cast_in::{CastIn, CastInKind, FaceHit};
 pub use datum::GridDef;
 pub use group::Group;
 pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};

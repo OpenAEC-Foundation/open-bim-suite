@@ -2004,6 +2004,8 @@ fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift
     assert!(!studio.app.modeller.grid_tool, "and starts no grid tool");
     let _ = studio.update(key("H", true));
     let _ = studio.update(key("i", false));
+    // (it waits a moment for the V of IV, the cast-in tool)
+    studio.expire_keys(std::time::Instant::now() + std::time::Duration::from_secs(2));
     assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
 }
 

@@ -637,6 +637,9 @@ pub enum Message {
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
     ExtraForm(usize),
+    /// Gives the selected wall starter bars along its foot, or hairpins over its head.
+    AddStarters,
+    AddHeadHairpins,
     /// The Modeller's Select tool: every other tool off.
     SelectTool,
     /// A key of the Modeller (see modeller::keys), with the interface language its tools are named in.

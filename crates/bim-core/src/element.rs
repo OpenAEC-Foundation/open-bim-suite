@@ -91,6 +91,9 @@ pub enum PointRole {
     Tank,
     Outlet,
     Light,
+    /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
+    /// says which and where; its class is that of the kind.
+    CastIn,
 }
 
 impl PointRole {
@@ -128,6 +131,7 @@ impl PointRole {
             PointRole::Tank => "IfcTank",
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
+            PointRole::CastIn => "IfcDiscreteAccessory",
         }
     }
 
@@ -146,6 +150,7 @@ impl PointRole {
             PointRole::Tank => (DVec3::new(0.6, 0.6, 1.5), 0.0),
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
+            PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }
 }
@@ -1589,6 +1594,10 @@ pub struct Element {
     /// Elevation rings in fractions of wall length and height. Empty means rectangular.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wall_profile: Vec<Vec<DVec2>>,
+    /// What it is when it is cast into another element (an anchor, a sleeve, a plate), and which
+    /// element holds it (see [`crate::cast_in`]). Its shape is a point element then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_in: Option<crate::cast_in::CastIn>,
     pub shape: Shape,
 }
 
@@ -1599,12 +1608,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1660,6 +1669,9 @@ impl Element {
 
     /// Its IFC class (IFC4.3 names, ADR-0010).
     pub fn class(&self) -> &'static str {
+        if let Some(cast) = &self.cast_in {
+            return cast.kind.class();
+        }
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
@@ -1857,7 +1869,7 @@ impl PointRole {
         const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
         const UP: [f64; 3] = [0.0, 0.0, 1.0];
         match self {
-            PointRole::Object | PointRole::Outlet | PointRole::Light => &[],
+            PointRole::Object | PointRole::Outlet | PointRole::Light | PointRole::CastIn => &[],
             PointRole::Radiator => &[([-0.5, 0.0, 0.1], LEFT, Pipe, Some(Service::HeatingSupply)), ([0.5, 0.0, 0.1], RIGHT, Pipe, Some(Service::HeatingReturn))],
             PointRole::Boiler => &[
                 ([-0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingSupply)),

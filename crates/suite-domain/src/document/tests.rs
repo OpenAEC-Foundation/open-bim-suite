@@ -505,13 +505,19 @@ fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
     let nodes: Vec<(String, Value)> =
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let written = &nodes.iter().find(|(path, _)| *path == plan).unwrap().1["o3v::view::plan"];
-    assert_eq!(written["shapes"], json!([["rectangle", 1, 4], ["arc", 6, 2]]));
+    // (an arc also says what it is an arc of, after its run)
+    let run = |i: usize| json!([written["shapes"][i][0], written["shapes"][i][1], written["shapes"][i][2]]);
+    assert_eq!((run(0), run(1)), (json!(["rectangle", 1, 4]), json!(["arc", 6, 2])));
+    assert!(written["shapes"][1][3]["radius"].as_f64().is_some_and(|r| r > 0.0));
     assert_eq!(written["lines"].as_array().unwrap().len(), 8);
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
     assert_eq!(runs(&again, &plan), runs(&document, &plan));
     assert_eq!(runs(&again, &section), [(ShapeKind::Polyline, 0..3)]);
-    assert_eq!(again.view_lines(&plan), document.view_lines(&plan));
+    // (an arc is made again from what it is an arc of: the same lines but for the last digit)
+    let (read, drawn) = (again.view_lines(&plan), document.view_lines(&plan));
+    assert_eq!(read.len(), drawn.len());
+    assert!(read.iter().zip(drawn.iter()).all(|(a, b)| (0..2).all(|i| (0..2).all(|k| (a[i][k] - b[i][k]).abs() < 1e-9))), "{read:?}");
     // a view without shapes writes none, and runs that do not fit its lines are not read
     let bare = document.add_plan(&level).unwrap();
     let nodes = document.ifcx_drawing_nodes();

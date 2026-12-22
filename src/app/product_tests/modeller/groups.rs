@@ -113,3 +113,39 @@ fn groups_are_kept_in_the_file_and_read_again() {
     let groups = again.modeller.model.groups();
     assert_eq!((groups.len(), groups[0].members.len(), groups[0].mark.as_deref()), (1, 2, Some("A1")));
 }
+
+#[test]
+fn the_drawing_of_a_group_measures_through_the_faces_of_its_concrete() {
+    // two walls of 4 m, 2 m apart, and one across between their faces, all with nets
+    let mut app = two_walls();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click(&mut app, 2.0, 0.1);
+    click(&mut app, 2.0, 1.9);
+    let _ = app.update(Message::Escape);
+    app.select_tool();
+    let walls = [ElementId(1), ElementId(2), ElementId(3)];
+    for id in walls {
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        e.nets = Some(bim_core::reinforcement::Nets { cover: 0.03, bottom: bim_core::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None });
+        app.modeller.model.replace(e).unwrap();
+    }
+    app.show_modelled();
+    app.select_modelled_group(&walls);
+    assert!(app.group_selected());
+    let id = app.modeller.model.groups()[0].id;
+    let (plans, sections, sheets) = (app.document.plans().len(), app.document.sections().len(), app.document.sheets().len());
+    app.assembly_drawing(id, English);
+    // a plan, two sections and a sheet with the three on it
+    assert_eq!((app.document.plans().len(), app.document.sections().len(), app.document.sheets().len()), (plans + 1, sections + 2, sheets + 1));
+    assert_eq!(app.document.sheets().last().unwrap().views.len(), 3);
+    // the chain up the side of the plan goes through the faces of the walls, not through the
+    // ends of the bars in them: 0.2 wall, 1.6 clear, 0.2 wall (the walls stand on y 0 and y 2)
+    let plan = app.document.plans().last().unwrap().path.clone();
+    let (dims, crop) = app.document.view_marks(&plan).unwrap();
+    assert!(crop.is_some());
+    let up: Vec<Vec<f64>> = dims.iter().filter(|d| (d.from[0] - d.to[0]).abs() < 1e-9).map(|d| d.references().map(|(q, _)| (q[1] * 1000.0).round() / 1000.0).collect()).collect();
+    assert!(up.contains(&vec![-0.1, 0.1, 1.9, 2.1]), "{up:?}");
+    // every wall with nets says so in the plan
+    let notes = app.document.view_notes(&plan).unwrap();
+    assert_eq!(notes.iter().filter(|n| n.text.contains("#\u{d8}8-150")).count(), 3, "{:?}", notes.iter().map(|n| &n.text).collect::<Vec<_>>());
+}

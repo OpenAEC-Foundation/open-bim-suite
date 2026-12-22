@@ -100,21 +100,27 @@ fn extra_value(extras: &[bim_core::reinforcement::Extra], field: ElementField) -
     Some(match (field, extras) {
         (F::ExtraFrom(k), _) => match extras.get(k)? {
             Extra::Stirrups { from, .. } | Extra::Bars { from, .. } => *from,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         (F::ExtraTo(k), _) => match extras.get(k)? {
             Extra::Stirrups { to, .. } | Extra::Bars { to, .. } => *to,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         (F::ExtraDiameter(k), _) => match extras.get(k)? {
-            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } => *diameter,
+            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } | Extra::Starters { diameter, .. } | Extra::HeadHairpins { diameter, .. } => *diameter,
         },
         (F::ExtraAmount(k), _) => match extras.get(k)? {
-            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } => *spacing,
+            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } | Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. } => *spacing,
             Extra::Bars { count, .. } => f64::from(*count),
         },
         (F::ExtraLength(k), _) => match extras.get(k)? {
             Extra::Line { length, .. } => *length,
+            Extra::Starters { up, .. } => *up,
+            Extra::HeadHairpins { leg, .. } => *leg,
+            _ => return None,
+        },
+        (F::ExtraInto(k), _) => match extras.get(k)? {
+            Extra::Starters { into, .. } => *into,
             _ => return None,
         },
         _ => return None,
@@ -129,22 +135,28 @@ fn extras_with(mut extras: Vec<bim_core::reinforcement::Extra>, field: ElementFi
     match field {
         F::ExtraFrom(k) if v >= 0.0 => match &mut extras[k] {
             Extra::Stirrups { from, .. } | Extra::Bars { from, .. } => *from = v,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         F::ExtraTo(k) if v > 0.0 => match &mut extras[k] {
             Extra::Stirrups { to, .. } | Extra::Bars { to, .. } => *to = v,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         F::ExtraDiameter(k) if v > 0.0 => match &mut extras[k] {
-            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } => *diameter = v,
+            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } | Extra::Starters { diameter, .. } | Extra::HeadHairpins { diameter, .. } => *diameter = v,
         },
         F::ExtraAmount(k) if v > 0.0 => match &mut extras[k] {
-            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } => *spacing = v,
+            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } | Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. } => *spacing = v,
             Extra::Bars { count, .. } if v.fract() == 0.0 && v <= 64.0 => *count = v as u32,
             Extra::Bars { .. } => return None,
         },
         F::ExtraLength(k) if v > 0.0 => match &mut extras[k] {
             Extra::Line { length, .. } => *length = v,
+            Extra::Starters { up, .. } => *up = v,
+            Extra::HeadHairpins { leg, .. } => *leg = v,
+            _ => return None,
+        },
+        F::ExtraInto(k) if v > 0.0 => match &mut extras[k] {
+            Extra::Starters { into, .. } => *into = v,
             _ => return None,
         },
         _ => return None,
@@ -616,6 +628,7 @@ pub impl App {
         let mut extras = e.extras.clone();
         match extras.get_mut(k) {
             Some(Extra::Bars { top, .. }) => *top = !*top,
+            Some(Extra::Starters { left, .. }) => *left = !*left,
             Some(Extra::Line { form, .. }) => {
                 *form = match form {
                     LineForm::Hairpin => LineForm::Top,
@@ -626,6 +639,36 @@ pub impl App {
             _ => return,
         }
         self.change_extras(&e, extras);
+    }
+
+    /// Gives the selected wall starter bars along its foot (`head` false) or hairpins over its head,
+    /// with the usual sizes (a wall with no nets gets its usual ones first): the starter's slab leg
+    /// points to the side the slab it stands on lies on. Refused when they do not fit; one step.
+    fn add_wall_bars(&mut self, head: bool) {
+        use bim_core::reinforcement::Extra;
+        let Some(e) = self.defined().cloned() else { return };
+        if !matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            return;
+        }
+        self.modeller.refusal = None;
+        let mut changed = e.clone();
+        changed.nets.get_or_insert_with(Default::default);
+        let left = self.modeller.model.footing_of(&e).and_then(|f| f.inward_left).unwrap_or(true);
+        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3 } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left } });
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ => self.change_element(changed),
+        }
+    }
+
+    /// The buttons that give a wall starter bars and hairpins over its head; none for another element.
+    fn wall_bar_buttons<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+        let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+        let mut rows = column![].spacing(5);
+        if matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            rows = rows.push(press(l.text("Stekken toevoegen", "Add starter bars"), Message::AddStarters)).push(press(l.text("Haarspelden over de kop", "Add hairpins over the head"), Message::AddHeadHairpins));
+        }
+        rows
     }
 
     /// The rows of the extras of `e` in the properties: of each its sizes to type, its form to
@@ -668,6 +711,22 @@ pub impl App {
                         .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
                         .push(field(l.text("Lengte (m)", "Length (m)"), F::ExtraLength(k)))
                         .push(press(l.text("Haarspeld / boven / onder", "Hairpin / top / bottom"), Message::ExtraForm(k)));
+                }
+                Extra::Starters { left, .. } => {
+                    rows = rows
+                        .push(prop_row(p, format!("{} {n}", l.text("Stekken", "Starters")), if *left { l.text("naar links", "to the left") } else { l.text("naar rechts", "to the right") }.to_string()))
+                        .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
+                        .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
+                        .push(field(l.text("Been in wand (m)", "Leg in wall (m)"), F::ExtraLength(k)))
+                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)))
+                        .push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                }
+                Extra::HeadHairpins { .. } => {
+                    rows = rows
+                        .push(prop_row(p, format!("{} {n}", l.text("Haarspelden", "Hairpins")), l.text("over de kop van de wand", "over the head of the wall").to_string()))
+                        .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
+                        .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
+                        .push(field(l.text("Been (m)", "Leg (m)"), F::ExtraLength(k)));
                 }
             }
             rows = rows.push(press(l.text("Traject verwijderen", "Remove stretch"), Message::ExtraRemove(k)));
@@ -1110,6 +1169,22 @@ pub impl App {
             }
             return Some(rows.into());
         }
+        // what is cast into another element: what it is, its sizes, and the element that holds it
+        if let (Some(cast), Shape::Point(point)) = (&e.cast_in, &shape) {
+            let dutch = l == openaec_ui::Language::Dutch;
+            let host = self.modeller.model.get(cast.host).map_or_else(|| "-".to_string(), |h| h.name.clone());
+            rows = rows
+                .push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()))
+                .push(prop_row(p, l.text("Aanduiding", "Designation").into(), cast.kind.designation(point.size)))
+                .push(field(if cast.kind.round() { l.text("Diameter (m)", "Diameter (m)") } else { l.text("Breedte (m)", "Width (m)") }, F::Width));
+            if !cast.kind.round() {
+                rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), F::Depth));
+            }
+            // a sleeve is as long as its host is thick
+            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (m)", "Length (m)").into(), self.element_field_text(e, F::Height))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
+            rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
+            return Some(rows.into());
+        }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {
                 rows=rows.push(field(l.text("Lengte (m)","Length (m)"), F::AxisLength))
@@ -1256,6 +1331,7 @@ pub impl App {
                     .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
                     .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))
                     .push(field(l.text("Bovennet h.o.h. (m)", "Top net spacing (m)"), F::TopSpacing))
+                    .push(self.wall_bar_buttons(e, p, l))
                     .push(self.extra_rows(e, p, l));
             }
         }

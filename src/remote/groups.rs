@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use bim_core::reinforcement::{Net, Nets};
+use bim_core::element::{PlanarDef, PlanarForm};
 use bim_core::{ElementId, Shape};
 use serde_json::{json, Value};
 use suite_modeller::GroupsExt;
@@ -94,24 +95,61 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
         let pair = v?.as_array().filter(|p| p.len() == 2)?;
         Some(Net { diameter: mm(&pair[0])?, spacing: mm(&pair[1])? })
     };
-    let usual = Nets::default();
-    let nets = Nets {
-        cover: a.get("cover").and_then(mm).unwrap_or(usual.cover),
-        bottom: net(a.get("bottom")).unwrap_or(usual.bottom),
-        top: match a.get("top") {
-            Some(Value::Null) => None,
-            Some(given) => Some(net(Some(given)).ok_or("top: [diameter, spacing] in mm, or null for one net only")?),
-            None => usual.top,
-        },
+    // what is not given stays as the element has it (the usual nets when it has none)
+    let top = match a.get("top") {
+        Some(Value::Null) => Some(None),
+        Some(given) => Some(Some(net(Some(given)).ok_or("top: [diameter, spacing] in mm, or null for one net only")?)),
+        None => None,
     };
+    let nets = |had: Option<Nets>| {
+        let had = had.unwrap_or_default();
+        Nets { cover: a.get("cover").and_then(mm).unwrap_or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top) }
+    };
+    // the bars that tie a wall to its slab: starters along its foot, hairpins over its head
+    let size = |v: Option<&Value>, key: &str| v.and_then(|o| o.get(key)).and_then(mm);
+    let starters = a.get("starters").map(|s| -> Result<(f64, f64, f64, f64, Option<bool>), String> {
+        let side = match s.get("side").and_then(Value::as_str) {
+            None => None,
+            Some("left") => Some(true),
+            Some("right") => Some(false),
+            Some(_) => return Err("starters.side: left or right".into()),
+        };
+        match (size(Some(s), "diameter"), size(Some(s), "spacing"), size(Some(s), "up"), size(Some(s), "in")) {
+            (Some(d), Some(h), Some(up), Some(into)) => Ok((d, h, up, into, side)),
+            _ => Err("starters: { diameter, spacing, up, in, side } in mm, side left or right".into()),
+        }
+    });
+    let starters = starters.transpose()?;
+    let hairpins = a.get("hairpins").map(|s| match (size(Some(s), "diameter"), size(Some(s), "spacing"), size(Some(s), "leg")) {
+        (Some(d), Some(h), Some(leg)) => Ok((d, h, leg)),
+        _ => Err("hairpins: { diameter, spacing, leg } in mm"),
+    });
+    let hairpins = hairpins.transpose()?;
     let (mut changed, mut skipped) = (Vec::new(), Vec::new());
     for id in elements {
         match app.modeller.model.get(id) {
             Some(e) if matches!(e.shape, Shape::Planar(_)) => {
                 let mut e = e.clone();
-                e.nets = on.then_some(nets);
+                e.nets = on.then(|| nets(e.nets));
                 if !on {
                     e.extras.clear();
+                }
+                if on && e.nets.is_some() {
+                    if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &e.shape {
+                        use bim_core::reinforcement::Extra;
+                        if let Some((diameter, spacing, up, into, side)) = starters {
+                            let left = side.or_else(|| app.modeller.model.footing_of(&e).and_then(|f| f.inward_left)).unwrap_or(true);
+                            e.extras.retain(|x| !matches!(x, Extra::Starters { .. }));
+                            e.extras.push(Extra::Starters { diameter, spacing, up, into, left });
+                        }
+                        if let Some((diameter, spacing, leg)) = hairpins {
+                            e.extras.retain(|x| !matches!(x, Extra::HeadHairpins { .. }));
+                            e.extras.push(Extra::HeadHairpins { diameter, spacing, leg });
+                        }
+                        if let (Some(n), Shape::Planar(def)) = (&e.nets, &e.shape) {
+                            n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, app.modeller.model.footing_of(&e).as_ref()).map_err(|r| format!("wall {}: {r}", e.id.0))?;
+                        }
+                    }
                 }
                 changed.push(e);
             }

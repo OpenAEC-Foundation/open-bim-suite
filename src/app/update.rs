@@ -212,6 +212,8 @@ pub impl App {
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::ExtraRemove(k) => self.remove_extra(k),
             Message::ExtraForm(k) => self.next_extra_form(k),
+            Message::AddStarters => self.add_wall_bars(false),
+            Message::AddHeadHairpins => self.add_wall_bars(true),
             Message::SelectTool => self.select_tool(),
             Message::ModelKey(key, l) => self.model_key(key, l),
             Message::LevelEdit(message) => self.level_edit_message(message),
@@ -926,6 +928,8 @@ pub impl App {
             }
             Message::PlaceOnSheet(sheet, plan) => self.place_on_sheet(&sheet, &plan),
             Message::MoveOnSheet(sheet, i, at) => {
+                // near where it lines up with another view of the sheet it takes that place
+                let at = self.line_up_on_sheet(&sheet, i, at);
                 self.document.put_placed(&sheet, i, at);
             }
             Message::DimensionTool(on) if self.modeller.in_modeller && self.can_walk() => {
