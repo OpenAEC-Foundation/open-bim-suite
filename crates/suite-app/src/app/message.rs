@@ -240,6 +240,10 @@ pub enum Message {
     AddLevelMark(Arc<str>, [f64; 2]),
     /// The wording typed for the next text, or for the picked one.
     NoteText(String),
+    /// Type into a text of the view shown where it stands (its index): a double click on it.
+    EditNote(usize),
+    /// The text typed into where it stands is done: Enter.
+    NoteEditDone,
     /// Put a text on a view: the view, the point of its drawing, the wording.
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.

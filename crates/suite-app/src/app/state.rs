@@ -321,6 +321,9 @@ pub struct App {
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// The text of the view shown that is typed into where it stands (its index): a double click
+    /// on it began that.
+    pub note_edit: Option<usize>,
     /// What is picked on the view shown in its tab: a dimension or a text.
     pub mark_pick: Option<marks::MarkPick>,
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
@@ -633,6 +636,7 @@ impl Default for App {
             marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
+            note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
             open_layer_groups: HashSet::new(),

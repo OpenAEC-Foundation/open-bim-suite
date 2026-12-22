@@ -19,6 +19,10 @@ pub impl App {
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
+        // a text is typed into where it stands only while it is the one picked on the view shown
+        if self.note_edit.is_some_and(|k| self.mark_pick != Some(crate::app::marks::MarkPick::Note(k)) || self.shown_view().is_none()) {
+            self.note_edit = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -987,6 +991,8 @@ pub impl App {
                 }
             }
             Message::NoteText(wording) => self.note_text_changed(wording),
+            Message::EditNote(k) => return self.edit_note(k),
+            Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => {
                 // the same tool again switches it off
                 self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
@@ -1516,6 +1522,7 @@ pub impl App {
                 self.drop_grab();
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
+            Message::Escape if self.note_edit.is_some() => self.note_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }

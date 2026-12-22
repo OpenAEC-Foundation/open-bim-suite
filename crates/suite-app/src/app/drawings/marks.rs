@@ -100,6 +100,8 @@ pub(crate) const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 pub(crate) const OFFSET: f64 = 0.006;
 /// The height of a dimension's figures, and of a text being placed, on paper (metres).
 pub(crate) const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
+/// The field a text is typed into where it stands.
+const NOTE_FIELD: &str = "view-note-text";
 /// The smallest a text is drawn (logical pixels).
 pub const SMALLEST: f32 = 1.0;
 /// How long the arrows of a section's mark are on a floor plan's tab (logical pixels).
@@ -768,6 +770,7 @@ impl App {
         }
         self.reference_target = None;
         self.mark_pick = pick;
+        self.note_edit = self.note_edit.filter(|k| pick == Some(MarkPick::Note(*k)));
         self.more_marks.clear();
         self.modeller.dimension_value = None;
         if let (Some(MarkPick::Note(k)), Some(view)) = (pick, self.shown_view()) {
@@ -775,6 +778,39 @@ impl App {
                 self.note_text = note.text.clone();
             }
         }
+    }
+
+    /// Types into text `k` of the view shown where it stands: it is picked, and a field over it
+    /// holds its wording, all of it selected. A tag says what its element says, so it has none.
+    pub fn edit_note(&mut self, k: usize) -> iced::Task<Message> {
+        self.pick_mark(Some(MarkPick::Note(k)));
+        let own = self.shown_view().and_then(|view| self.document.view_notes(view)).is_some_and(|n| n.get(k).is_some_and(|n| !n.level));
+        if !own || !self.annotates {
+            return iced::Task::none();
+        }
+        self.note_edit = Some(k);
+        iced::widget::operation::focus(NOTE_FIELD).chain(iced::widget::operation::select_all(NOTE_FIELD))
+    }
+
+    /// The field over the text typed into where it stands: as wide as the text and a little more.
+    pub fn note_edit_field(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+        let k = self.note_edit.filter(|k| self.mark_pick == Some(MarkPick::Note(*k)))?;
+        let marks = self.marks_layer(p, l)?;
+        let (w, h) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
+        let screen = marks.screen(Rectangle::new(Point::ORIGIN, iced::Size::new(w, h)));
+        let on = marks.note_box(&screen, k)?;
+        let size = on.height.clamp(12.0, 28.0);
+        let width = (on.width + 4.0 * size).clamp(140.0, (w - 8.0).max(140.0));
+        let left = (on.x - 6.0).clamp(0.0, (w - width).max(0.0));
+        let top = (on.y + (on.height - size) / 2.0 - 5.0).clamp(0.0, (h - size - 12.0).max(0.0));
+        let field = text_input(l.text("Tekst", "Text"), &self.note_text)
+            .id(NOTE_FIELD)
+            .on_input(Message::NoteText)
+            .on_submit(Message::NoteEditDone)
+            .size(size)
+            .padding([4, 6])
+            .width(width);
+        Some(container(field).padding(iced::Padding { top, left, ..iced::Padding::ZERO }).into())
     }
 
     /// Removes what is picked on the view shown.
@@ -1861,6 +1897,13 @@ impl canvas::Program<Message> for ViewMarks {
                         Some(canvas::Action::publish(Message::PickMark(Some(MarkPick::Section(k)))).and_capture())
                     }
                     Some(pick) => {
+                        let again = state.last_click.is_some_and(|(when, last)| last == pick && when.elapsed() < std::time::Duration::from_millis(500));
+                        state.last_click = Some((std::time::Instant::now(), pick));
+                        // a double click on a text types into it where it stands
+                        if let (true, MarkPick::Note(k)) = (again, pick) {
+                            state.last_click = None;
+                            return Some(canvas::Action::publish(Message::EditNote(k)).and_capture());
+                        }
                         if let (MarkPick::Note(k), Some(q)) = (pick, self.at(&screen, p)) {
                             let at = self.notes[k].at;
                             state.drag = Some((k, [at[0] - q[0], at[1] - q[1]]));

@@ -388,6 +388,7 @@ pub impl App {
             .push(editing)
             .push(temp_fields)
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
+            .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
             .push(boxed)
             .push(picking)

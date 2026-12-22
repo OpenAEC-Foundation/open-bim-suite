@@ -363,6 +363,42 @@ pub mod tests {
     }
 
     #[test]
+    fn a_double_click_on_a_text_types_into_it_where_it_stands() {
+        let (mut app, plan) = plan_shown();
+        app.document.add_note(&plan, [2.0, 3.0], "Kitchen");
+        app.document.add_note(&plan, [6.0, 3.0], "Hall");
+        let on_it = on_screen(&app, [2.0, 3.0]) + iced::Vector::new(6.0, -5.0);
+        let mut state = MarksState::default();
+        let field = |app: &App| app.note_edit_field(app.theme.palette(), crate::app::standalone_language()).is_some();
+        // one click picks it and no more
+        let pick = message(press(&layer(&app), &mut state, on_it)).expect("a pick");
+        assert!(matches!(pick, Message::PickMark(Some(MarkPick::Note(0)))), "{pick:?}");
+        let _ = app.update(pick);
+        assert!(app.note_edit.is_none() && !field(&app));
+        // the second one soon after opens a field over it, with its wording
+        state.drag = None;
+        let edit = message(press(&layer(&app), &mut state, on_it)).expect("an edit");
+        assert!(matches!(edit, Message::EditNote(0)), "{edit:?}");
+        assert!(state.drag.is_none(), "a double click drags nothing");
+        let _ = app.update(edit);
+        assert_eq!((app.note_edit, app.note_text.as_str()), (Some(0), "Kitchen"));
+        assert!(field(&app));
+        // what is typed is the text at once; Enter closes the field and leaves it picked
+        let _ = app.update(Message::NoteText("Kitchen 12 m2".into()));
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Kitchen 12 m2");
+        let _ = app.update(Message::NoteEditDone);
+        assert!(app.note_edit.is_none() && app.mark_pick == Some(MarkPick::Note(0)));
+        // Esc closes it too, and so does picking another text
+        let _ = app.update(Message::EditNote(0));
+        let _ = app.update(Message::Escape);
+        assert!(app.note_edit.is_none());
+        let _ = app.update(Message::EditNote(0));
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(1))));
+        assert!(app.note_edit.is_none());
+        assert_eq!(app.document.view_notes(&plan).unwrap()[1].text, "Hall");
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));
