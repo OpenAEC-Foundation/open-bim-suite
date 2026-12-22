@@ -14,8 +14,10 @@
 //!   beside the elevation at its height and over it at its place along the sheet, and the
 //!   elevation shows their marks. Only what the bars are is written in them, and their sizes
 //!   hold on to the element.
-//! - **Reinforcement**: of a reinforced beam or column, its bars and stirrups in the elevation
-//!   and in its section what they are, each with its mark in the
+//! - **Reinforcement**: the bars themselves, as they lie in the model (see [`App::element_bars`]):
+//!   nothing of them is drawn in the view, so they follow the element. Of a reinforced beam or
+//!   column and of a wall with cages every bar and stirrup in the elevation, as thick as it is,
+//!   the nearer over the farther, and in its section what they are, each with its mark in the
 //!   bending schedule ("(2) 3Ø16", "(3) Ø8-150"). Of a slab or a wall with nets, as a Dutch
 //!   reinforcement drawing has them: of every row of equal bars one bar drawn (of the bottom
 //!   net a whole line, of the top net a dashed one), the line it is spread along with a dot
@@ -38,7 +40,12 @@ use crate::app::App;
 use crate::document::{PlanKind, SectionKind, ShapeKind, A3_LANDSCAPE, NOTE_HEIGHT, PAPERS};
 use bim_core::element::PlanarForm;
 use bim_core::{Element, PlanarDef, Shape};
-use glam::DVec2;
+use glam::{DVec2, DVec3};
+use crate::drawing::bars::{bar_lines, seen_bars, SeenBar};
+use crate::drawing::{Ink, Inked, Segment};
+use bim_core::reinforcement::BarKind;
+use bim_library::annotate::Described;
+use bim_library::template::layered_look;
 use openaec_ui::Language;
 
 /// The scales an element drawing can have (1 : this), the largest first.
@@ -188,11 +195,78 @@ impl Slice {
     }
 }
 
+/// The bar of a row of equal ones that a drawing of nets shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Picked {
+    pub bar: SeenBar,
+    pub kind: BarKind,
+    /// As a line it is dashed: a bar of the top net.
+    pub dashed: bool,
+}
+
+/// What a view shows of an element's bars: in its own lines, faint, and in a pen or a colour that
+/// its template or its colours give them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ElementBars {
+    pub plain: Vec<Segment>,
+    pub faint: Vec<Segment>,
+    pub inked: Vec<Inked>,
+}
+
+impl ElementBars {
+    fn add(&mut self, lines: Vec<Segment>, faint: bool, ink: Ink) {
+        if faint {
+            self.faint.extend(lines);
+        } else if ink.is_empty() {
+            self.plain.extend(lines);
+        } else if let Some(same) = self.inked.iter_mut().find(|i| i.ink == ink) {
+            same.lines.extend(lines);
+        } else if !lines.is_empty() {
+            self.inked.push(Inked { ink, cut: false, lines });
+        }
+    }
+
+    /// All its lines.
+    pub fn all(&self) -> Vec<Segment> {
+        self.plain.iter().chain(&self.faint).chain(self.inked.iter().flat_map(|i| &i.lines)).copied().collect()
+    }
+}
+
+/// The usual diameters (mm), each with the colour its bars get where a view colours them by it.
+const DIAMETERS: [(i64, [u8; 3]); 9] = [
+    (6, [110, 110, 110]), (8, [30, 120, 190]), (10, [40, 150, 70]), (12, [225, 130, 0]), (16, [205, 40, 60]),
+    (20, [115, 70, 200]), (25, [0, 125, 130]), (32, [150, 85, 40]), (40, [190, 40, 150]),
+];
+
+/// The colour of a bar where a view colours them by their diameter (metres): that of the usual
+/// one nearest to it.
+pub fn diameter_colour(diameter: f64) -> [u8; 3] {
+    let mm = (diameter * 1000.0).round() as i64;
+    DIAMETERS.iter().min_by_key(|(d, _)| (d - mm).abs()).map_or([0; 3], |(_, c)| *c)
+}
+
+/// What a kind of bar is called in a filter, in Dutch and in English, and its colour where a view
+/// colours them by it.
+pub fn kind_colour(kind: BarKind) -> (&'static str, &'static str, [u8; 3]) {
+    match kind {
+        BarKind::Top | BarKind::NetTop => ("boven", "top", [30, 120, 190]),
+        BarKind::Bottom | BarKind::NetBottom => ("onder", "bottom", [205, 40, 60]),
+        BarKind::Stirrup => ("beugel", "stirrup", [40, 150, 70]),
+        BarKind::Lying => ("liggend", "lying", [225, 130, 0]),
+        BarKind::Standing => ("staand", "standing", [115, 70, 200]),
+        BarKind::Extra => ("bijleg", "extra", [150, 85, 40]),
+    }
+}
+
 /// What the drawing of a reinforced member adds to its elevation.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BarDrawing {
-    /// Its bars and its stirrups in the elevation, each a line.
+    /// Of nets and cages the lines the rows of bars are spread along.
     pub lines: Vec<Line>,
+    /// Of nets the bar shown of every row.
+    pub picked: Vec<Picked>,
+    /// Whether the elevation shows every bar there is, as it lies in the model.
+    pub every: bool,
     /// The dots where a row of bars crosses the line it is spread along.
     pub shapes: Vec<(ShapeKind, Vec<Line>)>,
     /// What the bars are, beside the section.
@@ -257,6 +331,16 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     found
 }
 
+/// The dashes of a line at 1 : `scale`.
+fn dashes([a, b]: Segment, scale: f64) -> Vec<Segment> {
+    // on paper (metres): a dash and the gap after it
+    const DASH: (f64, f64) = (0.003, 0.0015);
+    let (a, b) = (glam::Vec2::from(a), glam::Vec2::from(b));
+    let (way, length) = ((b - a).normalize_or_zero(), a.distance(b));
+    let (dash, step) = ((DASH.0 * scale) as f32, ((DASH.0 + DASH.1) * scale) as f32);
+    (0..(length / step).ceil() as usize).map(|i| i as f32 * step).map(|at| [(a + way * at).to_array(), (a + way * (at + dash).min(length)).to_array()]).collect()
+}
+
 /// The values in order, each once.
 fn once(mut at: Vec<f64>) -> Vec<f64> {
     at.sort_by(f64::total_cmp);
@@ -273,6 +357,8 @@ pub struct Coupling {
     pub duct: f64,
     pub high: f64,
     pub starters: Vec<f64>,
+    /// How far behind the drawing's plane they stand.
+    pub deep: f64,
     /// A starter bar's diameter, its length, and how far it stands out.
     pub bar: f64,
     pub length: f64,
@@ -297,7 +383,8 @@ pub fn coupling(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame)
             let (lo, hi) = part.solid.bounds();
             let at = model.grid.origin(part.tile);
             let (lo, hi) = (lo + at, hi + at);
-            let x = frame.lo.x + ((lo + hi).truncate() / 2.0 - from).dot(along);
+            let centre = (lo + hi).truncate() / 2.0 - from;
+            let x = frame.lo.x + centre.dot(along);
             if x < frame.lo.x || x > frame.hi.x {
                 continue;
             }
@@ -306,6 +393,7 @@ pub fn coupling(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame)
                 (found.duct, found.high) = (joint.get(bim_library::joint::Param::Duct), joint.get(bim_library::joint::Param::Length));
             } else if hi.z > frame.hi.y + 1e-6 && lo.z < frame.hi.y && lo.z > frame.lo.y {
                 found.starters.push(x);
+                found.deep = centre.dot(along.perp());
                 (found.bar, found.length, found.out) = (joint.get(bim_library::joint::Param::Bar), hi.z - lo.z, hi.z - frame.hi.y);
             }
         }
@@ -321,8 +409,7 @@ impl Coupling {
     /// How far its starter bars are drawn out of the top (metres on paper).
     const OUT: f64 = 0.008;
 
-    /// Its lines in an elevation at 1 : `scale`: a duct's sides and its top dashed, a starter bar
-    /// as deep as it goes in and a short way out.
+    /// The lines of its ducts in an elevation at 1 : `scale`: their sides and their tops, dashed.
     pub fn lines(&self, frame: &Frame, scale: f64) -> Vec<Line> {
         const DASH: (f64, f64) = (0.002, 0.001);
         let mut lines = Vec::new();
@@ -341,8 +428,14 @@ impl Coupling {
             dashed(DVec2::new(r, foot), DVec2::new(r, top));
             dashed(DVec2::new(l, top), DVec2::new(r, top));
         }
-        lines.extend(self.starters.iter().map(|x| [[*x, frame.hi.y - (self.length - self.out).max(0.0)], [*x, self.over(frame, scale)]]));
         lines
+    }
+
+    /// Its starter bars in an elevation at 1 : `scale`: as deep as they go in, broken off a short
+    /// way out.
+    pub fn bars(&self, frame: &Frame, scale: f64) -> Vec<SeenBar> {
+        let (low, high) = (frame.hi.y - (self.length - self.out).max(0.0), self.over(frame, scale));
+        self.starters.iter().map(|x| SeenBar { a: DVec3::new(*x, low, self.deep), b: DVec3::new(*x, high, self.deep), diameter: self.bar }).collect()
     }
 
     /// How high its starter bars are drawn in an elevation at 1 : `scale`.
@@ -364,14 +457,12 @@ impl Coupling {
     }
 }
 
-/// The reinforcement of `e` in its drawing at 1 : `scale`: the bars and stirrups of a level
-/// beam or a standing column with a rectangular or a stepped section, drawn in the elevation
-/// `frame`, and its section halfway with what they are. Where only `tongues` are left of its ends the
-/// bars stay in those, and what is made shorter there is named with its own mark. `None` for what has none, or lies sloping.
+/// The reinforcement of `e` in its drawing at 1 : `scale`: of a level beam or a standing column
+/// with a rectangular or a stepped section, its section halfway with what the bars are. Where
+/// only `tongues` are left of its ends, what is made shorter there is named with its own mark. `None` for what has none, or lies sloping.
 pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: usize, tongues: &[bim_core::reinforcement::Tongue]) -> Option<BarDrawing> {
     let (Some(r), Shape::Linear(l)) = (&e.reinforcement, shape) else { return None };
     let profile = l.profile.profile().ok()?;
-    let centres = r.centres(&profile).ok()?;
     let (min, max) = (profile.outer().iter().copied().reduce(DVec2::min)?, profile.outer().iter().copied().reduce(DVec2::max)?);
     let length = (l.end - l.start).length();
     let standing = (l.end - l.start).truncate().length() < 1e-6;
@@ -379,16 +470,8 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         return None;
     }
     let (lo, hi) = (frame.lo, frame.hi);
-    let leg = r.cover + r.stirrup / 2.0;
-    let mut drawing = BarDrawing::default();
-    // the bars drawn over a stretch, each once where they lie behind each other
-    let mut extra = r.extra_bars(&profile, length, &e.extras);
-    extra.dedup_by(|a, b| a.0 == b.0 && ((standing && (a.1.x - b.1.x).abs() < 1e-9) || (!standing && (a.1.y - b.1.y).abs() < 1e-9)));
+    let mut drawing = BarDrawing { every: true, ..Default::default() };
     let rows = r.rows(&profile, length, &e.extras).ok()?;
-    // the levels (a column: the places across) the bars are seen at, each once
-    let mut seen: Vec<f64> = centres.iter().map(|(c, _)| if standing { c.x } else { c.y }).collect();
-    seen.sort_by(f64::total_cmp);
-    seen.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     // its section halfway, and where the profile's own axes stand in that: of a level member seen
     // along it with the profile's x to the right, of a standing one from above
     let (mut slice, origin) = if standing {
@@ -400,25 +483,6 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         let into = along.perp();
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };
-    if standing {
-        let x = lo.x - min.x;
-        drawing.lines.extend(seen.iter().map(|at| [[x + at, lo.y + r.cover], [x + at, hi.y - r.cover]]));
-        drawing.lines.extend(r.stirrups_in(length, &e.extras).iter().map(|(s, _, _)| [[lo.x + leg, lo.y + s], [hi.x - leg, lo.y + s]]));
-        drawing.lines.extend(extra.iter().map(|(_, c, _, from, to)| [[x + c.x, lo.y + from], [x + c.x, lo.y + to]]));
-    } else {
-        let y = lo.y - min.y;
-        let thick = |at: f64| centres.iter().find(|(c, _)| (c.y - at).abs() < 1e-9).map_or(0.0, |(_, d)| *d);
-        let bar = |at: f64, d: f64, run: (f64, f64)| {
-            let (from, to) = r.run((at, d), run, length, tongues);
-            [[lo.x + from, y + at], [lo.x + to, y + at]]
-        };
-        drawing.lines.extend(seen.iter().map(|at| bar(*at, thick(*at), (r.cover, length - r.cover))));
-        drawing.lines.extend(r.stirrups_in(length, &e.extras).iter().filter_map(|(s, d, _)| {
-            let (a, b) = r.upright((*s, *d), (min.y + leg, max.y - leg), length, tongues)?;
-            Some([[lo.x + s, y + a], [lo.x + s, y + b]])
-        }));
-        drawing.lines.extend(extra.iter().map(|(_, c, d, from, to)| bar(c.y, *d, (*from, *to))));
-    }
     // its sizes: along its foot and up its side, through the steps of a stepped one
     let blocks = bim_core::reinforcement::section_blocks(&profile)?;
     drawing.fine = blocks.len() > 1;
@@ -491,8 +555,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
 pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6], footing: Option<&bim_core::reinforcement::Footing>) -> Option<BarDrawing> {
     use bim_core::reinforcement::{Extra, NetBar};
     const SEGMENTS: usize = 12;
-    // on paper (metres): a dash and the gap after it, half a tick, the dot
-    const DASH: (f64, f64) = (0.003, 0.0015);
+    // on paper (metres): half a tick, the dot
     const TICK: f64 = 0.0012;
     const DOT: f64 = 0.0007;
     let (Some(n), Shape::Planar(p)) = (&e.nets, shape) else { return None };
@@ -528,13 +591,7 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
         let want = lo + (hi - lo) * spread;
         let Some(shown) = row.iter().min_by(|a, b| (at(a) - want).abs().total_cmp(&(at(b) - want).abs())) else { continue };
         let (a, b) = (shown.a + lift, shown.b + lift);
-        if first.top && first.drop == 0.0 {
-            let (dash, step) = (DASH.0 * scale, (DASH.0 + DASH.1) * scale);
-            let length = a.distance(b);
-            drawing.lines.extend((0..(length / step).ceil() as usize).map(|i| [(a + u * (i as f64 * step)).to_array(), (a + u * (i as f64 * step + dash).min(length)).to_array()]));
-        } else {
-            drawing.lines.push([a.to_array(), b.to_array()]);
-        }
+        drawing.picked.push(Picked { bar: SeenBar { a: a.extend(shown.depth), b: b.extend(shown.depth), diameter: first.diameter }, kind: first.kind(), dashed: first.top && first.drop == 0.0 });
         let cross = a + (b - a) * along;
         if row.len() > 1 {
             let (from, to) = (cross + v * (lo - at(shown)), cross + v * (hi - at(shown)));
@@ -567,7 +624,8 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
         };
         let (bottom, top) = stand(shown);
         let base = lift.y;
-        drawing.lines.push([[shown.along, base + bottom], [shown.along, base + top]]);
+        let end = |z: f64| DVec3::new(shown.along, base + z, p.total_thickness() / 2.0);
+        drawing.picked.push(Picked { bar: SeenBar { a: end(bottom), b: end(top), diameter: first.diameter }, kind: BarKind::Extra, dashed: false });
         let mid = DVec2::new(shown.along, base + (bottom + top) / 2.0);
         if row.len() > 1 {
             drawing.lines.push([[lo, mid.y], [hi, mid.y]]);
@@ -587,8 +645,8 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
 }
 
 /// The cages of a wall with openings in its drawing at 1 : `scale`, as the drawing of a precast
-/// panel shows them: every bar along and up, a stirrup of each kind with the line it is spread
-/// along and its mark, diameter and spacing, and every hairpin; beside it the section through
+/// panel shows them: every bar there is, on a stirrup of each kind the line it is spread along
+/// with its mark, diameter and spacing; beside it the section through
 /// the first opening and over it the level one through its piers, with what their bars are.
 fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> BarDrawing {
     use bim_core::reinforcement::{net_groups, CagePart, NetBar};
@@ -596,7 +654,7 @@ fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame:
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let letter = scale * NOTE_HEIGHT;
     let tick = 0.0012 * scale;
-    let mut drawing = BarDrawing { fine: true, ..Default::default() };
+    let mut drawing = BarDrawing { fine: true, every: true, ..Default::default() };
     let rows = net_groups(bars);
     let marked = |b: &NetBar| rows.iter().position(|r| r[0].cage == b.cage && r[0].cross == b.cross && r[0].diameter == b.diameter && (r[0].length() - b.length()).abs() < 6e-4).map_or(mark, |k| mark + k);
     let up = DVec2::new(0.0, frame.lo.y);
@@ -604,12 +662,6 @@ fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame:
         let point = |i: usize| (c + DVec2::from_angle(std::f64::consts::TAU * i as f64 / SEGMENTS as f64) * d / 2.0).to_array();
         (ShapeKind::Circle, (0..SEGMENTS).map(|i| [point(i), point(i + 1)]).collect::<Vec<_>>())
     };
-    // in the elevation: a bar at the back lies behind the one in front of it
-    for b in bars.iter().filter(|b| b.depth < thickness / 2.0) {
-        if !b.is_closed() {
-            drawing.lines.push([(b.a + up).to_array(), (b.b + up).to_array()]);
-        }
-    }
     for row in rows.iter().filter(|r| r[0].is_closed()) {
         let u = (row[0].b - row[0].a).normalize_or_zero();
         let v = u.perp();
@@ -620,7 +672,6 @@ fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame:
         // (the ties of a pier low in it: clear of the mark of the section through the piers)
         let shown = at[at.len() / if v.y.abs() > 0.5 { 5 } else { 3 }];
         let cross = shown.a + (shown.b - shown.a) * 0.6 + up;
-        drawing.lines.push([(shown.a + up).to_array(), (shown.b + up).to_array()]);
         if at.len() > 1 {
             let (from, to) = (cross + v * (at[0].a.dot(v) - shown.a.dot(v)), cross + v * (at[at.len() - 1].a.dot(v) - shown.a.dot(v)));
             drawing.lines.push([from.to_array(), to.to_array()]);
@@ -758,6 +809,122 @@ impl App {
         if self.models.len() <= 1 { 0 } else { self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32 }
     }
 
+    /// The bars of a member, or a slab's or a wall's nets, in the drawing of `e` at 1 : `scale`.
+    fn drawn_bars(&self, e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: usize, l: Language) -> Option<BarDrawing> {
+        let words = match shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
+            _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
+        };
+        let model = &self.modeller.model;
+        bar_drawing(e, shape, frame, scale, mark, &model.tongues(e.id))
+            .or_else(|| net_drawing(e, shape, frame, scale, &model.openings_of(e.id), mark, words, model.footing_of(e).as_ref()))
+    }
+
+    /// What the elevation or the plan `path` of an element's own drawing shows of its
+    /// reinforcement at 1 : `scale`, from the model as it is: every bar of a member or of a wall
+    /// with cages, along the line its solid in 3D is made along; of nets the bar shown of each
+    /// row; the lines rows are spread along, the ducts and the starter bars of its connections.
+    /// The view says whether bars are lines or as thick as they are, the nearer over the farther,
+    /// and whether they are coloured by their diameter or their kind; its drawing template may
+    /// leave out a bar or give it a pen and a colour (see [`App::bar_look`]).
+    /// Nothing for another view, or an element of `without`.
+    pub fn element_bars(&self, path: &str, without: &std::collections::HashSet<u64>, scale: f64) -> ElementBars {
+        let shown = self.document.view_presentation(path);
+        let Some(id) = shown["element"].as_u64().filter(|id| shown["bars"] == true && !without.contains(id)) else { return Default::default() };
+        let model = &self.modeller.model;
+        let Some(e) = model.get(bim_core::ElementId(id)) else { return Default::default() };
+        let mut shape = e.shape_in_project(&model.grid);
+        if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
+            p.openings = model.openings_of(e.id);
+        }
+        let Some(frame) = frame(&shape) else { return Default::default() };
+        // the element's own drawing in the view, wherever that looks from
+        let plane = self.document.section(path).map(|s| s.plane());
+        let place = |p: DVec3| match (&plane, frame.side) {
+            (Some(plane), Some((from, to, _))) => {
+                let from = DVec2::from(from);
+                let along = (DVec2::from(to) - from).normalize_or_zero();
+                let at = from + along * p.x + along.perp() * p.z;
+                DVec3::from(plane.seen([at.x, at.y, p.y]))
+            }
+            _ => p,
+        };
+        let drawing = self.drawn_bars(e, &shape, &frame, scale, 1, Language::Dutch);
+        let coupled = coupling(model, e.id, &frame);
+        let placed = |b: SeenBar| SeenBar { a: place(b.a), b: place(b.b), ..b };
+        // each with its kind, and whether it is dashed as a line
+        let mut bars: Vec<Picked> = coupled.bars(&frame, scale).into_iter().map(|b| Picked { bar: placed(b), kind: BarKind::Extra, dashed: false }).collect();
+        bars.extend(drawing.iter().flat_map(|d| &d.picked).map(|p| Picked { bar: placed(p.bar), ..*p }));
+        if let Some(plane) = plane.filter(|_| drawing.as_ref().map_or(e.reinforcement.is_some(), |d| d.every)) {
+            let seen = |p: DVec3| DVec3::from(plane.seen(p.to_array()));
+            bars.extend(self.rebar_lines(Some(id)).into_iter().map(|(_, l)| Picked { bar: SeenBar { a: seen(l.a), b: seen(l.b), diameter: l.diameter }, kind: l.kind, dashed: false }));
+        }
+        // what the view leaves out covers nothing
+        let mut looks = Vec::new();
+        bars.retain(|b| {
+            let look = self.bar_look(path, e, b, scale);
+            looks.extend(look);
+            look.is_some()
+        });
+        let own: Vec<SeenBar> = bars.iter().map(|b| b.bar).collect();
+        let lines = if self.bars_as_lines(path) { bar_lines(&own) } else { seen_bars(&own) };
+        let mut out = ElementBars::default();
+        for ((bar, (faint, ink)), lines) in bars.iter().zip(looks).zip(lines) {
+            let lines = if bar.dashed && self.bars_as_lines(path) { lines.into_iter().flat_map(|line| dashes(line, scale)).collect() } else { lines };
+            out.add(lines, faint, ink);
+        }
+        let flat = |p: [f64; 2]| place(DVec3::new(p[0], p[1], 0.0)).truncate().as_vec2().to_array();
+        let drawn = drawing.iter().flat_map(|d| d.lines.iter().chain(d.shapes.iter().flat_map(|(_, s)| s))).copied();
+        out.plain.extend(drawn.chain(coupled.lines(&frame, scale)).map(|[a, b]| [flat(a), flat(b)]));
+        out
+    }
+
+    /// Whether view `path` shows its element's bars as lines, else as thick as they are: as it was
+    /// set, else lines for nets, of which one bar of each row is drawn.
+    pub fn bars_as_lines(&self, path: &str) -> bool {
+        let shown = self.document.view_presentation(path);
+        match shown["bar_look"].as_str() {
+            Some(look) => look == "lines",
+            None => shown["element"].as_u64().and_then(|id| self.modeller.model.get(bim_core::ElementId(id))).is_some_and(|e| e.nets.is_some_and(|n| n.cages.is_none())),
+        }
+    }
+
+    /// How view `path` draws `bar` of `e`: faint or not, and its pen and colour; `None`: not at
+    /// all. A rule of its drawing template takes a bar as an `IfcReinforcingBar` of type "Ø16"
+    /// with the properties `Diameter` (16), `Kind` (stirrup; also `Soort`, beugel) and `Element`
+    /// (the name of what it lies in). What that gives stands over the view's own colours.
+    fn bar_look(&self, path: &str, e: &Element, bar: &Picked, scale: f64) -> Option<(bool, Ink)> {
+        let (nl, en, by_kind) = kind_colour(bar.kind);
+        let own = match self.document.view_presentation(path)["bar_colours"].as_str() {
+            Some("diameter") => Some(diameter_colour(bar.bar.diameter)),
+            Some("kind") => Some(by_kind),
+            _ => None,
+        };
+        let pile = self.view_pile(path);
+        if pile.is_empty() {
+            return Some((false, Ink { color: own, width: None }));
+        }
+        let mm = format!("{}", (bar.bar.diameter * 1000.0).round());
+        let look = layered_look(&pile, &Described {
+            class: bim_core::reinforcement::BAR_CLASS.to_string(),
+            name: e.name.clone(),
+            type_name: format!("Ø{mm}"),
+            code: String::new(),
+            props: [("Diameter", mm.as_str()), ("Kind", en), ("Soort", nl), ("Element", &e.name)].map(|(k, v)| (k.to_string(), v.to_string())).to_vec(),
+        });
+        let width = look.beyond.as_deref().and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32) as f32);
+        (!look.hidden).then_some((look.faint, Ink { color: look.colour.or(own), width }))
+    }
+
+    /// Shows the bars of the element drawing `path` as lines or as thick as they are (`bar_look`:
+    /// "lines", "thick"), or coloured by something (`bar_colours`: "diameter", "kind", or empty).
+    pub(crate) fn set_bar_look(&mut self, path: &str, key: &str, value: &str) {
+        if self.document.view_presentation(path)["bars"] == true {
+            self.present(path, key, value.into());
+            self.view_changed(path);
+        }
+    }
+
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
     pub fn element_drawing(&mut self, l: Language) {
@@ -798,14 +965,7 @@ impl App {
         let mark = self.first_mark(e.id);
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
-        let words = match &shape {
-            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
-            _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
-        };
-        let openings = self.modeller.model.openings_of(e.id);
-        let footing = self.modeller.model.footing_of(&e);
-        // the bars of a member, or a slab's or a wall's nets
-        let draw = |scale: f64| bar_drawing(&e, &shape, &frame, scale, mark, &tongues).or_else(|| net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref()));
+        let draw = |scale: f64| self.drawn_bars(&e, &shape, &frame, scale, mark, l);
         let mut bars = draw(scale);
         if let Some(b) = bars.as_ref().filter(|b| !b.slices.is_empty()) {
             // with sections beside it and over it, the scale leaves room for them
@@ -825,17 +985,12 @@ impl App {
         let step = scale * STEP;
         let (lo, hi) = (frame.lo, frame.hi);
         if let Some(b) = &bars {
-            self.document.add_view_lines(&view, &b.lines);
-            for (kind, lines) in &b.shapes {
-                self.document.add_view_shape(&view, *kind, lines);
-            }
             for (at, text) in &b.notes {
                 self.document.add_note(&view, *at, text);
             }
         }
         // the ducts and starter bars of its connections with what stands under and on it
         let coupled = coupling(&self.modeller.model, e.id, &frame);
-        self.document.add_view_lines(&view, &coupled.lines(&frame, scale));
         // a dimension's line lies to the left of the way it is measured, a step from its points:
         // along the foot it is measured from the end back, so its line lies under the element
         // along its foot: through its openings and its cut ends, then its whole length
@@ -895,6 +1050,8 @@ impl App {
         self.document.set_crop(&view, Some(crop));
         // (a plan of the model shows no marks of an element's own drawing)
         self.present(&view, "element", e.id.0.into());
+        // its bars and its ducts are those of the model, looked up whenever the view is drawn
+        self.present(&view, "bars", true.into());
         if reinforced {
             self.present(&view, "grids", false.into());
         }

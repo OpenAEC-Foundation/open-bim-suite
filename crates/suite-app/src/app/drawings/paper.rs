@@ -403,21 +403,23 @@ impl App {
                 _ => None,
             }).collect()
         };
+        // (the bars' layer switched off in the view: no signs of them)
+        let off = model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS));
+        let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
         let signs = match &kind {
-            // the bars' layer switched off in the view: no signs of them
-            _ if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Vec::new(),
+            _ if off => Vec::new(),
             &CutKind::Section(plane) => self.rebar_signs_without(plane, &without(self)),
             // an isometric view shows every bar as a line, through the concrete
             CutKind::Isometric(view) => {
                 let without = without(self);
                 let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
                 let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
-                self.rebar_lines().into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, [a, b])| [seen(a), seen(b)])
+                self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
                     .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect()
             }
             CutKind::Plan { .. } => Vec::new(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

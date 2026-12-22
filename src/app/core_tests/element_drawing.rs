@@ -1,7 +1,7 @@
 use suite_app::app::drawings::element_drawing::*;
 use crate::app::ext::*;
 use crate::app::App;
-use crate::document::{SectionKind, ShapeKind};
+use crate::document::SectionKind;
 use bim_core::element::PlanarForm;
 use bim_core::{Element, PlanarDef, Shape};
 use glam::DVec2;
@@ -13,6 +13,14 @@ pub mod tests {
     use crate::app::Message;
     use bim_core::{LinearDef, Opening, ProfileDef};
     use glam::DVec3;
+
+    /// The lines the elevation `path` has of the model's bars, and how long one is.
+    fn bars_in(app: &App, path: &str) -> Vec<crate::drawing::Segment> {
+        app.element_bars(path, &Default::default(), app.document.view_scale(path).unwrap()).all()
+    }
+    fn long(s: &crate::drawing::Segment) -> f32 {
+        (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1])
+    }
 
     fn wall() -> Shape {
         Shape::Planar(PlanarDef {
@@ -67,11 +75,22 @@ pub mod tests {
         app.select_modelled(id);
         let _ = app.update(Message::ElementDrawing(Language::English));
         let [view, section] = app.document.sections() else { panic!() };
-        // two levels of bars along it and 40 stirrups up it
-        let level = |l: &&Line| (l[0][1] - l[1][1]).abs() < 1e-9;
-        let own = &view.lines[..];
-        assert_eq!((own.iter().filter(level).count(), own.iter().filter(|l| !level(l)).count()), (2, 40));
-        assert!(own.iter().filter(level).all(|l| ((l[1][0] - l[0][0]).abs() - 5.94).abs() < 1e-9), "bars as long as the beam less its cover");
+        // nothing is drawn in it: its bars are those of the model, as thick as they are
+        assert!(view.lines.is_empty() && view.shapes.is_empty());
+        let elevation = view.path.clone();
+        // 40 stirrups, each the two sides of its leg as high as it is
+        let legs = |app: &App| bars_in(app, &elevation).iter().filter(|s| s[0][0] == s[1][0] && (long(s) - 0.432).abs() < 0.01).count();
+        assert_eq!(legs(&app), 2 * 40);
+        // the bars below, 16 thick, seen between the stirrups before them
+        let sides = |app: &App| {
+            let mut at: Vec<i32> = bars_in(app, &elevation).iter().filter(|s| s[0][1] == s[1][1] && long(s) > 0.1).map(|s| (s[0][1] * 10_000.0).round() as i32).collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        };
+        let thick = |at: &[i32]| at.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        let before = sides(&app);
+        assert!(thick(&before).contains(&160) && thick(&before).contains(&120), "{before:?}");
         // its section is a view of its own across the beam: nothing is drawn in it, it says what
         // the bars are
         assert!(view.shapes.is_empty() && section.shapes.is_empty() && section.lines.is_empty());
@@ -107,6 +126,16 @@ pub mod tests {
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "4".into());
         assert_eq!(rings(&mut app), 6 * 8);
+        // and thicker ones in both
+        app.select_modelled(id);
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBar, "0.025".into());
+        assert!(thick(&sides(&app)).contains(&250) && !thick(&sides(&app)).contains(&160), "{:?}", sides(&app));
+        app.cut_view(&elevation);
+        assert!(app.cuts.get(&elevation).unwrap().below.len() >= bars_in(&app, &elevation).len());
+        app.select_modelled(id);
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBar, "0.016".into());
+        // hidden in the view, or without its flag: none
+        assert!(app.element_bars(&elevation, &[id.0].into(), 20.0).all().is_empty() && app.element_bars(&path, &Default::default(), 20.0).all().is_empty());
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "3".into());
         let view = app.document.section(&own).unwrap();
@@ -122,6 +151,121 @@ pub mod tests {
     }
 
     /// The sections of a wall that stands askew in the plan lie square to it and along it.
+    /// The bars in an elevation: as lines or as thick as they are, coloured by the view or by the
+    /// rules of its template, each choice one step to undo.
+    #[test]
+    fn the_bars_of_an_elevation_are_lines_or_real_and_take_colours_from_the_view_and_its_template() {
+        use crate::app::ViewField;
+        use bim_library::annotate::Filter;
+        use bim_library::template::{Look, Rule, ViewTemplate};
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let path = app.document.sections()[0].path.clone();
+        app.open_plan(&path);
+        assert_eq!(app.properties_view().as_deref(), Some(path.as_str()));
+        // both are picked in the right pane, with nothing selected
+        app.selected = None;
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0));
+        for wording in ["Bars as", "Colour bars by"] {
+            assert!(ui.find(wording).is_ok(), "{wording}");
+        }
+        drop(ui);
+        let bars = |app: &App| app.element_bars(&path, &Default::default(), 20.0);
+        // as thick as they are, unless lines are picked: two levels of bars and 40 stirrups
+        assert!(!app.bars_as_lines(&path) && bars(&app).plain.len() > 200);
+        let real = bars(&app);
+        let _ = app.update(Message::ViewField(ViewField::BarLook, "lines".into()));
+        let lines = bars(&app).plain;
+        let lying = lines.iter().filter(|s| s[0][1] == s[1][1] && long(s) > 5.9).count();
+        assert_eq!((lying, lines.iter().filter(|s| s[0][0] == s[1][0] && long(s) > 0.4).count()), (2, 40));
+        // the drawing itself has them
+        app.cut_view(&path);
+        assert!(app.cuts.get(&path).unwrap().below.iter().any(|s| s[0][1] == s[1][1] && (long(s) - 5.94).abs() < 1e-4));
+        let _ = app.update(Message::Undo);
+        assert_eq!(bars(&app), real);
+        let _ = app.update(Message::Redo);
+        assert!(app.bars_as_lines(&path));
+        // by diameter: three colours, for Ø8, Ø12 and Ø16; by kind: top, bottom and stirrup
+        let colours = |app: &App| { let mut c: Vec<_> = bars(app).inked.iter().map(|i| i.ink.color.unwrap()).collect(); c.sort_unstable(); c };
+        let _ = app.update(Message::ViewField(ViewField::BarColours, "diameter".into()));
+        let mut expected = [0.008, 0.012, 0.016].map(diameter_colour).to_vec();
+        expected.sort_unstable();
+        assert!(bars(&app).plain.is_empty() && colours(&app) == expected);
+        app.cut_view(&path);
+        assert_eq!(app.cuts.get(&path).unwrap().inked.len(), 3);
+        let _ = app.update(Message::ViewField(ViewField::BarColours, "kind".into()));
+        assert!(colours(&app).contains(&kind_colour(bim_core::reinforcement::BarKind::Stirrup).2));
+        let _ = app.update(Message::ViewField(ViewField::BarColours, String::new()));
+        assert!(bars(&app).inked.is_empty());
+        // a template: Ø16 red, the stirrups left out, the rest as it is
+        let rule = |key: &str, property: (&str, &str), look: Look| Rule { key: key.into(), names: bim_library::Names::new(key, key, key, key), filter: Filter { classes: vec!["IfcReinforcingBar".into()], property: Some((property.0.into(), property.1.into())), ..Filter::default() }, look };
+        let mut template: ViewTemplate = bim_library::template::starter()[0].clone();
+        (template.key, template.kind, template.on) = ("bars".into(), String::new(), None);
+        template.rules = vec![
+            rule("main", ("Diameter", "16"), Look { colour: Some([200, 0, 0]), ..Look::default() }),
+            rule("stirrups", ("soort", "beugel"), Look { hidden: true, ..Look::default() }),
+        ];
+        app.library.view_templates.push(template);
+        assert!(app.set_view_template(&path, Some("bars")));
+        let shown = bars(&app);
+        assert_eq!(shown.inked.iter().map(|i| (i.ink.color, i.lines.len())).collect::<Vec<_>>(), [(Some([200, 0, 0]), 1)]);
+        assert_eq!(shown.plain.len(), 1, "the top bars alone: no stirrup");
+        // over the view's own colours
+        let _ = app.update(Message::ViewField(ViewField::BarColours, "diameter".into()));
+        assert_eq!(colours(&app), { let mut c = vec![[200, 0, 0], diameter_colour(0.012)]; c.sort_unstable(); c });
+    }
+
+    /// Every choice for the bars is taken back one by one and made again, with its sheet shown.
+    #[test]
+    fn the_choices_for_the_bars_are_taken_back_one_by_one() {
+        use crate::app::ViewField;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let path = app.document.sections()[0].path.clone();
+        let _ = app.update(Message::PickOnSheet(Some(crate::app::paper::SheetPick::View(0))));
+        assert_eq!(app.properties_view().as_deref(), Some(path.as_str()));
+        let now = |app: &App| [ViewField::BarLook, ViewField::BarColours].map(|f| app.view_field_text(&path, f));
+        let mut states = vec![now(&app)];
+        for (field, value) in [(ViewField::BarColours, "diameter"), (ViewField::BarColours, "kind"), (ViewField::BarLook, "lines")] {
+            let _ = app.update(Message::ViewField(field, value.into()));
+            states.push(now(&app));
+        }
+        for then in states.iter().rev().skip(1) {
+            app.undo_step();
+            let base = &app.modeller.base;
+            assert_eq!((app.document.drawn_is(&base.drawn), app.document.annotations_are(base.annotations.as_ref().unwrap()), base.library.as_deref() == Some(&app.library), base.standard.as_deref() == Some(&app.standard), app.document.dimensions_3d == base.dimensions_3d), (true, true, true, true, true));
+            let _ = app.update(Message::Escape);
+            assert_eq!(now(&app), *then);
+        }
+        for then in &states[1..] {
+            let _ = app.update(Message::Redo);
+            assert_eq!(now(&app), *then);
+        }
+        // a dimension that follows the model, stored a hair from where the model has it, goes back
+        // to its place when a step is taken back: that is no step, and ends nothing
+        let (view, k, was) = app.document.sections().iter().find_map(|s| s.dimensions.iter().position(|d| d.anchors[0].is_some()).map(|k| (s.path.clone(), k, s.dimensions[k].from))).expect("a dimension that holds on to the beam");
+        app.document.dimension_mut(&view, k).unwrap().from[0] += 0.0004;
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::ViewField(ViewField::BarColours, "diameter".into()));
+        let _ = app.update(Message::Undo);
+        let at = app.document.section(&view).unwrap().dimensions[k].from;
+        assert!((at[0] - was[0]).abs() < 1e-6 && now(&app)[1] == "kind", "{at:?} {was:?}");
+        let _ = app.update(Message::Redo);
+        assert_eq!(now(&app)[1], "diameter");
+    }
+
     #[test]
     fn the_sections_of_a_turned_panel_stand_straight() {
         let mut app = App::default();
@@ -163,12 +307,20 @@ pub mod tests {
         // its section lies level halfway up it, beside the elevation
         let [slice] = &b.slices[..] else { panic!() };
         assert!(slice.level == Some(1.5) && !slice.over && (slice.hi - slice.lo - DVec2::new(0.3, 0.5)).length() < 1e-9, "{slice:?}");
-        // seen across its width: the bars at 44, 46, 150, 254 and 256 from its side, upright
-        let upright: Vec<&Line> = b.lines.iter().filter(|l| (l[0][0] - l[1][0]).abs() < 1e-9).collect();
-        assert_eq!(upright.len(), 5);
-        assert!(upright.iter().all(|l| (l[0][1] - 0.03).abs() < 1e-9 && (l[1][1] - 2.97).abs() < 1e-9));
-        assert_eq!(b.lines.len() - 5, 20, "a stirrup every 150 over 2.94");
-        // a sloping member has none drawn, nor one without reinforcement
+        // its elevation shows the bars of the model: a stirrup every 150 over 2.94, both sides
+        assert!(b.every && b.lines.is_empty() && b.shapes.is_empty());
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let id = app.modeller.model.add(e.clone()).unwrap();
+        app.show_modelled();
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let path = app.document.sections()[0].path.clone();
+        let lines = bars_in(&app, &path);
+        assert_eq!(lines.iter().filter(|s| s[0][1] == s[1][1] && (long(s) - 0.232).abs() < 0.01).count(), 2 * 20);
+        let (lo, hi) = lines.iter().flatten().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+        assert!((lo - 0.03).abs() < 1e-4 && (hi - 2.97).abs() < 1e-4, "{lo} {hi}");
+        // a sloping member has no section of its own, nor one without reinforcement
         let rafter = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(4.0, 0.0, 2.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
         assert!(bar_drawing(&e, &rafter, &frame(&rafter).unwrap(), 20.0, 1, &[]).is_none());
         e.reinforcement = None;
@@ -241,10 +393,12 @@ pub mod tests {
         for part in [") 4Ø20", ") 2Ø16", ") 2Ø8", ") 4Ø12", ") Ø8-100", ") Ø8-200", ") Ø6-200"] {
             assert!(text.iter().any(|t| t.ends_with(part)), "{part}: {text:?}");
         }
-        // the elevation has the dots of four kinds of stirrups (an end pier is narrower than one
-        // between windows); in the sections nothing is drawn: they cut the panel
-        assert!(view.shapes.iter().all(|s| s.kind == ShapeKind::Circle) && view.shapes.len() == 4);
-        assert!([across, level].iter().all(|s| s.shapes.is_empty() && s.lines.is_empty() && s.kind == SectionKind::Section));
+        // nothing is drawn in any of them: they show the panel and its bars
+        assert!([view, across, level].iter().all(|s| s.shapes.is_empty() && s.lines.is_empty()));
+        assert!([across, level].iter().all(|s| s.kind == SectionKind::Section));
+        // every stirrup under the windows, not one of each kind: 0.887 high, both sides
+        let legs = bars_in(&app, &view.path).iter().filter(|s| s[0][0] == s[1][0] && (long(s) - 0.887).abs() < 0.02).count();
+        assert!(legs > 2 * 60, "{legs}");
         assert!((level.level().unwrap() - (0.955 + 1.259 / 2.0)).abs() < 1e-9 && across.level().is_none());
         // beside each other and over each other in line: three views to pick one by one
         let sheet = app.document.sheets()[0].clone();
@@ -341,13 +495,16 @@ pub mod tests {
         assert_eq!(&text[..4], ["(1) Ø10-150 bottom net", "(2) Ø10-150 bottom net", "(3) Ø8-150 top net", "(4) Ø8-150 top net"]);
         assert!(text.contains(&"Reinforcement: bottom Ø10-150 #, top Ø8-150 #") && text.contains(&"(2) 40 Ø10 L = 3940 straight"), "{text:?}");
         // a dot per row; the bottom bars whole lines, as long as the slab less its cover
-        assert_eq!(view.shapes.iter().filter(|s| s.kind == ShapeKind::Circle).count(), 4);
-        let long = |l: &&Line| (DVec2::from(l[0]).distance(DVec2::from(l[1])) - 5.94).abs() < 1e-9;
-        assert_eq!(view.lines.iter().filter(long).count(), 1, "the top bar along it is dashed");
+        assert!(view.shapes.is_empty() && view.lines.is_empty());
+        let path = view.path.clone();
+        let dots = |app: &App| bars_in(app, &path).iter().filter(|s| long(s) < 0.03).count() / 12;
+        assert_eq!(dots(&app), 4);
+        assert_eq!(bars_in(&app, &path).iter().filter(|s| (long(s) - 5.94).abs() < 1e-3).count(), 1, "the top bar along it is dashed");
         // a top diameter of 0 takes the top net away
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::TopBar, "0".into());
         assert!(app.modeller.model.get(id).unwrap().nets.unwrap().top.is_none());
+        assert_eq!(dots(&app), 2, "and out of its drawing");
         assert_eq!(app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap().rows.len(), 2);
     }
 
@@ -400,8 +557,8 @@ pub mod tests {
         assert!(sizes.iter().any(|s| s.len() == 4 && s.iter().sum::<i64>() == 570), "{sizes:?}");
         // no bar reaches out of the beam
         let (from, to) = view.dimensions.iter().filter(|d| d.references().count() == 2 && d.length() > 7.0).map(|d| (d.to[0], d.from[0])).next().unwrap();
-        let shown = view.lines.iter().flatten().filter(|p| p[0] < to + 0.3).collect::<Vec<_>>();
-        assert!(!shown.is_empty() && shown.iter().all(|p| p[0] > from + 0.02 && p[0] < to - 0.02), "{from} {to}");
+        let shown = bars_in(&app, &view.path).into_iter().flatten().map(|p| f64::from(p[0])).collect::<Vec<_>>();
+        assert!(!shown.is_empty() && shown.iter().all(|x| *x > from + 0.02 && *x < to - 0.02), "{from} {to}");
     }
 
     #[test]
@@ -430,6 +587,11 @@ pub mod tests {
         let view = app.document.sections().iter().find(|v| v.name.starts_with("Element drawing")).expect("the drawing");
         let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
         assert!(text.contains(&"8 ducts Ø60, 650 high") && text.contains(&"8 starter bars Ø20 L = 1220, 670 standing out"), "{text:?}");
+        // the starter bars 20 thick, 550 in the wall and broken off over it; the ducts dashed
+        assert!(view.lines.is_empty());
+        let lines = bars_in(&app, &view.path);
+        assert_eq!(lines.iter().filter(|s| s[0][0] == s[1][0] && long(s) > 0.6).count(), 2 * 8);
+        assert_eq!(lines.iter().filter(|s| s[0][1] == s[1][1] && (long(s) - 0.02).abs() < 1e-4).count(), 2 * 8);
         // a chain through the ducts under it and one through the starter bars over it
         let chains: Vec<f64> = view.dimensions.iter().filter(|d| d.references().count() == 10).map(|d| d.from[1]).collect();
         assert!(chains.len() == 2 && (chains[0] - 3.02).abs() < 1e-9 && chains[1] > 6.02, "{:?}", view.dimensions);

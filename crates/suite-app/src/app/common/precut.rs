@@ -36,6 +36,9 @@ pub(crate) struct CutJob {
     /// The signs of the reinforcement a section cuts (see `App::rebar_signs`), in the cut's
     /// own coordinates: drawn with its cut lines.
     pub signs: Vec<crate::drawing::Segment>,
+    /// What an element's own drawing shows of its bars (see `App::element_bars`): thin lines, as
+    /// what is seen beyond the cut.
+    pub bars: crate::app::drawings::element_drawing::ElementBars,
 }
 
 impl CutJob {
@@ -46,7 +49,7 @@ impl CutJob {
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.axes == other.axes
-            && self.signs == other.signs && match (&self.looks, &other.looks) {
+            && self.signs == other.signs && self.bars == other.bars && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
                 _ => false,
@@ -61,7 +64,7 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
-        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
+        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs, bars } = self;
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
@@ -89,6 +92,9 @@ impl CutJob {
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
         // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
         if isometric { cut.below.extend(signs) } else { cut.segments.extend(signs) }
+        cut.below.extend(bars.plain);
+        cut.faint_below.extend(bars.faint);
+        cut.inked.extend(bars.inked);
         for axis in axes {
             if let Some(line) = kind.project_axis(axis) {
                 cut.below.push(line);

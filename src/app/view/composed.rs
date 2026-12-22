@@ -408,6 +408,20 @@ pub impl App {
                 rows = rows.push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut));
             }
             rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
+            // the bars of an element drawing: as lines or as thick as they are, and their colours
+            if self.document.view_presentation(&path)["bars"] == true {
+                let fields = [
+                    (ViewField::BarLook, l.text("Staven als", "Bars as"), vec![("lines", l.text("Lijnen", "Lines")), ("thick", l.text("Werkelijke dikte", "Real thickness"))]),
+                    (ViewField::BarColours, l.text("Kleur staven", "Colour bars by"), vec![("", l.text("Geen", "None")), ("diameter", l.text("Diameter", "Diameter")), ("kind", l.text("Soort", "Kind"))]),
+                ];
+                for (field, label, choices) in fields {
+                    let choices: Vec<Choice> = choices.into_iter().map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).collect();
+                    let now = self.view_field_text(&path, field);
+                    let now = choices.iter().find(|c| c.key == now).cloned();
+                    let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, move |c: Choice| Message::ViewField(field, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                    rows = rows.push(pick_row(p, label, picked.into()));
+                }
+            }
         } else if let Some(v) = self.document.view_3d(&path) {
             // the projection shown now in its tab, else as it was left
             let perspective = if self.active_plan.as_deref() == Some(path.as_str()) { !self.camera.ortho } else { v.camera.perspective };

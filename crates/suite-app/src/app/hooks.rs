@@ -36,7 +36,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::rebar_signs`].
     pub rebar_signs: fn(&App, crate::document::CutPlane, &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment>,
     /// Provided by the Modeller; see [`App::rebar_lines`].
-    pub rebar_lines: fn(&App) -> Vec<(u64, [glam::DVec3; 2])>,
+    pub rebar_lines: fn(&App, Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)>,
     /// Provided by the Modeller; see [`App::selected_modelled`].
     pub selected_modelled: fn(&App) -> Vec<ElementId>,
     /// Provided by the Modeller; see [`App::select_modelled`].
@@ -226,9 +226,10 @@ impl App {
         (hooks().rebar_signs)(self, plane, without)
     }
 
-    /// The centre lines of the bars in every reinforced element of the model, by the element.
-    pub fn rebar_lines(&self) -> Vec<(u64, [glam::DVec3; 2])> {
-        (hooks().rebar_lines)(self)
+    /// The bars in every reinforced element of the model by the element, or those of `of` alone:
+    /// the straight pieces their solids in 3D are made along.
+    pub fn rebar_lines(&self, of: Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)> {
+        (hooks().rebar_lines)(self, of)
     }
 
     /// Makes the index of the work packages of the model shown again.

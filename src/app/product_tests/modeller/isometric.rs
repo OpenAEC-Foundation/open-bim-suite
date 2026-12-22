@@ -62,7 +62,7 @@ fn the_bars_in_an_isometric_view_go_with_their_layer() {
     let _ = app.update(Message::NewIsometric("Isometric"));
     let view = app.document.sections()[0].path.clone();
     let with = lines(&mut app, &view);
-    let bars = app.rebar_lines().len();
+    let bars = app.rebar_lines(None).len();
     assert!(bars > 20 && with > bars, "{with} lines, {bars} bars");
     // the formwork template hides the bars
     assert!(app.set_view_template(&view, Some("fabrication-prefab-concrete-hull-formwork")));

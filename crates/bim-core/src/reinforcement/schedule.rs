@@ -678,11 +678,7 @@ impl Reinforcement {
         for (i, (centre, diameter)) in centres.iter().enumerate() {
             let (start, end) = self.run((centre.y, *diameter), (self.cover, length - self.cover), length, tongues);
             let at = Axes { origin: axes.point(*centre) + axes.z * start, ..axes };
-            let kind = match i as u32 {
-                i if i < self.top.count => BarKind::Top,
-                i if i < self.top.count + self.bottom.count => BarKind::Bottom,
-                _ => BarKind::Lying,
-            };
+            let kind = self.kind_of(i);
             solids.push((kind, Solid::extrude(&Profile::circle(*diameter)?, &at, end - start)?));
         }
         for (s, diameter, _, _, [lo, _, hi, _]) in self.rings(&blocks, length, extras, tongues) {
@@ -692,6 +688,16 @@ impl Reinforcement {
             solids.push((BarKind::Stirrup, Solid::extrude(&ring, &at, diameter)?));
         }
         Ok(solids)
+    }
+
+    /// What bar `i` of [`Reinforcement::centres`] is: the top ones first, the bottom ones, then
+    /// those in the corners of a stepped section's stirrups.
+    fn kind_of(&self, i: usize) -> BarKind {
+        match i as u32 {
+            i if i < self.top.count => BarKind::Top,
+            i if i < self.top.count + self.bottom.count => BarKind::Bottom,
+            _ => BarKind::Lying,
+        }
     }
 
     /// The centre lines of the bars [`Reinforcement::solids`] makes, in the member's own frame:
@@ -706,15 +712,16 @@ impl Reinforcement {
         let mut lines = Vec::new();
         for (_, centre, diameter, start, end) in self.extra_bars(&profile, length, extras) {
             let (start, end) = self.run((centre.y, diameter), (start, end), length, tongues);
-            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false });
+            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind: BarKind::Extra });
         }
-        for (centre, diameter) in centres {
+        for (i, (centre, diameter)) in centres.into_iter().enumerate() {
+            let kind = self.kind_of(i);
             let (start, end) = self.run((centre.y, diameter), (self.cover, length - self.cover), length, tongues);
-            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false });
+            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind });
         }
         for (s, diameter, _, _, ring) in self.rings(&section_blocks(&profile).unwrap_or_default(), length, extras, tongues) {
             for i in 0..4 {
-                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % 4]) + axes.z * s, diameter, stirrup: true });
+                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % 4]) + axes.z * s, diameter, stirrup: true, kind: BarKind::Stirrup });
             }
         }
         Ok(lines)
@@ -797,6 +804,7 @@ pub struct BarLine {
     pub diameter: f64,
     /// A side of a stirrup, else (a piece of) a bar.
     pub stirrup: bool,
+    pub kind: BarKind,
 }
 
 /// A bar of a net, in the plane of its slab (in plan) or its wall (along it and up from its
@@ -1069,7 +1077,7 @@ impl Nets {
                 // (refused by `plate` before any bar is laid)
                 PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
             };
-            let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: bar.is_closed() });
+            let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: bar.is_closed(), kind: bar.kind() });
             line(place(bar.a, bar.depth), place(bar.b, bar.depth));
             if bar.is_closed() {
                 line(place(bar.b, bar.depth), place(bar.b, bar.depth + bar.drop));
@@ -1238,7 +1246,7 @@ impl Nets {
         let along = (*end - *start).normalize_or_zero();
         let bars = self.bent(def, openings, extras, footing)?;
         let place = |bar: &BentBar, p: glam::DVec2| (*start + along * bar.along + along.perp() * p.x).extend(base + p.y);
-        Ok(bars.iter().flat_map(|bar| bar.path.windows(2).map(|leg| BarLine { a: place(bar, leg[0]), b: place(bar, leg[1]), diameter: bar.diameter, stirrup: false })).collect())
+        Ok(bars.iter().flat_map(|bar| bar.path.windows(2).map(|leg| BarLine { a: place(bar, leg[0]), b: place(bar, leg[1]), diameter: bar.diameter, stirrup: false, kind: BarKind::Extra })).collect())
     }
 
     /// The bars of [`Nets::bent`] as round rods in the element's own frame, one for each leg of

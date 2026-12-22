@@ -281,10 +281,14 @@ pub impl App {
         signs
     }
 
-    /// The centre lines of the bars in every reinforced element of the model, by the element.
-    fn rebar_lines_impl(&self) -> Vec<(u64, [DVec3; 2])> {
+    /// The bars in every reinforced element of the model by the element, or those of `of` alone.
+    fn rebar_lines_impl(&self, of: Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)> {
         let model = &self.modeller.model;
-        model.iter().flat_map(|e| bar_lines(model, e).into_iter().map(|l| (e.id.0, [l.a, l.b]))).collect()
+        let own = |e: &bim_core::Element| bar_lines(model, e).into_iter().map(|l| (e.id.0, l)).collect::<Vec<_>>();
+        match of {
+            Some(id) => model.get(bim_core::ElementId(id)).map_or_else(Vec::new, own),
+            None => model.iter().flat_map(own).collect(),
+        }
     }
 }
 

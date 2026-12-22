@@ -22,6 +22,10 @@ use std::sync::Arc;
 pub enum Typing {
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
+    /// The property typed for a rule (its key) of a view template (its key).
+    ViewTemplateProperty(String, String),
+    /// The colour typed for a rule (its key) of a view template (its key).
+    ViewTemplateColour(String, String),
     /// The fire rating typed for an object type (its id).
     ObjectRating(String),
     /// The fire rating typed for a system type (its id).
@@ -81,6 +85,8 @@ impl App {
             Message::Code(crate::app::kinds::library::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
             Message::Connection(crate::app::kinds::library::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
             Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Classes(rule, _)) => Some(Typing::ViewTemplateClasses(self.view_template_view.picked.clone()?, rule.clone())),
+            Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Property(rule, _)) => Some(Typing::ViewTemplateProperty(self.view_template_view.picked.clone()?, rule.clone())),
+            Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Colour(rule, _)) => Some(Typing::ViewTemplateColour(self.view_template_view.picked.clone()?, rule.clone())),
             Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
             Message::DrawingSet(crate::app::kinds::library::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
             Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(crate::app::kinds::library::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, crate::app::kinds::library::services::Field::Cover)),
@@ -391,6 +397,15 @@ impl App {
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
+        }
+        // what follows the model by itself (the dimensions of a drawing, the labels of a plan) was
+        // made again from it and may differ a hair from what the step kept: that is no change of
+        // the user's, and would be a step that ends what can be redone
+        if !self.modeller.base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) {
+            self.modeller.base.annotations = Some(Arc::new(self.document.annotations()));
+        }
+        if !self.document.drawn_is(&self.modeller.base.drawn) {
+            self.modeller.base.drawn = Arc::new(self.document.drawn());
         }
         self.modeller.touched = false;
     }
