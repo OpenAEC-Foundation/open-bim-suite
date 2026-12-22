@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Techo automático",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Boceta un techo como se boceta un suelo; queda a la altura de techo sobre el nivel.",
     "Click in a room: the ceiling follows the walls around it.": "Haga clic en una habitación: el techo sigue los muros que la rodean.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Techo automático · clic en una habitación: el techo sigue los muros que la rodean · Esc: detener"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Techo automático · clic en una habitación: el techo sigue los muros que la rodean · Esc: detener",
+    "Insert image": "Insertar imagen",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Coloca un PNG o JPEG en la planta: arrástrela a su sitio, una esquina cambia su tamaño. Un PDF, DWG o DXF va bajo el nivel como calco.",
+    "Drag the image into place; a corner sizes it.": "Arrastre la imagen a su sitio; una esquina cambia su tamaño.",
+    "Remove image": "Quitar imagen"
   }
 }

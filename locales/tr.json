@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Otomatik tavan",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Tavanı bir döşeme gibi çizer; kat seviyesinin üzerinde tavan yüksekliğinde durur.",
     "Click in a room: the ceiling follows the walls around it.": "Bir odanın içine tıklayın: tavan çevresindeki duvarları izler.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Otomatik tavan · bir odaya tıklayın: tavan çevresindeki duvarları izler · Esc: durdur"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Otomatik tavan · bir odaya tıklayın: tavan çevresindeki duvarları izler · Esc: durdur",
+    "Insert image": "Görüntü ekle",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Kat planına bir PNG veya JPEG yerleştirir: yerine sürükleyin, bir köşe boyutunu değiştirir. PDF, DWG veya DXF, altlık olarak katın altına gelir.",
+    "Drag the image into place; a corner sizes it.": "Görüntüyü yerine sürükleyin; bir köşe boyutunu değiştirir.",
+    "Remove image": "Görüntüyü kaldır"
   }
 }

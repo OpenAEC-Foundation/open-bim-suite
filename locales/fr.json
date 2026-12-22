@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Plafond automatique",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Esquisse un plafond comme un sol ; il se trouve à la hauteur de plafond au-dessus du niveau.",
     "Click in a room: the ceiling follows the walls around it.": "Cliquez dans une pièce : le plafond suit les murs qui l'entourent.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Plafond automatique · cliquez dans une pièce : le plafond suit les murs qui l'entourent · Échap : arrêter"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Plafond automatique · cliquez dans une pièce : le plafond suit les murs qui l'entourent · Échap : arrêter",
+    "Insert image": "Insérer une image",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Pose un PNG ou un JPEG sur le plan : faites-le glisser à sa place, un coin le redimensionne. Un PDF, DWG ou DXF se place sous le niveau en fond de plan.",
+    "Drag the image into place; a corner sizes it.": "Faites glisser l'image à sa place ; un coin la redimensionne.",
+    "Remove image": "Supprimer l'image"
   }
 }

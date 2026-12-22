@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Controsoffitto automatico",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Disegna un controsoffitto come un pavimento; si trova all'altezza del soffitto sopra il livello.",
     "Click in a room: the ceiling follows the walls around it.": "Fai clic in un locale: il controsoffitto segue i muri intorno.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Controsoffitto automatico · clic in un locale: il controsoffitto segue i muri intorno · Esc: ferma"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Controsoffitto automatico · clic in un locale: il controsoffitto segue i muri intorno · Esc: ferma",
+    "Insert image": "Inserisci immagine",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Posa un PNG o un JPEG sulla pianta: trascinalo al suo posto, un angolo lo ridimensiona. Un PDF, DWG o DXF va sotto il livello come sottofondo.",
+    "Drag the image into place; a corner sizes it.": "Trascina l'immagine al suo posto; un angolo la ridimensiona.",
+    "Remove image": "Rimuovi immagine"
   }
 }

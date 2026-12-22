@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Sufit automatyczny",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Szkicuje sufit tak jak podłogę; leży na wysokości sufitu nad poziomem.",
     "Click in a room: the ceiling follows the walls around it.": "Kliknij w pomieszczeniu: sufit podąża za ścianami wokół niego.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Sufit automatyczny · kliknij w pomieszczeniu: sufit podąża za ścianami wokół niego · Esc: zakończ"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Sufit automatyczny · kliknij w pomieszczeniu: sufit podąża za ścianami wokół niego · Esc: zakończ",
+    "Insert image": "Wstaw obraz",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Kładzie PNG lub JPEG na rzucie: przeciągnij go na miejsce, narożnik zmienia jego rozmiar. PDF, DWG lub DXF trafia pod poziom jako podkład.",
+    "Drag the image into place; a corner sizes it.": "Przeciągnij obraz na miejsce; narożnik zmienia jego rozmiar.",
+    "Remove image": "Usuń obraz"
   }
 }

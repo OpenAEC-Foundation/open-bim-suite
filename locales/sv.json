@@ -2615,6 +2615,10 @@
     "Automatic ceiling": "Automatiskt innertak",
     "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Skissar ett innertak som ett golv; det ligger på takhöjden över planet.",
     "Click in a room: the ceiling follows the walls around it.": "Klicka i ett rum: innertaket följer väggarna runt det.",
-    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Automatiskt innertak · klicka i ett rum: innertaket följer väggarna runt det · Esc: sluta"
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Automatiskt innertak · klicka i ett rum: innertaket följer väggarna runt det · Esc: sluta",
+    "Insert image": "Infoga bild",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Lägger en PNG eller JPEG på planen: dra den på plats, ett hörn ändrar storleken. En PDF, DWG eller DXF läggs under planet som underlag.",
+    "Drag the image into place; a corner sizes it.": "Dra bilden på plats; ett hörn ändrar storleken.",
+    "Remove image": "Ta bort bild"
   }
 }

@@ -279,6 +279,12 @@ pub enum Message {
     StandardDimensions(Arc<str>),
     /// Lay a drawing on a level (its path): asks for the file.
     AddUnderlay(Arc<str>),
+    /// Insert: ask for an image to lay on the floor plan shown, or a drawing for under its level.
+    InsertImage,
+    /// The image picked was read: the floor plan it goes on and its bytes.
+    ImageRead(Arc<str>, Vec<u8>),
+    /// Image `k` of a floor plan lies in this rectangle now: dragged, or sized by a corner.
+    PlaceImage(Arc<str>, usize, [[f64; 2]; 2]),
     /// A drawing (its name) read to lay on a level (its path): its lines and how many entities it
     /// left out, or why not.
     UnderlayRead(Arc<str>, String, underlays::UnderlayRead),

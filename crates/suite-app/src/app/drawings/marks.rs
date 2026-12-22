@@ -118,6 +118,8 @@ pub enum MarkPick {
     Line(usize),
     /// The mark of a section or an elevation on a floor plan (its place among the document's).
     Section(usize),
+    /// An image laid on the floor plan (its index).
+    Image(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,6 +459,7 @@ impl App {
             // its own texts and lines, then what the model says and draws on it by itself
             notes: self.document.view_notes(view)?.iter().chain(self.document.view_tags(view)).cloned().collect(),
             lines: self.document.view_lines(view).iter().chain(self.document.view_symbols(view)).copied().collect(),
+            images: self.document.view_images(view).to_vec(),
             image: self.document.plan(view).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(self.document.view_marks(view).and_then(|(_, crop)| crop), |q| q)),
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
@@ -574,6 +577,10 @@ impl App {
         }
         match self.mark_pick.filter(|_| self.annotates) {
             Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {}
+            Some(MarkPick::Image(_)) => {
+                rows = rows.push(hint(l.text("Sleep de afbeelding op zijn plek; een hoek maakt hem groter of kleiner.", "Drag the image into place; a corner sizes it.")));
+                rows = rows.push(tool(l.text("Afbeelding verwijderen", "Remove image"), false, Message::RemoveMark));
+            }
             Some(MarkPick::Note(_)) => {
                 rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
@@ -793,6 +800,11 @@ impl App {
                 }
             }
             MarkPick::Section(_) => {}
+            MarkPick::Image(k) => {
+                if let Some([lo, hi]) = self.document.view_images(view).get(k).map(|i| i.bounds) {
+                    self.document.place_view_image(view, k, [translate(lo), translate(hi)]);
+                }
+            }
         }
     }
 
@@ -881,6 +893,53 @@ impl App {
         }
     }
 
+    /// Asks for an image (PNG or JPEG) to lay on the floor plan shown, or for a drawing (DWG,
+    /// DXF, PDF) to lay under its level.
+    pub fn insert_image(&mut self) -> iced::Task<Message> {
+        let Some(view) = self.shown_view().filter(|v| self.document.plan(v).is_some()).map(Arc::<str>::from) else { return iced::Task::none() };
+        let level: Arc<str> = self.document.plan(&view).map(|p| Arc::from(p.level.as_str())).unwrap_or_else(|| Arc::from(""));
+        let dialog = rfd::AsyncFileDialog::new().set_title("Insert").add_filter("PNG, JPEG, PDF, DWG, DXF", &["png", "jpg", "jpeg", "pdf", "dwg", "dxf"]);
+        iced::Task::perform(
+            async move {
+                let file = dialog.pick_file().await?;
+                let name = file.file_name();
+                let bytes = file.read().await;
+                let lower = name.to_ascii_lowercase();
+                Some(if [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e)) {
+                    Message::ImageRead(view, bytes)
+                } else {
+                    // a drawing: its lines under the level of the plan, as from the Levels tab
+                    Message::UnderlayRead(level, name.clone(), crate::underlay::read(&name, &bytes))
+                })
+            },
+            std::convert::identity,
+        )
+        .and_then(iced::Task::done)
+    }
+
+    /// Lays the image read on `view`: in the middle of what the view shows, as large as it is on
+    /// paper at 96 dots an inch at the view's scale, and picked, to move and size from there.
+    pub fn image_read(&mut self, view: &str, bytes: Vec<u8>) {
+        let middle = [f64::from(self.camera.target.x), f64::from(self.camera.target.y)];
+        // its bounds are given once its pixels are known
+        let image = match crate::raster::PlacedImage::new(bytes, [[0.0, 0.0], [1.0, 1.0]]) {
+            Ok(image) => image,
+            Err(e) => {
+                self.status = crate::app::Status::Error(e);
+                return;
+            }
+        };
+        let scale = self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+        let per_pixel = 0.0254 / 96.0 * scale;
+        let (w, h) = (f64::from(image.pixels[0]) * per_pixel, f64::from(image.pixels[1]) * per_pixel);
+        let bounds = [[middle[0] - w / 2.0, middle[1] - h / 2.0], [middle[0] + w / 2.0, middle[1] + h / 2.0]];
+        let Some(k) = self.document.add_view_image(view, image) else { return };
+        self.document.place_view_image(view, k, bounds);
+        if self.shown_view() == Some(view) {
+            self.pick_mark(Some(MarkPick::Image(k)));
+        }
+    }
+
     /// Removes what is picked on the view shown.
     pub fn remove_mark(&mut self) {
         let Some(view) = self.shown_view().map(str::to_string) else { return };
@@ -893,6 +952,9 @@ impl App {
             }
             Some(MarkPick::Line(k)) => {
                 self.document.remove_view_line(&view, k);
+            }
+            Some(MarkPick::Image(k)) => {
+                self.document.remove_view_image(&view, k);
             }
             // a section is removed with its own button, not with Delete over its mark
             Some(pick @ MarkPick::Section(_)) => self.mark_pick = Some(pick),
@@ -1080,6 +1142,8 @@ pub struct ViewMarks {
     pub lines: Vec<[[f64; 2]; 2]>,
     /// The regions of the view filled in one colour, under its lines.
     pub image: Option<crate::raster::PlacedImage>,
+    /// The images laid on the view by hand, as they lie (uncropped: a picked one shows whole).
+    pub images: Vec<crate::raster::PlacedImage>,
     pub fills: Vec<crate::document::Fill>,
     /// The view's lines, to snap to.
     pub cut: Option<Arc<Cut>>,
@@ -1163,6 +1227,9 @@ pub struct MarksState {
     pub last_click: Option<(std::time::Instant, MarkPick)>,
     /// The side of the crop's frame a drag has hold of.
     pub crop_drag: Option<crate::app::paper::Side>,
+    /// The picked image being dragged: its index, the corner taken (none: all of it) and where
+    /// its lower left corner is from the pointer.
+    pub image_drag: Option<(usize, Option<usize>, [f64; 2])>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -1321,15 +1388,20 @@ impl ViewMarks {
         // the cut in its hatch and its lines: a layer of its own under the marks, kept while the
         // view only moves or zooms
         let under = CutUnder { paper_weights: self.paper_weights, hatch: self.hatch, frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
-        let Some(image) = self.image.clone() else {
+        // the photo under the view, then the images laid on it, each within the view's crop
+        let crop = self.crop;
+        let images: Vec<crate::raster::PlacedImage> = self.image.iter().cloned().chain(self.images.iter().filter_map(|i| i.placed(crop, |q| q))).collect();
+        if images.is_empty() {
             let paper = self.on_paper.then_some(paper_color);
             return crate::clip::clip(iced::widget::stack![crate::kept_canvas::moved(under, paper), canvas(self).width(Fill).height(Fill)]);
-        };
+        }
         let (camera, plane, paper) = (self.camera, self.frame, self.on_paper);
         let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
             if paper { frame.fill_rectangle(Point::ORIGIN, bounds.size(), paper_color); }
             let screen = Screen { view_proj: camera.view_proj(bounds.width / bounds.height.max(1.0)), size: (bounds.width, bounds.height) };
-            image.draw(frame, |q| screen.project(plane.world(q)).map(|p| Point::new(p.x, p.y)));
+            for image in &images {
+                image.draw(frame, |q| screen.project(plane.world(q)).map(|p| Point::new(p.x, p.y)));
+            }
         });
         crate::clip::clip(iced::widget::stack![canvas(background).width(Fill).height(Fill), crate::kept_canvas::moved(under, None), canvas(self).width(Fill).height(Fill)])
     }
@@ -1455,7 +1527,7 @@ impl ViewMarks {
     }
 
     /// The text or dimension under the pointer, the texts first.
-    pub(crate) fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
+    pub fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
         let note = (0..self.notes.len()).rev().find(|&k| {
             let note = &self.notes[k];
             self.px(screen, note.at).is_some_and(|at| note_contains(note, at, self.note_font_size(screen, note), pointer, PICK))
@@ -1492,6 +1564,33 @@ impl ViewMarks {
                 .map(|(k, _)| MarkPick::Line(k))
         })
         .or_else(|| self.section_at(screen, pointer).map(|(k, _)| MarkPick::Section(k)))
+        // an image last: what is drawn over it is picked before it; of images, the one on top
+        .or_else(|| {
+            let q = self.at(screen, pointer)?;
+            (0..self.images.len()).rev().find(|&k| self.images[k].contains(q)).map(MarkPick::Image)
+        })
+    }
+
+    /// The corners of the picked image, in the drawing: lower left, lower right, upper right,
+    /// upper left. None while no image is picked or a tool is on.
+    pub fn image_corners(&self) -> Option<(usize, [[f64; 2]; 4])> {
+        let Some(MarkPick::Image(k)) = self.pick.filter(|_| !self.busy() && !self.transforming) else { return None };
+        let [lo, hi] = self.images.get(k)?.bounds;
+        Some((k, [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]))
+    }
+
+    /// Image `k` with corner `corner` dragged to `q`: the opposite corner stays, and it keeps its
+    /// proportions, no smaller than a centimetre.
+    pub fn image_sized(&self, k: usize, corner: usize, q: [f64; 2]) -> Option<[[f64; 2]; 2]> {
+        let (_, corners) = self.image_corners().filter(|(picked, _)| *picked == k)?;
+        let fixed = corners[(corner + 2) % 4];
+        let was = corners[corner];
+        let (w, h) = ((was[0] - fixed[0]).abs(), (was[1] - fixed[1]).abs());
+        if w < 1e-9 || h < 1e-9 { return None; }
+        // the larger of the two ways the pointer went says how large
+        let factor = ((q[0] - fixed[0]).abs() / w).max((q[1] - fixed[1]).abs() / h).max(0.01 / w.min(h));
+        let to = [fixed[0] + (was[0] - fixed[0]) * factor, fixed[1] + (was[1] - fixed[1]) * factor];
+        Some([[fixed[0].min(to[0]), fixed[1].min(to[1])], [fixed[0].max(to[0]), fixed[1].max(to[1])]])
     }
 
     /// The section whose mark is under the pointer, and where it is on the screen: its start and
@@ -1893,6 +1992,19 @@ impl canvas::Program<Message> for ViewMarks {
                     let crop = self.crop_with(side, self.at(&screen, p)?)?;
                     return Some(canvas::Action::publish(Message::CropPlan(self.view.clone(), Some(crop))).and_capture());
                 }
+                // the picked image: a corner dragged sizes it, the image itself moves
+                if let (Some((k, corner, grip)), Some(p)) = (state.image_drag, pointer) {
+                    let q = self.at(&screen, p)?;
+                    let bounds = match corner {
+                        Some(corner) => self.image_sized(k, corner, q)?,
+                        None => {
+                            let [lo, hi] = self.images.get(k)?.bounds;
+                            let to = [q[0] + grip[0], q[1] + grip[1]];
+                            [to, [to[0] + hi[0] - lo[0], to[1] + hi[1] - lo[1]]]
+                        }
+                    };
+                    return Some(canvas::Action::publish(Message::PlaceImage(self.view.clone(), k, bounds)).and_capture());
+                }
                 if let (Some((k, grip, last)), Some(p)) = (state.section_drag, pointer) {
                     let (from, to) = self.section_line(k)?;
                     let q = if grip == SectionGrip::Line { self.at(&screen, p)? } else { self.snap(&screen, p)? };
@@ -1934,6 +2046,15 @@ impl canvas::Program<Message> for ViewMarks {
                 if let Some(side) = self.crop_grip_at(&screen, p) {
                     state.crop_drag = Some(side);
                     return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // a corner of the picked image, or the image itself: a drag takes it along
+                if let Some((k, corners)) = self.image_corners() {
+                    let q = self.at(&screen, p)?;
+                    let corner = (0..4).find(|c| self.px(&screen, corners[*c]).is_some_and(|at| at.distance(p) <= GRIP));
+                    if corner.is_some() || (self.images[k].contains(q) && self.mark_at(&screen, p) == Some(MarkPick::Image(k))) {
+                        state.image_drag = Some((k, corner, [corners[0][0] - q[0], corners[0][1] - q[1]]));
+                        return Some(canvas::Action::request_redraw().and_capture());
+                    }
                 }
                 if let Some(i) = self.reference_index {
                     return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
@@ -2029,7 +2150,7 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                let dragged = state.section_drag.take().is_some() | state.crop_drag.take().is_some();
+                let dragged = state.section_drag.take().is_some() | state.crop_drag.take().is_some() | state.image_drag.take().is_some();
                 state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
             }
             // the right button and Enter end the chain being made, or the polyline being drawn
@@ -2133,6 +2254,23 @@ impl canvas::Program<Message> for ViewMarks {
                 let mut look = self.look(&screen, from, d.style);
                 look.offset = look.paper * d.paper_offset() as f32;
                 draw_interval_px(&mut frame, a, b, [first, last], i == 0, d.interval_value(from,to,look.style), color, look);
+            }
+        }
+        // the picked image: its frame, and a grip on each corner
+        if let Some((_, corners)) = self.image_corners() {
+            let on: Vec<Point> = corners.iter().filter_map(|q| self.px(&screen, *q)).collect();
+            if on.len() == 4 {
+                let boxed = Path::new(|b| {
+                    b.move_to(on[0]);
+                    for q in &on[1..] { b.line_to(*q); }
+                    b.close();
+                });
+                frame.stroke(&boxed, Stroke::default().with_color(p.accent).with_width(1.5));
+                for at in &on {
+                    let grip = Path::rectangle(Point::new(at.x - 4.5, at.y - 4.5), Size::new(9.0, 9.0));
+                    frame.fill(&grip, Color::WHITE);
+                    frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(1.5));
+                }
             }
         }
         // what is selected: the whole of each cut face of it, filled and outlined
