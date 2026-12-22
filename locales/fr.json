@@ -2642,6 +2642,9 @@
     "Stop revealing hidden elements": "Ne plus afficher les éléments masqués",
     "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Affiche ce qui est masqué en magenta et le reste estompé, pour voir ce que la vue omet. Sélectionnez un élément masqué et choisissez Afficher pour le ramener.",
     "Brings the selected hidden elements back into the view.": "Ramène dans la vue les éléments masqués sélectionnés.",
-    "Hidden elements revealed · select one and choose Unhide": "Éléments masqués affichés · sélectionnez-en un et choisissez Afficher"
+    "Hidden elements revealed · select one and choose Unhide": "Éléments masqués affichés · sélectionnez-en un et choisissez Afficher",
+    "Kind of dimension": "Type de cote",
+    "Linear (level or plumb)": "Linéaire (horizontale ou verticale)",
+    "Aligned (along the line)": "Alignée (le long de la ligne)"
   }
 }

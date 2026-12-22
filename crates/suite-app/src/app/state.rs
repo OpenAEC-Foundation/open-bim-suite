@@ -294,6 +294,9 @@ pub struct App {
     pub sheet_export: sheet_export::State,
     /// The dimension tool of the sheets is on.
     pub dimension_tool: bool,
+    /// The dimension tool measures along the line between its two points (aligned); off, as it
+    /// starts: level or plumb, whichever the points lie further apart in (linear).
+    pub dimension_aligned: bool,
     /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
     /// element of its kind on the level (`true`).
     pub label_tool: Option<bool>,
@@ -647,6 +650,7 @@ impl Default for App {
             export_menu: false,
             sheet_export: Default::default(),
             dimension_tool: false,
+            dimension_aligned: false,
             label_tool: None,
             label_type: String::new(),
             reference_target: None,

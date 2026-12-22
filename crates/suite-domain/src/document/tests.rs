@@ -483,6 +483,38 @@ fn floor_plans_keep_their_dimensions() {
 }
 
 #[test]
+fn a_linear_dimension_measures_level_or_plumb_and_not_the_slant() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let style = document.dimension_styles()[0].clone();
+    let said = |document: &Document, k: usize| {
+        let d = &document.view_marks(&plan).unwrap().0[k];
+        let (_, [a, b]) = d.intervals().next().unwrap();
+        (d.axis(), d.interval_value(a, b, &style), d.length())
+    };
+    // a wall drawn 6 m long and 3 cm off true: it says 6 m, level
+    assert!(document.add_linear_dimension(&plan, [1.0, 2.0], [7.0, 2.03]));
+    let (axis, value, length) = said(&document, 0);
+    assert_eq!(axis, [1.0, 0.0]);
+    assert!((value - 6.0).abs() < 1e-9 && (length - 6.0).abs() < 1e-9, "{value} {length}");
+    // the aligned one says the slant
+    assert!(document.add_dimension(&plan, [1.0, 2.0], [7.0, 2.03]));
+    assert!((said(&document, 1).1 - 6.0f64.hypot(0.03)).abs() < 1e-9);
+    // further apart in y: plumb, and downwards when the second point is the lower one
+    assert!(document.add_linear_dimension(&plan, [3.0, 9.0], [3.5, 1.0]));
+    let (axis, value, _) = said(&document, 2);
+    assert_eq!(axis, [0.0, -1.0]);
+    assert!((value - 8.0).abs() < 1e-9, "{value}");
+    // points level already: the plain dimension, which a file gives back the same
+    assert!(document.add_linear_dimension(&plan, [0.0, 5.0], [4.0, 5.0]));
+    assert!(document.view_marks(&plan).unwrap().0[3].chain.is_none());
+    // no distance, no dimension
+    assert!(!document.add_linear_dimension(&plan, [2.0, 2.0], [2.0, 2.0]));
+    assert_eq!(document.view_marks(&plan).unwrap().0.len(), 4);
+}
+
+#[test]
 fn a_line_drawn_on_a_view_is_cut_in_two_and_its_shape_goes_along() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();

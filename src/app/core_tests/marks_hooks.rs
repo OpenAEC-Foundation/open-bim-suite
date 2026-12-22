@@ -534,6 +534,23 @@ pub mod tests {
     }
 
     #[test]
+    fn the_dimension_tool_measures_level_or_plumb_unless_it_is_set_to_aligned() {
+        let (mut app, plan) = plan_shown();
+        assert!(!app.dimension_aligned, "linear as it starts");
+        // two points 6 m apart in x and 4 cm in y: 6 m, level
+        let _ = app.update(Message::AddDimension(plan.clone(), [1.0, 1.0], [7.0, 1.04]));
+        let d = app.document.view_marks(&plan).unwrap().0[0].clone();
+        assert_eq!(d.axis(), [1.0, 0.0]);
+        assert!((d.length() - 6.0).abs() < 1e-9, "{}", d.length());
+        // set to aligned: along the line between the points
+        let _ = app.update(Message::EndDimensionChain);
+        let _ = app.update(Message::DimensionAligned(true));
+        let _ = app.update(Message::AddDimension(plan.clone(), [1.0, 3.0], [7.0, 3.04]));
+        let d = app.document.view_marks(&plan).unwrap().0[1].clone();
+        assert!((d.length() - 6.0f64.hypot(0.04)).abs() < 1e-9 && d.axis()[1] > 0.0, "{} {:?}", d.length(), d.axis());
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));

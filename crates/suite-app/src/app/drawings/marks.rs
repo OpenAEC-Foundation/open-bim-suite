@@ -600,6 +600,13 @@ impl App {
             } else {
                 l.text("Klik twee punten; ze springen naar de uiteinden van de lijnen. Daarna maakt elke klik de maat een schakel langer in een ketting. Esc breekt af.", "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.")
             }));
+            // level or plumb as it starts, so a wall drawn a hair off true still reads its true
+            // length; aligned measures along the line between the points
+            rows = rows.push(hint(l.text("Soort maat", "Kind of dimension")));
+            rows = rows.push(choices(vec![
+                tool(l.text("Lineair (horizontaal of verticaal)", "Linear (level or plumb)"), !self.dimension_aligned, Message::DimensionAligned(false)),
+                tool(l.text("Uitgelijnd (langs de lijn)", "Aligned (along the line)"), self.dimension_aligned, Message::DimensionAligned(true)),
+            ]));
             if self.modeller.in_modeller && is_plan {
                 use crate::app::kinds::modeller::base::DimensionReference as R;
                 let mine = self.modeller.dimension_reference;

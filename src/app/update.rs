@@ -1270,7 +1270,9 @@ pub impl App {
             }
             Message::ApplyCut => self.apply_cut(),
             Message::AddDimension(plan, from, to) => {
-                if self.document.add_dimension(&plan, from, to) {
+                // level or plumb unless the tool is set to measure along the line clicked
+                let added = if self.dimension_aligned { self.document.add_dimension(&plan, from, to) } else { self.document.add_linear_dimension(&plan, from, to) };
+                if added {
                     // in the Modeller its ends hold on to the elements they were clicked on
                     self.anchor_last_dimension(&plan);
                     // the tool goes on with its next clicks as more references of this dimension
@@ -1282,6 +1284,7 @@ pub impl App {
             }
             Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
             Message::EndDimensionChain => self.modeller.dimension_chain = None,
+            Message::DimensionAligned(on) => self.dimension_aligned = on,
             Message::SetSectionLine(index, from, to) => self.set_section_line_at(index, from, to),
             Message::SectionDepth(text) => self.modeller.section_depth = Some(text),
             Message::SectionDepthApply => self.apply_section_depth(),
