@@ -1354,6 +1354,7 @@ pub impl App {
         self.tag_plans();
         self.list_piles();
         self.list_bars();
+        self.list_bolts();
         self.list_planks();
     }
 
@@ -1913,7 +1914,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
     let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack));
     let mut pieces: Vec<Shown> = Vec::new();
@@ -1979,7 +1980,9 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     // the element's own layer first: its properties are told there
     pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
     let first = pieces.first_mut()?;
-    (first.planks, first.props) = (planks, properties(model, element, &parts, level, library));
+    let bolts = model.bolts(element.id);
+    (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, library));
+    first.bolts = bolts;
     Some(pieces)
 }
 
@@ -2007,7 +2010,7 @@ fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
 }
 
 /// An element's properties as a flat JSON object.
-fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], level: Option<&str>, library: &bim_library::Library) -> String {
+fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, library: &bim_library::Library) -> String {
     let grid = model.grid;
     let m = |v: f64| format!("{v:.3} m");
     let mut props = serde_json::Map::new();
@@ -2048,6 +2051,14 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
+    if !bolts.is_empty() {
+        let (rows, l) = (structure::tables::bolt_rows(std::iter::once((e.id.0, bolts)), openaec_ui::Language::English), ";");
+        let told = |k: usize| rows.iter().filter(|r| !r.1.is_empty()).map(|r| r.0[k].as_str()).collect::<Vec<_>>().join(l);
+        put("Bolts", rows.iter().filter(|r| !r.1.is_empty()).map(|(c, _)| format!("{} × {} {}", c[0], c[1], c[2])).collect::<Vec<_>>().join("; "));
+        for (key, k) in [("BoltStandard", 3), ("Nuts", 4), ("Washers", 5)] {
+            put(key, told(k));
+        }
+    }
     match e.shape_in_project(&grid) {
         Shape::Point(p) => {
             put("Size", format!("{} × {} × {}", m(p.size.x), m(p.size.y), m(p.size.z)));
@@ -2175,7 +2186,7 @@ mod tests {
         let kind_of = |kind: ConnectionKind| {
             let shape = Shape::Connection(ConnectionDef::new(kind, ElementId(1), ElementId(2)));
             let element = Element::in_project(&model.grid, "Connection", None, shape);
-            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], None, &library)).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], &[], None, &library)).unwrap();
             json["Kind"].as_str().unwrap().to_string()
         };
         assert_eq!(kind_of(ConnectionKind::Butt), "Butt");

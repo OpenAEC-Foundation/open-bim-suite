@@ -15,6 +15,7 @@
 //! - Geometry is derived from element definitions ([`element`]). Solids and meshes are never the
 //!   source of truth and never change the definitions.
 
+pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
 pub mod datum;

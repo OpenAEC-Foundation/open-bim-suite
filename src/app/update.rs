@@ -11,7 +11,8 @@ pub impl App {
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
         let switches = shown.then(|| self.models.iter().map(|m| m.visible).collect::<Vec<_>>());
-        // typing in one field of a Library editor is one step to take back
+        // typing in one field of a Library editor or of an element is one step to take back
+        self.look_at_typing(&message);
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         self.remember_command(&message);

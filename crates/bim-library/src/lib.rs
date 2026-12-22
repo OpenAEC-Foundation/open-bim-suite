@@ -23,6 +23,7 @@
 
 pub mod annotate;
 pub mod aspect;
+pub mod bolt;
 pub mod buildup;
 pub mod class;
 pub mod component;

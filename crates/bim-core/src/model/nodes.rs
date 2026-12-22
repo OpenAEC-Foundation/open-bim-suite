@@ -104,6 +104,7 @@ impl Model {
                 .additions
                 .extend(one.additions.into_iter().map(|(k, s)| (index(k), s)));
             result.parts.extend(one.parts);
+            result.bolts.extend(one.bolts);
         }
         Ok((ids, result))
     }

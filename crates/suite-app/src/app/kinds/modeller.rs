@@ -105,6 +105,8 @@ pub struct Modeller {
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
     pub bar_words: [&'static str; 22],
     pub bar_schedule: String,
+    /// The name the bolt schedule has now; empty while there is none.
+    pub bolt_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
     pub plank_schedule: String,
@@ -542,6 +544,8 @@ pub struct Shown {
     pub assemblies: Vec<crate::model::Assembly>,
     /// The planks of a precast floor.
     pub planks: Vec<PlankBox>,
+    /// The bolts and anchors of a connection.
+    pub bolts: Vec<bim_library::bolt::Bolt>,
     pub props: String,
 }
 

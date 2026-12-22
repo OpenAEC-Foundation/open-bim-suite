@@ -5,7 +5,8 @@
 //! The project's library and its drawing standard are part of a step of the model: a change of a
 //! type is taken back with the elements that followed it, and a change of the library or the
 //! standard alone is a step too, with or without a model. Typing in one field of a Library
-//! editor that takes every keystroke, or dragging its sliders, is one step.
+//! editor that takes every keystroke, or dragging its sliders, is one step; so is typing on in a
+//! field of the element selected.
 
 use crate::app::kinds::library::buildups::BuildUpMessage;
 use crate::app::kinds::library::materials::MaterialMessage;
@@ -68,6 +69,17 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// A field of the modelled elements selected.
+    Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
+}
+
+/// Whether `now` is `before` with one character typed or taken away: the next keystroke in a
+/// field, not another value picked or put in at once.
+fn one_keystroke(before: &str, now: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (before.chars().collect(), now.chars().collect());
+    let same = a.iter().zip(&b).take_while(|(p, q)| p == q).count();
+    let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+    long.len() == short.len() + 1 && short[same..] == long[same + 1..]
 }
 
 impl App {
@@ -98,8 +110,20 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
+        }
+    }
+
+    /// Before a message is handled: a value of an element that is not the next keystroke of the
+    /// one typed there is a step of its own (another choice picked, a value typed anew).
+    pub fn look_at_typing(&mut self, message: &Message) {
+        if let Message::ElementField(field, typed) = message {
+            let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
+            if !on {
+                self.last_typing = None;
+            }
         }
     }
 

@@ -10450,10 +10450,60 @@ pub mod join_finishes {
             // each is a step of its own
             let _ = app.update(Message::Undo);
             assert!((connectors(&app)[0].1.shown(Param::Thickness) - was).abs() < 1e-6);
+            // typed a key at a time it is one step, and typed anew another
+            let shown = |app: &App| connectors(app)[0].1.shown(Param::Height);
+            let high = shown(&app);
+            app.select_modelled(made[0].0);
+            for typed in ["1", "15", "150", "1", "14", "140"] {
+                let _ = app.update(Message::ElementField(ElementField::Joint(Param::Height), typed.into()));
+            }
+            assert!((shown(&app) - 140.0).abs() < 1e-6, "{:?}", app.modeller.refusal);
+            let _ = app.update(Message::Undo);
+            assert!((shown(&app) - 150.0).abs() < 1e-6, "{}", shown(&app));
+            let _ = app.update(Message::Undo);
+            assert!((shown(&app) - high).abs() < 1e-6, "{}", shown(&app));
             let _ = app.update(Message::Undo);
             assert!(connectors(&app).is_empty());
             assert_eq!(app.modeller.model.iter().count(), before);
         }
+    }
+
+    #[test]
+    fn a_connection_shows_and_lists_its_bolts_and_another_class_is_picked_from_a_list() {
+        use bim_library::joint::Param;
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled(column);
+        app.select_modelled_all(&[column, beam]);
+        pick_connector(&mut app, "steel.end-plate.extended");
+        let id = connectors(&app).first().unwrap_or_else(|| panic!("refused: {:?}", app.modeller.refusal)).0;
+        let listed = |app: &App| {
+            let s = app.schedules.iter().find(|s| ["Boutenstaat", "Bolt schedule"].contains(&s.name.as_str())).expect("a bolt schedule");
+            assert_eq!(s.columns.len(), 9);
+            s.rows.iter().map(|r| (r.cells.iter().take(3).map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>(), r.elements.clone())).collect::<Vec<_>>()
+        };
+        let bolts = app.modeller.model.bolts(id);
+        let first = listed(&app);
+        assert_eq!(first[0], (vec![bolts.len().to_string(), bolts[0].name(), "8.8".to_string()], vec![id.0]));
+        // the pane says them, with what one carries
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0));
+            let said = format!("{} × {} – 8.8", bolts.len(), bolts[0].name());
+            assert!(ui.find(said.as_str()).is_ok(), "{said}");
+            assert!(ui.find(format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", bolts[0].shear(), bolts[0].tension()).as_str()).is_ok());
+        }
+        // another class and another diameter, each one step; the hole goes with the diameter
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::BoltGrade), "3".into()));
+        assert_eq!(listed(&app)[0].0[2], "10.9");
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::Bolt), "16".into()));
+        assert!(listed(&app)[0].0[1].starts_with("M16 × "), "{:?} {:?}", listed(&app), app.modeller.refusal);
+        assert_eq!(connectors(&app)[0].1.shown(Param::Hole), 18.0);
+        let _ = app.update(Message::Undo);
+        assert!(listed(&app)[0].0[1].starts_with(bolts[0].name().split(' ').next().unwrap()) && listed(&app)[0].0[2] == "10.9");
+        let _ = app.update(Message::Undo);
+        assert_eq!(listed(&app), first);
+        // and without the connection nothing is listed
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty() && listed(&app).is_empty());
     }
 
     #[test]

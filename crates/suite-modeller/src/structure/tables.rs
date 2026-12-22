@@ -5,6 +5,7 @@
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use bim_core::{Element, ElementId, Model, Shape};
+use bim_library::bolt::{Bolt, Kind};
 use openaec_ui::Language;
 use std::collections::BTreeMap;
 
@@ -55,6 +56,67 @@ pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [S
             ];
             rows.push((e.id, cells, bar.weight()));
         }
+    }
+    rows
+}
+
+/// What the columns of the bolt schedule are called.
+pub fn bolt_columns(l: Language) -> [&'static str; 9] {
+    [
+        l.text("Aantal", "Number"),
+        l.text("Bout", "Bolt"),
+        l.text("Klasse", "Class"),
+        l.text("Norm", "Standard"),
+        l.text("Moeren", "Nuts"),
+        l.text("Ringen", "Washers"),
+        l.text("Verbindingen", "Connections"),
+        l.text("Per stuk (kg)", "Each (kg)"),
+        l.text("Gewicht (kg)", "Weight (kg)"),
+    ]
+}
+
+/// The rows of the bolt schedule: the equal bolts of the connections (their ids and bolts)
+/// together, the smallest first, each with the connections it is in; and their total.
+pub fn bolt_rows<'a>(connections: impl Iterator<Item = (u64, &'a [Bolt])>, l: Language) -> Vec<([String; 9], Vec<u64>)> {
+    let um = |v: f64| (v * 1e6).round() as i64;
+    let mut kinds: BTreeMap<_, (Bolt, usize, Vec<u64>)> = BTreeMap::new();
+    for (id, bolts) in connections {
+        for b in bolts {
+            let (_, count, of) = kinds.entry((b.kind, um(b.d), um(b.length), b.grade, b.washers, b.wide.map(|w| um(w.0)))).or_insert((*b, 0, Vec::new()));
+            *count += 1;
+            if of.last() != Some(&id) {
+                of.push(id);
+            }
+        }
+    }
+    let with = |count: usize, standard: &str| if count == 0 { String::new() } else { format!("{count} × {standard}") };
+    let mut all = 0.0;
+    let mut rows: Vec<([String; 9], Vec<u64>)> = kinds
+        .into_values()
+        .map(|(b, count, of)| {
+            all += b.weight() * count as f64;
+            let what = match b.kind {
+                Kind::Anchor => l.text("ankerstaaf", "anchor rod"),
+                Kind::Into | Kind::Through => b.standard(),
+            };
+            let cells = [
+                count.to_string(),
+                b.name(),
+                b.grade.name().to_string(),
+                what.to_string(),
+                with(count * b.nuts(), b.nut_standard()),
+                with(count * b.washer_count(), b.washer_standard()),
+                of.len().to_string(),
+                format!("{:.2}", b.weight()),
+                format!("{:.1}", b.weight() * count as f64),
+            ];
+            (cells, of)
+        })
+        .collect();
+    if rows.len() > 1 {
+        let mut last: [String; 9] = Default::default();
+        (last[0], last[1], last[8]) = (rows.iter().filter_map(|r| r.0[0].parse::<usize>().ok()).sum::<usize>().to_string(), l.text("totaal", "total").to_string(), format!("{all:.1}"));
+        rows.push((last, Vec::new()));
     }
     rows
 }

@@ -658,13 +658,23 @@ impl Model {
         self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
     }
 
+    fn parts_of_join(&self, element: &Element, parts: Vec<crate::element::PartSolid>) -> Vec<Part> {
+        let offset = self.grid.offset(TileKey::default(), element.tile);
+        parts.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material }).collect()
+    }
+
+    /// The bolts and anchors of a connection; none of another element, or of one that is not made.
+    pub fn bolts(&self, id: ElementId) -> Vec<bim_library::bolt::Bolt> {
+        let Some(Shape::Connection(c)) = self.get(id).map(|e| &e.shape) else { return Vec::new() };
+        self.join(c).map_or_else(|_| Vec::new(), |(_, made)| made.bolts)
+    }
+
     fn evaluate_upright(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         if let Shape::Connection(c) = &element.shape {
             self.check_connection(c)?;
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
             let Ok((_, result)) = self.join(c) else { return Ok(Vec::new()) };
-            let offset = self.grid.offset(TileKey::default(), element.tile);
-            return Ok(result.parts.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material }).collect());
+            return Ok(self.parts_of_join(element, result.parts));
         }
         let mut parts = self.body(element)?;
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
