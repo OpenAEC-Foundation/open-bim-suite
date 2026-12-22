@@ -6769,6 +6769,36 @@ pub mod transform {
     }
 
     #[test]
+    fn a_move_follows_the_cursor_and_says_so_in_its_pointer() {
+        let (mut app, id) = a_wall();
+        let hover = |app: &mut App, x: f64, y: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        };
+        assert_eq!(TransformKind::Move.pointer(), iced::mouse::Interaction::Move);
+        assert_eq!(TransformKind::Copy.pointer(), iced::mouse::Interaction::Copy);
+        let _ = app.update(Message::Transform(TransformKind::Move));
+        // before the base point the cursor's point shows
+        hover(&mut app, 0.5, 3.3);
+        let before = app.placing_overlay(iced::Color::BLACK).expect("the cursor");
+        assert!(before.faces.is_empty() && before.points.is_empty());
+        // after it the wall hangs on the cursor, with the line it is moved along
+        click(&mut app, 0.0, 3.3);
+        hover(&mut app, 2.0, 6.3);
+        let shown = app.placing_overlay(iced::Color::BLACK).expect("the wall at the cursor");
+        let way = shown.faces.last().unwrap();
+        assert!((way[0][0] - Vec3::new(0.0, 3.3, 0.0)).length() < 1e-3 && (way[0][1] - Vec3::new(2.0, 6.3, 0.0)).length() < 1e-3, "{way:?}");
+        let ghost: Vec<Vec3> = shown.faces[..shown.faces.len() - 1].iter().flatten().flatten().copied().collect();
+        assert!(!ghost.is_empty());
+        let (lo, hi) = ghost.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        assert!((lo.x - 2.0).abs() < 0.3 && (hi.x - 6.0).abs() < 0.3 && lo.y > 2.5 && hi.y < 3.5, "{lo} {hi}");
+        // the wall itself has not moved yet; the second click moves it there
+        assert!(near(ends(&app, id).0, [0.0, 0.0]));
+        click(&mut app, 2.0, 6.3);
+        assert!(near(ends(&app, id).0, [2.0, 3.0]) && app.placing_overlay(iced::Color::BLACK).is_none());
+    }
+
+    #[test]
     fn a_mirror_shows_its_axis_and_the_image_across_it_before_the_second_click() {
         let (mut app, id) = a_wall();
         let hover = |app: &mut App, x: f64, y: f64| {

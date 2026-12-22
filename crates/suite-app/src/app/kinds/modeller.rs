@@ -619,7 +619,18 @@ impl TransformKind {
     /// Whether what it will make shows while its points are clicked: the copy at the cursor, the
     /// row or ring of an array, the mirror image across the axis being drawn.
     pub fn previews(self) -> bool {
-        matches!(self, TransformKind::Copy | TransformKind::Mirror) || self.arrays()
+        matches!(self, TransformKind::Move | TransformKind::Copy | TransformKind::Rotate | TransformKind::Mirror) || self.arrays()
+    }
+
+    /// The cursor over the view while it is on: the four arrows of a move, the plus of a copy,
+    /// a crosshair for the ones that take points of another kind.
+    pub fn pointer(self) -> iced::mouse::Interaction {
+        use iced::mouse::Interaction;
+        match self {
+            TransformKind::Move => Interaction::Move,
+            TransformKind::Copy | TransformKind::Array | TransformKind::ArrayRadial => Interaction::Copy,
+            _ => Interaction::Crosshair,
+        }
     }
 
     /// Whether it leaves what was selected where it is and makes new elements.

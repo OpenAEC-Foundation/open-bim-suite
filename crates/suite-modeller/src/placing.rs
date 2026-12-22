@@ -50,8 +50,9 @@ pub impl App {
     /// follows it. False when no tool is on.
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
-        let mirroring = self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Mirror);
-        if self.modeller.tool.is_none() && !self.copying() && !arraying && !mirroring { return false; }
+        // a move, a rotation and a mirror show what they will make, as a copy does
+        let following = self.modeller.transform.as_ref().is_some_and(|t| t.kind.previews());
+        if self.modeller.tool.is_none() && !following { return false; }
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -123,18 +124,29 @@ pub impl App {
             }
             return Some(PlacingOverlay { faces, points: t.points.iter().map(|p| p.as_vec3()).collect(), cursor: end.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark().filter(|_| !self.array_counting()), readout: self.tool_readout() });
         }
-        // a mirror shows its axis from the first point to the cursor, and across it the image of
-        // what is mirrored: where the second click would leave it
-        if let Some(t) = self.modeller.transform.as_ref().filter(|t| t.kind == crate::transform::TransformKind::Mirror) {
+        // a move, a rotation and a mirror show what they will make before the last click: the
+        // line from the first point to the cursor (a move's way, a mirror's axis, a rotation's
+        // arms), and what is moved, turned or mirrored where that click would leave it
+        if let Some(t) = self.modeller.transform.as_ref().filter(|t| { use crate::transform::TransformKind::*; matches!(t.kind, Move | Rotate | Mirror) }) {
+            use crate::transform::TransformKind;
             let cursor = self.modeller.cursor?;
+            // a distance typed for a move gives the end, not the cursor
+            let end = if t.kind == TransformKind::Move && !t.points.is_empty() { self.typed_end().unwrap_or(cursor) } else { cursor };
+            let mut points = t.points.clone();
+            points.push(end);
             let mut faces = Vec::new();
-            if let Some(&from) = t.points.first() {
-                if let Some(map) = crate::transform::Map::of(t.kind, &[from, cursor]) {
+            if points.len() == t.kind.clicks() {
+                if let Some(map) = crate::transform::Map::of(t.kind, &points) {
                     faces.extend(t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()));
                 }
-                faces.push(vec![vec![from.as_vec3(), cursor.as_vec3()]]);
             }
-            return Some(PlacingOverlay { faces, points: t.points.iter().map(|p| p.as_vec3()).collect(), cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
+            if let Some(&from) = t.points.first() {
+                for to in &points[1..] {
+                    faces.push(vec![vec![from.as_vec3(), to.as_vec3()]]);
+                }
+            }
+            let readout = if t.kind == TransformKind::Mirror || t.points.is_empty() { None } else { self.tool_readout() };
+            return Some(PlacingOverlay { faces, points: t.points.iter().map(|p| p.as_vec3()).collect(), cursor: end.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout });
         }
         if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
             let cursor = self.modeller.cursor?;
