@@ -86,8 +86,9 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before
-/// the pair's (G grabs, and GR lets go again for the grid tool).
-pub const EAGER: &[char] = &['g', 's'];
+/// the pair's (G grabs, and GR lets go again for the grid tool; I is the grid tool, and IV takes
+/// the cast-in tool in its place).
+pub const EAGER: &[char] = &['g', 's', 'i'];
 
 /// The letter of a command alone.
 fn single(c: char) -> Option<ModelKey> {
