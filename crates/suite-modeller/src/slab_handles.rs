@@ -167,7 +167,7 @@ pub impl App {
     /// The selected floor with grips: one slab or lying system alone, outside edit mode and with
     /// no tool on.
     fn slab_gripped(&self) -> Option<ElementId> {
-        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
+        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.modeller.rebar_tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };

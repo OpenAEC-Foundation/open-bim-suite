@@ -3875,6 +3875,9 @@ pub mod rebar {
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         app.camera.ortho = true;
         app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        // (the slab is selected, but its handles make way: they would take the click)
+        app.select_modelled(slab);
+        assert!(app.handles_shown().is_none_or(|h| h.is_empty()));
         click(&mut app, DVec3::new(3.0, 2.0, -0.12));
         assert_eq!(cover(&app).sides, [(0, 0.05)]);
         // one step of undo takes it back

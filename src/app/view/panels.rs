@@ -870,6 +870,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Grade" => "Sterkteklasse",
         "Layers" => "Lagen",
         "Reinforcement" => "Wapening",
+        "Cover" => "Dekking",
         "Service" => "Systeem",
         "Service type" => "Soort systeem",
         "System type" => "Systeemtype",

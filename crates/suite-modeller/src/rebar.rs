@@ -123,6 +123,11 @@ pub impl App {
         let typed = self.modeller.cover_typed.clone().unwrap_or_else(|| format!("{COVER:.0}"));
         let input = a11y::named(text_input("35", &typed).on_input(Message::CoverDepth).size(12).padding([5, 8]), a11y::Role::TextField, label);
         let mut rows = column![text(label).size(12).color(p.text_secondary), input, choices].spacing(6).push(crate::dutch_cover::DutchCoverExt::dutch_cover_bar(self, p, l));
+        // the slab or the wall clicked: the covers it has now
+        if let Some(e) = self.defined().filter(|e| matches!(e.shape, Shape::Planar(_))) {
+            let has = crate::element_props::cover_text(&crate::element_props::shown_cover(e), [l.text("boven", "top"), l.text("onder", "bottom"), l.text("zijkant", "sides")]);
+            rows = rows.push(text(format!("{}: {has}", e.name)).size(12));
+        }
         if let Some(refusal) = &self.modeller.refusal {
             rows = rows.push(text(l.translate(refusal.reason())).size(12));
         }
