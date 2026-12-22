@@ -234,7 +234,14 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
     (points, faces, colour, colours)
 }
 
+/// `v` as the shortest number that is read back as the same one: `-0.26`, where the number itself
+/// written out in full is `-0.25999999046325684`.
+fn short(v: f32) -> f64 {
+    v.to_string().parse().unwrap_or(f64::from(v))
+}
+
 fn mesh_data(points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
+    let points: Vec<[f64; 3]> = points.into_iter().map(|p| p.map(short)).collect();
     let mut mesh = json!({"points":points, "faceVertexIndices":indices});
     if !colours.is_empty() {
         mesh["openaec::vertexRGBA8"] = json!(colours);
@@ -628,6 +635,17 @@ mod tests {
     fn reopen(bytes: Vec<u8>) -> Model {
         let source = Source::Bytes { name: "house.ifcx".into(), data: Arc::new(bytes) };
         crate::loaders::load_with(&source, &Progress::default()).expect("IFCX")
+    }
+
+    #[test]
+    fn a_point_is_written_as_its_shortest_number_and_read_back_the_same() {
+        let points = [[-0.26_f32, 30.4452229, 11.1623173], [1.0e-7, -1234.5678, 0.1], [f32::MIN_POSITIVE, 3.0, 16_777_215.0]];
+        let text = mesh_data(points.to_vec(), vec![0, 1, 2], Vec::new()).to_string();
+        assert!(text.contains("[-0.26,"), "{text}");
+        let read: Value = serde_json::from_str(&text).unwrap();
+        for (row, p) in read["points"].as_array().unwrap().iter().zip(points) {
+            assert_eq!([0, 1, 2].map(|k| row[k].as_f64().unwrap() as f32), p);
+        }
     }
 
     #[test]

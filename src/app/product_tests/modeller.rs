@@ -7183,6 +7183,18 @@ pub mod type_follow {
         let base = app.modeller.base.model.clone();
         let _ = app.update(Message::BuildUp(BuildUpMessage::Named("Kernwand".into())));
         assert!(std::sync::Arc::ptr_eq(&base, &app.modeller.base.model));
+        // and an element placed changes no type: its step shares the library, the standard, the
+        // house style and the levels of the one before
+        let base = app.modeller.base.clone();
+        app.add_element("Wall", None, wall(&app, 9.0, &concrete)).unwrap();
+        app.keep_model_history();
+        let now = &app.modeller.base;
+        assert_ne!(now.model, base.model);
+        let shares = |a: bool, what: &str| assert!(a, "{what} copied");
+        shares(std::sync::Arc::ptr_eq(now.library.as_ref().unwrap(), base.library.as_ref().unwrap()), "library");
+        shares(std::sync::Arc::ptr_eq(now.standard.as_ref().unwrap(), base.standard.as_ref().unwrap()), "standard");
+        shares(std::sync::Arc::ptr_eq(now.house.as_ref().unwrap(), base.house.as_ref().unwrap()), "house style");
+        shares(std::sync::Arc::ptr_eq(&now.levels, &base.levels), "levels");
     }
 
     #[test]

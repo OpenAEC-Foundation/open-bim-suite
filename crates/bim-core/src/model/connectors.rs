@@ -67,7 +67,7 @@ impl Model {
     /// Element `id` as a block a connector between precast slabs and walls joins: a wall, a level
     /// slab, a floor system, or a straight member that lies level or stands upright.
     fn block(&self, id: ElementId) -> Result<Block, Refusal> {
-        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let e = self.get(id).ok_or(Refusal::Missing)?;
         let offset = self.grid.origin(e.tile);
         let at = |b: Block| Block { outline: b.outline.iter().map(|p| *p + offset.truncate()).collect(), bottom: b.bottom + offset.z, top: b.top + offset.z };
         match &e.shape {
@@ -90,7 +90,7 @@ impl Model {
         }
         if precast::joins_blocks(j.form) {
             if let [only] = ids {
-                let e = self.elements.get(only).ok_or(Refusal::Missing)?;
+                let e = self.get(*only).ok_or(Refusal::Missing)?;
                 let Shape::System(s) = &e.shape else { return Err(Refusal::NotLinear) };
                 let offset = self.grid.origin(e.tile);
                 let at = |b: Block| Block { outline: b.outline.iter().map(|p| *p + offset.truncate()).collect(), bottom: b.bottom + offset.z, top: b.top + offset.z };

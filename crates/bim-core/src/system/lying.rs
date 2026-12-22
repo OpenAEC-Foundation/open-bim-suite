@@ -19,7 +19,7 @@ use crate::precast::Block;
 use crate::boolean::{boolean, BooleanOp};
 use crate::element::{Opening, PartSolid, SystemDef};
 use crate::profile::Profile;
-use crate::solid::{Axes, Solid};
+use crate::solid::{Axes, Plane, Solid};
 use crate::{Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
 
@@ -248,6 +248,43 @@ fn lies(r: [f64; 4], ring: &[DVec2]) -> Lies {
     }
 }
 
+/// What is left of rectangle `r` inside `ring` when that is one piece as wide as `r` between two
+/// straight ends: the heights of its near and its far end, each at the rectangle's left and right
+/// side. `None` when a corner of the ring lies in it, or an edge leaves it through its near or far
+/// side, or nothing or more than one piece is left.
+fn ends(r: [f64; 4], ring: &[DVec2]) -> Option<[[f64; 2]; 2]> {
+    let tol = LINEAR_TOLERANCE;
+    let [u0, v0, u1, v1] = r;
+    let n = ring.len();
+    let mut lines = vec![[v0, v0], [v1, v1]];
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        if lies(r, &[a, b]) != Lies::Across {
+            continue;
+        }
+        let (a, b) = if a.x < b.x { (a, b) } else { (b, a) };
+        if a.x > u0 + tol || b.x < u1 - tol {
+            return None;
+        }
+        let at = |u: f64| a.y + (u - a.x) / (b.x - a.x) * (b.y - a.y);
+        let (l, r) = (at(u0), at(u1));
+        if [l, r].iter().any(|v| *v < v0 - tol || *v > v1 + tol) {
+            return None;
+        }
+        lines.push([l.clamp(v0, v1), r.clamp(v0, v1)]);
+    }
+    lines.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
+    let mut left = lines.windows(2).filter(|w| {
+        let (lo, hi) = ((w[0][0] + w[0][1]) / 2.0, (w[1][0] + w[1][1]) / 2.0);
+        let (mid, thin) = ((u0 + u1) / 2.0, tol.min(u1 - u0) / 4.0);
+        hi - lo > tol && lies([mid - thin, (lo + hi) / 2.0 - thin, mid + thin, (lo + hi) / 2.0 + thin], ring) == Lies::Inside
+    });
+    let one = left.next()?;
+    // (a slab that runs out in a point at a side is cut as any other shape is)
+    let long = (0..2).all(|k| one[1][k] - one[0][k] > 10.0 * tol);
+    (left.next().is_none() && long).then_some([one[0], one[1]])
+}
+
 /// `part` less `tool`; `None` when nothing of it is left.
 fn less(part: &PartSolid, tool: &Solid) -> Result<Option<PartSolid>, Refusal> {
     match boolean(&part.solid, tool, BooleanOp::Difference) {
@@ -263,9 +300,9 @@ fn less(part: &PartSolid, tool: &Solid) -> Result<Option<PartSolid>, Refusal> {
 /// the trimmers of its trimmed openings added. `top` is the height of the top of its own face, a
 /// slab `depth` thick with joints `w` wide.
 pub(super) fn finish(s: &SystemDef, f: &Face, length: f64, top: f64, outline: Option<&[DVec2]>, parts: Vec<PartSolid>) -> Result<Vec<PartSolid>, Refusal> {
-    let parts = cored(s, f, length, parts)?;
+    let parts = cored(s, f, length, outline, parts)?;
     if s.openings.is_empty() && outline.is_none() {
-        return Ok(parts);
+        return Ok(parts.into_iter().map(|(part, _)| part).collect());
     }
     let tol = LINEAR_TOLERANCE;
     let dir = (s.end - s.start).try_normalize().ok_or(Refusal::ZeroLength)?;
@@ -296,8 +333,7 @@ pub(super) fn finish(s: &SystemDef, f: &Face, length: f64, top: f64, outline: Op
     let edge = outline.map(|ring| prism(s, dir, ring.to_vec())).transpose()?;
     let meet = |a: [f64; 4], b: [f64; 4]| a[0] < b[2] - tol && b[0] < a[2] - tol && a[1] < b[3] - tol && b[1] < a[3] - tol;
     let mut made = Vec::with_capacity(parts.len() + trimmers.len());
-    'parts: for part in parts {
-        let mut part = part;
+    'parts: for (mut part, trimmed) in parts {
         let at = footprint(s, dir, &part.solid);
         let joint = part.class == "IfcMember";
         let cuts = blocks.iter().filter(|_| joint).chain(drills.iter());
@@ -309,7 +345,7 @@ pub(super) fn finish(s: &SystemDef, f: &Face, length: f64, top: f64, outline: Op
                 }
             }
         }
-        if let (Some(ring), Some(edge)) = (outline, &edge) {
+        if let (Some(ring), Some(edge), false) = (outline, &edge, trimmed) {
             match lies(at, ring) {
                 Lies::Inside => {}
                 Lies::Outside => continue,
@@ -339,8 +375,13 @@ const ARC: usize = 8;
 /// beside an opening) keeps the cores that lie in it with concrete around them and loses the
 /// rest. A core that a round opening is drilled through is left out of that slab: it is solid
 /// there. Cores the slab is too thin or too narrow for are left out.
-fn cored(s: &SystemDef, f: &Face, length: f64, parts: Vec<PartSolid>) -> Result<Vec<PartSolid>, Refusal> {
-    let Some((t, cores)) = s.system_type.as_ref().and_then(|t| Some((t, t.cores?))) else { return Ok(parts) };
+///
+/// A slab whose ends are cut by straight edges of `outline` (a slab between walls that are not
+/// square to it) is made between those edges at once, and says so (the `true` with it): cutting
+/// it afterwards gives the same slab with every core's side in splinters.
+fn cored(s: &SystemDef, f: &Face, length: f64, outline: Option<&[DVec2]>, parts: Vec<PartSolid>) -> Result<Vec<(PartSolid, bool)>, Refusal> {
+    let plain = |parts: Vec<PartSolid>| parts.into_iter().map(|part| (part, false)).collect();
+    let Some((t, cores)) = s.system_type.as_ref().and_then(|t| Some((t, t.cores?))) else { return Ok(plain(parts)) };
     let tol = LINEAR_TOLERANCE;
     let dir = (s.end - s.start).try_normalize().ok_or(Refusal::ZeroLength)?;
     let w = f.width();
@@ -350,7 +391,7 @@ fn cored(s: &SystemDef, f: &Face, length: f64, parts: Vec<PartSolid>) -> Result<
     let pitch = (whole - w - 2.0 * EDGE) / f64::from(cores.count);
     let (r, straight) = (cores.width / 2.0, (cores.height - cores.width) / 2.0);
     if cores.height + 2.0 * COVER > s.panel + tol || pitch - cores.width < tol {
-        return Ok(parts);
+        return Ok(plain(parts));
     }
     // the round openings: where they are along and across, and their radius
     let drills: Vec<(f64, f64, f64)> = s.openings.iter().filter(|o| round(o)).map(|o| (o.along + o.width / 2.0, o.sill + o.width / 2.0, o.width / 2.0)).collect();
@@ -359,7 +400,7 @@ fn cored(s: &SystemDef, f: &Face, length: f64, parts: Vec<PartSolid>) -> Result<
         .into_iter()
         .map(|part| {
             if part.class != "IfcPlate" || part.material.as_deref() != Some(t.panel_material.as_str()) {
-                return Ok(part);
+                return Ok((part, false));
             }
             let [u0, v0, u1, v1] = footprint(s, dir, &part.solid);
             let (lo, hi) = part.solid.bounds();
@@ -380,12 +421,24 @@ fn cored(s: &SystemDef, f: &Face, length: f64, parts: Vec<PartSolid>) -> Result<
                 })
                 .collect();
             if holes.is_empty() {
-                return Ok(part);
+                return Ok((part, false));
             }
             // its section along the system and up, extruded from its far side back to the line
             let axes = Axes::new((s.start + dir * 0.0 + dir.perp() * v1).extend(lo.z), dir.extend(0.0), dir.extend(0.0).cross(DVec3::Z))?;
             let section = Profile::new(vec![p(u0, 0.0), p(u1, 0.0), p(u1, depth), p(u0, depth)], holes)?;
-            Ok(PartSolid { solid: Solid::extrude(&section, &axes, v1 - v0)?, ..part })
+            if let Some([near, far]) = outline.and_then(|ring| ends([u0, v0, u1, v1], ring)) {
+                // the upright plane over an end, facing out
+                let plane = |[a, b]: [f64; 2], out: f64| {
+                    let at = |u: f64, v: f64| (s.start + dir * u + dir.perp() * v).extend(lo.z);
+                    let (from, to) = (at(u0, a), at(u1, b));
+                    Plane { point: from, normal: (to - from).normalize().cross(DVec3::Z) * -out }
+                };
+                let made = Solid::sweep_between(&section, &axes, plane(far, 1.0), plane(near, -1.0));
+                if let Some(solid) = made.ok().filter(|solid| solid.check().is_ok()) {
+                    return Ok((PartSolid { solid, ..part }, true));
+                }
+            }
+            Ok((PartSolid { solid: Solid::extrude(&section, &axes, v1 - v0)?, ..part }, false))
         })
         .collect()
 }
@@ -423,6 +476,7 @@ fn hung(s: &SystemDef, dir: DVec2, [u0, v0, u1, v1]: [f64; 4], top: f64) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use super::ends;
     use super::super::parts;
     use crate::boolean::{boolean, BooleanOp};
     use crate::element::{Opening, OpeningFraming, PartSolid, SystemDef};
@@ -444,6 +498,53 @@ mod tests {
         let mut s = floor(length, width, id);
         s.system_type.as_mut().unwrap().cores = Library::starter().system_type(id).unwrap().cores;
         s
+    }
+
+    #[test]
+    fn a_lying_system_is_a_slab_or_a_ceiling_and_a_standing_one_a_curtain_wall() {
+        let class = |s: SystemDef| crate::Element::in_project(&crate::TileGrid::default(), "e", None, crate::Shape::System(s)).class();
+        assert_eq!(class(hollow(4.8, 6.0, "system.hollow-core-200")), "IfcSlab");
+        assert_eq!(class(floor(4.8, 6.0, "system.ceiling-600x600")), "IfcCovering");
+        assert_eq!(class(SystemDef { system_type: None, ..floor(4.8, 6.0, "system.hollow-core-200") }), "IfcCurtainWall");
+    }
+
+    #[test]
+    fn slabs_between_walls_that_are_not_square_to_them_are_cut_clean() {
+        // the first and the last slab are cut lengthwise as well, the others only at their ends
+        let ring = vec![DVec2::new(0.0, 0.3), DVec2::new(9.6, 0.9), DVec2::new(9.6, 6.6), DVec2::new(0.0, 7.0)];
+        let square = hollow(9.6, 7.0, "system.hollow-core-200");
+        let edge = super::prism(&square, DVec2::X, ring.clone()).unwrap();
+        let skew = SystemDef { outline: ring, ..square.clone() };
+        let plates = |s: &SystemDef| super::super::parts(s).unwrap().into_iter().filter(|p| p.class == "IfcPlate").collect::<Vec<_>>();
+        let (whole, cut) = (plates(&square), plates(&skew));
+        assert_eq!((whole.len(), cut.len()), (8, 8));
+        for (w, c) in whole.iter().zip(&cut) {
+            c.solid.check().unwrap();
+            assert_eq!((c.solid.positions.len(), c.solid.faces.len()), (w.solid.positions.len(), w.solid.faces.len()), "no splinters");
+            // the same slab as the whole one cut to the outline
+            let same = boolean(&w.solid, &edge, BooleanOp::Intersection).unwrap();
+            assert!((c.solid.volume() - same.volume()).abs() < 1e-9, "{} {}", c.solid.volume(), same.volume());
+            assert!(2 * same.positions.len() > 3 * c.solid.positions.len(), "{} {}", same.positions.len(), c.solid.positions.len());
+        }
+    }
+
+    #[test]
+    fn what_is_left_of_a_slab_between_straight_edges() {
+        let p = DVec2::new;
+        let r = [1.0, 0.0, 2.0, 5.0];
+        let near = |a: Option<[[f64; 2]; 2]>, b: [[f64; 2]; 2]| {
+            let a = a.unwrap();
+            assert!((0..4).all(|k| (a[k / 2][k % 2] - b[k / 2][k % 2]).abs() < 1e-9), "{a:?}");
+        };
+        // one end cut, and both
+        near(ends(r, &[p(0.0, 1.0), p(4.0, 3.0), p(4.0, 9.0), p(0.0, 9.0)]), [[1.5, 2.0], [5.0, 5.0]]);
+        near(ends(r, &[p(0.0, 1.0), p(4.0, 3.0), p(4.0, 4.0), p(0.0, 4.4)]), [[1.5, 2.0], [4.3, 4.2]]);
+        // a corner in it, an edge out through its end, a side cut, two pieces, nothing left
+        assert_eq!(ends(r, &[p(0.0, 1.0), p(1.5, 2.0), p(4.0, 1.0), p(4.0, 9.0), p(0.0, 9.0)]), None);
+        assert_eq!(ends(r, &[p(0.0, -4.0), p(4.0, 6.0), p(4.0, 9.0), p(0.0, 9.0)]), None);
+        assert_eq!(ends(r, &[p(1.4, -1.0), p(4.0, -1.0), p(4.0, 9.0), p(1.4, 9.0)]), None);
+        assert_eq!(ends(r, &[p(0.0, -1.0), p(4.0, -1.0), p(4.0, 1.0), p(0.5, 1.0), p(0.5, 3.0), p(4.0, 3.0), p(4.0, 9.0), p(0.0, 9.0)]), None);
+        assert_eq!(ends(r, &[p(5.0, 0.0), p(6.0, 0.0), p(6.0, 5.0)]), None);
     }
 
     #[test]

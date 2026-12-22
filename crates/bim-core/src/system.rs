@@ -99,6 +99,9 @@ pub struct SystemTypeDef {
     /// to the left of its line, its `base` the height of its top.
     #[serde(default, skip_serializing_if = "is_upright")]
     pub lying: bool,
+    /// It lies as a ceiling, not as a floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ceiling: bool,
     /// A floor of slabs: how the slabs an opening cuts through are carried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trimmer: Option<Trimmer>,
@@ -170,6 +173,7 @@ impl SystemDef {
             framing: t.members.framing,
             gauge: t.members.gauge,
             lying: t.lying.is_some(),
+            ceiling: t.group == bim_library::system::SystemGroup::Ceiling,
             trimmer: t.trimmer,
             lintel: t.lintel,
             whole: t.whole,

@@ -44,11 +44,15 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
     })
 }
 
+/// A column under its level shorter than this (metres) is a post under a floor or a beam, not a
+/// pile, unless it was made one.
+const SHORTEST_PILE: f64 = 2.0;
+
 /// The piles of `level`, which lies at `elevation`: its columns whose head is not above it,
 /// numbered row by row from the top of the drawing down, each row from left to right.
 pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6)))
+        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE)))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -439,6 +443,11 @@ mod tests {
         assert_eq!((piles[0].head, piles[0].tip, piles[0].profile.as_str(), piles[0].grade.as_deref()), (-0.93, -18.93, "Ø300", Some("C35/45")));
         // of another level: none
         assert!(super::piles(&model(), "first", 3.0).is_empty());
+        // a short post between a floor and the beam under it is a column
+        let grid = TileGrid::default();
+        let mut posts = Model::new(grid);
+        posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.4), end: DVec3::new(0.0, 0.0, 2.98), profile: ProfileDef::steel("HEM 180").unwrap(), roll: 0.0, role: Default::default() }))).unwrap();
+        assert!(super::piles(&posts, "first", 3.0).is_empty());
     }
 
     #[test]

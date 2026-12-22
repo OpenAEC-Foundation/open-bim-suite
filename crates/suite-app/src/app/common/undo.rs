@@ -203,15 +203,20 @@ impl App {
 
     /// The modelled project as it is now, its elements being `model`.
     pub(crate) fn modelled_step_of(&self, model: Arc<bim_core::Model>) -> Step {
+        // what did not change since the last step is shared with it: a step costs what it changed
+        fn kept<T: Clone + PartialEq>(before: &Option<Arc<T>>, now: &T) -> Option<Arc<T>> {
+            Some(before.as_ref().filter(|b| ***b == *now).cloned().unwrap_or_else(|| Arc::new(now.clone())))
+        }
+        let base = &self.modeller.base;
         Step {
             model,
             taken: self.modeller.taken.clone(),
             mesh_changes: self.modeller.mesh_changes.clone(),
             project_file: self.modeller.project_file.clone(),
-            levels: Arc::new(self.document.levels().to_vec()),
-            library: Some(Arc::new(self.library.clone())),
-            standard: Some(Arc::new(self.standard.clone())),
-            house: Some(Arc::new(self.house.clone())),
+            levels: if self.document.levels() == base.levels.as_slice() { base.levels.clone() } else { Arc::new(self.document.levels().to_vec()) },
+            library: kept(&base.library, &self.library),
+            standard: kept(&base.standard, &self.standard),
+            house: kept(&base.house, &self.house),
             annotations: Some(match &self.modeller.base.annotations {
                 Some(kept) if self.document.annotations_are(kept) => kept.clone(),
                 _ => Arc::new(self.document.annotations()),

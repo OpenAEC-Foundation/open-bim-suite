@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod connectors;
+mod held;
 mod nodes;
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
@@ -43,7 +44,7 @@ pub struct Part {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub grid: TileGrid,
-    elements: BTreeMap<ElementId, Element>,
+    elements: BTreeMap<ElementId, held::Held>,
     next: u64,
     /// The grid lines the project is set out on (see [`crate::datum`]).
     #[serde(default)]
@@ -114,18 +115,18 @@ impl Model {
     }
 
     pub fn get(&self, id: ElementId) -> Option<&Element> {
-        self.elements.get(&id)
+        self.elements.get(&id).map(|e| &**e)
     }
 
     /// The elements in id order.
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
-        self.elements.values()
+        self.elements.values().map(|e| &**e)
     }
 
     fn index(&self) -> &Index {
         self.index.0.get_or_init(|| {
             let mut index = Index::default();
-            for e in self.elements.values() {
+            for e in self.iter() {
                 match &e.shape {
                     Shape::Connection(c) => {
                         let mut members: Vec<ElementId> = c.members().collect();
@@ -162,7 +163,7 @@ impl Model {
 
     /// The connections element `id` is a member of, in id order.
     pub fn connections_of(&self, id: ElementId) -> impl Iterator<Item = &Element> {
-        self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.elements.get(c))
+        self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.get(*c))
     }
 
     /// The joints wall `id` makes with other walls, as they are made: at its start and end per
@@ -170,7 +171,7 @@ impl Model {
     /// corner, running through, stopping at a face, cut, or left unjoined). Empty for an element
     /// that is no wall or meets none.
     pub fn wall_joints(&self, id: ElementId) -> Vec<crate::joins::WallJoint> {
-        self.elements.get(&id).and_then(|e| crate::joins::wall_join(self, e)).map(|j| j.joints).unwrap_or_default()
+        self.get(id).and_then(|e| crate::joins::wall_join(self, e)).map(|j| j.joints).unwrap_or_default()
     }
 
     /// The walls that may reach into the box from `lo` to `hi` in plan (in the project's own
@@ -180,7 +181,7 @@ impl Model {
         let cell = |v: f64| (v / CELL).floor() as i64;
         let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
         if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
-            return self.elements.values().filter(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))).collect();
+            return self.iter().filter(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))).collect();
         }
         let index = self.index();
         let mut ids: Vec<ElementId> = index.long_walls.clone();
@@ -191,7 +192,7 @@ impl Model {
         }
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter().filter_map(|id| self.elements.get(&id)).collect()
+        ids.into_iter().filter_map(|id| self.get(id)).collect()
     }
 
     /// Adds `element` under a new id, if it evaluates; a refusal leaves the model as it was.
@@ -202,7 +203,7 @@ impl Model {
         element.kind_data.issued_afresh();
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
-        self.elements.insert(id, element);
+        self.elements.insert(id, held::Held::new(element));
         self.index = Kept::default();
         self.next = id.0 + 1;
         Ok(id)
@@ -212,7 +213,7 @@ impl Model {
     /// so nothing is lost; its evaluation reports the refusal.
     pub fn insert(&mut self, element: Element) {
         self.next = self.next.max(element.id.0 + 1);
-        self.elements.insert(element.id, element);
+        self.elements.insert(element.id, held::Held::new(element));
         self.index = Kept::default();
     }
 
@@ -241,7 +242,7 @@ impl Model {
             return Ok(());
         }
         self.evaluate_element(&element)?;
-        self.elements.insert(element.id, element);
+        self.elements.insert(element.id, held::Held::new(element));
         self.index = Kept::default();
         Ok(())
     }
@@ -280,21 +281,20 @@ impl Model {
     /// Removes an element and the connections that join it (of any number of members); returns
     /// what was removed.
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
-        let Some(element) = self.elements.remove(&id) else { return Vec::new() };
+        let Some(element) = self.elements.remove(&id).map(held::Held::take) else { return Vec::new() };
         self.index = Kept::default();
         let joined: Vec<ElementId> = self
-            .elements
-            .values()
+            .iter()
             .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id)))
             .map(|e| e.id)
             .collect();
-        std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect()
+        std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j).map(held::Held::take))).collect()
     }
 
     /// The point where a join's members meet, in the project frame: the end of its second member
     /// nearest the first's axis. `None` for a cut, or a join whose members are gone.
     pub fn join_node(&self, id: ElementId) -> Option<glam::DVec3> {
-        let Shape::Connection(c) = &self.elements.get(&id)?.shape else { return None };
+        let Shape::Connection(c) = &self.get(id)?.shape else { return None };
         if c.kind == ConnectionKind::Cut {
             return None;
         }
@@ -316,14 +316,14 @@ impl Model {
 
     /// The kind of linear element `id`, none for any other element.
     fn kind_of(&self, id: ElementId) -> Option<LinearKind> {
-        self.elements.get(&id)?.linear_kind()
+        self.get(id)?.linear_kind()
     }
 
     /// The connectors of a point element in the frame of tile (0, 0), each with the run that ends
     /// on it when one does: a run of the connector's kind and of its service (the appliance's own
     /// service when the connector has none; a run or a connector of no service takes any).
     pub fn connectors(&self, id: ElementId) -> Vec<(crate::element::Connector, Option<ElementId>)> {
-        let Some(e) = self.elements.get(&id) else { return Vec::new() };
+        let Some(e) = self.get(id) else { return Vec::new() };
         let Shape::Point(p) = &e.shape else { return Vec::new() };
         let offset = self.grid.origin(e.tile);
         p.connectors()
@@ -332,7 +332,7 @@ impl Model {
                 c.at += offset;
                 c.service = c.service.or(e.service);
                 let kind = LinearKind::of_service(c.role);
-                let run = self.elements.values().find(|r| {
+                let run = self.iter().find(|r| {
                     let Ok(l) = self.member(r.id) else { return false };
                     r.linear_kind() == kind && serves(r.service, c.service) && (l.start.distance(c.at) < TOUCH || l.end.distance(c.at) < TOUCH)
                 });
@@ -347,7 +347,7 @@ impl Model {
         let Some(kind) = run.linear_kind().filter(|k| k.is_service()) else { return Vec::new() };
         let Ok(line) = self.member(id) else { return Vec::new() };
         let mut ends = vec![line.start, line.end];
-        for other in self.elements.values() {
+        for other in self.iter() {
             if other.id == id { continue; }
             if ends.is_empty() { break; }
             if let Shape::Point(p) = &other.shape {
@@ -372,13 +372,13 @@ impl Model {
     /// part of one.
     pub fn network(&self, id: ElementId) -> Vec<ElementId> {
         // what `id` is, or what a connection of it joins: it says which linear elements count
-        let anchor = self.kind_of(id).or_else(|| match &self.elements.get(&id)?.shape {
+        let anchor = self.kind_of(id).or_else(|| match &self.get(id)?.shape {
             Shape::Connection(c) => self.kind_of(c.primary),
             _ => None,
         });
         let counts = |k: LinearKind| anchor.map_or(k.is_service(), |a| a.runs_with(k));
         let runs: Vec<(ElementId, LinearDef, LinearKind, Option<crate::element::Service>)> =
-            self.elements.values().filter_map(|e| Some((e.id, self.member(e.id).ok()?, e.linear_kind().filter(|k| counts(*k))?, e.service))).collect();
+            self.iter().filter_map(|e| Some((e.id, self.member(e.id).ok()?, e.linear_kind().filter(|k| counts(*k))?, e.service))).collect();
         let is_run = |id: &ElementId| runs.iter().any(|(r, ..)| r == id);
         // what touches what
         let mut links: Vec<(ElementId, ElementId)> = Vec::new();
@@ -390,7 +390,7 @@ impl Model {
                 }
             }
         }
-        for e in self.elements.values() {
+        for e in self.iter() {
             match &e.shape {
                 Shape::Connection(c) if is_run(&c.primary) && is_run(&c.secondary) => links.extend(c.members().map(|member| (e.id,member))),
                 Shape::Point(_) if anchor.is_none_or(LinearKind::is_service) => links.extend(self.connectors(e.id).into_iter().filter_map(|(_, run)| Some((e.id, run?)))),
@@ -430,8 +430,7 @@ impl Model {
     /// Returns the joins added and removed.
     pub fn update_joins(&mut self, name: &str, changed: Option<&[ElementId]>) -> (Vec<ElementId>, Vec<ElementId>) {
         let broken: Vec<ElementId> = self
-            .elements
-            .values()
+            .iter()
             .filter_map(|e| match &e.shape {
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut => {
                     matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin)).then_some(e.id)
@@ -451,7 +450,7 @@ impl Model {
         // the ends joined already, and the pairs joined already
         let mut taken: std::collections::HashSet<(ElementId, MemberEnd)> = Default::default();
         let mut paired: std::collections::HashSet<(ElementId, ElementId)> = Default::default();
-        for e in self.elements.values() {
+        for e in self.iter() {
             let Shape::Connection(c) = &e.shape else { continue };
             for a in c.members() {
                 for b in c.members().filter(|b| *b > a) { paired.insert((a,b)); }
@@ -464,7 +463,7 @@ impl Model {
                 }
             }
         }
-        let linear: Vec<(ElementId, LinearDef)> = self.elements.values().filter_map(|e| Some((e.id, self.member(e.id).ok()?))).collect();
+        let linear: Vec<(ElementId, LinearDef)> = self.iter().filter_map(|e| Some((e.id, self.member(e.id).ok()?))).collect();
         let radii: Vec<std::cell::OnceCell<f64>> = (0..linear.len()).map(|_| Default::default()).collect();
         let mut added = Vec::new();
         for (id, me) in &linear {
@@ -476,7 +475,7 @@ impl Model {
                 if changed.is_some_and(|c| !c.contains(id) && !c.contains(&other)) {
                     continue;
                 }
-                let service = |id: &ElementId| self.elements.get(id).and_then(|e| e.service);
+                let service = |id: &ElementId| self.get(*id).and_then(|e| e.service);
                 let (mine, theirs) = (service(id), service(&other));
                 let (Some(mine_kind), Some(other_kind)) = (self.kind_of(*id), self.kind_of(other)) else { continue };
                 let Some(kind) = auto_kind((mine_kind, me), (other_kind, &def), other_end) else { continue };
@@ -485,8 +484,8 @@ impl Model {
                     (ConnectionKind::Butt, Some(_)) if profile_area(me) > profile_area(&def) => (*id, other),
                     _ => (other, *id),
                 };
-                let number = self.elements.values().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
-                let level = self.elements.get(id).and_then(|e| e.level.clone());
+                let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                let level = self.get(*id).and_then(|e| e.level.clone());
                 let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(kind, primary, secondary)));
                 // a fitting is of the service of its runs
                 joint.service = mine.or(theirs).filter(|_| kind.is_fitting());
@@ -523,7 +522,7 @@ impl Model {
         paired: &std::collections::HashSet<(ElementId, ElementId)>,
     ) -> Option<(ElementId, Option<MemberEnd>, LinearDef)> {
         // two runs of different services are never joined
-        let service = |id: ElementId| self.elements.get(&id).and_then(|e| e.service);
+        let service = |id: ElementId| self.get(id).and_then(|e| e.service);
         let mine = service(id);
         let my_kind = self.kind_of(id)?;
         let apart = |o: ElementId| {
@@ -571,7 +570,7 @@ impl Model {
     /// The elements per tile.
     pub fn tiles(&self) -> BTreeMap<TileKey, Vec<ElementId>> {
         let mut tiles: BTreeMap<TileKey, Vec<ElementId>> = BTreeMap::new();
-        for e in self.elements.values() {
+        for e in self.iter() {
             tiles.entry(e.tile).or_default().push(e.id);
         }
         tiles
@@ -579,7 +578,7 @@ impl Model {
 
     /// The solids of element `id`, in its tile's frame.
     pub fn evaluate(&self, id: ElementId) -> Result<Vec<Part>, Refusal> {
-        self.evaluate_element(self.elements.get(&id).ok_or(Refusal::Missing)?)
+        self.evaluate_element(self.get(id).ok_or(Refusal::Missing)?)
     }
 
     /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Worked
@@ -587,7 +586,7 @@ impl Model {
     pub fn volumes(&self) -> (f64, f64) {
         *self.index().volumes.get_or_init(|| {
             let (mut walls, mut slabs) = (0.0, 0.0);
-            for e in self.elements.values() {
+            for e in self.iter() {
                 let Shape::Planar(p) = &e.shape else { continue };
                 let sum = match p.form {
                     PlanarForm::Wall { .. } => &mut walls,
@@ -673,7 +672,7 @@ impl Model {
         let length = start.distance(end);
         let Some(along) = (end - start).try_normalize() else { return Vec::new() };
         let mut out = Vec::new();
-        for e in self.index().openings.iter().filter_map(|id| self.elements.get(id)) {
+        for e in self.index().openings.iter().filter_map(|id| self.get(*id)) {
             let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { continue };
             let at = p.at + self.grid.offset(e.tile, target.tile);
             let from_start = at.truncate() - start;
@@ -694,7 +693,7 @@ impl Model {
     /// The openings of wall or system `id`: its own and those of the doors and windows standing
     /// in it.
     pub fn openings_of(&self, id: ElementId) -> Vec<Opening> {
-        let Some(e) = self.elements.get(&id) else { return Vec::new() };
+        let Some(e) = self.get(id) else { return Vec::new() };
         let own = match &e.shape {
             Shape::Planar(p) => p.openings.clone(),
             Shape::System(s) => s.openings.clone(),
@@ -710,7 +709,7 @@ impl Model {
     pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let parts = self.body_with_openings(element)?;
         // a wall under a roof or a floor: up to its underside
-        match element.under.filter(|id| *id != element.id).and_then(|id| self.elements.get(&id)) {
+        match element.under.filter(|id| *id != element.id).and_then(|id| self.get(id)) {
             Some(above) if matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
             _ => Ok(parts),
         }
@@ -913,7 +912,7 @@ impl Model {
     /// `parts` of `target` with the body of element `cutter` taken out. A part the cutter takes
     /// wholly goes; when nothing is left, or the cutter does not reach the target, it is refused.
     fn cut(&self, parts: &[Part], target: &Element, cutter: ElementId) -> Result<Vec<Part>, Refusal> {
-        let tool = self.elements.get(&cutter).ok_or(Refusal::Missing)?;
+        let tool = self.get(cutter).ok_or(Refusal::Missing)?;
         let offset = self.grid.offset(tool.tile, target.tile);
         let tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
         if !tools.iter().any(|t| parts.iter().any(|p| overlaps(t, &p.solid))) {
@@ -929,7 +928,7 @@ impl Model {
     /// a wall's head). Two slabs: square, the thicker one running through (of two equally thick,
     /// the one with the lower id). Refused when either is no wall or slab, or they do not meet.
     pub fn line_join_default(&self, a: ElementId, b: ElementId) -> Result<ConnectionDef, Refusal> {
-        let planar = |id: ElementId| match self.elements.get(&id).map(|e| &e.shape) {
+        let planar = |id: ElementId| match self.get(id).map(|e| &e.shape) {
             Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. })) => Ok((true, p.total_thickness())),
             Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { .. }, .. })) => Ok((false, p.total_thickness())),
             Some(_) => Err(Refusal::WallJoin),
@@ -969,7 +968,7 @@ impl Model {
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
             ConnectionKind::Cut => {
-                let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
+                let target = self.get(c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
                 self.cut(&parts, target, c.primary).map(|_| ())
             }
@@ -1005,13 +1004,13 @@ impl Model {
 
     /// Whether a connection joins a building system (its other member must be one too).
     fn joins_systems(&self, c: &ConnectionDef) -> bool {
-        [c.primary, c.secondary].iter().any(|id| matches!(self.elements.get(id).map(|e| &e.shape), Some(Shape::System(_))))
+        [c.primary, c.secondary].iter().any(|id| matches!(self.get(*id).map(|e| &e.shape), Some(Shape::System(_))))
     }
 
     /// A member of a connection: its definition in the frame of tile (0, 0), so both members
     /// share one frame.
     fn member(&self, id: ElementId) -> Result<LinearDef, Refusal> {
-        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let e = self.get(id).ok_or(Refusal::Missing)?;
         let Shape::Linear(l) = &e.shape else { return Err(Refusal::NotLinear) };
         let offset = self.grid.origin(e.tile);
         Ok(LinearDef { start: l.start + offset, end: l.end + offset, ..l.clone() })
@@ -1021,7 +1020,7 @@ impl Model {
     /// a base plate stands on: a block a metre square from the slab's underside to its top.
     /// Refused where the foot is not on the slab: beside its outline, or not at its top.
     fn slab_under(&self, id: ElementId, column: &LinearDef) -> Result<LinearDef, Refusal> {
-        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let e = self.get(id).ok_or(Refusal::Missing)?;
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, thickness, .. }) = &e.shape else { return Err(Refusal::NotLinear) };
         let offset = self.grid.origin(e.tile);
         let foot = if column.start.z <= column.end.z { column.start } else { column.end };
@@ -1240,6 +1239,26 @@ mod tests {
     fn add(model: &mut Model, shape: Shape) -> ElementId {
         let grid = model.grid;
         model.add(Element::in_project(&grid, "e", None, shape)).unwrap()
+    }
+
+    #[test]
+    fn a_copy_of_the_model_shares_the_elements_until_one_of_them_changes() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, beam(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0)));
+        let b = add(&mut m, beam(DVec3::new(0.0, 5.0, 0.0), DVec3::new(4.0, 5.0, 0.0)));
+        let before = m.clone();
+        let mut e = m.get(a).unwrap().clone();
+        e.name = "Edge beam".into();
+        m.replace(e).unwrap();
+        assert!(!m.elements[&a].same(&before.elements[&a]) && m.elements[&b].same(&before.elements[&b]));
+        // the copy is as it was, and an element taken out of one stays in the other
+        assert_ne!(before.get(a).unwrap().name, "Edge beam");
+        assert_ne!(m, before);
+        assert_eq!(m.remove(b).len(), 1);
+        assert!(m.get(b).is_none() && before.get(b).is_some());
+        // it is stored as an element is
+        let text = serde_json::to_string(&before).unwrap();
+        assert_eq!(serde_json::from_str::<Model>(&text).unwrap(), before);
     }
 
     #[test]
