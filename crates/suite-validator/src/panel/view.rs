@@ -130,10 +130,6 @@ pub impl App {
     fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
         let p = self.theme.palette();
         let state = &self.collab;
-        // the check results enlarged: they take the whole panel
-        if state.tab == Tab::Checks && state.results_full && !state.checked.is_empty() && !state.checking {
-            return self.collab_checks(look, l);
-        }
         let count = |n: usize| if n == 0 { String::new() } else { format!(" {n}") };
         let failed: usize = state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications).filter(|s| s.status == ValidationStatus::Failed).count();
         // what the panel does, on the bar that stands out: three to a bar
@@ -169,6 +165,10 @@ pub impl App {
             super::slide::slide_choice(look, super::slide::Weight::Setting, &choices, &tips, 4, state.on_click, |c| go(Event::OnClick(c))),
         ]
         .spacing(4);
+        // the check results enlarged: they take the panel, under what a click on them does
+        if state.tab == Tab::Checks && state.results_full && !state.checked.is_empty() && !state.checking {
+            return column![on_click, w::divider(look), self.collab_checks(look, l)].spacing(GAP).height(Length::Fill).into();
+        }
         // the models of the project, as the viewer's explorer has them: shown or not (more are
         // added with the ribbon's own button)
         let mut models = column![].spacing(2);
