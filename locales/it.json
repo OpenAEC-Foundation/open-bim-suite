@@ -2636,6 +2636,12 @@
     "Select all instances: visible in view": "Seleziona tutte le istanze: visibili nella vista",
     "Instances in view": "Istanze nella vista",
     "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Seleziona tutti gli elementi dello stesso tipo della selezione, in tutto il progetto: tutte le porte di questo tipo, tutti i muri di questo tipo.",
-    "Selects every element of the same type that the view shows now.": "Seleziona tutti gli elementi dello stesso tipo che la vista mostra ora."
+    "Selects every element of the same type that the view shows now.": "Seleziona tutti gli elementi dello stesso tipo che la vista mostra ora.",
+    "Reveal hidden elements": "Mostra elementi nascosti",
+    "Unhide": "Scopri",
+    "Stop revealing hidden elements": "Non mostrare più gli elementi nascosti",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Mostra ciò che è nascosto in magenta e il resto attenuato, per vedere cosa la vista tralascia. Seleziona un elemento nascosto e scegli Scopri per riportarlo.",
+    "Brings the selected hidden elements back into the view.": "Riporta nella vista gli elementi nascosti selezionati.",
+    "Hidden elements revealed · select one and choose Unhide": "Elementi nascosti mostrati · selezionane uno e scegli Scopri"
   }
 }

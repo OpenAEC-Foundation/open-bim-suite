@@ -49,7 +49,7 @@ pub impl Message {
             PlaneMove(_) | PlaneSlider(_) | ToggleExplode | ExplodeMode(_) | Explode(..) | ResetExplode | Measure(_) |
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
-            SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ContextMenu(_) | CloseContextMenu |
+            SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ToggleRevealHidden | UnhideSelection | ContextMenu(_) | CloseContextMenu |
             Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements |
             // a drawing the page around the viewer lays under the model
             UnderlayRead(..)

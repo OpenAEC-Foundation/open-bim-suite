@@ -491,6 +491,10 @@ pub enum Message {
     IsolateSelection,
     /// Show every element that Hide or Isolate hid.
     ShowAllElements,
+    /// Reveal hidden elements on or off: what is hidden shows in one colour, the rest faint.
+    ToggleRevealHidden,
+    /// The selected elements show again in the view (while hidden ones are revealed).
+    UnhideSelection,
     /// An item of the right-click menu; the menu closes.
     ContextMenu(MenuItem),
     /// A click beside the right-click menu: it closes.

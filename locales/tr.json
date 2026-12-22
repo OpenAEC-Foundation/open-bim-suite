@@ -2636,6 +2636,12 @@
     "Select all instances: visible in view": "Tüm örnekleri seç: görünümde görünenler",
     "Instances in view": "Görünümdeki örnekler",
     "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Seçili olanla aynı tipteki tüm öğeleri tüm projede seçer: bu kapı tipindeki tüm kapılar, bu duvar tipindeki tüm duvarlar.",
-    "Selects every element of the same type that the view shows now.": "Görünümün şu anda gösterdiği aynı tipteki tüm öğeleri seçer."
+    "Selects every element of the same type that the view shows now.": "Görünümün şu anda gösterdiği aynı tipteki tüm öğeleri seçer.",
+    "Reveal hidden elements": "Gizli öğeleri göster",
+    "Unhide": "Görünür yap",
+    "Stop revealing hidden elements": "Gizli öğeleri göstermeyi bırak",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Gizli olanı macenta, geri kalanı soluk gösterir; böylece görünümün neyi dışarıda bıraktığını görürsünüz. Geri getirmek için gizli bir öğe seçip Görünür yap'ı seçin.",
+    "Brings the selected hidden elements back into the view.": "Seçili gizli öğeleri görünüme geri getirir.",
+    "Hidden elements revealed · select one and choose Unhide": "Gizli öğeler gösteriliyor · birini seçip Görünür yap'ı seçin"
   }
 }

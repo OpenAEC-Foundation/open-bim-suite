@@ -796,6 +796,8 @@ pub impl App {
                     MenuItem::Hide => Message::HideSelection,
                     MenuItem::Isolate => Message::IsolateSelection,
                     MenuItem::ShowAll => Message::ShowAllElements,
+                    MenuItem::RevealHidden => Message::ToggleRevealHidden,
+                    MenuItem::Unhide => Message::UnhideSelection,
                     MenuItem::SelectInstances => {
                         self.select_instances();
                         return Task::none();
@@ -1592,6 +1594,8 @@ pub impl App {
             Message::HideSelection => self.hide_selection(),
             Message::IsolateSelection => self.isolate_selection(),
             Message::ShowAllElements => self.show_all_elements(),
+            Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
+            Message::UnhideSelection => self.unhide_selection(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {

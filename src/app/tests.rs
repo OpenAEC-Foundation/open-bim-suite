@@ -616,6 +616,46 @@ fn show_all_clears_hidden() {
 }
 
 #[test]
+fn hidden_elements_revealed_show_in_their_colour_and_are_made_to_show_again() {
+    let mut app = App::default();
+    app.set_model(two_squares());
+    let look = |app: &App, id: u64| {
+        let unit = app.explode_index.as_ref().and_then(|i| i.element_unit(id)).expect("unit");
+        app.unit_looks.get(unit).copied().unwrap_or([0.0; 4])
+    };
+    app.click(Some(Pickable::Element(20)), false);
+    let _ = app.update(Message::HideSelection);
+    assert_eq!(element_flags(&app, 20) & UNIT_HIDDEN, UNIT_HIDDEN);
+    assert!(!app.selection_hidden(), "nothing is selected");
+    // revealed: the hidden one is drawn again, in magenta; the one that shows is faint
+    let _ = app.update(Message::ToggleRevealHidden);
+    assert!(app.reveal_hidden);
+    assert_eq!(element_flags(&app, 20) & UNIT_HIDDEN, 0, "drawn, to be seen and picked");
+    let [r, g, b] = suite_app::app::selecting::REVEALED;
+    let magenta = ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;
+    assert_eq!(look(&app, 20), [magenta, magenta, 0.0, 0.0]);
+    assert_eq!(look(&app, 10), [0.0, 0.0, 0.0, 1.0], "halftone");
+    assert!(app.hidden.len() == 1, "it is still hidden in the view itself");
+    // hiding the other one while revealed turns it magenta too
+    app.click(Some(Pickable::Element(10)), false);
+    assert!(!app.selection_hidden());
+    let _ = app.update(Message::HideSelection);
+    assert_eq!(look(&app, 10)[0], magenta);
+    // Unhide brings the selected hidden one back: faint as the rest, and no longer hidden
+    app.click(Some(Pickable::Element(20)), false);
+    assert!(app.selection_hidden());
+    let _ = app.update(Message::UnhideSelection);
+    assert_eq!(look(&app, 20), [0.0, 0.0, 0.0, 1.0]);
+    assert!(app.hidden.len() == 1 && !app.selection_hidden());
+    // the mode off: the view as it is now, one shown as it was and one hidden
+    let _ = app.update(Message::ToggleRevealHidden);
+    assert!(!app.reveal_hidden);
+    assert_eq!(element_flags(&app, 20) & UNIT_HIDDEN, 0);
+    assert_eq!(look(&app, 20), [0.0; 4]);
+    assert_eq!(element_flags(&app, 10) & UNIT_HIDDEN, UNIT_HIDDEN);
+}
+
+#[test]
 fn fitting_frames_the_model_not_a_stray_far_away() {
     use crate::model::Layer;
     // a slab of 200 triangles from 0,0 to 10,10, and one triangle a thousand kilometres away

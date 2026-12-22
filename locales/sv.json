@@ -2636,6 +2636,12 @@
     "Select all instances: visible in view": "Markera alla förekomster: synliga i vyn",
     "Instances in view": "Förekomster i vyn",
     "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Markerar alla element av samma typ som det markerade, i hela projektet: alla dörrar av den här typen, alla väggar av den här typen.",
-    "Selects every element of the same type that the view shows now.": "Markerar alla element av samma typ som vyn visar nu."
+    "Selects every element of the same type that the view shows now.": "Markerar alla element av samma typ som vyn visar nu.",
+    "Reveal hidden elements": "Visa dolda element",
+    "Unhide": "Ta fram",
+    "Stop revealing hidden elements": "Sluta visa dolda element",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Visar det dolda i magenta och resten blekt, så att du ser vad vyn utelämnar. Markera ett dolt element och välj Ta fram för att hämta tillbaka det.",
+    "Brings the selected hidden elements back into the view.": "Hämtar tillbaka de markerade dolda elementen till vyn.",
+    "Hidden elements revealed · select one and choose Unhide": "Dolda element visas · markera ett och välj Ta fram"
   }
 }
