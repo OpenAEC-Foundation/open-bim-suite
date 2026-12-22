@@ -129,6 +129,20 @@ fn makes_floor_plans_of_levels_named_after_them() {
     assert_eq!(document.plans().len(), 1);
 }
 
+#[test]
+fn a_plan_named_after_its_level_is_renamed_with_it() {
+    let mut document = Document::from_model(&model_with(&[("Level 0", 0.0), ("Level 01", 3.0)]));
+    let ground = document.levels()[0].path.clone();
+    let plan = document.add_plan(&ground).unwrap();
+    let ceiling = document.add_plan_of(&ground, PlanKind::Ceiling, "ceiling").unwrap();
+    let own = document.add_plan_of(&ground, PlanKind::Structural, "structure").unwrap();
+    assert!(document.set_view_name(&own, "Foundation plan"));
+    document.set_level(&ground, "Ground floor", 0.0).unwrap();
+    let name = |path: &str| document.plan(path).unwrap().name.clone();
+    assert_eq!((name(&plan), name(&ceiling)), ("Ground floor".to_string(), "Ground floor (ceiling)".to_string()));
+    assert_eq!(name(&own), "Foundation plan", "a name of its own stays");
+}
+
 /// A structural plan cuts as a floor plan and looks deeper; a ceiling plan looks up from its
 /// cut to the next level (or 1 m without one); IFCX keeps the kind.
 #[test]
@@ -505,13 +519,20 @@ fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
     let nodes: Vec<(String, Value)> =
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let written = &nodes.iter().find(|(path, _)| *path == plan).unwrap().1["o3v::view::plan"];
-    assert_eq!(written["shapes"], json!([["rectangle", 1, 4], ["arc", 6, 2]]));
+    assert_eq!(written["shapes"][0], json!(["rectangle", 1, 4]));
+    // an arc with the circle it lies on
+    let arc = &written["shapes"][1];
+    assert_eq!((&arc[0], &arc[1], &arc[2]), (&json!("arc"), &json!(6), &json!(2)));
+    assert_eq!(arc[3]["center"], json!([0.5, 0.5]));
     assert_eq!(written["lines"].as_array().unwrap().len(), 8);
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
     assert_eq!(runs(&again, &plan), runs(&document, &plan));
     assert_eq!(runs(&again, &section), [(ShapeKind::Polyline, 0..3)]);
-    assert_eq!(again.view_lines(&plan), document.view_lines(&plan));
+    // (an arc's lines are made of its circle again, so they are the same but for rounding)
+    let (read, drawn) = (again.view_lines(&plan), document.view_lines(&plan));
+    assert_eq!(read.len(), drawn.len());
+    assert!(read.iter().flatten().flatten().zip(drawn.iter().flatten().flatten()).all(|(a, b)| (a - b).abs() < 1e-9), "{read:?}");
     // a view without shapes writes none, and runs that do not fit its lines are not read
     let bare = document.add_plan(&level).unwrap();
     let nodes = document.ifcx_drawing_nodes();

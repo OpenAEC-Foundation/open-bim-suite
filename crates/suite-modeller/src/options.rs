@@ -44,20 +44,8 @@ pub struct Quantities {
 
 /// The quantities of `model`.
 pub fn quantities(model: &bim_core::Model) -> Quantities {
-    let mut q = Quantities { elements: 0, walls: 0.0, slabs: 0.0 };
-    for e in model.iter() {
-        if matches!(e.shape, Shape::Connection(_)) {
-            continue;
-        }
-        q.elements += 1;
-        let volume: f64 = model.evaluate(e.id).map(|parts| parts.iter().map(|p| p.solid.volume()).sum()).unwrap_or(0.0);
-        match &e.shape {
-            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => q.walls += volume,
-            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => q.slabs += volume,
-            _ => {}
-        }
-    }
-    q
+    let (walls, slabs) = model.volumes();
+    Quantities { elements: model.iter().filter(|e| !matches!(e.shape, Shape::Connection(_))).count(), walls, slabs }
 }
 
 /// A refusal of the options, in the interface language.

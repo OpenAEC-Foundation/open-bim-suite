@@ -63,6 +63,12 @@ fn material(m: Material, l: Language) -> &'static str {
     l.text(nl, en)
 }
 
+/// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
+/// that stands on a single element (a base plate, the recesses of a floor): each gets its own.
+fn joins(entry: &Entry, count: usize) -> bool {
+    count == usize::from(entry.joint.members) || (entry.joint.members == 1 && count > 1)
+}
+
 /// Whether a size says nothing while another is off: the depth of a haunch that is not there.
 fn idle(j: &Joint, p: Param) -> bool {
     match p {
@@ -147,7 +153,7 @@ pub impl App {
             ConnectorMessage::Of(m) => self.modeller.connectors.of = Some(m),
             ConnectorMessage::Pick(key, l) => {
                 let Some(entry) = joint::entry(&key) else { return };
-                if self.connector_members().len() == usize::from(entry.joint.members) {
+                if joins(entry, self.connector_members().len()) {
                     self.place_connector(entry, l);
                 } else {
                     self.modeller.refusal = None;
@@ -163,6 +169,9 @@ pub impl App {
     fn place_connector(&mut self, entry: &Entry, l: Language) {
         let ids = self.connector_members();
         let name = l.text2(&entry.nl, &entry.en);
+        if ids.len() > usize::from(entry.joint.members) {
+            return self.place_connector_on_each(entry, &ids, name, l);
+        }
         match self.modeller.model.connect_with(&ids, &entry.joint, name) {
             Ok((id, made)) => {
                 self.modeller.refusal = None;
@@ -180,6 +189,28 @@ pub impl App {
             }
             Err(why) => self.modeller.refusal = Some(why),
         }
+    }
+
+    /// Makes connector `entry` of one element on each of `ids`, and selects them all. Where it
+    /// does not fit is said; does it fit nowhere, the list stays with the reason.
+    fn place_connector_on_each(&mut self, entry: &Entry, ids: &[ElementId], name: &str, l: Language) {
+        let (mut made, mut refused) = (Vec::new(), None);
+        for id in ids {
+            match self.modeller.model.connect_with(&[*id], &entry.joint, name) {
+                Ok((id, _)) => made.push(id),
+                Err(why) => refused = Some(why),
+            }
+        }
+        if made.is_empty() {
+            self.modeller.refusal = refused;
+            return;
+        }
+        self.modeller.refusal = None;
+        self.modeller.connectors = Default::default();
+        self.show_modelled();
+        self.select_modelled_all(&made);
+        let on = l.text("{n} van {m} elementen", "{n} of {m} elements").replace("{n}", &made.len().to_string()).replace("{m}", &ids.len().to_string());
+        self.status = crate::app::Status::Loaded(format!("{name}: {on}"));
     }
 
     /// The list of connectors in the right pane, while it is open.
@@ -200,10 +231,12 @@ pub impl App {
         let wanted = pick.wanted.as_deref().and_then(joint::entry);
         let needs = |n: u8| if n == 1 { l.text("Selecteer 1 element.", "Select 1 element.").to_string() } else { l.text("Selecteer {n} elementen.", "Select {n} elements.").replace("{n}", &n.to_string()) };
         if let Some(entry) = wanted {
-            let ready = count == usize::from(entry.joint.members);
+            let ready = joins(entry, count);
             let label = l.text("Verbinding maken", "Make the connection");
             let make = a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.primary_button(s)).on_press_maybe(ready.then(|| send(ConnectorMessage::Pick(entry.key.clone(), l)))), Role::Button, label);
-            let say = if ready { l.text("De elementen zijn geselecteerd.", "The elements are selected.").to_string() } else { needs(entry.joint.members) };
+            let say = if ready && count > usize::from(entry.joint.members) {
+                l.text("Op elk van de {n} geselecteerde elementen.", "On each of the {n} selected elements.").replace("{n}", &count.to_string())
+            } else if ready { l.text("De elementen zijn geselecteerd.", "The elements are selected.").to_string() } else { needs(entry.joint.members) };
             rows = rows.push(row![picture(entry, 72.0), column![text(l.text2(&entry.nl, &entry.en)).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(say), make].spacing(4)].spacing(8));
         } else if count == 0 {
             rows = rows.push(small(l.text("Selecteer 1 tot 4 staven, wanden of vloeren en kies een verbinding.", "Select 1 to 4 members, walls or floors and pick a connector.").to_string()));

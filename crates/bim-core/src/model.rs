@@ -67,6 +67,8 @@ struct Index {
     walls: std::collections::HashMap<(i64, i64), Vec<ElementId>>,
     /// The walls too long for the grid: looked at for every point.
     long_walls: Vec<ElementId>,
+    /// See [`Model::volumes`], once asked for.
+    volumes: std::sync::OnceLock<(f64, f64)>,
 }
 
 /// The size of the cells walls are found by (metres), and how many cells a wall may lie in.
@@ -578,6 +580,24 @@ impl Model {
     /// The solids of element `id`, in its tile's frame.
     pub fn evaluate(&self, id: ElementId) -> Result<Vec<Part>, Refusal> {
         self.evaluate_element(self.elements.get(&id).ok_or(Refusal::Missing)?)
+    }
+
+    /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Worked
+    /// out once after every change of the elements: a pane may ask for it all the time.
+    pub fn volumes(&self) -> (f64, f64) {
+        *self.index().volumes.get_or_init(|| {
+            let (mut walls, mut slabs) = (0.0, 0.0);
+            for e in self.elements.values() {
+                let Shape::Planar(p) = &e.shape else { continue };
+                let sum = match p.form {
+                    PlanarForm::Wall { .. } => &mut walls,
+                    PlanarForm::Slab { .. } => &mut slabs,
+                    _ => continue,
+                };
+                *sum += self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum());
+            }
+            (walls, slabs)
+        })
     }
 
     fn evaluate_element(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
@@ -1220,6 +1240,32 @@ mod tests {
     fn add(model: &mut Model, shape: Shape) -> ElementId {
         let grid = model.grid;
         model.add(Element::in_project(&grid, "e", None, shape)).unwrap()
+    }
+
+    #[test]
+    fn the_volumes_of_walls_and_slabs_are_kept_until_an_element_changes() {
+        use crate::element::Opening;
+        let mut m = Model::new(TileGrid::default());
+        assert_eq!(m.volumes(), (0.0, 0.0));
+        let wall = |height: f64, openings: Vec<Opening>| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(4.0, 0.0), base: 0.0, height }, thickness: 0.2, openings, build_up: None });
+        let id = add(&mut m, wall(3.0, Vec::new()));
+        add(&mut m, beam(DVec3::new(0.0, 5.0, 3.0), DVec3::new(4.0, 5.0, 3.0)));
+        let outline = vec![DVec2::new(10.0, 0.0), DVec2::new(14.0, 0.0), DVec2::new(14.0, 5.0), DVec2::new(10.0, 5.0)];
+        let slab = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None }));
+        let near = |m: &Model, walls: f64, slabs: f64| {
+            let v = m.volumes();
+            assert!((v.0 - walls).abs() < 1e-9 && (v.1 - slabs).abs() < 1e-9, "{v:?}");
+        };
+        near(&m, 2.4, 5.0);
+        near(&m, 2.4, 5.0);
+        // a window in the wall, and the slab gone
+        let mut e = m.get(id).unwrap().clone();
+        e.shape = wall(3.0, vec![Opening { along: 1.0, sill: 1.0, width: 1.0, height: 1.0, framing: None }]);
+        m.replace(e).unwrap();
+        near(&m, 2.2, 5.0);
+        m.remove(slab);
+        near(&m, 2.2, 0.0);
+        near(&m.clone(), 2.2, 0.0);
     }
 
     #[test]

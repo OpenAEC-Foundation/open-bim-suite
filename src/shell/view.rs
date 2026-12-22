@@ -542,7 +542,8 @@ impl Studio {
                             let c = command(id);
                             ch::MenuItem::Action {
                                 icon: c.icon,
-                                label: c.description(),
+                                // the tool's name, as on its own button: the explanation is cut off in a menu
+                                label: c.label,
                                 shortcut: c.shortcut_label(),
                                 checked: c.kind.is_on(),
                                 danger: c.danger,

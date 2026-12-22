@@ -869,18 +869,25 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
     }
     let pixel = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / DEPTH_PIXELS).max(1e-4);
     let (w, h) = (((hi[0] - lo[0]) / pixel) as usize + 2, ((hi[1] - lo[1]) / pixel) as usize + 2);
-    let mut depth = vec![f32::INFINITY; w * h];
+    let mut depth = vec![(f32::INFINITY, 0.0); w * h];
     for face in faces {
         let polygon = in_front(face);
         for k in 1..polygon.len().saturating_sub(1) {
             draw_depth(&mut depth, (w, h), lo, pixel, [polygon[0], polygon[k], polygon[k + 1]]);
         }
     }
-    // an edge lies on its own faces: it shows unless something is clearly nearer
-    let slack = 0.02 + 4.0 * pixel;
-    let at = |p: [f32; 3]| {
+    // an edge lies on its own faces: it shows unless something is clearly nearer, which in a pixel
+    // of a face that slopes is as much as the face falls in it
+    let clear = |z: f32, x: usize, y: usize| {
+        let (nearest, falls) = depth[y.min(h - 1) * w + x.min(w - 1)];
+        z <= nearest + 0.02 + falls.min(4.0 * pixel)
+    };
+    // what is just nearer may lie beside the edge, in the same pixel (the pixels of a large building
+    // are wide): then the edge is in the open on one side at least
+    let shows = |p: [f32; 3]| {
         let (x, y) = (((p[0] - lo[0]) / pixel) as usize, ((p[1] - lo[1]) / pixel) as usize);
-        depth[y.min(h - 1) * w + x.min(w - 1)]
+        let nearest = depth[y.min(h - 1) * w + x.min(w - 1)].0;
+        clear(p[2], x, y) || (p[2] <= nearest + 0.02 + 4.0 * pixel && (clear(p[2], x + 1, y) || clear(p[2], x.saturating_sub(1), y) || clear(p[2], x, y + 1) || clear(p[2], x, y.saturating_sub(1))))
     };
     let (mut out, mut covered) = (Vec::new(), Vec::new());
     for &[a, b] in edges {
@@ -894,7 +901,7 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
         let mut last = a;
         for k in 0..=steps {
             let p = point(k);
-            let seen = p[2] <= at(p) + slack;
+            let seen = shows(p);
             match run {
                 None => run = Some((p, seen)),
                 Some((s, was)) if was != seen => {
@@ -928,8 +935,9 @@ fn in_front(t: &[[f32; 3]; 3]) -> Vec<[f32; 3]> {
     out
 }
 
-/// Draws a triangle (u, v, depth) into the depth image, keeping the nearest depth per pixel.
-fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
+/// Draws a triangle (u, v, depth) into the depth image, keeping per pixel the nearest depth and how
+/// much the face there falls over a pixel.
+fn draw_depth(depth: &mut [(f32, f32)], (w, h): (usize, usize), lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
     let px = t.map(|c| [(c[0] - lo[0]) / pixel, (c[1] - lo[1]) / pixel, c[2]]);
     let area = (px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]);
     if area.abs() < 1e-9 {
@@ -939,6 +947,8 @@ fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f3
     let x1 = (px.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(w - 1);
     let y0 = px.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
     let y1 = (px.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(h - 1);
+    let (p, q) = (sub(px[1], px[0]), sub(px[2], px[0]));
+    let falls = ((p[2] * q[1] - q[2] * p[1]) / area).abs() + ((q[2] * p[0] - p[2] * q[0]) / area).abs();
     let edge = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
     for y in y0..=y1 {
         for x in x0..=x1 {
@@ -949,8 +959,8 @@ fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f3
             }
             let z = w0 * px[0][2] + w1 * px[1][2] + w2 * px[2][2];
             let cell = &mut depth[y * w + x];
-            if z < *cell {
-                *cell = z;
+            if z < cell.0 {
+                *cell = (z, falls);
             }
         }
     }
@@ -1343,6 +1353,18 @@ mod tests {
         let ceiling = ceiling_at(&model, Shown::all(), 1.5, 3.0);
         assert!(ceiling.below.iter().filter(inside).count() == 0, "{:?}", ceiling.below);
         assert!(!ceiling.below.is_empty());
+    }
+
+    #[test]
+    fn a_plan_of_a_large_building_hides_what_lies_just_under_a_floors_top() {
+        // a duct cast in a floor 200 thick, 60 mm under its top, in a building 150 m long; and a kerb
+        // on the floor, whose foot shows
+        let layers = vec![block("Floor", [0.0, 0.0, 2.0], [150.0, 14.0, 2.2]), block("Duct", [10.0, 4.0, 2.04], [140.0, 4.1, 2.14]), block("Kerb", [10.0, 8.0, 2.2], [140.0, 8.4, 2.35])];
+        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let plan = plan_at(&model, Shown::all(), -0.5, 3.0);
+        let between = |lo: f32, hi: f32| plan.below.iter().filter(|[a, b]| (lo..=hi).contains(&a[1]) && (lo..=hi).contains(&b[1])).map(|[a, b]| (a[0] - b[0]).abs()).sum::<f32>();
+        assert!(between(3.9, 4.2) < 1.0, "the duct is seen through the floor: {}", between(3.9, 4.2));
+        assert!(between(7.9, 8.1) > 129.0 && between(8.3, 8.5) > 129.0);
     }
 
     /// A closed pillow, 0.8 x 0.5 m at `(x, y)`, its widest ring at height `z` and 0.1 m above and

@@ -60,12 +60,14 @@ use std::iter::once;
 
 mod assembly;
 mod corner;
+mod kept;
 mod lying;
 mod shaped;
 mod tee;
 
 pub(crate) use corner::{connection, connection_node, joined_parts};
 pub(crate) use lying::{deck, slab_seams};
+pub use lying::turned;
 pub use assembly::{assemblies, mark, Assembly};
 pub use corner::{corners, joined_frame, joined_units, Meeting};
 pub use tee::{tees, Abutment, Tees};
@@ -577,6 +579,9 @@ pub fn grid_linear(s: &SystemDef, column: usize, row: Option<usize>) -> Option<c
 
 /// The members and panels of system `s`, face by face.
 pub fn parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
+    if s.lies() {
+        return kept::parts(s, |s| build(s, &Ends::default()));
+    }
     build(s, &Ends::default())
 }
 

@@ -246,7 +246,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         ModelTool::Slab => vec![thickness, (F::Offset, l.text("Bovenkant", "Top height"))],
         ModelTool::Stair => vec![width, height, (F::Sill, l.text("Aantal optreden", "Risers")), (F::Depth, l.text("Aantrede", "Going")), base],
         ModelTool::Linear(kind) => match reference(kind) {
-            Reference::Stands => vec![width, depth, height, base],
+            Reference::Stands => vec![width, depth, height, base, (F::Sill, l.text("Draaiing (°)", "Turn (°)"))],
             Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height")), (F::Offset, l.text("Stijging", "Rise"))],
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
@@ -273,6 +273,7 @@ fn shown(s: &Settings, field: PlaceField) -> String {
         PlaceField::Offset => m(s.offset),
         // a stair's steps are counted; none typed: as many as its height asks
         PlaceField::Sill if s.sill >= 2.0 && s.sill.fract() == 0.0 => format!("{}", s.sill as u64),
+        PlaceField::Sill if s.sill >= 2.0 => format!("{}", (s.sill * 1000.0).round() / 1000.0),
         PlaceField::Sill => m(s.sill),
     }
 }
@@ -640,6 +641,9 @@ pub impl App {
                 // says that, not what was typed before the type was picked
                 _ if fixed && matches!(tool, ModelTool::Wall | ModelTool::Slab) => match s.kind.as_deref().and_then(|id| bim_core::BuildUpDef::from_library(&self.library, id)) {
                     Some(build_up) => format!("{:.3}", build_up.layers.iter().map(|layer| layer.thickness).sum::<f64>()),
+                    None if tool == ModelTool::Slab && self.library.system_type(s.kind.as_deref().unwrap_or_default()).is_some() => {
+                        self.library.system_type(s.kind.as_deref().unwrap_or_default()).map(|t| format!("{:.3}", t.panels.thickness)).unwrap_or_default()
+                    }
                     None => shown(&s, field),
                 },
                 _ => shown(&s, field),
@@ -737,6 +741,14 @@ pub impl App {
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
                 };
                 choices.extend(self.buildup_choices(role, l));
+                // a floor of slabs, a ceiling of tiles: systems laid in the outline sketched
+                let group = match role {
+                    bim_library::Role::Floor => Some(bim_library::SystemGroup::Floor),
+                    bim_library::Role::Ceiling => Some(bim_library::SystemGroup::Ceiling),
+                    _ => None,
+                };
+                let laid = |c: &Choice| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_some_and(|t| Some(t.group) == group);
+                choices.extend(self.system_choices(Some(true), l).into_iter().filter(laid));
             }
             ModelTool::Linear(kind) if kind.is_member() || kind == bim_core::LinearKind::Pile => {
                 // the library's own types of the kind (a catalogue's among them), then the steel table

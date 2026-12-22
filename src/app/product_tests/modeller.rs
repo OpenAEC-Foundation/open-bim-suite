@@ -3480,6 +3480,99 @@ pub mod placement {
     }
 
     #[test]
+    fn a_column_is_placed_turned_as_its_tool_says() {
+        use bim_core::Shape;
+        let mut app = modelling();
+        let column = ModelTool::Linear(bim_core::LinearKind::Column);
+        app.set_model_tool(Some((column, "Kolom")));
+        place(&mut app, PlaceMessage::Field(PlaceField::Width, "0.5".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Depth, "0.3".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Sill, "22.5".into()));
+        place(&mut app, PlaceMessage::Done);
+        click(&mut app, 2.0, 1.0);
+        let e = app.modeller.model.iter().next().unwrap();
+        let Shape::Linear(l) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.roll.to_degrees() - 22.5).abs() < 1e-9);
+        // the tool goes on with it, and a beam knows no turn
+        assert_eq!(app.modeller.placement.of(column).sill, 22.5);
+        assert!(!suite_modeller::placement::fields(ModelTool::Linear(bim_core::LinearKind::Beam), false, openaec_ui::Language::English).iter().any(|(f, _)| *f == PlaceField::Sill));
+    }
+
+    /// The Slab tool with the hollow-core type on, and the lines drawn through `rings`, finished.
+    fn slab_floor(rings: &[&[(f64, f64)]]) -> crate::app::App {
+        let mut app = modelling();
+        app.start_model_tool(Some((ModelTool::Slab, "Vloer")));
+        let choices = app.kinds(ModelTool::Slab, openaec_ui::Language::English).unwrap();
+        assert!(choices.iter().any(|c| c.id.as_deref() == Some("system.hollow-core-320")));
+        assert!(!choices.iter().any(|c| c.id.as_deref() == Some("system.ceiling-600x600")), "a ceiling is no floor");
+        place(&mut app, PlaceMessage::Kind(Some("system.hollow-core-200".into())));
+        for (k, ring) in rings.iter().enumerate() {
+            // the Line tool is on in a new sketch, and off again once a loop is closed
+            if k > 0 {
+                app.sketch_key('l');
+                app.sketch_key('i');
+            }
+            for p in ring.iter().chain(ring.first()) {
+                app.sketch_place_at(DVec2::new(p.0, p.1));
+            }
+        }
+        let _ = app.update(Message::EditMode);
+        app
+    }
+
+    #[test]
+    fn a_floor_of_slabs_is_sketched_and_its_slabs_bear_on_the_line_drawn_first() {
+        use bim_core::Shape;
+        let shape = |app: &crate::app::App| match app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::System(s) => s,
+            other => panic!("{other:?}"),
+        };
+        // a wedge of a curved building: its back 3.6 long drawn first, along a line that turns up
+        let app = slab_floor(&[&[(0.0, 0.0), (2.88, 2.16), (-0.72, 6.96), (-3.6, 4.8)]]);
+        assert!(app.modeller.sketch.is_none(), "{:?}", app.modeller.refusal);
+        let floor = shape(&app);
+        let along = (floor.end - floor.start).normalize();
+        assert!((along - DVec2::new(0.8, 0.6)).length() < 1e-9, "{along:?}");
+        assert!((floor.start.distance(floor.end) - 3.6).abs() < 1e-9 && (floor.height - 6.0).abs() < 1e-9);
+        // its top at the level, as a slab's is
+        assert_eq!(floor.base, 0.0);
+        let id = app.modeller.model.iter().next().unwrap().id;
+        let parts = app.modeller.model.evaluate(id).unwrap();
+        assert_eq!(parts.iter().filter(|p| p.material.as_deref() == Some("hollow-core-concrete")).count(), 3, "three slabs 1200 wide");
+        // one step back and it is gone
+        let mut app = app;
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), 0);
+        // a shaft drawn in it is an opening along its slabs; one askew is refused
+        let shaft = slab_floor(&[&[(0.0, 0.0), (6.0, 0.0), (6.0, 7.0), (0.0, 7.0)], &[(2.0, 3.0), (3.0, 3.0), (3.0, 4.5), (2.0, 4.5)]]);
+        assert_eq!(shape(&shaft).openings.len(), 1, "{:?}", shaft.modeller.refusal);
+        let askew = slab_floor(&[&[(0.0, 0.0), (6.0, 0.0), (6.0, 7.0), (0.0, 7.0)], &[(2.0, 3.0), (3.0, 3.5), (2.5, 4.5), (1.5, 4.0)]]);
+        assert!(askew.modeller.sketch.as_ref().is_some_and(|s| s.error.is_some()) && askew.modeller.model.len() == 0);
+    }
+
+    #[test]
+    fn the_slabs_of_a_floor_are_turned_by_typing_their_direction() {
+        use bim_core::Shape;
+        use suite_modeller::element_props::ElementField as F;
+        let mut app = slab_floor(&[&[(0.0, 0.0), (6.0, 0.0), (6.0, 4.8), (0.0, 4.8)]]);
+        let slabs = |app: &crate::app::App| {
+            let e = app.modeller.model.iter().next().unwrap();
+            let Shape::System(s) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+            let count = app.modeller.model.evaluate(e.id).unwrap().iter().filter(|p| p.material.as_deref() == Some("hollow-core-concrete")).count();
+            (app.element_field_text(e, F::Turn), s.start.distance(s.end), s.height, count)
+        };
+        let (_, length, height, count) = slabs(&app);
+        assert_eq!((length.round(), (height * 10.0).round(), count), (6.0, 48.0, 5));
+        let _ = app.update(Message::ElementField(F::Turn, "0".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let (_, length, height, count) = slabs(&app);
+        assert_eq!(((length * 10.0).round(), height.round(), count), (48.0, 6.0, 4), "the slabs run the other way over the same floor");
+        let _ = app.update(Message::Undo);
+        assert_eq!(slabs(&app).3, 5);
+    }
+
+    #[test]
     fn a_lying_type_is_laid_in_the_rectangle_between_two_clicks() {
         use bim_core::Shape;
         let mut app = modelling();
@@ -9977,6 +10070,23 @@ pub mod join_finishes {
         let _ = app.update(Message::Undo);
         let _ = app.update(Message::Undo);
         assert!(connectors(&app).is_empty());
+    }
+
+    #[test]
+    fn a_connector_of_one_element_is_made_on_each_of_those_selected_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let post = |x: f64| Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 0.0), end: DVec3::new(x, 0.0, 3.0), profile: ProfileDef::steel("HEA 200").unwrap(), roll: 0.0, role: Default::default() });
+        let posts: Vec<_> = (0..3).map(|i| app.add_element("Column", None, post(f64::from(i) * 4.0)).unwrap()).collect();
+        let _ = app.update(Message::Escape);
+        app.select_modelled_all(&posts);
+        let entry = bim_library::joint::find(Some(1), Some(bim_library::joint::Material::Steel), "").into_iter().next().unwrap();
+        pick_connector(&mut app, &entry.key);
+        assert_eq!(connectors(&app).len(), 3, "refused: {:?}", app.modeller.refusal);
+        assert_eq!(app.selected_modelled().len(), 3, "the connectors made are selected");
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step back takes them all");
+        assert_eq!(app.modeller.model.len(), 3);
     }
 
     #[test]

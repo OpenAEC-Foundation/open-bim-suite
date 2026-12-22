@@ -198,6 +198,8 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::Height) => Some(s.height),
         (Shape::System(s), F::Base) => Some(s.base),
         (Shape::System(s), F::Thickness) => Some(s.panel),
+        // the way the slabs of a floor run, from 0 up to 180
+        (Shape::System(s), F::Turn) if s.lies() => Some(((s.end - s.start).perp().to_angle().to_degrees() + 1e-9).rem_euclid(180.0)),
         (Shape::System(s), F::Width) => Some(s.member.x),
         (Shape::System(s), F::Depth) => Some(s.member.y),
         (Shape::System(s), F::SpacingAlong) => Some(s.spacing.x),
@@ -329,6 +331,12 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
             } else {
                 l.end.z = l.start.z - drop;
             }
+        }
+        // (the line the slabs bear on keeps running the way it did, as near as can be)
+        (Shape::System(s), F::Turn) if s.lies() => {
+            let way = -glam::DVec2::from_angle(v.to_radians()).perp();
+            let way = if way.dot(s.end - s.start) < 0.0 { -way } else { way };
+            *s = bim_core::system::turned(s, way)?;
         }
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => set(height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => set(base),
@@ -1391,6 +1399,9 @@ pub impl App {
         }
         // a floor made as a system: its openings, across it where a wall's are up it
         let lying = matches!(&shape, Shape::System(s) if s.lies());
+        if lying {
+            rows = rows.push(field(l.text("Richting platen (°)", "Slab direction (°)"), F::Turn));
+        }
         if let (true, Some((openings, _))) = (lying, openings_of(&shape)) {
             for i in 0..openings.len() {
                 let round = openings[i].framing.is_some_and(|f| f.round);

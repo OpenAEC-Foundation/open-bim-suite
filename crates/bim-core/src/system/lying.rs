@@ -74,6 +74,26 @@ pub(crate) fn deck(s: &SystemDef) -> Option<Block> {
     Some(Block::new(outline, middle - s.panel / 2.0, middle + s.panel / 2.0))
 }
 
+/// Lying system `s` with its line along `dir`: what it covers stays, its slabs run square to
+/// `dir` and are divided from where it starts that way. Its openings keep their middle.
+pub fn turned(s: &SystemDef, dir: DVec2) -> Option<SystemDef> {
+    let dir = dir.try_normalize()?;
+    let outline = deck(s)?.outline;
+    let (was, up) = ((s.end - s.start).try_normalize()?, dir.perp());
+    let (lo, hi) = outline.iter().map(|p| DVec2::new(p.dot(dir), p.dot(up))).fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+    let start = dir * lo.x + up * lo.y;
+    let openings = s
+        .openings
+        .iter()
+        .map(|o| {
+            let deep = if round(o) { o.width } else { o.height };
+            let middle = s.start + was * (o.along + o.width / 2.0) + was.perp() * (o.sill + deep / 2.0) - start;
+            Opening { along: middle.dot(dir) - o.width / 2.0, sill: middle.dot(up) - deep / 2.0, ..*o }
+        })
+        .collect();
+    Some(SystemDef { start, end: start + dir * (hi.x - lo.x), height: hi.y - lo.y, outline, openings, ..s.clone() })
+}
+
 /// The slabs either side of each joint between two bays of lying system `s`, over the length
 /// they have there within its outline.
 pub(crate) fn slab_seams(s: &SystemDef) -> Vec<[Block; 2]> {

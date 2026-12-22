@@ -1543,6 +1543,8 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
             } else {
                 profile()
             };
+            // what stands is placed turned about its axis, in degrees
+            let roll = if reference(kind) == Reference::Stands { s.sill.to_radians() } else { 0.0 };
             let (start, end) = match reference(kind) {
                 Reference::Stands => {
                     let base = z + s.offset;
@@ -1563,7 +1565,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                     (a + up, b + up + DVec3::Z * (s.offset - fall))
                 }
             };
-            Shape::Linear(LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() })
+            Shape::Linear(LinearDef { start, end, profile, roll, role: kind.service_role() })
         }
         ModelTool::Wall => {
             let base = z + s.offset;
@@ -1586,6 +1588,13 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         }
         ModelTool::Slab => {
             let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
+            // a floor of slabs, its top as high as a slab's; a ceiling of tiles hangs as high as its type says
+            if let Some(t) = s.kind.as_deref().and_then(|id| library.system_type(id)).filter(|t| t.lying.is_some()) {
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: slab_top(z, storey, s) + t.lying.filter(|_| s.role == bim_core::SlabRole::Ceiling).unwrap_or(0.0), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+                if let Some(laid) = rectangle.laid(t) {
+                    return Shape::System(laid);
+                }
+            }
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
             let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: slab_top(z, storey, s), bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
             Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
