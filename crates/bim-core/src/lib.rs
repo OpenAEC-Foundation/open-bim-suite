@@ -16,10 +16,12 @@
 //!   source of truth and never change the definitions.
 
 pub mod boolean;
+pub mod cast_in;
 pub mod datum;
 mod delta;
 pub mod element;
 pub mod exact;
+pub mod group;
 pub mod join;
 pub mod kind_data;
 mod joins;
@@ -27,20 +29,25 @@ mod line_join;
 pub mod mesh;
 pub mod model;
 pub mod nap;
+pub mod numbering;
 pub mod options;
 pub mod pile;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
 pub mod fitted;
+pub mod frame_joints;
 pub mod surface;
 pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;
+pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
+pub use cast_in::{CastIn, CastInKind, FaceHit};
 pub use datum::GridDef;
+pub use group::Group;
 pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
 pub use kind_data::{BarInfo, LinearData, PileInfo};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
@@ -94,6 +101,8 @@ pub enum Refusal {
     BadTileSize,
     /// A boolean would leave nothing.
     Empty,
+    /// The mark asked for an assembly is empty, or another assembly has it.
+    MarkTaken,
     /// A boolean's result could not be put back together as a closed solid.
     BooleanFailed,
     /// An element without a body (a connection) cannot cut or be cut.
@@ -157,6 +166,7 @@ impl Refusal {
             Refusal::NotTouching => "The members do not meet.",
             Refusal::BadTileSize => "The tile size must be whole metres, from 1 m to 100 km.",
             Refusal::Empty => "Nothing would be left.",
+            Refusal::MarkTaken => "Another assembly has this mark.",
             Refusal::BooleanFailed => "The cut could not be made exactly.",
             Refusal::NoBody => "A connection has no body to cut with.",
             Refusal::TwoMembers => "This join takes two members.",

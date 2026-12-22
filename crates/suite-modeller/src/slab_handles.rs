@@ -171,7 +171,7 @@ pub impl App {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };
-        slab(&self.modeller.model.get(id)?.shape).map(|_| id)
+        slab(&self.modeller.model.get(id).filter(|e| e.tilt.is_none())?.shape).map(|_| id)
     }
 
     /// The ray under viewport point (x, y): a point of it and its direction (scene coordinates).

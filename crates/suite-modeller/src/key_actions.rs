@@ -19,6 +19,7 @@ pub impl ModelKey {
             ModelKey::Beam => ModelTool::Linear(bim_core::LinearKind::Beam).label(l),
             ModelKey::System => ModelTool::System.label(l),
             ModelKey::Object => ModelTool::Point.label(l),
+            ModelKey::CastIn => ModelTool::CastIn.label(l),
             ModelKey::Door => ModelTool::Door.label(l),
             ModelKey::Window => ModelTool::Window.label(l),
             ModelKey::Grid => l.text("Stramien", "Grid"),
@@ -38,6 +39,8 @@ pub impl ModelKey {
             ModelKey::Rotate => TransformKind::Rotate.label(l),
             ModelKey::Mirror => TransformKind::Mirror.label(l),
             ModelKey::Align => TransformKind::Align.label(l),
+            ModelKey::Array => TransformKind::Array.label(l),
+            ModelKey::ArrayRadial => TransformKind::ArrayRadial.label(l),
             ModelKey::Delete => l.text("Verwijderen", "Delete"),
             ModelKey::LevelUp => l.text("Niveau hoger", "Level up"),
             ModelKey::LevelDown => l.text("Niveau lager", "Level down"),
@@ -48,6 +51,10 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::Group => l.text("Groeperen", "Group"),
+            ModelKey::Ungroup => l.text("Groep opheffen", "Ungroup"),
+            ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
+            ModelKey::Shaded => l.text("Gearceerd", "Shaded"),
         }
     }
 }
@@ -63,6 +70,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Beam => "model.beam",
         ModelKey::System => "model.system",
         ModelKey::Object => "model.point",
+        ModelKey::CastIn => "model.cast-in",
         ModelKey::Door => "model.door",
         ModelKey::Window => "model.window",
         ModelKey::Grid => "project.grid",
@@ -80,6 +88,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Rotate => "model.rotate",
         ModelKey::Mirror => "model.mirror",
         ModelKey::Align => "model.align",
+        ModelKey::Array => "model.array",
+        ModelKey::ArrayRadial => "model.array-radial",
         ModelKey::Delete => "model.delete",
         ModelKey::ZoomAll => "camera.fit",
         ModelKey::LevelMark => "annotate.level",
@@ -87,6 +97,10 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Trim => "edit.trim",
         ModelKey::Extend => "edit.extend",
         ModelKey::Offset => "edit.offset",
+        ModelKey::Wireframe => "view.wireframe",
+        ModelKey::Shaded => "view.solid",
+        ModelKey::Group => "model.group",
+        ModelKey::Ungroup => "model.ungroup",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
@@ -125,7 +139,10 @@ pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced:
 /// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a
 /// move through the view or the selection.
 pub fn repeatable(key: ModelKey) -> bool {
-    !matches!(key, ModelKey::Select | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::ZoomAll | ModelKey::Delete)
+    !matches!(
+        key,
+        ModelKey::Select | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::ZoomAll | ModelKey::Delete | ModelKey::Wireframe | ModelKey::Shaded
+    )
 }
 
 #[easy_ext::ext(KeyActionsExt)]
@@ -213,6 +230,7 @@ pub impl App {
             ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
             ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
+            ModelKey::CastIn => self.set_model_tool(tool(ModelTool::CastIn)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),
             ModelKey::Window => self.set_model_tool(tool(ModelTool::Window)),
             // GR: the G before it grabbed the selection, which goes back where it was
@@ -271,6 +289,12 @@ pub impl App {
             ModelKey::Rotate => self.begin_transform(TransformKind::Rotate),
             ModelKey::Mirror => self.begin_transform(TransformKind::Mirror),
             ModelKey::Align => self.begin_transform(TransformKind::Align),
+            // nothing to make an array of: AR draws an arc on the view, as it did before
+            ModelKey::Array if self.modeller.transform.is_none() && self.selected_modelled().is_empty() && self.picked_modelled_grids().is_empty() && self.drawn_picked().is_none() => {
+                let _ = self.update(Message::DrawTool(Some(crate::app::drawings::marks::DrawKind::Arc)));
+            }
+            ModelKey::Array => self.begin_transform(TransformKind::Array),
+            ModelKey::ArrayRadial => self.begin_transform(TransformKind::ArrayRadial),
             ModelKey::Delete => {
                 let _ = self.update(Message::DeletePicked);
             }
@@ -278,6 +302,13 @@ pub impl App {
             ModelKey::LevelDown => self.step_level(false),
             ModelKey::ZoomAll => {
                 let _ = self.update(Message::Fit);
+            }
+            // what the view's own commands do, on the letters of the reference modeller
+            ModelKey::Wireframe => {
+                let _ = self.update(Message::Mode(suite_app::viewport::render::RenderMode::Wireframe));
+            }
+            ModelKey::Shaded => {
+                let _ = self.update(Message::Mode(suite_app::viewport::render::RenderMode::Solid));
             }
             // the tools of the drawing shown: they work on a plan or a sheet, and do nothing else
             ModelKey::LevelMark => {
@@ -293,6 +324,12 @@ pub impl App {
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),
+            ModelKey::Group => {
+                crate::groups::GroupsExt::group_selected(self);
+            }
+            ModelKey::Ungroup => {
+                crate::groups::GroupsExt::ungroup_selected(self);
+            }
         }
     }
 }

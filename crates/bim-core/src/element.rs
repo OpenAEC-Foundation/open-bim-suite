@@ -91,6 +91,9 @@ pub enum PointRole {
     Tank,
     Outlet,
     Light,
+    /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
+    /// says which and where; its class is that of the kind.
+    CastIn,
 }
 
 impl PointRole {
@@ -128,6 +131,7 @@ impl PointRole {
             PointRole::Tank => "IfcTank",
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
+            PointRole::CastIn => "IfcDiscreteAccessory",
         }
     }
 
@@ -146,6 +150,7 @@ impl PointRole {
             PointRole::Tank => (DVec3::new(0.6, 0.6, 1.5), 0.0),
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
+            PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }
 }
@@ -1106,9 +1111,91 @@ pub fn arc_of(a: DVec2, b: DVec2, bulge: f64) -> Option<(DVec2, f64, f64, f64)> 
 /// The points of the edge from `a` to `b` with `bulge`, `a` first and without `b`: `a` alone where
 /// it is straight, else the arc in chords.
 pub fn arc_points(a: DVec2, b: DVec2, bulge: f64) -> Vec<DVec2> {
+    arc_chords(a, b, bulge, CHORD_TURN)
+}
+
+/// [`arc_points`] in chords that each turn at most `most` radians.
+fn arc_chords(a: DVec2, b: DVec2, bulge: f64, most: f64) -> Vec<DVec2> {
     let Some((centre, radius, start, turn)) = arc_of(a, b, bulge) else { return vec![a] };
-    let n = ((turn.abs() / CHORD_TURN).ceil() as usize).max(2);
+    let n = ((turn.abs() / most).ceil() as usize).max(2);
     std::iter::once(a).chain((1..n).map(|k| centre + radius * DVec2::from_angle(start + turn * k as f64 / n as f64))).collect()
+}
+
+/// The bulge of the arc from `a` to `b` through `p`; 0 where the three lie on one line.
+pub fn bulge_through(a: DVec2, b: DVec2, p: DVec2) -> f64 {
+    let side = (b - a).perp_dot(p - a);
+    if side.abs() < 1e-9 * a.distance_squared(b).max(1e-12) {
+        return 0.0;
+    }
+    // the angle the chord is seen under from `p` gives how far the arc turns
+    let seen = (a - p).angle_to(b - p).abs();
+    ((std::f64::consts::PI - seen) / 2.0).tan() * -side.signum()
+}
+
+/// The point halfway the arc from `a` to `b` with `bulge` (the middle of the edge when straight).
+pub fn arc_middle(a: DVec2, b: DVec2, bulge: f64) -> DVec2 {
+    let Some((centre, radius, start, turn)) = arc_of(a, b, bulge) else { return (a + b) / 2.0 };
+    centre + radius * DVec2::from_angle(start + turn / 2.0)
+}
+
+/// A corner of a wall's elevation, in fractions of its length and height, and the point the edge
+/// that leaves it passes through when that edge is an arc.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WallCorner {
+    pub at: DVec2,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<DVec2>,
+}
+
+impl WallCorner {
+    /// The corners (fractions) of a ring drawn at its size; `fraction` makes a drawn point one.
+    pub fn ring(corners: &[DVec2], bulges: &[f64], fraction: impl Fn(DVec2) -> DVec2) -> Vec<WallCorner> {
+        let n = corners.len();
+        (0..n)
+            .map(|i| {
+                let bulge = bulges.get(i).copied().unwrap_or(0.0);
+                let through = (bulge.abs() >= STRAIGHT).then(|| fraction(arc_middle(corners[i], corners[(i + 1) % n], bulge)));
+                WallCorner { at: fraction(corners[i]), through }
+            })
+            .collect()
+    }
+
+    /// The corners and the bulges of `ring` at a wall of `size`.
+    pub fn drawn(ring: &[WallCorner], size: DVec2) -> (Vec<DVec2>, Vec<f64>) {
+        let n = ring.len();
+        let bulges = (0..n).map(|i| ring[i].through.map_or(0.0, |p| bulge_through(ring[i].at * size, ring[(i + 1) % n].at * size, p * size))).collect();
+        (ring.iter().map(|c| c.at * size).collect(), bulges)
+    }
+}
+
+/// A wall's arcs are made of chords that each turn at most this far (radians): it is seen from
+/// the side, where a chord shows.
+const WALL_CHORD_TURN: f64 = std::f64::consts::PI / 48.0;
+
+impl Element {
+    /// The rings of a wall's elevation, in fractions of its size: as they are kept, or with their
+    /// arcs made anew at the size the wall has now.
+    pub fn wall_rings(&self) -> std::borrow::Cow<'_, [Vec<DVec2>]> {
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, height, .. }, .. }) = &self.shape else { return (&self.wall_profile[..]).into() };
+        let size = DVec2::new(start.distance(*end), *height);
+        if self.wall_curves.is_empty() || !positive(size.min_element()) {
+            return (&self.wall_profile[..]).into();
+        }
+        let rings: Vec<Vec<DVec2>> = self
+            .wall_curves
+            .iter()
+            .map(|ring| {
+                let (corners, bulges) = WallCorner::drawn(ring, size);
+                let n = corners.len();
+                // (what an arc reaches past the wall's own size is let go)
+                (0..n)
+                    .flat_map(|i| arc_chords(corners[i], corners[(i + 1) % n], bulges[i], WALL_CHORD_TURN))
+                    .map(|p| (p / size).clamp(DVec2::ZERO, DVec2::ONE))
+                    .collect()
+            })
+            .collect();
+        rings.into()
+    }
 }
 
 /// `outline` with its bowed edges in chords: the ring a solid is made of.
@@ -1346,6 +1433,10 @@ pub enum ConnectionKind {
     /// A steel base plate: the secondary (a column) stands on the primary on a plate, a bed of
     /// grout and four anchors (see [`crate::join::BasePlate`]).
     BasePlate(crate::join::BasePlate),
+    /// A steel gusset plate: the secondary (a brace) stops short of the primary's face, and a
+    /// plate welded to that face in the plane of the two is bolted through the brace (see
+    /// [`crate::join::Gusset`]).
+    Gusset(crate::join::Gusset),
     /// A bend between two runs of a building service that meet end to end: both stop short of the
     /// corner and a fitting turns from the one into the other (see [`crate::join::Bend`]).
     Bend(crate::join::Bend),
@@ -1395,7 +1486,7 @@ impl ConnectionKind {
     /// a cut).
     pub fn fixity(&self) -> Option<Fixity> {
         match self {
-            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) => Some(Fixity::Pinned),
+            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) => Some(Fixity::Pinned),
             ConnectionKind::EndPlate(_) | ConnectionKind::Splice(_) => Some(Fixity::Rigid),
             _ => None,
         }
@@ -1589,6 +1680,21 @@ pub struct Element {
     /// Elevation rings in fractions of wall length and height. Empty means rectangular.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wall_profile: Vec<Vec<DVec2>>,
+    /// The same rings by their corners, where an edge of one is an arc: the profile's own chords
+    /// are then made anew from these at the wall's size, so an arc stays one. Empty: no arcs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_curves: Vec<Vec<WallCorner>>,
+    /// What it is when it is cast into another element (an anchor, a sleeve, a plate), and which
+    /// element holds it (see [`crate::cast_in`]). Its shape is a point element then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_in: Option<crate::cast_in::CastIn>,
+    /// Its mark: what a drawing, a schedule and the workshop call it by (see
+    /// [`crate::numbering`]). A pile and an assembly have marks of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<crate::tilt::Tilt>,
     pub shape: Shape,
 }
 
@@ -1599,12 +1705,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, mark: None, tilt: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1660,6 +1766,9 @@ impl Element {
 
     /// Its IFC class (IFC4.3 names, ADR-0010).
     pub fn class(&self) -> &'static str {
+        if let Some(cast) = &self.cast_in {
+            return cast.kind.class();
+        }
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
@@ -1673,7 +1782,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
             Shape::System(_) => "IfcCurtainWall",
             // a join with parts of its own is an assembly of them; one without is a relation only
-            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_), .. }) => "IfcElementAssembly",
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
@@ -1857,7 +1966,7 @@ impl PointRole {
         const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
         const UP: [f64; 3] = [0.0, 0.0, 1.0];
         match self {
-            PointRole::Object | PointRole::Outlet | PointRole::Light => &[],
+            PointRole::Object | PointRole::Outlet | PointRole::Light | PointRole::CastIn => &[],
             PointRole::Radiator => &[([-0.5, 0.0, 0.1], LEFT, Pipe, Some(Service::HeatingSupply)), ([0.5, 0.0, 0.1], RIGHT, Pipe, Some(Service::HeatingReturn))],
             PointRole::Boiler => &[
                 ([-0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingSupply)),

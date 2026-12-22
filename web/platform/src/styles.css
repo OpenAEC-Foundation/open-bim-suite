@@ -454,6 +454,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .fm-fault { margin: 2px 0; font-size: var(--oa-size-label); }
 .fm-report { display: flex; gap: 4px; margin-top: 6px; }
 .fm-report input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+.numbering-rule { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 1.4fr) minmax(320px, 2.4fr); gap: 16px 24px; margin: 8px 0; }
+.numbering-rule .check { display: flex; gap: 6px; align-items: center; }
+.numbering-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 4px; }
+.numbering-line input { width: 64px; }
+@media (max-width: 900px) { .numbering-rule { grid-template-columns: 1fr; } }
 .takeoff td.num { text-align: right; font-family: var(--oa-font-numbers, inherit); }
 .takeoff-own td input, .takeoff-own td select, .takeoff .pi-actions input[type=search] { height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
 

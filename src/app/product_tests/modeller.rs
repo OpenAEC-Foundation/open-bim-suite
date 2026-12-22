@@ -524,6 +524,44 @@ pub mod dim_refs {
     }
 
     #[test]
+    fn the_lines_a_floor_plan_draws_are_lines_to_land_on() {
+        use suite_modeller::snaps::SnapsExt;
+        // what the plan cuts is drawn as lines, whatever file it is of: each is there to land on
+        let (app, _) = plan_open();
+        let cut: Vec<_> = app.face_outlines_except(ElementId(0)).into_iter().filter(|(ring, _, _)| ring.len() == 2).collect();
+        assert!(!cut.is_empty(), "the lines of the cut");
+        let half = thickness_of(&app, 1) / 2.0;
+        assert!(cut.iter().any(|(ring, _, _)| ring.iter().all(|p| (p.y - half).abs() < 1e-4)), "the face of the first wall as the plan draws it");
+        // no plan shown: only the elements themselves
+        let (app, _) = dimensioned();
+        assert!(app.face_outlines_except(ElementId(0)).iter().all(|(ring, _, _)| ring.len() != 2));
+    }
+
+    #[test]
+    fn a_dimension_clicked_beside_a_grid_line_or_a_face_lands_on_it() {
+        let (mut app, plan) = plan_open();
+        app.modeller.model.add_grid(DVec2::new(1.0, -1.0), DVec2::new(1.0, 4.0)).unwrap();
+        app.modeller.model.add_grid(DVec2::new(5.0, -1.0), DVec2::new(5.0, 4.0)).unwrap();
+        app.show_modelled();
+        let _ = app.update(Message::DimensionTool(true));
+        // a few centimetres beside each grid line, as the tool is from the ribbon (no choice of
+        // Grids): the ends are on the lines, and hold on to them
+        let clicks = [at_px(&app, [1.03, 1.5]), at_px(&app, [4.96, 1.5])];
+        app.click_marks(&clicks).expect("a drawing shows");
+        let d = dimension(&app, &plan);
+        assert!((d.from[0] - 1.0).abs() < 1e-6 && (d.to[0] - 5.0).abs() < 1e-6, "{:?} {:?}", d.from, d.to);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.grid)), [Some(true), Some(true)]);
+        let _ = app.update(Message::EndDimensionChain);
+        // beside the faces of the two walls, outside them: on the faces
+        let half = thickness_of(&app, 1) / 2.0;
+        let clicks = [at_px(&app, [2.0, half + 0.03]), at_px(&app, [2.0, 3.0 - half - 0.03])];
+        app.click_marks(&clicks).expect("a drawing shows");
+        let d = app.document.plan(&plan).unwrap().dimensions[1].clone();
+        assert!((d.from[1] - half).abs() < 1e-5 && (d.to[1] - (3.0 - half)).abs() < 1e-5, "{:?} {:?} for {half}", d.from, d.to);
+        assert!((d.length() - (3.0 - 2.0 * half)).abs() < 1e-5, "the clear width between the walls: {}", d.length());
+    }
+
+    #[test]
     fn the_dimension_tool_goes_on_with_a_chain_until_it_is_ended() {
         let (mut app, plan) = plan_open();
         let _ = app.update(Message::DimensionTool(true));
@@ -1131,7 +1169,7 @@ pub mod element_props {
         app.select_modelled(joint);
         let _ = app.update(Message::JoinKind(ConnectionKind::EndPlate(bim_core::join::EndPlate::default())));
         assert!(matches!(kind(&app), ConnectionKind::EndPlate(_)));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate and four bolts");
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 9, "a plate, four bolts and the four welds of the member on the plate");
         assert_eq!(app.defined().map(|e| e.id), Some(joint), "still selected");
         type_in(&mut app, ElementField::PlateThickness, "0,02");
         type_in(&mut app, ElementField::BoltRows, "3");
@@ -1140,14 +1178,14 @@ pub mod element_props {
         type_in(&mut app, ElementField::BoltRows, "2,5");
         let ConnectionKind::EndPlate(plate) = kind(&app) else { panic!() };
         assert_eq!(plate.rows, 3, "not a whole number of bolts: kept");
-        // to a fin plate: a plate and three bolts, a hinge; two bolts typed
+        // to a fin plate: a plate, three bolts and a weld on each side of the plate, a hinge; two bolts typed
         let _ = app.update(Message::JoinKind(ConnectionKind::FinPlate(bim_core::join::FinPlate::default())));
-        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (4, Some(bim_core::Fixity::Pinned)));
+        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (6, Some(bim_core::Fixity::Pinned)));
         type_in(&mut app, ElementField::BoltRows, "2");
         type_in(&mut app, ElementField::PlateMargin, "0.05");
         let ConnectionKind::FinPlate(plate) = kind(&app) else { panic!() };
         assert_eq!((plate.rows, plate.edge), (2, 0.05));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 3);
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate, two bolts and its two welds");
         // and back to a mitre
         let _ = app.update(Message::JoinKind(ConnectionKind::Butt));
         assert_eq!(kind(&app), ConnectionKind::Butt);
@@ -1606,13 +1644,13 @@ pub mod grab {
         hover(&mut app, 5.0, 3.5);
         assert!(near(ends(&app, 1), [(0.0, 1.5), (4.0, 1.5)]), "{:?}", ends(&app, 1));
         // 2.4 typed: that far along y, whatever the cursor does; Backspace takes a character back
-        for c in "2,45".chars() {
+        for c in "2400,5".chars() {
             let _ = app.update(Message::EditKey(c));
         }
         let _ = app.update(Message::DeletePicked);
         hover(&mut app, 9.0, 9.0);
         assert!(near(ends(&app, 1), [(0.0, 2.4), (4.0, 2.4)]), "{:?}", ends(&app, 1));
-        assert!(app.grab_hint(Language::English).unwrap().ends_with(" · Y · 2,4 m"));
+        assert!(app.grab_hint(Language::English).unwrap().ends_with(" · Y · 2400, mm"));
         // Esc: back where it was, nothing to take back
         let _ = app.update(Message::Escape);
         assert!(app.modeller.grab.is_none());
@@ -1620,7 +1658,7 @@ pub mod grab {
         assert_eq!(app.selected_modelled(), vec![ElementId(1)], "it stays selected");
         // again, held to x and typed, put down with Enter
         let _ = app.update(Message::ModelKey(ModelKey::Grab, Language::English));
-        for c in "x-1.5".chars() {
+        for c in "x-1500".chars() {
             let _ = app.update(Message::EditKey(c));
         }
         let _ = app.update(Message::MeasureFinish);
@@ -1791,6 +1829,89 @@ pub mod grids {
         let mut back = crate::app::App::default();
         back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source,&crate::loaders::Progress::default()).unwrap()));
         assert_eq!(back.modeller.model.grids(),now);
+    }
+
+    /// The plan of the first level of a project with three grid lines, shown in its tab.
+    fn grid_plan() -> crate::app::App {
+        let mut app = three_grid_lines();
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::Browser(suite_modeller::browser::BrowserMessage::Level(level)));
+        if let Some((_, to, _)) = app.anim.take() { app.camera = to; }
+        assert!(app.active_plan.is_some() && app.drawing_on_paper);
+        app
+    }
+
+    /// Clicks viewport point `at`, as the mouse does.
+    fn plan_click(app: &mut crate::app::App, at: (f32, f32)) {
+        let (w, h) = app.viewport_size;
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: at.0, y: at.1, width: w, height: h, add: false }));
+    }
+
+    #[test]
+    fn in_a_floor_plan_a_click_picks_a_grid_line_and_tab_edits_its_ends_in_one_undo_step() {
+        let mut app = grid_plan();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        let before = app.modeller.model.grids().to_vec();
+        let (w, h) = app.viewport_size;
+        let at = app.on_screen(glam::DVec3::new(5.0, 1.0, 0.0), w, h).unwrap();
+        plan_click(&mut app, at);
+        assert_eq!(app.picked_modelled_grids(), [1], "the click picks the grid line");
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_some(), "Tab edits its ends");
+        let handles = app.handles_shown().unwrap();
+        assert_eq!(handles.len(), 2);
+        // the plan draws a grip at each end, where the grid line has them
+        let marks = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).expect("the plan's tab shows");
+        assert_eq!(marks.grid_grips.iter().map(|g| g.0).collect::<Vec<_>>(), [[5.0, -1.0], [5.0, 4.0]]);
+        let p = handles[1].unwrap();
+        drag(&mut app, p, (p.0, p.1 - 20.));
+        assert!(app.modeller.model.grids()[1].end.y > before[1].end.y, "the end follows the drag");
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the whole edit is one step");
+    }
+
+    #[test]
+    fn in_a_floor_plan_the_grid_line_drawn_follows_a_drag_and_escape_ends_the_edit() {
+        let mut app = grid_plan();
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::EditMode);
+        let p = app.handles_shown().unwrap()[1].unwrap();
+        let (w, h) = app.viewport_size;
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Box { x0: p.0, y0: p.1, x1: p.0, y1: p.1 - 20., width: w, height: h, done: false, add: false }));
+        let drawn = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap().datums;
+        assert!(drawn[0].b[1] > 8.0, "the drawing shows the end where it is dragged to");
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.grid_edit.is_none());
+        assert_eq!(app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap().datums[0].b[1], 8.0);
+    }
+
+    #[test]
+    fn in_a_floor_plan_a_click_on_a_picked_bubble_names_the_grid_line_and_delete_removes_it() {
+        let mut app = grid_plan();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        let before = app.modeller.model.grids().to_vec();
+        app.set_picked_grids(vec![0]);
+        let (w, h) = app.viewport_size;
+        let shown = app.picked_grid.unwrap();
+        let datum = app.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown)).unwrap();
+        let bubble = datum.bubbles(&app.camera.view_proj(w / h), (w, h)).unwrap()[1].0;
+        plan_click(&mut app, (bubble.x, bubble.y));
+        assert!(app.modeller.grid_name_edit.is_some(), "the bubble opens the name");
+        let _ = app.update(Message::GridNameTyped("Z9".into()));
+        let _ = app.update(Message::GridNameApply);
+        assert_eq!(app.modeller.model.grids()[0].name, "Z9");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the name is one step");
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.modeller.model.grids().len(), 2);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the removal is one step");
     }
 
     #[test]
@@ -3350,6 +3471,22 @@ pub mod placement {
     }
 
     #[test]
+    fn a_wall_on_its_face_lies_half_its_own_thickness_in_whatever_the_type_of_the_list() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        // a concrete wall of the list, 200 thick, typed thinner: a wall of 100
+        place(&mut app, PlaceMessage::Kind(Some("wall.concrete-200".into())));
+        place(&mut app, PlaceMessage::Field(PlaceField::Width, "0.1".into()));
+        place(&mut app, PlaceMessage::Location(LocationLine::Exterior));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 6.0, 0.0);
+        let placed = wall(&app, 1);
+        assert!((placed.thickness - 0.1).abs() < 1e-9, "{}", placed.thickness);
+        let (start, end, ..) = ends(&placed);
+        assert!((start - DVec2::new(0.0, 0.05)).length() < 1e-9 && (end.y - 0.05).abs() < 1e-9, "{start:?} {end:?}");
+    }
+
+    #[test]
     fn without_chain_the_next_wall_starts_afresh() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
@@ -3570,6 +3707,29 @@ pub mod placement {
         assert!((l.start.z - (-0.43 - 0.25)).abs() < 1e-9 && (l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
         // a column keeps to heights above 0
         assert!(with_typed(ModelTool::Linear(bim_core::LinearKind::Column), &Settings::default_for(ModelTool::Linear(bim_core::LinearKind::Column)), PlaceField::Height, "-1").is_none());
+    }
+
+    /// A brace or a rafter: its end lies higher (or lower) than its start by the rise typed.
+    #[test]
+    fn a_beam_with_a_rise_slopes_up_to_its_end() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
+        place(&mut app, PlaceMessage::Field(PlaceField::Depth, "0.2".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Height, "0.5".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "3.2".into()));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        let beam = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = beam.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.start.z - 0.4).abs() < 1e-9 && (l.end.z - 3.6).abs() < 1e-9 && (l.end.x - 4.0).abs() < 1e-9, "{l:?}");
+        // without a rise it lies level, as it did
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        place(&mut app, PlaceMessage::Chain(false));
+        click(&mut app, 0.0, 2.0);
+        click(&mut app, 4.0, 2.0);
+        let level = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = level.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
     }
 
     #[test]
@@ -3830,7 +3990,7 @@ pub mod rebar {
         assert!(app.modeller.model.get(beam).unwrap().reinforcement.is_some() && app.modeller.rebar_on == Some(beam));
         click(&mut app, DVec3::new(1.5, 0.0, 3.25));
         let e = app.modeller.model.get(beam).unwrap().clone();
-        let [Extra::Stirrups { from, to, diameter, spacing }] = e.extras[..] else { panic!("{:?}", e.extras) };
+        let [Extra::Stirrups { from, to, diameter, spacing, .. }] = e.extras[..] else { panic!("{:?}", e.extras) };
         assert!(from.abs() < 1e-9 && (to - 1.5).abs() < 1e-9 && diameter == 0.008 && spacing == 0.1, "{from} {to}");
         assert!(app.modeller.rebar_tool == Some(RebarTool::Stirrups) && app.modeller.rebar_on.is_none(), "the tool stays on for the next");
         // bars over the middle
@@ -3838,11 +3998,11 @@ pub mod rebar {
         click(&mut app, DVec3::new(4.0, 0.0, 3.25));
         click(&mut app, DVec3::new(2.0, 0.0, 3.25));
         let e = app.modeller.model.get(beam).unwrap().clone();
-        assert_eq!(e.extras[1], Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.016, top: false });
+        assert_eq!(e.extras[1], Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.016, top: false, sort: None });
         // the schedule lists them: the usual stirrups past the stretch, the stretch, the bars
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let cells: Vec<Vec<String>> = listed.rows.iter().map(|r| r.cells[1..5].iter().map(|c| c.clone().unwrap_or_default()).collect()).collect();
-        assert_eq!(cells[2..], [["3", "stirrup", "8", "30"], ["4", "stirrup", "8", "15"], ["5", "extra", "16", "2"]]);
+        assert_eq!(cells[2..], [["3", "stirrup", "8", "30"], ["4", "stirrups", "8", "15"], ["5", "additional bars", "16", "2"]]);
         // its sizes are typed in the properties; what does not fit is refused and told
         app.select_modelled(beam);
         app.type_element_field(ElementField::ExtraAmount(0), "0,075".into());
@@ -3873,13 +4033,13 @@ pub mod rebar {
         click(&mut app, DVec3::new(4.5, 2.0, 0.0));
         let e = app.modeller.model.get(slab).unwrap().clone();
         assert!(e.nets.is_some(), "the slab gets its nets first");
-        let [Extra::Line { a, b, diameter, spacing, length, form }] = e.extras[..] else { panic!("{:?} {:?}", e.extras, app.modeller.refusal) };
+        let [Extra::Line { a, b, diameter, spacing, length, form, .. }] = e.extras[..] else { panic!("{:?} {:?}", e.extras, app.modeller.refusal) };
         assert!((a - DVec2::new(1.5, 0.0)).length() < 0.02 && (b - DVec2::new(4.5, 0.0)).length() < 0.02, "{a} {b}");
         assert_eq!((diameter, spacing, length, form), (0.008, 0.15, 0.6, LineForm::Hairpin));
         // 2.94 of line takes 20 hairpins: a row of the schedule, and in the model three rods each
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "extra", "8", "20", "hairpin", "600", "146", "1346"]);
+        assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1346"]);
         // the drawing names them at the line
         app.select_modelled(slab);
         let _ = app.update(Message::ElementDrawing(Language::English));
@@ -3894,6 +4054,60 @@ pub mod rebar {
         let _ = app.update(Message::RebarTool(RebarTool::Stirrups));
         click(&mut app, DVec3::new(3.0, 4.0, 0.0));
         assert!(app.modeller.rebar_on.is_none());
+    }
+
+    #[test]
+    fn starter_bars_and_head_hairpins_given_to_a_wall_are_one_undo_step_each() {
+        let (mut app, _, slab) = model();
+        // a wall along the first edge of the slab, standing on it
+        let level = app.work_plane().2;
+        let wall = PlanarForm::Wall { start: DVec2::new(0.0, 2.0), end: DVec2::new(6.0, 2.0), base: 0.0, height: 3.0 };
+        let wall = app.add_element("Wall", level, Shape::Planar(PlanarDef { form: wall, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        // the wall itself is a step of its own, before the starters
+        let _ = app.update(Message::Escape);
+        app.select_modelled(wall);
+        let _ = app.update(Message::AddStarters);
+        assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let e = app.modeller.model.get(wall).unwrap().clone();
+        // the wall gets its usual nets first; the slab leg points into the slab, to the left of the wall
+        assert!(e.nets.is_some());
+        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, sort: None }]);
+        // they are listed with the bars of the wall: 60 of 1700, and rods stand in the model
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
+        assert_eq!(last, ["5", "starters", "8", "60", "starter", "900", "800", "1700"]);
+        // one undo takes the starters and the nets given with them away together
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        let e = app.modeller.model.get(wall).unwrap();
+        assert!(e.extras.is_empty() && e.nets.is_none());
+        let _ = app.update(Message::Redo);
+        app.select_modelled(wall);
+        assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
+        // hairpins over its head, a step of their own
+        let _ = app.update(Message::AddHeadHairpins);
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::Starters { .. }, Extra::HeadHairpins { diameter, spacing, leg, sort: None }] if diameter == 0.008 && spacing == 0.1 && leg == 0.3));
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
+        let _ = app.update(Message::Redo);
+        app.select_modelled(wall);
+        // their sizes are typed in the properties, one step each, and the starters point the other way
+        app.type_element_field(ElementField::ExtraLength(0), "1".into());
+        app.type_element_field(ElementField::ExtraInto(0), "0,6".into());
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { up, into, .. } if up == 1.0 && into == 0.6));
+        let _ = app.update(Message::ExtraForm(0));
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { left: false, .. }));
+        // taken away, one step, and back
+        let _ = app.update(Message::ExtraRemove(0));
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::HeadHairpins { .. }]));
+        let _ = app.update(Message::Undo);
+        app.select_modelled(wall);
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[0], Extra::Starters { left: false, .. }));
+        // a slab is no wall: it gets none
+        app.select_modelled(slab);
+        let _ = app.update(Message::AddStarters);
+        assert!(app.modeller.model.get(slab).unwrap().extras.is_empty());
     }
 }
 
@@ -4188,6 +4402,62 @@ pub mod sketch {
     }
 
     #[test]
+    fn shift_holds_a_line_of_the_sketch_straight_on_from_its_last_point() {
+        let (mut app, _) = floor();
+        let _ = app.update(Message::EditMode);
+        let lines = |app: &App| app.modeller.sketch.as_ref().unwrap().segments.len();
+        let before = lines(&app);
+        type_keys(&mut app, "li");
+        // without Shift a line goes where it is clicked, askew as it may be
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 3.0, 1.4);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 1 && (s.b - glam::DVec2::new(3.0, 1.4)).length() < 1e-9, "{s:?}");
+        // with Shift held the next one runs level from there, as far as the cursor is along it,
+        // and the one after it plumb
+        let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::SHIFT));
+        click(&mut app, 5.0, 1.9);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!((s.a - glam::DVec2::new(3.0, 1.4)).length() < 1e-9 && (s.b - glam::DVec2::new(5.0, 1.4)).length() < 1e-9, "{s:?}");
+        click(&mut app, 5.6, 5.0);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 3 && (s.b - glam::DVec2::new(5.0, 5.0)).length() < 1e-9, "{s:?}");
+        // released, it is free again
+        let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::empty()));
+        click(&mut app, 8.0, 6.5);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 4 && (s.b - glam::DVec2::new(8.0, 6.5)).length() < 1e-9, "{s:?}");
+    }
+
+    #[test]
+    fn a_line_of_the_sketch_drawn_nearly_straight_runs_straight_and_closes_square() {
+        let mut app = new_floor();
+        // an outline clicked by hand: each corner a little off the line from the one before
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 6.0, 1.07);
+        click(&mut app, 6.06, 4.0);
+        // back to above the first point, a little off level and a little past it: level, and
+        // plumb above the first point
+        click(&mut app, 1.04, 4.05);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        let points: Vec<DVec2> = sketch.segments.iter().map(|s| s.b).collect();
+        let want = [DVec2::new(6.0, 1.0), DVec2::new(6.0, 4.0), DVec2::new(1.0, 4.0)];
+        assert_eq!(points.len(), 3);
+        for (p, w) in points.iter().zip(want) {
+            assert!(p.distance(w) < 1e-9, "{p} for {w}: {points:?}");
+        }
+        // a line that is meant askew stays askew
+        click(&mut app, 3.0, 6.0);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(s.b.distance(DVec2::new(3.0, 6.0)) < 1e-9, "{s:?}");
+        // and with Ortho off a line goes where it is clicked
+        app.modeller.snaps.toggle(suite_modeller::snaps::Snap::Ortho);
+        click(&mut app, 7.0, 6.05);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(s.b.distance(DVec2::new(7.0, 6.05)) < 1e-9, "{s:?}");
+    }
+
+    #[test]
     fn a_rectangle_drawn_on_a_floor_and_trimmed_becomes_its_outline() {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);
@@ -4349,6 +4619,31 @@ pub mod sketch {
         let (outline, ..) = slab_of(&app, id);
         assert!(outline.iter().any(|p| p.distance(DVec2::new(5.0, 4.0)) < 1e-9), "{outline:?}");
         assert!((area2(&outline) - 2.0 * (12.0 + 3.5)).abs() < 1e-9, "{outline:?}");
+    }
+
+    #[test]
+    fn the_sketch_of_a_floor_or_a_roof_lands_on_the_grid_lines_and_the_faces_of_the_model() {
+        let mut app = modelling();
+        // grid lines at y = 5.08 and x = -8.16, and a block whose east face is at x = 24.005
+        app.add_grid_line(DVec2::new(-14.44, 5.08), DVec2::new(40.0, 5.08)).unwrap();
+        app.add_grid_line(DVec2::new(-8.16, -7.47), DVec2::new(-8.16, 20.0)).unwrap();
+        let block = bim_core::PointDef { at: DVec3::new(20.0, -10.0, 0.0), rotation: 0.0, size: DVec3::new(8.01, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+        app.add_element("Block", None, Shape::Point(block)).unwrap();
+        app.show_modelled();
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Slab, "Slab"))));
+        // beside the grid line: on it, whole along it; beside the crossing of the two: on it
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, -8.13, 5.05);
+        // beside the block's east face and beside its corner
+        click(&mut app, 24.06, -7.4321);
+        click(&mut app, 24.04, -5.97);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        let points: Vec<DVec2> = sketch.segments.iter().map(|s| s.a).chain(sketch.segments.last().map(|s| s.b)).collect();
+        let want = [DVec2::new(3.46, 5.08), DVec2::new(-8.16, 5.08), DVec2::new(24.005, -7.43), DVec2::new(24.005, -6.0)];
+        assert_eq!(points.len(), 4, "{points:?}");
+        for (p, w) in points.iter().zip(want) {
+            assert!(p.distance(w) < 1e-9, "{p} for {w}: {points:?}");
+        }
     }
 
     #[test]
@@ -6092,7 +6387,7 @@ pub mod take_over {
         for c in "ag".chars() { let _ = app.update(Message::EditKey(c)); }
         assert!(app.edit_follows_cursor());
         super::edit::check_tab_navigation(&app);
-        for c in "x2".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "x2000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
         let l = &app.models[0].model.layers[0];
@@ -6123,7 +6418,7 @@ pub mod take_over {
         }
         let _ = app.update(Message::EditKey('1'));
         let _ = app.update(Message::EditKey('a'));
-        for c in "gz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "gz1000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         assert_eq!(app.edit_overlay(Color::BLACK, Color::WHITE).unwrap().points[0].z, 0.8);
         assert_eq!(app.mesh_preview().unwrap().len(), 12);
@@ -6131,7 +6426,7 @@ pub mod take_over {
         assert!(app.modeller.mesh_changes.is_empty());
         select(&mut app, 23);
         let _ = app.update(Message::EditProfile);
-        for c in "agz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "agz1000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
         let top = |app: &App, source| {
@@ -6213,7 +6508,7 @@ pub mod temp_dims {
         app.keep_model_history();
         assert!(app.temp_dims().is_empty(), "nothing selected");
         app.select_modelled(ElementId(1));
-        let dims = app.temp_dims();
+        let dims: Vec<TempDim> = app.temp_dims().into_iter().filter(|d| d.kind == TempDimKind::Distance).collect();
         assert_eq!(dims.len(), 1);
         assert!((dims[0].distance - 3.0).abs() < 1e-9);
         assert_eq!((dims[0].from, dims[0].to), (DVec3::new(3.0, 3.0, 0.0), DVec3::new(3.0, 0.0, 0.0)));
@@ -6248,6 +6543,88 @@ pub mod temp_dims {
         let typed: Vec<&Message> = messages.iter().filter(|m| matches!(m, Message::TempDim(_))).collect();
         assert!(!typed.is_empty(), "the field takes what is typed: {messages:?}");
         assert!(!messages.iter().any(|m| matches!(m, Message::Navigate(crate::viewport::Navigate::Pick { .. }))), "the click is the field's, not the viewport's: {messages:?}");
+    }
+
+    fn dim_of(app: &App, kind: TempDimKind) -> Option<usize> {
+        app.temp_dims().iter().position(|d| d.kind == kind)
+    }
+
+    fn type_dim(app: &mut App, index: usize, text: &str) {
+        let _ = app.update(Message::TempDim(TempDimMessage::Typed(index, text.into())));
+        let _ = app.update(Message::TempDim(TempDimMessage::Apply(index)));
+    }
+
+    fn height_of(app: &App, id: u64) -> f64 {
+        suite_modeller::shape_handles::stands(&app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid)).unwrap().1
+    }
+
+    #[test]
+    fn a_selected_wall_shows_its_length_and_only_from_aside_its_height() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.select_modelled(ElementId(1));
+        let length = app.temp_dims()[dim_of(&app, TempDimKind::Length).expect("a length")];
+        assert!((length.distance - 6.0).abs() < 1e-9);
+        assert_eq!((length.from, length.to), (DVec3::new(0.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 0.0)));
+        assert!(dim_of(&app, TempDimKind::Height).is_none(), "not from straight above");
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let height = app.temp_dims()[dim_of(&app, TempDimKind::Height).expect("a height")];
+        assert!((height.distance - height_of(&app, 1)).abs() < 1e-9);
+        assert_eq!((height.to - height.from).truncate(), DVec2::ZERO);
+        assert!((height.to.z - height.from.z - height.distance).abs() < 1e-9);
+        assert!(app.temp_dim_marks(Color::BLACK).is_some());
+    }
+
+    #[test]
+    fn a_length_typed_moves_only_the_end_along_the_wall_in_one_step() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        walls(&mut app, &[(0.0, 3.0), (6.0, 3.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        let k = dim_of(&app, TempDimKind::Length).unwrap();
+        type_dim(&mut app, k, "4,5");
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(4.5, 0.0)));
+        assert_eq!(ends(&app, 2), (DVec2::new(0.0, 3.0), DVec2::new(6.0, 3.0)), "the other wall stays");
+        assert_eq!(app.selected_modelled(), vec![ElementId(1)]);
+        assert!((app.temp_dims()[dim_of(&app, TempDimKind::Length).unwrap()].distance - 4.5).abs() < 1e-9);
+        let _ = app.update(Message::Undo);
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+    }
+
+    #[test]
+    fn a_height_typed_changes_the_height_in_one_step() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let before = height_of(&app, 1);
+        let k = dim_of(&app, TempDimKind::Height).unwrap();
+        type_dim(&mut app, k, "3,5");
+        assert!((height_of(&app, 1) - 3.5).abs() < 1e-9, "{}", height_of(&app, 1));
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+        assert!(app.modeller.edit.is_none());
+        let _ = app.update(Message::Undo);
+        assert!((height_of(&app, 1) - before).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_length_or_height_the_kernel_refuses_changes_nothing() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let before = height_of(&app, 1);
+        let (l, h) = (dim_of(&app, TempDimKind::Length).unwrap(), dim_of(&app, TempDimKind::Height).unwrap());
+        type_dim(&mut app, l, "0");
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+        assert!(app.modeller.refusal.is_some(), "the banner says why");
+        app.modeller.refusal = None;
+        type_dim(&mut app, h, "0");
+        assert!((height_of(&app, 1) - before).abs() < 1e-9);
+        assert!(app.modeller.refusal.is_some(), "the banner says why");
     }
 
     #[test]
@@ -6594,6 +6971,114 @@ pub mod transform {
         click(&mut app, 0.0, 5.0);
         let (a, b) = ends(&app, id);
         assert!(near(a, [0.0, 0.0]) && near(b, [0.0, 4.0]), "a quarter turn: {a} {b}");
+    }
+
+    /// The walls of the model as they lie, in the order they were made.
+    fn walls_of(app: &App) -> Vec<(DVec2, DVec2)> {
+        let ids: Vec<ElementId> = app.modeller.model.iter().filter(|e| e.class() == "IfcWall").map(|e| e.id).collect();
+        ids.into_iter().map(|id| ends(app, id)).collect()
+    }
+
+    /// `text` typed and Enter, as the keys send them.
+    fn enter(app: &mut App, text: &str) {
+        for c in text.chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+    }
+
+    #[test]
+    fn an_array_makes_a_row_of_copies_a_step_apart_and_is_one_step_to_take_back() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        click(&mut app, 10.0, 5.0);
+        click(&mut app, 10.0, 8.0);
+        // the points are in: nothing is made until the number is given
+        assert_eq!(app.modeller.model.len(), 1);
+        assert!(app.array_counting());
+        assert_eq!(app.placing_overlay(iced::Color::BLACK).unwrap().faces.len() % 2, 0, "three to begin with: two copies shown");
+        assert!(!app.tool_digit('<'), "the number is digits");
+        enter(&mut app, "4");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 4);
+        for (k, (a, b)) in walls.iter().enumerate() {
+            assert!(near(*a, [0.0, 3.0 * k as f64]) && near(*b, [4.0, 3.0 * k as f64]), "{k}: {a} {b}");
+        }
+        assert!(app.modeller.transform.is_none() && app.modeller.length_typed.is_empty());
+        assert_eq!(app.selected_modelled().len(), 3, "the copies are selected");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), 1, "one step back takes the row");
+        // the number is kept for the next array, which a click makes as it is
+        app.select_modelled(ElementId(1));
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        click(&mut app, 10.0, 5.0);
+        click(&mut app, 10.0, 6.0);
+        click(&mut app, 20.0, 20.0);
+        assert_eq!(walls_of(&app).len(), 4);
+    }
+
+    #[test]
+    fn an_array_to_the_last_spreads_its_copies_and_takes_a_typed_distance() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        // Tab: the points say where the last one comes
+        assert!(app.tool_tab() && app.modeller.array_last);
+        click(&mut app, 10.0, 5.0);
+        let (x, y) = app.on_screen(DVec3::new(10.0, 9.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+        enter(&mut app, "6000");
+        assert!(app.array_counting(), "the distance is in, the number is next");
+        enter(&mut app, "5");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 5);
+        for (k, (a, _)) in walls.iter().enumerate() {
+            assert!(near(*a, [0.0, 1.5 * k as f64]), "{k}: {a}");
+        }
+    }
+
+    #[test]
+    fn a_radial_array_turns_its_copies_about_the_centre() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::ArrayRadial));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 5.0, 0.0);
+        click(&mut app, 0.0, 5.0);
+        assert!(app.array_counting() && app.modeller.model.len() == 1);
+        enter(&mut app, "3");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 3);
+        assert!(near(walls[1].1, [0.0, 4.0]) && near(walls[2].1, [-4.0, 0.0]), "a quarter turn each: {:?}", walls);
+        // to the last, a whole turn typed: spread evenly round the circle
+        let _ = app.update(Message::Undo);
+        app.select_modelled(ElementId(1));
+        let _ = app.update(Message::Transform(TransformKind::ArrayRadial));
+        app.modeller.array_last = true;
+        click(&mut app, 0.0, 0.0);
+        enter(&mut app, "360");
+        assert!(app.array_counting());
+        enter(&mut app, "4");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 4);
+        assert!(near(walls[1].1, [0.0, 4.0]) && near(walls[2].1, [-4.0, 0.0]) && near(walls[3].1, [0.0, -4.0]), "{:?}", walls);
+    }
+
+    #[test]
+    fn ar_is_the_array_of_what_is_selected_and_the_arc_with_nothing_selected() {
+        let (mut app, _) = a_wall();
+        use suite_modeller::keys::ModelKey;
+        let l = openaec_ui::Language::English;
+        let _ = app.update(Message::ModelKey(ModelKey::Array, l));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Array));
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::ModelKey(ModelKey::ArrayRadial, l));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::ArrayRadial));
+        // nothing selected: the arc on the view, as before
+        let _ = app.update(Message::Escape);
+        app.click(None, false);
+        assert!(app.selected_modelled().is_empty());
+        let _ = app.update(Message::ModelKey(ModelKey::Array, l));
+        assert!(app.modeller.transform.is_none());
     }
 
     #[test]
@@ -7179,8 +7664,8 @@ pub mod typed_move {
         let mut app = modelling();
         let id = beam(&mut app);
         grab(&mut app, id, 1);
-        keys(&mut app, "z0.5");
-        assert_eq!(app.typed_distance(), Some("0.5"));
+        keys(&mut app, "z500");
+        assert_eq!(app.typed_distance(), Some("500"));
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(4.0, 0.0, 3.3)).length() < 1e-9, "{:?}", ends(&app, id));
         assert!(app.modeller.edit.is_some(), "edit mode stays");
@@ -7193,12 +7678,12 @@ pub mod typed_move {
         let mut app = modelling();
         let id = beam(&mut app);
         grab(&mut app, id, 1);
-        keys(&mut app, "1");
+        keys(&mut app, "1000");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(5.0, 0.0, 2.8)).length() < 1e-9, "{:?}", ends(&app, id));
         // its start, a minus: 0.5 m shorter from that end
         grab(&mut app, id, 0);
-        keys(&mut app, "-0,5");
+        keys(&mut app, "-500,0");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).0 - DVec3::new(0.5, 0.0, 2.8)).length() < 1e-9, "{:?}", ends(&app, id));
     }
@@ -7235,7 +7720,7 @@ pub mod typed_move {
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(4.0, 0.0, 0.0)).length() < 1e-9, "no direction: nothing moves");
         // held to x it does
-        keys(&mut app, "x2");
+        keys(&mut app, "x2000");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(6.0, 0.0, 0.0)).length() < 1e-9, "{:?}", ends(&app, id));
     }
@@ -7249,7 +7734,7 @@ pub mod typed_move {
         app.select_modelled(id);
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         let _ = app.update(Message::Edit(EditEvent::Press { index: suite_modeller::shape_handles::TOP_GRIP, add: false }));
-        keys(&mut app, "0.4");
+        keys(&mut app, "400");
         let _ = app.update(Message::MeasureFinish);
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
         assert!((height - 3.4).abs() < 1e-9, "{height}");
@@ -7587,6 +8072,127 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_wall_lands_on_the_faces_and_corners_of_another_element() {
+        let wall_start = |app: &App| {
+            let grid = app.modeller.model.grid;
+            app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => Some(start),
+                _ => None,
+            }).expect("a wall")
+        };
+        // an object 8 by 8 about the origin, and a square column 6 by 6 at (20, 0): large, so that
+        // a face, its middle and its corners are well apart on the screen
+        let with = || {
+            let mut app = modelling();
+            let block = bim_core::PointDef { at: DVec3::ZERO, rotation: 0.0, size: DVec3::new(8.0, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+            app.add_element("Block", None, Shape::Point(block)).unwrap();
+            let column = bim_core::LinearDef { start: DVec3::new(20.0, 0.0, 0.0), end: DVec3::new(20.0, 0.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 6.0, height: 6.0 }, roll: 0.0, role: Default::default() };
+            app.add_element("Column", None, Shape::Linear(column)).unwrap();
+            app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+            app
+        };
+        // near the block's east face, well away from its middle and its corners: on that face
+        let mut app = with();
+        click(&mut app, 4.07, 2.0);
+        click(&mut app, 9.0, 2.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(4.0, 2.0)) < 1e-4, "{}", wall_start(&app));
+        // near its corner: on the corner
+        let mut app = with();
+        click(&mut app, 4.06, 3.94);
+        click(&mut app, 9.0, 4.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(4.0, 4.0)) < 1e-6, "{}", wall_start(&app));
+        // near the column's west face: on that face, not on its centre three metres away
+        let mut app = with();
+        click(&mut app, 16.94, 1.5);
+        click(&mut app, 12.0, 1.5);
+        assert!(wall_start(&app).distance(glam::DVec2::new(17.0, 1.5)) < 1e-4, "{}", wall_start(&app));
+        // and at its centre the centre is still what a click takes
+        let mut app = with();
+        click(&mut app, 20.05, 0.04);
+        click(&mut app, 30.0, 0.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(20.0, 0.0)) < 1e-6, "{}", wall_start(&app));
+    }
+
+    #[test]
+    fn a_wall_on_a_grid_line_or_a_face_lies_on_whole_centimetres_along_it() {
+        let wall = |app: &App| {
+            let grid = app.modeller.model.grid;
+            app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => Some((start, end)),
+                _ => None,
+            }).expect("a wall")
+        };
+        // a grid line along x at y = 5.08, one along y at x = -8.16, and a block whose east face is
+        // at x = 24.005: none of them on a round number
+        let with = || {
+            let mut app = modelling();
+            app.add_grid_line(DVec2::new(-14.44, 5.08), DVec2::new(40.0, 5.08)).unwrap();
+            app.add_grid_line(DVec2::new(-8.16, -7.47), DVec2::new(-8.16, 20.0)).unwrap();
+            let block = bim_core::PointDef { at: DVec3::new(20.0, -10.0, 0.0), rotation: 0.0, size: DVec3::new(8.01, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+            app.add_element("Block", None, Shape::Point(block)).unwrap();
+            app.show_modelled();
+            app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+            app
+        };
+        // both ends beside the grid line, at places that are no whole centimetres: on the line,
+        // and whole along it
+        let mut app = with();
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, 12.3421, 5.04);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(3.46, 5.08)) < 1e-9 && b.distance(DVec2::new(12.34, 5.08)) < 1e-9, "{a} {b}");
+        // from the line square down: the end keeps the start's x
+        let mut app = with();
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, 3.49, -3.2468);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(3.46, 5.08)) < 1e-9 && b.distance(DVec2::new(3.46, -3.25)) < 1e-9, "{a} {b}");
+        // drawn along x towards the grid line that runs along y: it ends on that line, square
+        let mut app = with();
+        click(&mut app, 2.0, 1.0);
+        click(&mut app, -8.11, 1.03);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(2.0, 1.0)) < 1e-9 && b.distance(DVec2::new(-8.16, 1.0)) < 1e-9, "{a} {b}");
+        // beside the block's east face: on the face, whole along it
+        let mut app = with();
+        click(&mut app, 24.06, -7.4321);
+        click(&mut app, 30.0, -7.4321);
+        let (a, _) = wall(&app);
+        assert!(a.distance(DVec2::new(24.005, -7.43)) < 1e-9, "{a}");
+    }
+
+    #[test]
+    fn a_wall_lands_on_the_grid_line_of_a_file_open_beside_the_project() {
+        let wall_start = |app: &App| match app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => start,
+            _ => panic!("a wall"),
+        };
+        // without a grid line the wall starts where it is clicked
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.04, 1.0);
+        click(&mut app, 8.0, 1.0);
+        assert!((wall_start(&app).x - 3.04).abs() < 1e-9, "{}", wall_start(&app));
+        // a grid line of a file at x = 3: shown by the view, not one of the modelled project's
+        let mut app = modelling();
+        assert!(app.modeller.model.grids().is_empty());
+        let scene = std::sync::Arc::make_mut(app.model.as_mut().expect("the project's scene"));
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.04, 1.0);
+        click(&mut app, 8.0, 1.0);
+        assert!((wall_start(&app).x - 3.0).abs() < 1e-6 && (wall_start(&app).y - 1.0).abs() < 1e-6, "{}", wall_start(&app));
+        // and its end is a point to land on
+        let mut app = modelling();
+        let scene = std::sync::Arc::make_mut(app.model.as_mut().unwrap());
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.05, -4.96);
+        click(&mut app, 8.0, -5.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(3.0, -5.0)) < 1e-6, "{}", wall_start(&app));
+    }
+
+    #[test]
     fn two_clicks_place_a_wall_and_the_next_one_starts_at_its_end() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
@@ -7871,7 +8477,7 @@ pub mod temp_dims_more {
         walls(&mut app, &[(1.0, 1.5), (5.0, 1.5)]);
         app.select_modelled(ElementId(4));
         let dims = app.temp_dims();
-        let mut distances: Vec<f64> = dims.iter().map(|d| d.distance).collect();
+        let mut distances: Vec<f64> = dims.iter().filter(|d| d.kind == suite_modeller::temp_dims::TempDimKind::Distance).map(|d| d.distance).collect();
         distances.sort_by(f64::total_cmp);
         assert_eq!(distances, vec![1.5, 2.5], "to the south wall and to the north wall");
         // the dimension to the north wall set to 1 m: the loose wall moves north by 1.5
@@ -8111,10 +8717,11 @@ pub mod snaps_more2 {
             let (x, y) = app.on_screen(p, w, h).unwrap();
             app.snapped(p, x, y, w, h)
         };
-        // near the middle: the middle; near the line elsewhere: on the line
+        // near the middle: the middle; near the line elsewhere: on the line, and on whole
+        // centimetres along it as a free click is
         assert_eq!(at(&app, DVec3::new(0.03, 0.04, 0.0)), DVec3::new(0.0, 0.0, 0.0));
         let on = at(&app, DVec3::new(10.513, 0.04, 0.0));
-        assert!((on - DVec3::new(10.513, 0.0, 0.0)).length() < 1e-9, "{on}");
+        assert!((on - DVec3::new(10.51, 0.0, 0.0)).length() < 1e-9, "{on}");
         // switched off, the click is where it is, in whole centimetres; and not even those (the
         // grid's off too: the wall's middle is on the origin, which the grid snaps to)
         app.modeller.snaps.toggle(Snap::Middle);
@@ -9735,6 +10342,34 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn connect_frame_joins_the_steel_members_that_meet_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let steel = |start: [f64; 3], end: [f64; 3], profile: &str, roll: f64| Shape::Linear(LinearDef { start: DVec3::from(start), end: DVec3::from(end), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() });
+        let column = app.add_element("Column", None, steel([0.0, 0.0, 0.0], [0.0, 0.0, 4.0], "HEA 200", std::f64::consts::FRAC_PI_2)).unwrap();
+        let beam = app.add_element("Beam", None, steel([0.0, 0.0, 3.0], [5.0, 0.0, 3.0], "IPE 300", 0.0)).unwrap();
+        let _secondary = app.add_element("Secondary", None, steel([2.5, 0.0, 3.0], [2.5, 4.0, 3.0], "IPE 200", 0.0)).unwrap();
+        app.keep_model_history();
+        let before = app.modeller.model.len();
+        let _ = app.update(Message::ConnectFrame);
+        let kinds: Vec<ConnectionKind> = joins(&app).into_iter().map(|id| line_of(&app, id).0).collect();
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::EndPlate(_))).count(), 1, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::FinPlate(_))).count(), 1, "{kinds:?}");
+        // the end plate joins the column and the beam, and says so in the status line
+        assert!(app.modeller.model.connections_of(column).any(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(beam) && matches!(c.kind, ConnectionKind::EndPlate(_)))));
+        assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.contains("1 end plate") && said.contains("1 fin plate")), "{:?}", app.status);
+        assert!(app.modeller.refusal.is_none());
+        // asked again there is nothing to join, and one undo takes all of it back
+        let joined = app.modeller.model.clone();
+        let _ = app.update(Message::ConnectFrame);
+        assert_eq!(app.modeller.model, joined);
+        app.keep_model_history();
+        let _ = app.update(Message::Undo);
+        assert!(joins(&app).iter().all(|id| !matches!(line_of(&app, *id).0, ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_))));
+        assert!(app.modeller.model.len() <= before);
+    }
+
+    #[test]
     fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
         let (mut app, column, beam) = i_column_and_beam();
         app.select_modelled_all(&[column, beam]);
@@ -11089,14 +11724,14 @@ pub mod mesh_edit {
         assert!(!app.begin_grab_objects());
         app.modeller.in_modeller = true;
         assert!(app.begin_grab_objects());
-        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "z1000".chars() { let _ = app.update(Message::EditKey(key)); }
         let (preview, _) = app.edit_points_now().unwrap();
         assert!(preview.iter().all(|p| p.z == 1.));
         let _ = app.update(Message::Escape);
         assert!(app.modeller.edit.is_none());
         assert!(app.modeller.mesh_changes.is_empty());
         assert!(app.begin_grab_objects());
-        for key in "x-1.5".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "x-1500".chars() { let _ = app.update(Message::EditKey(key)); }
         let _ = app.update(Message::MeasureFinish);
         assert!(app.modeller.edit.is_none());
         assert_eq!(app.modeller.mesh_changes.len(), 1);
@@ -11143,7 +11778,7 @@ pub mod mesh_edit {
         assert!(app.mesh_box_ready());
         let _ = app.update(Message::EditProfile);
         assert!(app.edit_follows_cursor());
-        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "z1000".chars() { let _ = app.update(Message::EditKey(key)); }
         let _ = app.update(Message::MeasureFinish);
         let (points, _) = app.edit_points_now().unwrap();
         assert_eq!(points, [DVec3::Z, DVec3::X * 4., DVec3::Y * 4.]);
@@ -11154,7 +11789,11 @@ pub mod mesh_edit {
 }
 
 mod studios;
+mod sketch_lines;
 mod installation;
+mod groups;
+mod isometric;
+mod wishes;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;
@@ -11189,3 +11828,5 @@ pub mod stair_studio {
         assert!(straight(&project, Language::English).is_err());
     }
 }
+
+mod cast_in;

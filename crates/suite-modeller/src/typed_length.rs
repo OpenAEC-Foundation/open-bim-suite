@@ -73,7 +73,7 @@ pub impl App {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
         // a copy of grid lines takes its distances at once, with or without a click; a move, a
         // copy or a rotation takes one once its base point or centre is clicked
-        self.grid_copying() || self.transform_typing().is_some() || (tool && !self.modeller.points.is_empty())
+        self.grid_copying() || self.transform_typing().is_some() || self.array_counting() || (tool && !self.modeller.points.is_empty())
     }
 
     /// The move, copy or rotation under way that has its first point and takes a typed distance
@@ -81,6 +81,14 @@ pub impl App {
     fn transform_typing(&self) -> Option<crate::transform::TransformKind> {
         use crate::transform::TransformKind::*;
         let t = self.modeller.transform.as_ref().filter(|t| !t.points.is_empty() && !(t.kind == Copy && !t.grids.is_empty() && t.elements.is_empty() && t.drawn.is_none()))?;
+        // an array types as the move or the rotation its points are of, until they are all in:
+        // then it is its number that is typed
+        match t.kind {
+            Array if t.points.len() < 2 => return Some(Move),
+            ArrayRadial if t.points.len() < 3 => return Some(Rotate),
+            Array | ArrayRadial => return None,
+            _ => {}
+        }
         matches!(t.kind, Move | Copy | Rotate).then_some(t.kind)
     }
 
@@ -97,6 +105,14 @@ pub impl App {
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
     fn tool_digit(&mut self, c: char) -> bool {
+        // the number of an array: digits only
+        if self.array_counting() {
+            let fits = c.is_ascii_digit() && self.modeller.length_typed.len() < 3;
+            if fits {
+                self.modeller.length_typed.push(c);
+            }
+            return fits;
+        }
         // distances are told apart by a comma, a semicolon or a space, and a count by a star
         if !self.tool_drawing() || !(DIGITS.contains(c) || (self.grid_copying() && ";* ".contains(c))) {
             return false;
@@ -138,6 +154,11 @@ pub impl App {
     /// Tab: from the distance on to the angle, which is typed after a `<`. False when no tool
     /// draws or the typing is of a copy of grid lines, which has no angle.
     fn tool_tab(&mut self) -> bool {
+        // in an array Tab says how its points are read: to the second, or to the last
+        if self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays()) && (self.array_counting() || self.modeller.length_typed.is_empty()) {
+            self.modeller.array_last = !self.modeller.array_last;
+            return true;
+        }
         if !self.tool_drawing() || self.grid_copying() || self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
             return false;
         }
@@ -184,6 +205,10 @@ pub impl App {
     /// Enter: the end goes the typed length from the first point, the way the cursor points
     /// (along x when the cursor is on the first point). False when nothing is typed.
     fn tool_enter(&mut self) -> bool {
+        if self.array_counting() {
+            self.finish_array();
+            return true;
+        }
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
             return false;
         }
@@ -238,6 +263,9 @@ pub impl App {
     /// What shows beside the cursor while a tool draws: what is typed, else how long and at what
     /// angle the element under way is.
     fn tool_readout(&self) -> Option<String> {
+        if self.array_counting() {
+            return (!self.modeller.length_typed.is_empty()).then(|| format!("{}×", self.modeller.length_typed));
+        }
         if !self.tool_drawing() {
             return None;
         }

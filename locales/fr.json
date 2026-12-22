@@ -2601,6 +2601,12 @@
     "Top up to the underside of": "Haut jusqu'à la sous-face de",
     "Let go of the top": "Libérer le haut",
     "Top up to the roof or floor above": "Haut jusqu'au toit ou plancher au-dessus",
-    "Spacings (mm)": "Espacements (mm)"
+    "Spacings (mm)": "Espacements (mm)",
+    "Array": "Réseau",
+    "Radial array": "Réseau radial",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Saisissez le nombre · Tab : jusqu'au deuxième ou au dernier · Entrée ou clic : créer · Échap : recommencer",
+    "to the last": "jusqu'au dernier",
+    "to the second": "jusqu'au deuxième",
+    "number": "nombre"
   }
 }

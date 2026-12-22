@@ -46,6 +46,12 @@ pub struct Model {
     /// The grid lines the project is set out on (see [`crate::datum`]).
     #[serde(default)]
     pub(crate) grids: Vec<crate::datum::GridDef>,
+    /// The groups of elements (see [`crate::group`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) groups: Vec<crate::group::Group>,
+    /// The numberings kept with the project (see [`crate::numbering`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) numberings: Vec<crate::numbering::Rule>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
     /// for, and again after every change of the elements.
     #[serde(skip)]
@@ -60,6 +66,8 @@ struct Index {
     joints: std::collections::HashMap<ElementId, Vec<ElementId>>,
     /// The doors and windows, in id order.
     openings: Vec<ElementId>,
+    /// The cast-in items each element holds, in id order.
+    cast_ins: std::collections::HashMap<ElementId, Vec<ElementId>>,
     /// The walls by the cells of a square grid (in the project's own coordinates) their boxes,
     /// a little larger than they are, lie in; each cell's in id order.
     walls: std::collections::HashMap<(i64, i64), Vec<ElementId>>,
@@ -98,7 +106,7 @@ fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>
 
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), index: Kept::default() }
+        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -122,6 +130,9 @@ impl Model {
         self.index.0.get_or_init(|| {
             let mut index = Index::default();
             for e in self.elements.values() {
+                if let Some(c) = &e.cast_in {
+                    index.cast_ins.entry(c.host).or_default().push(e.id);
+                }
                 match &e.shape {
                     Shape::Connection(c) => {
                         let mut members: Vec<ElementId> = c.members().collect();
@@ -154,6 +165,11 @@ impl Model {
             }
             index
         })
+    }
+
+    /// The ids of the cast-in items element `host` holds, in id order.
+    pub fn cast_ins_of(&self, host: ElementId) -> Vec<ElementId> {
+        self.index().cast_ins.get(&host).cloned().unwrap_or_default()
     }
 
     /// The connections element `id` is a member of, in id order.
@@ -196,6 +212,8 @@ impl Model {
         element.id = id;
         // A copy is a new pile. Zero requests the next issued number on refresh.
         element.kind_data.issued_afresh();
+        // (and the mark of what it was copied from is that one's)
+        element.mark = None;
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
         self.elements.insert(id, element);
@@ -276,15 +294,17 @@ impl Model {
     /// Removes an element and the connections that join it (of any number of members); returns
     /// what was removed.
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
+        // what is cast into it goes with it
+        let held = self.cast_ins_of(id);
         let Some(element) = self.elements.remove(&id) else { return Vec::new() };
         self.index = Kept::default();
-        let joined: Vec<ElementId> = self
-            .elements
-            .values()
-            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id)))
-            .map(|e| e.id)
+        let joined: Vec<ElementId> = held
+            .into_iter()
+            .chain(self.elements.values().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id))).map(|e| e.id))
             .collect();
-        std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect()
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect();
+        self.ungroup_removed(&removed);
+        removed
     }
 
     /// The point where a join's members meet, in the project frame: the end of its second member
@@ -423,7 +443,7 @@ impl Model {
             .values()
             .filter_map(|e| match &e.shape {
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut => {
-                    matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin)).then_some(e.id)
+                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
                 }
                 _ => None,
             })
@@ -571,7 +591,33 @@ impl Model {
         self.evaluate_element(self.elements.get(&id).ok_or(Refusal::Missing)?)
     }
 
+    /// The solids of `element` where it is: made as it is defined, and tilted when it is.
     fn evaluate_element(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
+        let mut parts = self.evaluate_upright(element)?;
+        // the plates and bolts of a connection go with the element it is made to
+        let tilt = match &element.shape {
+            Shape::Connection(c) => self.elements.get(&c.primary).and_then(|e| e.tilt),
+            _ => element.tilt,
+        };
+        if let Some(tilt) = tilt {
+            let origin = self.grid.origin(element.tile);
+            parts.iter_mut().for_each(|p| p.solid = tilt.solid(&p.solid, origin));
+        }
+        Ok(parts)
+    }
+
+    /// Whether elements `a` and `b` are tilted alike: only then do they meet as defined.
+    fn tilted_alike(&self, a: ElementId, b: ElementId) -> bool {
+        let tilt = |id| self.elements.get(&id).and_then(|e| e.tilt.as_ref());
+        crate::tilt::same(tilt(a), tilt(b))
+    }
+
+    /// The doors and windows that stand in `target` (a wall or a standing system).
+    pub fn standing_in(&self, target: ElementId) -> Vec<ElementId> {
+        self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
+    }
+
+    fn evaluate_upright(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         if let Shape::Connection(c) = &element.shape {
             self.check_connection(c)?;
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
@@ -588,6 +634,16 @@ impl Model {
                         parts = cut;
                     }
                 }
+            }
+        }
+        // the holes the sleeves cast in it leave; one that cannot be made leaves it as it is
+        let holes: Vec<Solid> = self.cast_ins_of(element.id).into_iter().filter_map(|id| self.elements.get(&id)).filter_map(|e| match (&e.shape, &e.cast_in) {
+            (Shape::Point(p), Some(c)) if c.kind.through() => crate::cast_in::hole(p, c).ok().map(|s| s.translated(self.grid.offset(e.tile, element.tile))),
+            _ => None,
+        }).collect();
+        if !holes.is_empty() {
+            if let Ok(rest) = take_out(&parts, &holes) {
+                parts = rest;
             }
         }
         // the line joins with other planar elements (a wall and a floor, two slabs); one that
@@ -610,6 +666,10 @@ impl Model {
         }
         if let (Some(nets), Shape::Planar(p)) = (&element.nets, &element.shape) {
             if let Ok(bars) = nets.solids(p, &self.openings_of(element.id), &element.extras) {
+                parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
+            }
+            // the starters and head hairpins of a wall, on the slab it stands on
+            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), &element.extras, self.footing_of(element).as_ref()) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
@@ -637,6 +697,7 @@ impl Model {
         let mut out = Vec::new();
         for e in self.index().openings.iter().filter_map(|id| self.elements.get(id)) {
             let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { continue };
+            if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { continue }
             let at = p.at + self.grid.offset(e.tile, target.tile);
             let from_start = at.truncate() - start;
             let facing = DVec2::from_angle(p.rotation);
@@ -651,6 +712,46 @@ impl Model {
             out.push((e.id,Opening { along: left, sill, width: p.size.x, height: p.size.z.min(height - sill), framing: None }));
         }
         out
+    }
+
+    /// The floor slab wall `wall` stands on, as the bars that tie them together need it: one whose
+    /// top face lies at the wall's base (or whose thickness holds the base) and under whose
+    /// outline the wall's axis runs (on its edge counts). Which side of the wall the slab lies on
+    /// is told where it lies on one side only. `None` for what is no wall, or stands on no slab.
+    pub fn footing_of(&self, wall: &Element) -> Option<crate::reinforcement::Footing> {
+        use crate::predicates::{point_in_ring, Inside};
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
+        let along = (*end - *start).try_normalize()?;
+        let mid = (*start + *end) / 2.0;
+        for e in self.elements.values().filter(|e| e.id != wall.id) {
+            let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
+            if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
+                continue;
+            }
+            let shift = self.grid.offset(e.tile, wall.tile);
+            let (top, thickness) = (*top + shift.z, p.total_thickness());
+            if *base > top + 1e-3 || *base < top - thickness - 1e-3 {
+                continue;
+            }
+            let ring = crate::element::bowed(outline, bulges);
+            let at = |q: DVec2| {
+                let q = q - shift.truncate();
+                holes.iter().all(|h| point_in_ring(q, h) == Inside::Outside) && point_in_ring(q, &ring) != Inside::Outside
+            };
+            if ![0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f)) {
+                continue;
+            }
+            let (left, right) = (at(mid + along.perp() * 0.1), at(mid - along.perp() * 0.1));
+            let nets = e.nets;
+            return Some(crate::reinforcement::Footing {
+                top,
+                thickness,
+                cover: nets.map_or(0.03, |n| n.cover),
+                top_net: nets.and_then(|n| n.top).map_or(0.0, |n| 2.0 * n.diameter),
+                inward_left: if left != right { Some(left) } else { None },
+            });
+        }
+        None
     }
 
     /// The openings of wall or system `id`: its own and those of the doors and windows standing
@@ -673,7 +774,7 @@ impl Model {
         let parts = self.body_with_openings(element)?;
         // a wall under a roof or a floor: up to its underside
         match element.under.filter(|id| *id != element.id).and_then(|id| self.elements.get(&id)) {
-            Some(above) if matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
+            Some(above) if crate::tilt::same(above.tilt.as_ref(), element.tilt.as_ref()) && matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
             _ => Ok(parts),
         }
     }
@@ -686,7 +787,7 @@ impl Model {
         let middle = (*start + *end) / 2.0;
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
         self.iter()
-            .filter(|e| e.id != wall.id)
+            .filter(|e| e.id != wall.id && crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()))
             .filter_map(|e| {
                 let (point, normal, outline) = self.underside(e, wall)?;
                 if normal.z.abs() < 1e-6 || crate::predicates::point_in_ring(middle, &outline) == crate::predicates::Inside::Outside {
@@ -809,6 +910,10 @@ impl Model {
     fn body_as_defined(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let class = element.class();
         let part = |solid: Solid| Part { class, tile: element.tile, solid, material: None };
+        // what is cast in: its steel, a tube for a sleeve
+        if let (Shape::Point(p), Some(cast)) = (&element.shape, &element.cast_in) {
+            return Ok(vec![Part { material: Some("steel".into()), ..part(crate::cast_in::solid(p, cast)?) }]);
+        }
         if let Some(design @ crate::studio::StudioDesign::Assembly { .. }) = element.studio.as_deref() {
             return Ok(design.assembly(&element.shape)?.into_iter().map(|(solid, glass)| {
                 if glass { Part { class: "IfcPlate", tile: element.tile, solid, material: Some("glass".into()) } }
@@ -822,7 +927,7 @@ impl Model {
             let mut solid = form.solid(&element.shape)?;
             // Measured openings already belong to the contour. New openings cut across it.
             if let Shape::Planar(p) = &element.shape {
-                if let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (element.wall_profile.split_first(), &p.form) {
+                if let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (element.wall_rings().split_first(), &p.form) {
                     // Clip the measured body without replacing its recesses or angled ends.
                     let thickness = p.total_thickness() + 0.02;
                     let (axes, length) = crate::element::wall_axes(*start, *end, *base, thickness)?;
@@ -846,10 +951,11 @@ impl Model {
             Shape::Planar(p) => {
                 // a wall meeting other walls is cut to its corners; when that cannot be made, it is
                 // made as it is
-                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &element.wall_profile, &join).ok());
+                let rings = element.wall_rings();
+                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &rings, &join).ok());
                 let parts = match joined {
                     Some(parts) => parts,
-                    None => profiled_parts(p, &element.wall_profile, [0.0; 2])?,
+                    None => profiled_parts(p, &rings, [0.0; 2])?,
                 };
                 Ok(parts.into_iter().map(|(material, solid)| Part { material, ..part(solid) }).collect())
             }
@@ -877,7 +983,13 @@ impl Model {
     fn cut(&self, parts: &[Part], target: &Element, cutter: ElementId) -> Result<Vec<Part>, Refusal> {
         let tool = self.elements.get(&cutter).ok_or(Refusal::Missing)?;
         let offset = self.grid.offset(tool.tile, target.tile);
-        let tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
+        let mut tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
+        // tilted otherwise than what it cuts: where it is as seen from there
+        if !crate::tilt::same(tool.tilt.as_ref(), target.tilt.as_ref()) {
+            let origin = self.grid.origin(target.tile);
+            let (of_tool, of_target) = (tool.tilt.unwrap_or_default(), target.tilt.unwrap_or_default());
+            tools.iter_mut().for_each(|t| *t = of_target.undone(&of_tool.solid(t, origin), origin));
+        }
         if !tools.iter().any(|t| parts.iter().any(|p| overlaps(t, &p.solid))) {
             return Err(Refusal::NotTouching);
         }
@@ -921,11 +1033,14 @@ impl Model {
             return Err(Refusal::TwoMembers);
         }
         c.line.check()?;
+        if c.kind != ConnectionKind::Cut && !c.members().all(|m| self.tilted_alike(c.primary, m)) {
+            return Err(Refusal::NotTouching);
+        }
         if crate::line_join::applies(self, c) {
             return crate::line_join::connection(self, c);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -975,6 +1090,26 @@ impl Model {
         Ok(LinearDef { start: l.start + offset, end: l.end + offset, ..l.clone() })
     }
 
+    /// The piece of the level slab `id` under the foot of `column` (its lower end), as a member
+    /// a base plate stands on: a block a metre square from the slab's underside to its top.
+    /// Refused where the foot is not on the slab: beside its outline, or not at its top.
+    fn slab_under(&self, id: ElementId, column: &LinearDef) -> Result<LinearDef, Refusal> {
+        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, thickness, .. }) = &e.shape else { return Err(Refusal::NotLinear) };
+        let offset = self.grid.origin(e.tile);
+        let foot = if column.start.z <= column.end.z { column.start } else { column.end };
+        let (at, top) = (foot.truncate() - offset.truncate(), top + offset.z);
+        let n = outline.len();
+        let within = (0..n).filter(|&i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            (a.y > at.y) != (b.y > at.y) && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        }).count() % 2 == 1;
+        if !within || (foot.z - top).abs() > 0.1 {
+            return Err(Refusal::NotTouching);
+        }
+        Ok(LinearDef { start: foot.truncate().extend(top - thickness), end: foot.truncate().extend(top), profile: crate::ProfileDef::Rectangle { width: 1.0, height: 1.0 }, roll: 0.0, role: Default::default() })
+    }
+
     /// What a connection does to its members (their ids, in order) in the frame of tile (0, 0);
     /// nothing for a cut, which [`Model::cut`] makes.
     fn join(&self, c: &ConnectionDef) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
@@ -1011,6 +1146,7 @@ impl Model {
             ConnectionKind::FinPlate(plate) => JoinKind::FinPlate(plate),
             ConnectionKind::Splice(plate) => JoinKind::Splice(plate),
             ConnectionKind::BasePlate(plate) => JoinKind::BasePlate(plate),
+            ConnectionKind::Gusset(plate) => JoinKind::Gusset(plate),
             ConnectionKind::Bend(b) => JoinKind::Bend(b),
             ConnectionKind::Tee(t) => JoinKind::Tee(t),
             ConnectionKind::Transition(t) => JoinKind::Transition(t),
@@ -1022,7 +1158,13 @@ impl Model {
             }
         };
         if !c.others.is_empty() { return self.linear_node(c,kind); }
-        let members = [Member::of(&self.member(c.primary)?)?, Member::of(&self.member(c.secondary)?)?];
+        let second = self.member(c.secondary)?;
+        // a column's base plate stands on a slab as on a member: on the slab under its foot
+        let first = match (kind, self.member(c.primary)) {
+            (JoinKind::BasePlate(_), Err(Refusal::NotLinear)) => self.slab_under(c.primary, &second)?,
+            (_, first) => first?,
+        };
+        let members = [Member::of(&first)?, Member::of(&second)?];
         Ok((vec![c.primary, c.secondary], join::cuts(kind, &members)?))
     }
 }
@@ -1460,7 +1602,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(plate), column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.len(), 5, "a plate and four bolts");
+        assert_eq!(parts.len(), 9, "a plate, four bolts and the four welds of the beam on the plate");
         // the beam stops at the plate: 0.15 + 0.015 from the column's axis
         let beam_after = m.evaluate(b).unwrap()[0].solid.volume();
         assert!((beam_before - beam_after - 0.165 * 0.2 * 0.4).abs() < 1e-9, "{beam_before} - {beam_after}");
@@ -1487,7 +1629,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(kind, column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener"]);
+        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener"], "a plate, three bolts and a weld on each side of the plate");
         // the plate: 90 by 240 by 10 with three 22 mm holes
         let hole = crate::profile::Profile::circle(0.022).unwrap().area();
         assert!((parts[0].solid.volume() - (0.09 * 0.24 - 3.0 * hole) * 0.01).abs() < 1e-9, "{}", parts[0].solid.volume());
@@ -1520,7 +1662,7 @@ mod tests {
         assert_eq!(kind.fixity(), Some(crate::Fixity::Rigid));
         let splice = add(&mut m, Shape::Connection(ConnectionDef::new(kind, a, b)));
         assert_eq!(m.get(splice).unwrap().class(), "IfcElementAssembly");
-        assert_eq!(m.evaluate(splice).unwrap().len(), 6, "two plates and four bolts");
+        assert_eq!(m.evaluate(splice).unwrap().len(), 14, "two plates, four bolts and four welds on each plate");
         assert!(m.evaluate(a).unwrap()[0].solid.volume() < before, "the beam makes room for its plate");
         // a steel column on a concrete pile: a base plate, a hinge to the analysis
         let pile = add(&mut m, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(20.0, 0.0, -8.0), end: DVec3::new(20.0, 0.0, 0.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 }));

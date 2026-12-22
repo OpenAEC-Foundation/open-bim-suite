@@ -38,7 +38,10 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("tx", ModelKey::Text),
     ("li", ModelKey::DrawLine),
     ("pl", ModelKey::DrawPolyline),
-    ("ar", ModelKey::DrawArc),
+    // AR is the array, as the reference modeller has it; with nothing selected it draws an arc
+    // on the view as it did (see `key_actions`)
+    ("ar", ModelKey::Array),
+    ("ra", ModelKey::ArrayRadial),
     ("el", ModelKey::DrawEllipse),
     ("rc", ModelKey::DrawRectangle),
     ("ci", ModelKey::DrawCircle),
@@ -55,6 +58,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("fl", ModelKey::Slab),
     ("cw", ModelKey::System),
     ("ob", ModelKey::Object),
+    ("iv", ModelKey::CastIn),
     ("za", ModelKey::ZoomAll),
     ("lv", ModelKey::LevelMark),
     // BE is the beam as well as BM (the letters of the drawing commands elsewhere)
@@ -64,11 +68,27 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    ("gp", ModelKey::Group),
+    ("ug", ModelKey::Ungroup),
+    // the reference modeller's other letters for what is here already: ZF and ZE fit the
+    // model as ZA does, DM mirrors as MM does (the axis is drawn either way), DL draws a
+    // line on the view, MD goes back to selecting and CM places an object
+    ("zf", ModelKey::ZoomAll),
+    ("ze", ModelKey::ZoomAll),
+    ("dm", ModelKey::Mirror),
+    ("dl", ModelKey::DrawLine),
+    ("md", ModelKey::Select),
+    ("cm", ModelKey::Object),
+    // the view's style. (HH, HI, HR and HL are left out: H alone hides at once, and a pair on
+    // H would make it wait for a second letter.)
+    ("wf", ModelKey::Wireframe),
+    ("sd", ModelKey::Shaded),
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before
-/// the pair's (G grabs, and GR lets go again for the grid tool).
-pub const EAGER: &[char] = &['g', 's'];
+/// the pair's (G grabs, and GR lets go again for the grid tool; I is the grid tool, and IV takes
+/// the cast-in tool in its place).
+pub const EAGER: &[char] = &['g', 's', 'i'];
 
 /// The letter of a command alone.
 fn single(c: char) -> Option<ModelKey> {
@@ -183,6 +203,29 @@ mod tests {
         assert_eq!(k.expire(t + Duration::from_millis(500)), None);
         assert_eq!(k.expire(t + Duration::from_millis(760)), Some(ModelKey::Wall));
         assert_eq!(k.pending(), None);
+    }
+
+    #[test]
+    fn the_reference_modellers_other_letters_give_what_is_there_already() {
+        let t = Instant::now();
+        let mut k = KeySequence::default();
+        let mut pair = |a: char, b: char| {
+            k.press(a, t);
+            k.press(b, t + Duration::from_millis(100)).last().copied()
+        };
+        // fitting, mirroring about a drawn axis, a line on the view, selecting, an object
+        assert_eq!((pair('z', 'f'), pair('z', 'e'), pair('d', 'm')), (Some(ModelKey::ZoomAll), Some(ModelKey::ZoomAll), Some(ModelKey::Mirror)));
+        assert_eq!((pair('d', 'l'), pair('m', 'd'), pair('c', 'm')), (Some(ModelKey::DrawLine), Some(ModelKey::Select), Some(ModelKey::Object)));
+        assert_eq!((pair('a', 'r'), pair('r', 'a')), (Some(ModelKey::Array), Some(ModelKey::ArrayRadial)));
+        // the view's style
+        assert_eq!((pair('w', 'f'), pair('s', 'd')), (Some(ModelKey::Wireframe), Some(ModelKey::Shaded)));
+        // no two commands on one pair
+        for (i, (p, _)) in PAIRS.iter().enumerate() {
+            assert!(PAIRS[i + 1..].iter().all(|(q, _)| q != p), "{p} twice");
+        }
+        // H alone is still the app's own (it hides) and runs at once: no pair starts with it
+        let mut k = KeySequence::default();
+        assert_eq!(k.steps('h', t), vec![Step::Letter('h')]);
     }
 
     #[test]

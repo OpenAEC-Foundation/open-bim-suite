@@ -30,6 +30,7 @@ fn side(kind: ConnectionKind) -> bool {
             | ConnectionKind::ButtToProfile
             | ConnectionKind::EndPlate(_)
             | ConnectionKind::FinPlate(_)
+            | ConnectionKind::Gusset(_)
             | ConnectionKind::Tee(_)
     )
 }

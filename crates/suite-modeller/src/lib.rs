@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -75,6 +75,10 @@ pub use trace::TraceExt;
 pub mod grids;
 pub use grids::GridsExt;
 pub mod grid_name;
+pub mod groups;
+pub mod numbering;
+pub use numbering::NumberingExt;
+pub use groups::GroupsExt;
 pub use grid_name::GridNameExt;
 pub mod browser;
 pub use browser::BrowserExt;
@@ -97,6 +101,8 @@ pub mod explorer;
 pub use explorer::ExplorerExt;
 pub mod grab;
 pub use grab::GrabExt;
+pub mod gizmo;
+pub use gizmo::GizmoExt;
 mod file_floor;
 mod file_members;
 mod file_objects;
@@ -153,6 +159,9 @@ pub const SYSTEM_PANEL: f64 = 0.02;
 const STOREY: f64 = 3.0;
 /// Clicks within this of a point of an element (logical pixels) take that point.
 pub(crate) const SNAP_PIXELS: f32 = 12.0;
+/// A face of an element is taken for a line to land on when it is this much nearer the cursor
+/// than an axis or an edge is (logical pixels).
+const FACE_YIELDS: f32 = 3.0;
 /// The most lines whose crossings are looked for as snaps.
 pub(crate) const MOST_CROSSING_LINES: usize = 300;
 pub use crate::app::kinds::modeller::base::Modeller;
@@ -172,6 +181,7 @@ pub impl App {
         // are looked at, the definitions of the options are not its own
         let composed = model.project.elements.iter().any(|d| d.get(crate::export::ifcx::VARIANT).is_some() || d.get(crate::export::ifcx::OPTION_LAYER).is_some());
         let mut options = None;
+        let mut groups: Vec<bim_core::Group> = Vec::new();
         self.modeller.authored_paths.extend(model.project.authored_paths.clone());
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
@@ -191,6 +201,17 @@ pub impl App {
                 }
             } else if let Some(o) = definition.get(crate::export::ifcx::OPTIONS) {
                 options = Some(o);
+            } else if let Some(listed) = definition.get(crate::export::ifcx::GROUPS) {
+                // (put back once the elements they are of are in)
+                match serde_json::from_value::<Vec<bim_core::Group>>(listed.clone()) {
+                    Ok(listed) => groups = listed,
+                    Err(_) => unread += 1,
+                }
+            } else if let Some(rules) = definition.get(crate::export::ifcx::NUMBERINGS) {
+                match serde_json::from_value::<Vec<bim_core::numbering::Rule>>(rules.clone()) {
+                    Ok(rules) => for rule in rules { self.modeller.model.keep_numbering(rule, None); },
+                    Err(_) => unread += 1,
+                }
             } else if definition.get(crate::export::ifcx::VARIANT).is_some() || definition.get(crate::export::ifcx::OPTION_LAYER).is_some() {
             } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
                 match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
@@ -206,6 +227,9 @@ pub impl App {
             } else {
                 unread += 1;
             }
+        }
+        for group in groups {
+            self.modeller.model.insert_group(group);
         }
         file_floor::register(model, &mut self.library);
         let adopt = self.modeller.in_modeller && !composed && self.models.len() == 1;
@@ -437,15 +461,15 @@ pub impl App {
             points.extend(self.grid_snap_points().into_iter().map(|p| (p, Snap::Grid)));
             // where a grid line crosses the side or the axis of a wall or the edge of a floor: a
             // column goes against the inside of a wall on its grid line
-            let grids = self.modeller.model.grids();
+            let grids = snaps::SnapsExt::shown_grid_segments(self);
             for (a, b, z) in self.outline_lines(except) {
-                for g in grids {
-                    let (u, v) = (b - a, g.end - g.start);
+                for g in &grids {
+                    let (u, v) = (b - a, g.1 - g.0);
                     let det = u.perp_dot(v);
                     if det.abs() < 1e-9 * u.length() * v.length() {
                         continue;
                     }
-                    let (t, w) = ((g.start - a).perp_dot(v) / det, (g.start - a).perp_dot(u) / det);
+                    let (t, w) = ((g.0 - a).perp_dot(v) / det, (g.0 - a).perp_dot(u) / det);
                     if (-1e-6..=1.0 + 1e-6).contains(&t) && (-1e-6..=1.0 + 1e-6).contains(&w) {
                         points.push(((a + u * t).extend(z), Snap::Grid));
                     }
@@ -611,45 +635,120 @@ pub impl App {
                 .filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y))))
                 .filter(|(_, _, d)| *d <= SNAP_PIXELS),
         );
-        if let Some((q, kind, _)) = near {
-            return (DVec3::new(q.x, q.y, p.z), Some(kind));
-        }
         let snaps = self.modeller.snaps;
+        // the corners of the faces of the elements, and the middles of their sides: taken when
+        // clearly nearer than a point of an axis (an end, a centre), which goes first
+        // (a corner is where the cursor is on the screen at the element's foot or at its top:
+        // with perspective the top of a wall does not lie over its foot)
+        let mut on_faces: Vec<(DVec2, f64, f64, snaps::Snap)> = Vec::new();
+        if snaps.end || snaps.middle {
+            for (ring, foot, top) in snaps::SnapsExt::face_outlines_except(self, except) {
+                for k in 0..ring.len() {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    if snaps.end {
+                        on_faces.push((a, foot, top, snaps::Snap::End));
+                    }
+                    if snaps.middle && a.distance(b) >= 0.3 {
+                        on_faces.push(((a + b) / 2.0, foot, top, snaps::Snap::Middle));
+                    }
+                }
+            }
+        }
+        let seen = |q: DVec2, heights: [f64; 3]| heights.into_iter().filter_map(|z| self.on_screen(q.extend(z), width, height)).map(|s| (s.0 - x).hypot(s.1 - y)).min_by(f32::total_cmp);
+        let face = snaps::best_snap(on_faces.into_iter().filter_map(|(q, foot, top, kind)| seen(q, [p.z, foot, top]).map(|d| (q.extend(p.z), kind, d))).filter(|(_, _, d)| *d <= SNAP_PIXELS));
+        match (near, face) {
+            (Some((_, _, d)), Some((q, kind, on_face))) if on_face + FACE_YIELDS < d => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
+            (Some((q, kind, _)), _) => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
+            (None, Some((q, kind, _))) => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
+            (None, None) => {}
+        }
+        // the lines to land on: the axes and edges, and the faces of the elements
+        // (an axis or an edge about as near as a face goes first: a wall drawn to a wall still
+        // meets its axis, and its side when the cursor is clearly on that)
+        let lines = || self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, 0.0_f32));
+        let faces = snaps::SnapsExt::face_lines_except(self, except);
         // the foot of the perpendicular from the last point to a line, when the cursor is near it
         if snaps.perpendicular {
             if let Some(from) = start.as_ref() {
-                let foot = self
-                    .snap_lines_except(except)
-                    .into_iter()
-                    .filter_map(|(a, b)| {
+                let foot = lines()
+                    .filter_map(|(a, b, yields)| {
                         let d = b - a;
                         let t = (from.truncate() - a).dot(d) / d.length_squared();
                         // the foot must lie on the line, and not be the point itself
                         let c = a + d * t;
                         let s = self.on_screen(c.extend(p.z), width, height)?;
-                        ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some((c, (s.0 - x).hypot(s.1 - y)))
+                        ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some((c, (s.0 - x).hypot(s.1 - y), yields))
                     })
-                    .filter(|(_, dist)| *dist <= SNAP_PIXELS)
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((c, _)) = foot {
+                    // the foot on a face, seen at the element's foot or at its top
+                    .chain(faces.iter().filter_map(|(a, b, low, high)| {
+                        let d = *b - *a;
+                        let t = (from.truncate() - *a).dot(d) / d.length_squared();
+                        let c = *a + d * t;
+                        ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some(())?;
+                        Some((c, seen(c, [p.z, *low, *high])?, FACE_YIELDS))
+                    }))
+                    .filter(|(_, dist, _)| *dist <= SNAP_PIXELS)
+                    .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
+                if let Some((c, _, _)) = foot {
                     return (c.extend(p.z), Some(snaps::Snap::Perpendicular));
                 }
             }
         }
         // the nearest point of a line under the cursor
         if snaps.line {
-            let on_line = self
-                .snap_lines_except(except)
-                .into_iter()
-                .filter_map(|(a, b)| {
+            // square from the last point onto a line: where the line being drawn, held along x
+            // or y, meets it. Both of its coordinates are then exact.
+            if let (true, Some(from)) = (snaps.ortho, start.map(|v| v.truncate())) {
+                let met = lines()
+                    .map(|(a, b, yields)| (a, b, yields, [p.z; 3]))
+                    .chain(faces.iter().map(|(a, b, low, high)| (*a, *b, FACE_YIELDS, [p.z, *low, *high])))
+                    .flat_map(|(a, b, yields, heights)| {
+                        [DVec2::X, DVec2::Y].into_iter().filter_map(move |way| {
+                            let d = b - a;
+                            let across = d.perp_dot(way);
+                            if across.abs() < 1e-9 * d.length() {
+                                return None;
+                            }
+                            let t = (from - a).perp_dot(way) / across;
+                            let c = a + d * t;
+                            ((-1e-9..=1.0 + 1e-9).contains(&t) && c.distance(from) > 1e-6).then_some((c, yields, heights))
+                        })
+                    })
+                    .filter_map(|(c, yields, heights)| Some((c, seen(c, heights)?, yields)))
+                    .filter(|(_, d, _)| *d <= SNAP_PIXELS)
+                    .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
+                if let Some((c, _, _)) = met {
+                    return (c.extend(p.z), Some(snaps::Snap::Line));
+                }
+            }
+            let on_line = lines()
+                .filter_map(|(a, b, yields)| {
                     let d = b - a;
                     let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    let c = snaps::on_whole_cm(a, b, c, snaps.round);
                     let s = self.on_screen(c.extend(p.z), width, height)?;
-                    Some((c, (s.0 - x).hypot(s.1 - y)))
+                    Some((c, (s.0 - x).hypot(s.1 - y), yields))
                 })
-                .filter(|(_, d)| *d <= SNAP_PIXELS)
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((c, _)) = on_line {
+                // the nearest point of a face, where the cursor is on it on the screen: at the
+                // element's foot, at its top or on the work plane
+                .chain(faces.iter().flat_map(|(a, b, low, high)| {
+                    [p.z, *low, *high].into_iter().filter_map(move |z| {
+                        let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
+                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
+                        let long = dx * dx + dy * dy;
+                        if long < 1e-6 {
+                            return None;
+                        }
+                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
+                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
+                        // (on whole centimetres along the face, as a free click is)
+                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t as f64, snaps.round);
+                        Some((c, off, FACE_YIELDS))
+                    })
+                }))
+                .filter(|(_, d, _)| *d <= SNAP_PIXELS)
+                .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
+            if let Some((c, _, _)) = on_line {
                 return (c.extend(p.z), Some(snaps::Snap::Line));
             }
         }
@@ -776,6 +875,15 @@ pub impl App {
             }));
         }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
+        if tool == ModelTool::CastIn {
+            // on the face of the wall or slab under the point, in plan
+            let before = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);
+            self.place_cast_in_plan(DVec2::new(x, y));
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            let created: Vec<_> = self.modeller.model.iter().filter(|e| e.id.0 > before).map(|e| e.id.0).collect();
+            if created.is_empty() { return Err("No wall or slab under that point".into()) }
+            return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": created}));
+        }
         if tool.opens() {
             // a door or a window with the way its width runs given: it stands there, its foot's
             // middle at the point, and cuts the walls it stands in
@@ -805,6 +913,9 @@ pub impl App {
         let Some((tool, _)) = self.modeller.tool else { return };
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
+        }
+        if tool == ModelTool::CastIn {
+            return self.place_cast_in(x, y, width, height);
         }
         let _ = self.click_work_plane(tool, x, y, width, height);
     }
@@ -1107,6 +1218,31 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
     }
 
+    /// Joins the steel frame of the model: every place two steel members meet without a
+    /// connection gets the one that fits there, sized from their profiles, in one step. The
+    /// status line says how many of each were made and how many the model refused.
+    fn connect_frame(&mut self) {
+        use bim_core::frame_joints::Meeting;
+        let done = self.modeller.model.connect_frame();
+        if done.made.is_empty() && done.refused.is_empty() {
+            self.status = crate::app::Status::Loaded("No steel members meet without a connection: nothing to join".to_string());
+            return;
+        }
+        self.modeller.refusal = done.refused.first().map(|(_, why)| *why);
+        self.show_modelled();
+        let count = |name: &str| done.made.iter().filter(|(_, m)| m.name() == name).count();
+        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot, Meeting::Brace]
+            .into_iter()
+            .map(|m| (count(m.name()), m.name().to_lowercase()))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
+            .collect();
+        if !done.refused.is_empty() {
+            said.push(format!("{} could not be made", done.refused.len()));
+        }
+        self.status = crate::app::Status::Loaded(format!("Steel frame joined: {}", said.join(", ")));
+    }
+
     /// Joins the two selected members, walls or systems: the first is the
     /// primary.
     fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
@@ -1127,7 +1263,7 @@ pub impl App {
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
             ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
-            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {
@@ -1308,6 +1444,14 @@ pub impl App {
         if !self.modeller.rooms.is_empty() {
             built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
         }
+        // and the numberings kept with it
+        if !self.modeller.model.numberings().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-numberings", "attributes": { crate::export::ifcx::NUMBERINGS: self.modeller.model.numberings() } }));
+        }
+        // and its groups and assemblies
+        if !self.modeller.model.groups().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-groups", "attributes": { crate::export::ifcx::GROUPS: self.modeller.model.groups() } }));
+        }
         // and its design options and variants
         built.project.types.extend(self.options_node_of_file());
         // a variant's own file is what its tab is named after
@@ -1425,6 +1569,8 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
     match tool {
         // an opening tool places none of its own (see `openings`): an object stands for it
         ModelTool::Appliance => Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: s.appliance }),
+        // (a cast-in item is placed on a face by its own tool, see `openings`; this is its size)
+        ModelTool::CastIn => Shape::Point(PointDef { at: a, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.cast_in.usual().z)), opening: None, mirrored: false, role: bim_core::PointRole::CastIn }),
         ModelTool::Point | ModelTool::Door | ModelTool::Window => {
             Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
         }
@@ -1443,11 +1589,12 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                     let base = z + s.offset;
                     (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
                 }
-                // its top lies at the top of the storey, or at the height typed above its level
+                // its top lies at the top of the storey, or at the height typed above its level;
+                // its rise takes its end up from there (a rafter, a brace) or down
                 Reference::Top => {
                     let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
                     let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
-                    (a + up, b + up)
+                    (a + up, b + up + DVec3::Z * s.offset)
                 }
                 // its rise takes its end up (a slope; a riser when both clicks are one point) and
                 // a kind that falls drops as it runs: 1 in `sill`
@@ -1601,11 +1748,17 @@ fn class_colour(class: &str) -> [f32; 3] {
         // a stair as concrete is
         "IfcStair" => [0.74, 0.74, 0.72],
         "IfcSpaceHeater" | "IfcSanitaryTerminal" => [0.94, 0.94, 0.95],
+        // steel cast into concrete
+        "IfcDiscreteAccessory" => [0.52, 0.55, 0.60],
         "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" => [0.72, 0.74, 0.78],
         "IfcAirTerminal" | "IfcOutlet" | "IfcLightFixture" => [0.90, 0.90, 0.86],
         _ => [0.90, 0.60, 0.30],
     }
 }
+
+/// Between the class of an element and the class of the parts it shows on a layer of their own:
+/// the Layers tab lists those under the class, which switches them together.
+const SUB_LAYER: &str = crate::app::LAYER_GROUP;
 
 /// The viewer model of modelled elements: one layer per IFC class, every element's parts as its
 /// triangles (each part in the colour of its own class: a curtain wall's members and panels), its
@@ -1672,18 +1825,26 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     let mut of_assemblies: Vec<crate::model::Assembly> = Vec::new();
     let mut bars: Vec<(usize, u32, u32)> = Vec::new();
     let mut symbolised: Vec<(usize, u32, u32)> = Vec::new();
+    // every reinforcing bar, a loose one and those elements carry in their concrete, is on one
+    // layer, the last: so the bars go on and off apart from the concrete
+    let mut bar_layer: Option<Layer> = None;
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
-        let Some(shown) = shown else { continue };
-        let class = shown.class;
-        let k = match layers.iter().position(|l| l.name == class) {
-            Some(k) => k,
-            None => {
-                layers.push(Layer { name: class.into(), hidden: class == "IfcReinforcingBar" && !has_rebar_areas, color: class_colour(class), ..Layer::default() });
+        let Some(pieces) = shown else { continue };
+        for shown in pieces.iter() {
+        let class = shown.part.unwrap_or(shown.class);
+        let made = |name: String| Layer { name, color: class_colour(class), ..Layer::default() };
+        let is_bars = shown.class == bim_core::reinforcement::BAR_CLASS;
+        let name = shown.part.map_or_else(|| shown.class.to_string(), |part| format!("{}{SUB_LAYER}{part}", shown.class));
+        let k = if is_bars {
+            usize::MAX
+        } else {
+            layers.iter().position(|l| l.name == name).unwrap_or_else(|| {
+                layers.push(made(name.clone()));
                 layers.len() - 1
-            }
+            })
         };
-        let layer = &mut layers[k];
+        let layer = if is_bars { bar_layer.get_or_insert_with(|| made(name)) } else { &mut layers[k] };
         let first = layer.indices.len() as u32;
         let base = (layer.positions.len() / 3) as u32;
         layer.positions.extend_from_slice(&shown.positions);
@@ -1700,7 +1861,16 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         symbolised.extend(shown.symbol.map(|(symbol_first, count)| (k, base + symbol_first, count)));
         of_assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { layer: k, first: first + a.first, ..a.clone() }));
         layer.elements.push((element.id.0, first, shown.indices.len() as u32));
-        layer.props.push((element.id.0, shown.props.clone()));
+        if !shown.props.is_empty() {
+            layer.props.push((element.id.0, shown.props.clone()));
+        }
+        }
+    }
+    if let Some(mut layer) = bar_layer {
+        // loose bars alone start switched off, as before
+        layer.hidden = bars.is_empty() && !has_rebar_areas;
+        bars.iter_mut().for_each(|run| run.0 = layers.len());
+        layers.push(layer);
     }
     of_parts.sort_unstable();
     of_assemblies.sort_by_key(|a| (a.layer, a.first));
@@ -1711,7 +1881,7 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
 
 /// What `element` shows; `None` for one without a body (a connection without parts, one that
 /// cannot be made).
-fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Shown> {
+fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Vec<Shown>> {
     let grid = model.grid;
     let mut parts = model.evaluate(element.id).ok()?;
     if parts.is_empty() {
@@ -1728,8 +1898,14 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let mut unit_firsts: Vec<u32> = Vec::with_capacity(ends.len() + 1);
-    let mut shown = Shown { class: element.class(), positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
+    // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
+    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack));
+    let mut pieces: Vec<Shown> = Vec::new();
+    // of each piece, where the prefab unit under way begins in it
+    let mut unit_firsts: Vec<u32> = Vec::new();
+    let mut unit = 0;
+    let mut from = 0;
     // of several materials: each part is told from the others where it is cut
     // (its reinforcing bars are no part of that: no drawing cuts them)
     let bar = |p: &bim_core::Part| p.class == bim_core::reinforcement::BAR_CLASS;
@@ -1739,15 +1915,19 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         _ => None,
     };
     for (n, part) in parts.iter().enumerate() {
-        if n == 0 || ends.contains(&n) {
-            unit_firsts.push(shown.indices.len() as u32);
-        }
         let Ok(mesh) = Mesh::of(&part.solid) else { continue };
+        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
+        let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
+            pieces.push(empty(on.0, on.1));
+            unit_firsts.push(0);
+            pieces.len() - 1
+        });
+        let shown = &mut pieces[at];
         let part_first = shown.indices.len() as u32;
         // tile-local f64 to the scene's f32, through the tile origin in f64
         let origin = grid.origin(part.tile);
         let base = (shown.positions.len() / 3) as u32;
-        if part.class == bim_core::reinforcement::BAR_CLASS {
+        if part.class == bim_core::reinforcement::BAR_CLASS && element.class() != bim_core::reinforcement::BAR_CLASS {
             shown.bars.push((base, mesh.positions.len() as u32));
         }
         // what fills a door or a window (the last of its solids, see `opening_solids`)
@@ -1767,18 +1947,24 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         if let Some(material) = part.material.as_deref().filter(|_| several && !bar(part)).and_then(|key| library.materials.iter().position(|m| m.key == key)) {
             shown.parts.push((part_first, shown.indices.len() as u32 - part_first, material as u32));
         }
-    }
-    unit_firsts.push(shown.indices.len() as u32);
-    if !ends.is_empty() {
-        let mut from = 0;
-        for ((u, range), &to) in units.iter().zip(unit_firsts.windows(2)).zip(&ends) {
-            shown.assemblies.push(crate::model::Assembly { layer: 0, first: range[0], count: range[1] - range[0], element: element.id.0, number: u.number as u32, of: units.len() as u32, mark: u.mark(element), length: u.length(), parts: (to - from) as u32 });
-            from = to;
+        // the last part of a prefab unit: what each piece has of it
+        while ends.get(unit).is_some_and(|&to| to <= n + 1) {
+            let (u, to) = (&units[unit], ends[unit]);
+            for (shown, first) in pieces.iter_mut().zip(&mut unit_firsts) {
+                let end = shown.indices.len() as u32;
+                if end > *first {
+                    shown.assemblies.push(crate::model::Assembly { layer: 0, first: *first, count: end - *first, element: element.id.0, number: u.number as u32, of: units.len() as u32, mark: u.mark(element), length: u.length(), parts: (to - from) as u32 });
+                }
+                *first = end;
+            }
+            (from, unit) = (to, unit + 1);
         }
     }
     let level = element.level.as_deref().and_then(|path| levels.iter().find(|(p, _)| p == path)).map(|(_, name)| name.as_str());
-    shown.props = properties(model, element, &parts, level, library);
-    Some(shown)
+    // the element's own layer first: its properties are told there
+    pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
+    pieces.first_mut()?.props = properties(model, element, &parts, level, library);
+    Some(pieces)
 }
 
 /// The NL-SfB code of an element: of its build-up, its linear type (found by the name its
@@ -1845,6 +2031,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
+    if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
     match e.shape_in_project(&grid) {
         Shape::Point(p) => {
             put("Size", format!("{} × {} × {}", m(p.size.x), m(p.size.y), m(p.size.z)));

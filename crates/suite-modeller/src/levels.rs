@@ -84,7 +84,17 @@ pub impl App {
             None => Err(LevelEditError::Level(LevelError::BadElevation)),
         };
         match changed {
-            Ok(()) => self.modeller.level_edit = None,
+            Ok(()) => {
+                // a level renamed or put elsewhere is a step, also with nothing modelled on it
+                self.modeller.touched = true;
+                // (a level picked on a view stays picked, with its form)
+                self.modeller.level_edit = None;
+                if let Some(path) = self.picked_level.clone().filter(|p| *p == form.level) {
+                    if let Some(level) = self.document.level(&path) {
+                        self.modeller.level_edit = Some(LevelEdit { level: level.path.clone(), name: level.name.clone(), elevation: format!("{:.3}", level.elevation), error: None });
+                    }
+                }
+            }
             Err(error) => {
                 if let Some(form) = &mut self.modeller.level_edit {
                     form.error = Some(error);
@@ -112,6 +122,7 @@ pub impl App {
                     services.push(lifted);
                     continue;
                 }
+                lifted.tilt = crate::transform::carried(&e, &crate::transform::Map::Shift(glam::DVec3::Z * dz));
                 lifted.id = e.id;
                 model.replace(lifted).map_err(LevelEditError::Element)?;
                 moved.push(e.id);

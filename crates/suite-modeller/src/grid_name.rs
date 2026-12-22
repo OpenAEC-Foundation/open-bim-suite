@@ -17,6 +17,11 @@ use crate::ext::modeller::*;
 pub use crate::app::kinds::modeller::grid_name::*;
 #[easy_ext::ext(GridNameExt)]
 pub impl App {
+    /// Whether grid lines are shown here to be picked and named: the model view or a floor plan.
+    fn grid_surface(&self) -> bool {
+        self.can_walk() || (self.model.is_some() && self.shown_view().is_some_and(|v| self.document.plan(v).is_some()))
+    }
+
     /// Only a click (not a drag) on an already selected bubble edits its label.
     fn grid_name_hit(
         &self,
@@ -27,7 +32,7 @@ pub impl App {
     ) -> Option<(usize, usize)> {
         if !self.annotates
             || !self.modeller.in_modeller
-            || !self.can_walk()
+            || !self.grid_surface()
             || !self.selecting()
             || self.modeller.grid_edit.is_some()
             || !self.grids_shown()
@@ -71,7 +76,7 @@ pub impl App {
         let index = editor.index;
         if !self.annotates
             || !self.modeller.in_modeller
-            || !self.can_walk()
+            || !self.grid_surface()
             || self.picked_modelled_grid() != Some(index)
         {
             return Task::none();
@@ -104,7 +109,7 @@ pub impl App {
     fn grid_name_field(&self, l: Language) -> Option<Element<'_, Message>> {
         let editor = self.modeller.grid_name_edit.as_ref()?;
         if self.picked_modelled_grid()? != editor.index
-            || !self.can_walk()
+            || !self.grid_surface()
             || !self.modeller.in_modeller
         {
             return None;

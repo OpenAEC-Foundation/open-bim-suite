@@ -299,7 +299,7 @@ pub mod connections {
         let _ = app.update(Message::JoinType("steel.fin-plate.m20-3".into()));
         assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate::default()));
         let _ = app.update(Message::JoinType("steel.fin-plate.m16-2".into()));
-        assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate { thickness: 0.008, gap: 0.01, edge: 0.032, bolt: 0.016, hole: 0.018, rows: 2 }));
+        assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate { thickness: 0.008, gap: 0.01, edge: 0.032, bolt: 0.016, hole: 0.018, rows: 2, weld: FinPlate::default().weld }));
         assert_eq!(type_of(&app.library, &kind_now(&app)).map(|t| t.id.as_str()), Some("steel.fin-plate.m16-2"));
         // a plate the kernel cannot make on these members (five M24 bolts on a 300 mm beam) is refused: the join stays
         let _ = app.update(Message::JoinType("steel.fin-plate.m24-5".into()));
@@ -2271,7 +2271,7 @@ pub mod view_templates {
     fn the_page_shows_the_view_templates_and_the_pane_the_picked_one() {
         let mut app = App::default();
         let p = app.theme.palette();
-        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 20);
+        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 42);
         app.view_template_update(ViewTemplateMessage::Pick("floor-plan-ov-100".into()));
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1400.0), app.view_template_pane(p, Language::English, &app.library));
         assert!(pane.find("floor plan OV 1:100").is_ok() && pane.find("Phase: building permit (OV)").is_ok() && pane.find("Dimensions: yes · Levels: yes").is_ok());
@@ -2323,7 +2323,7 @@ pub mod view_templates {
         assert!(t.check().is_ok());
         {
             let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.view_template_pane(p, l, &app.library));
-            assert!(pane.find("Sample wall, as this template draws it").is_ok() && pane.find("Remove the view template").is_ok() && pane.find("hatched where cut").is_ok() && pane.find("Copy to the project").is_err());
+            assert!(pane.find("Sample wall, as this template draws it").is_ok() && pane.find("Remove the drawing template").is_ok() && pane.find("hatched where cut").is_ok() && pane.find("Copy to the project").is_err());
         }
         // a template of another library is not changed there, and is taken as a copy
         let _ = app.libraries_update(LibrariesMessage::Source(Source::General));
@@ -2333,12 +2333,12 @@ pub mod view_templates {
         assert_eq!(app.library.view_template("section-do-100"), general.view_template("section-do-100"));
         {
             let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.view_template_pane(p, l, general));
-            assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the view template").is_err());
+            assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the drawing template").is_err());
         }
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 21));
+        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 43));
         app.view_template_update(ViewTemplateMessage::Remove);
-        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (20, None));
+        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (42, None));
     }
 
     #[test]

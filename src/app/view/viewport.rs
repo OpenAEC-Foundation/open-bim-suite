@@ -32,7 +32,7 @@ pub impl App {
             section: self.active_section(),
             plane: self.plane.zip(self.world_bounds()).map(|(p, w)| p.uniform(&w)),
             caps: self.section_fill,
-            grids: (self.grids_shown() || self.levels_3d) && !clean,
+            grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
             ambient: self.ambient,
             point_size: self.point_size,
             cloud_depth: self.cloud_depth,
@@ -146,8 +146,11 @@ pub impl App {
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
                 controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));
             }
+            // under the cube in 3D; a plan or a section has no cube, and there they stand in the
+            // corner, not loose where the cube would be
+            let (top, right) = if cube.is_some() { (STYLE_TOP, CUBE_RIGHT - STYLE_WIDTH / 2.0) } else { (8.0, 8.0) };
             container(controls)
-                .padding(iced::Padding { top: STYLE_TOP, right: CUBE_RIGHT - STYLE_WIDTH / 2.0, ..iced::Padding::ZERO })
+                .padding(iced::Padding { top, right, ..iced::Padding::ZERO })
                 .align_right(Fill)
                 .align_top(Fill)
         });
@@ -192,7 +195,7 @@ pub impl App {
                 Some(refusal) => format!("{}: {} · {}", element.name, refusal_text(refusal, l), hint),
                 None => {
                     // the distance typed for the move, where one is
-                    let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} m"));
+                    let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} mm"));
                     format!("{} {}: {}{}{}", l.text("Bewerken", "Editing"), element.name, hint, axis.unwrap_or(""), typed)
                 }
             })
@@ -202,7 +205,7 @@ pub impl App {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
-                None => format!("{}: {}{}", t.kind.label(l), hint, self.copy_grids_hint(l)),
+                None => format!("{}: {}{}{}", t.kind.label(l), hint, self.copy_grids_hint(l), self.array_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
             Some(hint)
@@ -308,6 +311,7 @@ pub impl App {
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
                     seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },
+                    areas: self.picked_level_areas(),
                     dims: self.grid_dimensions(),
                     dims_seen: if self.shown_view().is_none() { self.marks_seen.0.clone() } else { Vec::new() },
                     levels_seen: if self.shown_view().is_none() { self.marks_seen.1.clone() } else { Vec::new() },
@@ -347,7 +351,9 @@ pub impl App {
         let menu = self.context_menu.filter(|_| overlay.is_none()).map(|at| self.context_menu_view(p, l, at));
         // edit mode's points, else the selected element's grips: one slot, so a drag that begins on
         // a grip keeps its overlay
-        let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| canvas(o).width(Fill).height(Fill));
+        let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
+            // of a group, or of several elements picked: the arrows that move them
+            .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill).into()));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
         let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each

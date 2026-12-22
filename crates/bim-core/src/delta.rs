@@ -82,6 +82,8 @@ impl Model {
             for (e, model) in [(now, self), (was, before)] {
                 let Some(e) = e else { continue };
                 touched.insert(e.id);
+                // a cast-in item changed: what holds it is made again (a sleeve cuts it)
+                touched.extend(e.cast_in.as_ref().map(|c| c.host));
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
                     touched.extend(c.members());

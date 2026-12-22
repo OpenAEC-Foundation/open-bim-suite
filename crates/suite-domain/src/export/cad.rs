@@ -71,7 +71,8 @@ pub fn cad_document(d: &Drawing2d) -> Document {
         style.dimexe = dim.style.extension * unit;
         style.dimgap = 0.001 * unit;
         style.dimdec = dim.style.decimals as i16;
-        if dim.style.unit == crate::document::DimensionUnit::Metres { style.dimlfac = 0.001; }
+        // (the drawing is in millimetres)
+        style.dimlfac = dim.style.unit.per_metre() / 1000.0;
         style.dimtad = 1;
         style.dimtih = false;
         style.dimtoh = false;

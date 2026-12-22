@@ -2601,6 +2601,12 @@
     "Top up to the underside of": "Üst kenar şunun alt yüzüne kadar",
     "Let go of the top": "Üst kenarı serbest bırak",
     "Top up to the roof or floor above": "Üst kenar yukarıdaki çatıya veya döşemeye kadar",
-    "Spacings (mm)": "Aralıklar (mm)"
+    "Spacings (mm)": "Aralıklar (mm)",
+    "Array": "Dizi",
+    "Radial array": "Dairesel dizi",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Sayıyı yazın · Tab: ikinciye veya sonuncuya kadar · Enter veya tıklama: oluştur · Esc: yeniden başla",
+    "to the last": "sonuncuya kadar",
+    "to the second": "ikinciye kadar",
+    "number": "sayı"
   }
 }

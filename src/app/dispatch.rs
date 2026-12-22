@@ -51,6 +51,9 @@ pub impl App {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (origin, dir) = self.screen(width, height).ray(Vec2::new(x, y));
         self.clicked = Some((self.clicked.map_or(1, |c| c.0 + 1), origin, dir));
+        // what was picked before: a click on an element of a group picks the group, unless the
+        // group was picked already (then that element alone)
+        let was = (self.modeller.in_modeller && !add && !self.modeller.model.groups().is_empty()).then(|| self.selected_modelled());
         // a click puts grabbed elements down
         if self.put_grab_down() {
             return;
@@ -60,7 +63,7 @@ pub impl App {
             return self.register_click(x, y, width, height);
         }
         if self.rebar_point_click(x,y,width,height) { return; }
-        if self.sketch_click(x, y, width, height) {
+        if self.sketch_click(x, y, width, height, add) {
             return;
         }
         if self.modeller.transform.is_some() {
@@ -194,7 +197,7 @@ pub impl App {
         if let Some(path) = self.level_under(x, y, width, height, triangle).filter(|_| !reinforcing && !add) {
             self.sel.clear();
             self.selection_changed();
-            let _ = self.update(crate::app::Message::LevelEdit(crate::app::kinds::modeller::levels::LevelEditMessage::Open(path.into())));
+            let _ = self.update(crate::app::Message::PickLevel(Some(path.as_str().into())));
             return;
         }
         if let Some(h) = self.pick_structural(x, y, width, height, triangle).filter(|_| !reinforcing) {
@@ -205,10 +208,17 @@ pub impl App {
         // wall or a beam seen from above is too thin to click on
         if hit.is_none() && self.modeller.in_modeller {
             if let Some(near) = self.element_near(x, y, width, height).and_then(|id| self.shown_modelled(id)) {
-                return self.click(Some(Pickable::Element(near)), add);
+                self.click(Some(Pickable::Element(near)), add);
+                if let Some(was) = &was {
+                    crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+                }
+                return;
             }
         }
         self.click(hit.map(|(l, t, _)| pickable_at(&model, l, t)), add);
+        if let Some(was) = was.as_ref().filter(|_| self.modeller.rebar_tool.is_none()) {
+            crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+        }
         // a reinforcement tool: what is clicked is reinforced, or its stretch or line starts there
         if let Some(tool) = self.modeller.rebar_tool {
             self.rebar_first(tool, x, y, width, height);

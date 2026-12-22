@@ -93,13 +93,15 @@ pub impl App {
             None => {
                 let plus = svg(icons::handle(icons::ADD)).width(14).height(14).style(move |_, _| svg::Style { color: Some(p.accent) });
                 let label = text(l.text("Niveau toevoegen", "Add level")).size(12).color(p.text);
-                body = body.push(
+                // (named, so a screen reader and the remote control find it: it opens the form)
+                body = body.push(named(
                     button(row![plus, label].spacing(6).align_y(Center))
                         .padding([5, 8])
                         .width(Fill)
                         .style(move |_, s| p.row_button(s))
                         .on_press(Message::NewLevel(l.text("Niveau", "Level"))),
-                );
+                    Node::new(Role::Button, l.text("Nieuw niveau", "New level")),
+                ));
             }
         }
         if levels.is_empty() && self.level_form.is_none() {
@@ -391,6 +393,14 @@ pub impl App {
                 rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
                 rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
             }
+        } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {
+            // seen from which corner
+            let corners = [l.text("Zuidwest", "South-west"), l.text("Zuidoost", "South-east"), l.text("Noordoost", "North-east"), l.text("Noordwest", "North-west")];
+            let choices: Vec<Choice> = corners.iter().enumerate().map(|(k, c)| Choice { key: k.to_string(), label: c.to_string() }).collect();
+            let now = crate::app::drawings::isometric::isometric_corner(s).and_then(|k| choices.get(k).cloned());
+            let at: Arc<str> = Arc::from(path.as_str());
+            let picked = pick_list(choices, now, move |c: Choice| Message::IsometricFrom(at.clone(), c.key.parse().unwrap_or(0))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(row(l.text("Soort", "Kind"), l.text("Isometrie", "Isometric view").into())).push(pick_row(p, l.text("Gezien uit", "Seen from"), picked.into()));
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows
@@ -403,6 +413,15 @@ pub impl App {
             rows = rows
                 .push(row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into()))
                 .push(row(l.text("Projectie", "Projection"), if perspective { l.text("Perspectief", "Perspective") } else { l.text("Parallel", "Parallel") }.into()));
+        }
+        // the drawing template it follows: what it shows and how that is drawn
+        if self.view_kind(&path).is_some() {
+            let lang = crate::app::kinds::library::explorer_tab::lang(l);
+            let mut templates: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
+            templates.extend(self.view_template_choices(&path, lang).into_iter().map(|(key, label)| Choice { key, label }));
+            let now = templates.iter().find(|c| Some(c.key.as_str()) == self.view_template_of(&path)).cloned().or_else(|| templates.first().cloned());
+            let picked = pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, l.text("Tekeningtemplate", "Drawing template"), picked.into()));
         }
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it

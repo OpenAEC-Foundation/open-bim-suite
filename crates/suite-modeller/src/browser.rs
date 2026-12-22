@@ -167,7 +167,7 @@ pub impl App {
                 }
             }
             // the elevations, then the sections, each in the order they were made
-            for (kind, label) in [(SectionKind::Elevation, l.text("Aanzichten", "Elevations")), (SectionKind::Section, l.text("Doorsneden", "Sections"))] {
+            for (kind, label) in [(SectionKind::Elevation, l.text("Aanzichten", "Elevations")), (SectionKind::Section, l.text("Doorsneden", "Sections")), (SectionKind::Isometric, l.text("Isometrieën", "Isometric views"))] {
                 let of_kind: Vec<_> = document.sections().iter().filter(|s| s.kind == kind).collect();
                 if of_kind.is_empty() {
                     continue;
