@@ -912,7 +912,7 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     assert!(studio.command("model.frame").enabled);
-    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof"]);
+    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof", "model.ceiling", "model.ceiling-room"]);
     assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair"]);
     // the door and window have no buttons of their own; their tools stay for the keys
     let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
