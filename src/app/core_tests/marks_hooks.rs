@@ -363,6 +363,54 @@ pub mod tests {
     }
 
     #[test]
+    fn a_region_and_a_mask_are_closed_outlines_that_are_filled() {
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        let enter = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter), modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Enter), location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::default(), text: None, repeat: false,
+        });
+        // a region: its corners clicked, Enter closes it back to the first
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Region)));
+        let mut state = MarksState::default();
+        for q in [[1.0, 1.0], [3.0, 1.0]] {
+            let _ = press(&layer(&app), &mut state, on_screen(&app, q));
+        }
+        // two corners are no region
+        let none = message(canvas::Program::update(&layer(&app), &mut state, &enter, bounds(), mouse::Cursor::Available(Point::ORIGIN)));
+        assert!(none.is_none() && app.document.view_shapes(&plan).is_empty(), "{none:?}");
+        for q in [[1.0, 1.0], [3.0, 1.0], [3.0, 2.5]] {
+            let _ = press(&layer(&app), &mut state, on_screen(&app, q));
+        }
+        let made = message(canvas::Program::update(&layer(&app), &mut state, &enter, bounds(), mouse::Cursor::Available(Point::ORIGIN))).expect("a region");
+        let Message::AddShape(_, DrawKind::Region, lines) = &made else { panic!("{made:?}") };
+        assert_eq!(lines.len(), 3, "closed: {lines:?}");
+        assert!((lines[2][1][0] - lines[0][0][0]).abs() < 1e-9 && (lines[2][1][1] - lines[0][0][1]).abs() < 1e-9);
+        let _ = app.update(made);
+        // a mask: a click on its first point closes it
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Mask)));
+        let mut state = MarksState::default();
+        let mut made = None;
+        for q in [[5.0, 1.0], [7.0, 1.0], [7.0, 3.0], [5.0, 3.0], [5.0, 1.0]] {
+            made = message(press(&layer(&app), &mut state, on_screen(&app, q))).or(made);
+        }
+        let made = made.expect("a mask");
+        assert!(matches!(&made, Message::AddShape(_, DrawKind::Mask, lines) if lines.len() == 4), "{made:?}");
+        let _ = app.update(made);
+        let shapes = app.document.view_shapes(&plan);
+        assert_eq!(shapes.iter().map(|s| (s.kind, s.count)).collect::<Vec<_>>(), [(ShapeKind::Region, 3), (ShapeKind::Mask, 4)]);
+        assert!(shapes.iter().all(|s| s.kind.fills()));
+        // both are kept by name in a file
+        assert_eq!((ShapeKind::from_key("region"), ShapeKind::from_key("mask")), (Some(ShapeKind::Region), Some(ShapeKind::Mask)));
+        // a line of one picks the whole of it, and it is removed as one
+        let _ = app.update(Message::DrawTool(None));
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(0))));
+        let _ = app.update(Message::RemoveMark);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| s.kind).collect::<Vec<_>>(), [ShapeKind::Mask]);
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));

@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Wpisz liczbę · Tab: do drugiego lub do ostatniego · Enter lub kliknięcie: utwórz · Esc: zacznij od nowa",
     "to the last": "do ostatniego",
     "to the second": "do drugiego",
-    "number": "liczba"
+    "number": "liczba",
+    "Filled region": "Obszar wypełniony",
+    "Masking region": "Obszar maskujący",
+    "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Kliknij narożniki obszaru. Enter lub kliknięcie pierwszego punktu zamyka go; zostaje wypełniony.",
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Kliknij narożniki maski. Enter lub kliknięcie pierwszego punktu zamyka ją; to, co leży pod nią, przestaje być widoczne."
   }
 }

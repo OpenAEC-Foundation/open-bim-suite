@@ -145,10 +145,24 @@ pub enum DrawKind {
     /// About the first click: the second is the end of one axis, the third how far the other
     /// reaches.
     Ellipse,
+    /// A closed outline through every click, filled in.
+    Region,
+    /// A closed outline through every click that hides what the view draws within it.
+    Mask,
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 6] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse];
+    pub const ALL: [DrawKind; 8] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Region, DrawKind::Mask];
+
+    /// Whether it goes through as many clicks as it is given, until it is ended or closed.
+    pub fn through(self) -> bool {
+        matches!(self, DrawKind::Polyline | DrawKind::Region | DrawKind::Mask)
+    }
+
+    /// Whether what it draws is a closed outline that is filled.
+    pub fn fills(self) -> bool {
+        matches!(self, DrawKind::Region | DrawKind::Mask)
+    }
 
     /// How many chords a circle is drawn in.
     const CHORDS: usize = 48;
@@ -161,6 +175,8 @@ impl DrawKind {
             DrawKind::Circle => l.text("Cirkel", "Circle"),
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
+            DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
+            DrawKind::Mask => l.text("Maskering", "Masking region"),
         }
     }
 
@@ -173,6 +189,8 @@ impl DrawKind {
             DrawKind::Circle => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
+            DrawKind::Region => "draw.region",
+            DrawKind::Mask => "draw.mask",
         }
     }
 
@@ -185,6 +203,9 @@ impl DrawKind {
             DrawKind::Circle => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
+            // an outline, as the polyline and the rectangle are
+            DrawKind::Region => "draw.polyline",
+            DrawKind::Mask => "draw.rectangle",
         }
     }
 
@@ -200,6 +221,14 @@ impl DrawKind {
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
             DrawKind::Ellipse => l.text("Klik het middelpunt, het eind van de ene as en hoe ver de andere reikt.", "Click the centre, the end of one axis and how far the other reaches."),
+            DrawKind::Region => l.text(
+                "Klik de hoeken van het gebied. Enter of een klik op het eerste punt sluit het; het wordt gevuld.",
+                "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.",
+            ),
+            DrawKind::Mask => l.text(
+                "Klik de hoeken van de maskering. Enter of een klik op het eerste punt sluit haar; wat eronder ligt is niet meer te zien.",
+                "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
+            ),
         }
     }
 
@@ -208,7 +237,7 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle => Some(2),
             DrawKind::Arc | DrawKind::Ellipse => Some(3),
-            DrawKind::Polyline => None,
+            DrawKind::Polyline | DrawKind::Region | DrawKind::Mask => None,
         }
     }
 
@@ -222,6 +251,8 @@ impl DrawKind {
             DrawKind::Circle => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
+            DrawKind::Region => Some(ShapeKind::Region),
+            DrawKind::Mask => Some(ShapeKind::Mask),
         }
     }
 
@@ -231,7 +262,7 @@ impl DrawKind {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
             (_, [] | [_]) => Vec::new(),
-            (DrawKind::Polyline, points) => chain(points),
+            (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask, points) => chain(points),
             (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
@@ -288,7 +319,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Region | DrawKind::Mask => vec![[a, b]],
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
                 (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
@@ -602,6 +633,8 @@ impl App {
                             ShapeKind::Circle => DrawKind::Circle,
                             ShapeKind::Arc => DrawKind::Arc,
                             ShapeKind::Ellipse => DrawKind::Ellipse,
+                            ShapeKind::Region => DrawKind::Region,
+                            ShapeKind::Mask => DrawKind::Mask,
                         };
                         rows = rows.push(hint(drew.label(l)));
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
@@ -1411,13 +1444,15 @@ impl ViewMarks {
     /// is closed. One point alone is let go.
     pub(crate) fn end_polyline(&self, state: &mut MarksState, closed: bool) -> Option<canvas::Action<Message>> {
         let mut points = std::mem::take(&mut state.points);
-        if points.len() < 2 {
+        let kind = self.drawing.filter(|k| k.through()).unwrap_or(DrawKind::Polyline);
+        // a region or a mask is always closed, and has three corners at least
+        if points.len() < if kind.fills() { 3 } else { 2 } {
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        if closed {
+        if closed || kind.fills() {
             points.push(points[0]);
         }
-        Some(canvas::Action::publish(Message::AddShape(self.view.clone(), DrawKind::Polyline, DrawKind::Polyline.shape_lines(&points))).and_capture())
+        Some(canvas::Action::publish(Message::AddShape(self.view.clone(), kind, kind.shape_lines(&points))).and_capture())
     }
 
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
@@ -1435,7 +1470,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Region | DrawKind::Mask));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {
@@ -1791,7 +1826,7 @@ impl canvas::Program<Message> for ViewMarks {
                 if let Some(kind) = self.drawing {
                     let (q, _) = self.draw_snap(&screen, p, &state.points)?;
                     // a polyline: a click on its last point ends it, one on its first closes it
-                    if kind == DrawKind::Polyline {
+                    if kind.through() {
                         let on = |a: [f64; 2]| self.px(&screen, a).zip(self.px(&screen, q)).is_some_and(|(a, b)| a.distance(b) <= 2.0 * PICK);
                         let (first, last) = (state.points.first().copied(), state.points.last().copied());
                         if state.points.len() >= 2 && last.is_some_and(on) {
@@ -1878,13 +1913,13 @@ impl canvas::Program<Message> for ViewMarks {
             // the right button and Enter end the chain being made, or the polyline being drawn
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() => self.end_polyline(state, false),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
                 if self.chain.is_some() { return Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()); }
                 // Esc keeps the polyline drawn so far, and lets go of any other shape begun
-                if self.drawing == Some(DrawKind::Polyline) && state.points.len() >= 2 {
+                if self.drawing.is_some_and(DrawKind::through) && state.points.len() >= 2 {
                     return self.end_polyline(state, false);
                 }
                 if !state.points.is_empty() {
@@ -1918,6 +1953,24 @@ impl canvas::Program<Message> for ViewMarks {
         let screen = self.screen(bounds);
         let ink = p.text;
         let mut frame = Frame::new(renderer, bounds.size());
+        // the regions and masks drawn on the view, under all its marks: a mask in the colour of
+        // what the view stands on, so what lies under it no longer shows; a region in its ink
+        for shape in self.shapes.iter().filter(|s| s.kind.fills()) {
+            let Some(lines) = self.lines.get(shape.run()) else { continue };
+            let on: Vec<Point> = lines.iter().filter_map(|line| self.px(&screen, line[0])).collect();
+            if on.len() < 3 || on.len() != lines.len() {
+                continue;
+            }
+            let outline = Path::new(|path| {
+                path.move_to(on[0]);
+                for q in &on[1..] {
+                    path.line_to(*q);
+                }
+                path.close();
+            });
+            let color = if shape.kind == crate::document::ShapeKind::Mask { if self.on_paper { Color::WHITE } else { p.viewport } } else { Color { a: 0.32, ..ink } };
+            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+        }
         // the sections drawn on the plan: with the section tool, or over the model (as on a sheet
         // the view shows the marks it has itself)
         for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
