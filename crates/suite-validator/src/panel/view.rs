@@ -1121,7 +1121,7 @@ pub impl App {
                 sized_button(look, make_words, &sizes, K::Secondary, (failed + warned > 0).then(|| go(Event::IssuesFromChecks))),
                 super::dropdown::dropdown(export, menu.into(), open, go(Event::ExportOpen(false))),
                 Space::new().width(Length::Fill),
-                w::checkbox(look, l.text("Alleen afwijkingen", "Only issues"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))),
+                w::checkbox(look, l.text("Verberg wat voldoet", "Hide passed"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
