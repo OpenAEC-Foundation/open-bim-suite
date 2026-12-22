@@ -479,6 +479,24 @@ impl Library {
         self.view_templates.iter().find(|t| t.key == key)
     }
 
+    /// Template `key` of the library, else the starter library's: a project made before it existed,
+    /// or one that names it without holding it, draws by it all the same.
+    pub fn template_known(&self, key: &str) -> Option<&ViewTemplate> {
+        static STARTER: std::sync::OnceLock<Vec<ViewTemplate>> = std::sync::OnceLock::new();
+        self.view_template(key).or_else(|| STARTER.get_or_init(template::starter).iter().find(|t| t.key == key))
+    }
+
+    /// Template `key` and those it builds on, the uppermost first; empty when it is not known.
+    pub fn template_pile(&self, key: &str) -> Vec<&ViewTemplate> {
+        let mut pile: Vec<&ViewTemplate> = Vec::new();
+        let mut next = self.template_known(key);
+        while let Some(template) = next.filter(|t| pile.iter().all(|p| p.key != t.key)) {
+            pile.push(template);
+            next = template.on.as_deref().and_then(|on| self.template_known(on));
+        }
+        pile
+    }
+
     /// The view template `key` of the library, to change.
     pub fn view_template_mut(&mut self, key: &str) -> Option<&mut ViewTemplate> {
         self.view_templates.iter_mut().find(|t| t.key == key)

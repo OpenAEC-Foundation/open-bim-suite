@@ -362,6 +362,8 @@ pub impl crate::app::App {
             let Some(Ok(bars)) = crate::element_props::bars_of(&self.modeller.model, e) else { continue };
             for bar in bars {
                 mark += 1;
+                // (an extra by what it is for: additional bars, a starter net)
+                let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
                 let kind = match bar.kind {
                     BarKind::Top => words[11],
                     BarKind::Bottom => words[12],
@@ -370,6 +372,7 @@ pub impl crate::app::App {
                     BarKind::NetTop => words[15],
                     BarKind::Extra => words[17],
                 };
+                let kind = sort.unwrap_or(kind);
                 use bim_core::reinforcement::BarShape;
                 let (form, legs) = match bar.shape {
                     BarShape::Straight => (words[16], None),

@@ -29,6 +29,7 @@ mod line_join;
 pub mod mesh;
 pub mod model;
 pub mod nap;
+pub mod numbering;
 pub mod options;
 pub mod pile;
 pub mod predicates;

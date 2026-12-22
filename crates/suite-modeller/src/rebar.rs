@@ -140,14 +140,14 @@ pub impl App {
     /// with the tool's usual sizes; `None` where it draws nothing on such an element.
     fn rebar_extra(&self, e: &bim_core::Element, tool: RebarTool, first: DVec3, second: DVec3) -> Option<Extra> {
         Some(match (e.shape_in_project(&self.modeller.model.grid), tool, e.reinforcement, e.nets) {
-            (Shape::Linear(_), RebarTool::Stirrups, Some(r), _) => Extra::Stirrups { from: first.x.min(second.x), to: first.x.max(second.x), diameter: r.stirrup, spacing: STIRRUPS },
-            (Shape::Linear(_), RebarTool::Bars, Some(r), _) => Extra::Bars { from: first.x.min(second.x), to: first.x.max(second.x), count: BARS, diameter: r.bottom.diameter.max(r.stirrup), top: false },
+            (Shape::Linear(_), RebarTool::Stirrups, Some(r), _) => Extra::Stirrups { from: first.x.min(second.x), to: first.x.max(second.x), diameter: r.stirrup, spacing: STIRRUPS, sort: None },
+            (Shape::Linear(_), RebarTool::Bars, Some(r), _) => Extra::Bars { from: first.x.min(second.x), to: first.x.max(second.x), count: BARS, diameter: r.bottom.diameter.max(r.stirrup), top: false, sort: None },
             (Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }), RebarTool::Bars | RebarTool::Hairpins, _, Some(_)) if outline.len() > 1 => {
                 // in the slab's own frame: from its first corner, along its first edge
                 let along = (outline[1] - outline[0]).normalize_or_zero();
                 let own = |p: DVec3| DVec2::new((p.truncate() - outline[0]).dot(along), (p.truncate() - outline[0]).dot(along.perp()));
                 let (diameter, spacing, length, form) = if tool == RebarTool::Hairpins { (HAIRPIN.0, HAIRPIN.1, HAIRPIN.2, LineForm::Hairpin) } else { (STRAIGHT.0, STRAIGHT.1, STRAIGHT.2, LineForm::Top) };
-                Extra::Line { a: own(first), b: own(second), diameter, spacing, length, form }
+                Extra::Line { a: own(first), b: own(second), diameter, spacing, length, form, sort: None }
             }
             _ => return None,
         })

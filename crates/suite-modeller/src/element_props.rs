@@ -93,6 +93,29 @@ fn nets_with(mut n: bim_core::reinforcement::Nets, field: ElementField, v: f64) 
     Some(n)
 }
 
+/// What a sort of reinforcement is called.
+pub fn sort_name(sort: bim_core::reinforcement::BarSort, l: Language) -> &'static str {
+    let (nl, en) = sort.names();
+    if l == Language::Dutch { nl } else { en }
+}
+
+/// A sort of reinforcement as a list shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SortChoice(bim_core::reinforcement::BarSort, Language);
+
+impl std::fmt::Display for SortChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(sort_name(self.0, self.1))
+    }
+}
+
+/// A row that says a sort of reinforcement and picks another.
+fn sort_row<'a>(p: crate::theme::Palette, l: Language, label: &'static str, now: Option<bim_core::reinforcement::BarSort>, message: impl Fn(bim_core::reinforcement::BarSort) -> Message + 'a) -> Widget<'a, Message> {
+    let choices = bim_core::reinforcement::BarSort::ALL.map(|sort| SortChoice(sort, l)).to_vec();
+    let pick = iced::widget::pick_list(choices, now.map(|sort| SortChoice(sort, l)), move |c| message(c.0)).placeholder(l.text("Kies", "Pick")).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3));
+    row![text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)), pick].spacing(6).align_y(iced::Center).into()
+}
+
 /// The value of a field of extra `k` of `extras`, when the field is one of its own.
 fn extra_value(extras: &[bim_core::reinforcement::Extra], field: ElementField) -> Option<f64> {
     use bim_core::reinforcement::Extra;
@@ -620,6 +643,41 @@ pub impl App {
         }
     }
 
+    /// Says what extra `k` of the selected element is for.
+    fn set_extra_sort(&mut self, k: usize, sort: bim_core::reinforcement::BarSort) {
+        let Some(e) = self.defined().cloned() else { return };
+        let mut extras = e.extras.clone();
+        let Some(extra) = extras.get_mut(k) else { return };
+        extra.set_sort(sort);
+        self.change_extras(&e, extras);
+    }
+
+    /// The loose reinforcing bars selected.
+    fn selected_bars(&self) -> Vec<bim_core::ElementId> {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.kind_data.bar().is_some())).collect()
+    }
+
+    /// Says what the selected loose bars are for, all of them in one step.
+    fn set_bar_sort(&mut self, sort: bim_core::reinforcement::BarSort) {
+        let changed: Vec<Element> = self.selected_bars().into_iter().filter_map(|id| {
+            let mut e = self.modeller.model.get(id)?.clone();
+            e.kind_data.bar_mut()?.sort = Some(sort);
+            Some(e)
+        }).collect();
+        if !changed.is_empty() && self.modeller.model.edit_connected(changed, &[]).is_ok() {
+            self.show_modelled();
+        }
+    }
+
+    /// The row that says what the selected loose bars are for, to pick; none without such bars.
+    fn bar_sort_row<'a>(&'a self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
+        let bars = self.selected_bars();
+        let sorts: Vec<_> = bars.iter().filter_map(|id| Some(self.modeller.model.get(*id)?.kind_data.bar()?.sort)).collect();
+        let first = *sorts.first()?;
+        let now = first.filter(|_| sorts.iter().all(|s| *s == first));
+        Some(sort_row(p, l, l.text("Soort wapening", "Sort of reinforcement"), now, Message::BarSort))
+    }
+
     /// Makes extra `k` of the selected element the next of its forms: a member's bars below or
     /// on top; a line's bars hairpins, straight on top or straight below.
     fn next_extra_form(&mut self, k: usize) {
@@ -654,7 +712,7 @@ pub impl App {
         let mut changed = e.clone();
         changed.nets.get_or_insert_with(Default::default);
         let left = self.modeller.model.footing_of(&e).and_then(|f| f.inward_left).unwrap_or(true);
-        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3 } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left } });
+        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3, sort: None } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left, sort: None } });
         match bars_of(&self.modeller.model, &changed) {
             Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
             _ => self.change_element(changed),
@@ -729,6 +787,7 @@ pub impl App {
                         .push(field(l.text("Been (m)", "Leg (m)"), F::ExtraLength(k)));
                 }
             }
+            rows = rows.push(sort_row(p, l, l.text("Soort wapening", "Sort of reinforcement"), Some(extra.sort()), move |sort| Message::ExtraSort(k, sort)));
             rows = rows.push(press(l.text("Traject verwijderen", "Remove stretch"), Message::ExtraRemove(k)));
         }
         rows
@@ -1144,6 +1203,8 @@ pub impl App {
             return Some(rows.into());
         }
         if self.defined().is_none() {
+            // several loose bars: what they are for, all of them at once
+            if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
             let edit = l.text("Sweep bewerken", "Edit sweep");
@@ -1185,6 +1246,7 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
             return Some(rows.into());
         }
+        if let Some(sort) = self.bar_sort_row(p, l) { rows = rows.push(sort); }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {
                 rows=rows.push(field(l.text("Lengte (m)","Length (m)"), F::AxisLength))

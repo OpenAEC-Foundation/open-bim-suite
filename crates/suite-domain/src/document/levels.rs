@@ -10,6 +10,9 @@ pub struct Level {
     pub elevation: f64,
     /// Made in the app, not read from the model: only these can be removed.
     pub added: bool,
+    /// The area it covers in plan, its lower left and upper right corner (metres): how far its
+    /// line runs in a section and its rectangle in 3D. None: as far as the building.
+    pub area: Option<[[f64; 2]; 2]>,
 }
 
 /// The key under which a model's project information holds where the site's reference height
@@ -41,7 +44,7 @@ impl Document {
         }
         self.added += 1;
         let path = uuid(&format!("added/{}/{name}", self.added));
-        self.levels.push(Level { path: path.clone(), name: name.to_string(), elevation: micrometres(elevation), added: true });
+        self.levels.push(Level { path: path.clone(), name: name.to_string(), elevation: micrometres(elevation), added: true, area: None });
         self.sort();
         Ok(self.levels.iter().position(|l| l.path == path).unwrap_or_default())
     }
@@ -72,6 +75,15 @@ impl Document {
         }
         self.sort();
         Ok(())
+    }
+
+    /// Says how far the level at `path` reaches in plan (none: as far as the building). False when
+    /// it is no level, or the area has no size.
+    pub fn set_level_area(&mut self, path: &str, area: Option<[[f64; 2]; 2]>) -> bool {
+        let fits = area.is_none_or(|[lo, hi]| lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] > lo[0] && hi[1] > lo[1]);
+        let Some(level) = self.levels.iter_mut().find(|l| l.path == path).filter(|_| fits) else { return false };
+        level.area = area.map(|corners| corners.map(|c| c.map(micrometres)));
+        true
     }
 
     /// Removes the added level at `path`; a level of the model stays (false).
@@ -158,7 +170,10 @@ impl Document {
             n += 1;
         }
         let copy = name_of(n);
-        self.add_level(&copy, elevation)
+        let area = self.level(path).and_then(|l| l.area);
+        let index = self.add_level(&copy, elevation)?;
+        self.levels[index].area = area;
+        Ok(index)
     }
 
     /// The levels added in the app, low to high.

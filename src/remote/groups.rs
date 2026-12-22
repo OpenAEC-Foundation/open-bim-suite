@@ -89,6 +89,12 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
     if elements.is_empty() {
         return Err("elements: the ids of the slabs and walls to reinforce".into());
     }
+    // what the starters and the hairpins are for: starters, or a starter net
+    let sort = |v: Option<&Value>| -> Result<Option<bim_core::reinforcement::BarSort>, String> {
+        let Some(key) = v.and_then(|o| o.get("sort")).and_then(Value::as_str) else { return Ok(None) };
+        bim_core::reinforcement::BarSort::from_key(key).map(Some).ok_or_else(|| format!("sort: one of {}", bim_core::reinforcement::BarSort::ALL.map(|s| s.key()).join(", ")))
+    };
+    let (starter_sort, hairpin_sort) = (sort(a.get("starters"))?, sort(a.get("hairpins"))?);
     let on = a.get("on").and_then(Value::as_bool).unwrap_or(true);
     let mm = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n / 1000.0);
     let net = |v: Option<&Value>| -> Option<Net> {
@@ -140,11 +146,11 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
                         if let Some((diameter, spacing, up, into, side)) = starters {
                             let left = side.or_else(|| app.modeller.model.footing_of(&e).and_then(|f| f.inward_left)).unwrap_or(true);
                             e.extras.retain(|x| !matches!(x, Extra::Starters { .. }));
-                            e.extras.push(Extra::Starters { diameter, spacing, up, into, left });
+                            e.extras.push(Extra::Starters { diameter, spacing, up, into, left, sort: starter_sort });
                         }
                         if let Some((diameter, spacing, leg)) = hairpins {
                             e.extras.retain(|x| !matches!(x, Extra::HeadHairpins { .. }));
-                            e.extras.push(Extra::HeadHairpins { diameter, spacing, leg });
+                            e.extras.push(Extra::HeadHairpins { diameter, spacing, leg, sort: hairpin_sort });
                         }
                         if let (Some(n), Shape::Planar(def)) = (&e.nets, &e.shape) {
                             n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, app.modeller.model.footing_of(&e).as_ref()).map_err(|r| format!("wall {}: {r}", e.id.0))?;

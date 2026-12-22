@@ -138,7 +138,8 @@ pub mod tests {
         let points = |app: &App| app.document.view_marks(&view).unwrap().0[0].references()
             .map(|(at, _)| at).collect::<Vec<_>>();
         assert_eq!(points(&app), [[0., 0.], [3., 0.], [8., 0.]]);
-        assert!(app.reference_target.is_none());
+        // the witness lines stay in edit until Esc: the next click takes one away again
+        assert!(app.reference_target.is_some());
         let _ = app.update(Message::RemoveDimensionReference(view.clone(), 0, 1));
         assert_eq!(points(&app), [[0., 0.], [8., 0.]]);
         assert_eq!(app.active_doc_sheet.as_deref(), Some(sheet.as_ref()));

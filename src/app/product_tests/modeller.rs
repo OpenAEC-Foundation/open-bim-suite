@@ -1644,13 +1644,13 @@ pub mod grab {
         hover(&mut app, 5.0, 3.5);
         assert!(near(ends(&app, 1), [(0.0, 1.5), (4.0, 1.5)]), "{:?}", ends(&app, 1));
         // 2.4 typed: that far along y, whatever the cursor does; Backspace takes a character back
-        for c in "2,45".chars() {
+        for c in "2400,5".chars() {
             let _ = app.update(Message::EditKey(c));
         }
         let _ = app.update(Message::DeletePicked);
         hover(&mut app, 9.0, 9.0);
         assert!(near(ends(&app, 1), [(0.0, 2.4), (4.0, 2.4)]), "{:?}", ends(&app, 1));
-        assert!(app.grab_hint(Language::English).unwrap().ends_with(" · Y · 2,4 m"));
+        assert!(app.grab_hint(Language::English).unwrap().ends_with(" · Y · 2400, mm"));
         // Esc: back where it was, nothing to take back
         let _ = app.update(Message::Escape);
         assert!(app.modeller.grab.is_none());
@@ -1658,7 +1658,7 @@ pub mod grab {
         assert_eq!(app.selected_modelled(), vec![ElementId(1)], "it stays selected");
         // again, held to x and typed, put down with Enter
         let _ = app.update(Message::ModelKey(ModelKey::Grab, Language::English));
-        for c in "x-1.5".chars() {
+        for c in "x-1500".chars() {
             let _ = app.update(Message::EditKey(c));
         }
         let _ = app.update(Message::MeasureFinish);
@@ -3967,7 +3967,7 @@ pub mod rebar {
         assert!(app.modeller.model.get(beam).unwrap().reinforcement.is_some() && app.modeller.rebar_on == Some(beam));
         click(&mut app, DVec3::new(1.5, 0.0, 3.25));
         let e = app.modeller.model.get(beam).unwrap().clone();
-        let [Extra::Stirrups { from, to, diameter, spacing }] = e.extras[..] else { panic!("{:?}", e.extras) };
+        let [Extra::Stirrups { from, to, diameter, spacing, .. }] = e.extras[..] else { panic!("{:?}", e.extras) };
         assert!(from.abs() < 1e-9 && (to - 1.5).abs() < 1e-9 && diameter == 0.008 && spacing == 0.1, "{from} {to}");
         assert!(app.modeller.rebar_tool == Some(RebarTool::Stirrups) && app.modeller.rebar_on.is_none(), "the tool stays on for the next");
         // bars over the middle
@@ -3975,11 +3975,11 @@ pub mod rebar {
         click(&mut app, DVec3::new(4.0, 0.0, 3.25));
         click(&mut app, DVec3::new(2.0, 0.0, 3.25));
         let e = app.modeller.model.get(beam).unwrap().clone();
-        assert_eq!(e.extras[1], Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.016, top: false });
+        assert_eq!(e.extras[1], Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.016, top: false, sort: None });
         // the schedule lists them: the usual stirrups past the stretch, the stretch, the bars
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let cells: Vec<Vec<String>> = listed.rows.iter().map(|r| r.cells[1..5].iter().map(|c| c.clone().unwrap_or_default()).collect()).collect();
-        assert_eq!(cells[2..], [["3", "stirrup", "8", "30"], ["4", "stirrup", "8", "15"], ["5", "extra", "16", "2"]]);
+        assert_eq!(cells[2..], [["3", "stirrup", "8", "30"], ["4", "stirrups", "8", "15"], ["5", "additional bars", "16", "2"]]);
         // its sizes are typed in the properties; what does not fit is refused and told
         app.select_modelled(beam);
         app.type_element_field(ElementField::ExtraAmount(0), "0,075".into());
@@ -4010,13 +4010,13 @@ pub mod rebar {
         click(&mut app, DVec3::new(4.5, 2.0, 0.0));
         let e = app.modeller.model.get(slab).unwrap().clone();
         assert!(e.nets.is_some(), "the slab gets its nets first");
-        let [Extra::Line { a, b, diameter, spacing, length, form }] = e.extras[..] else { panic!("{:?} {:?}", e.extras, app.modeller.refusal) };
+        let [Extra::Line { a, b, diameter, spacing, length, form, .. }] = e.extras[..] else { panic!("{:?} {:?}", e.extras, app.modeller.refusal) };
         assert!((a - DVec2::new(1.5, 0.0)).length() < 0.02 && (b - DVec2::new(4.5, 0.0)).length() < 0.02, "{a} {b}");
         assert_eq!((diameter, spacing, length, form), (0.008, 0.15, 0.6, LineForm::Hairpin));
         // 2.94 of line takes 20 hairpins: a row of the schedule, and in the model three rods each
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "extra", "8", "20", "hairpin", "600", "146", "1346"]);
+        assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1346"]);
         // the drawing names them at the line
         app.select_modelled(slab);
         let _ = app.update(Message::ElementDrawing(Language::English));
@@ -4048,11 +4048,11 @@ pub mod rebar {
         let e = app.modeller.model.get(wall).unwrap().clone();
         // the wall gets its usual nets first; the slab leg points into the slab, to the left of the wall
         assert!(e.nets.is_some());
-        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true }]);
+        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, sort: None }]);
         // they are listed with the bars of the wall: 60 of 1700, and rods stand in the model
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "extra", "8", "60", "starter", "900", "800", "1700"]);
+        assert_eq!(last, ["5", "starters", "8", "60", "starter", "900", "800", "1700"]);
         // one undo takes the starters and the nets given with them away together
         let _ = app.update(Message::Undo);
         app.select_modelled(wall);
@@ -4063,7 +4063,7 @@ pub mod rebar {
         assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
         // hairpins over its head, a step of their own
         let _ = app.update(Message::AddHeadHairpins);
-        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::Starters { .. }, Extra::HeadHairpins { diameter, spacing, leg }] if diameter == 0.008 && spacing == 0.1 && leg == 0.3));
+        assert!(matches!(app.modeller.model.get(wall).unwrap().extras[..], [Extra::Starters { .. }, Extra::HeadHairpins { diameter, spacing, leg, sort: None }] if diameter == 0.008 && spacing == 0.1 && leg == 0.3));
         let _ = app.update(Message::Undo);
         app.select_modelled(wall);
         assert_eq!(app.modeller.model.get(wall).unwrap().extras.len(), 1);
@@ -6364,7 +6364,7 @@ pub mod take_over {
         for c in "ag".chars() { let _ = app.update(Message::EditKey(c)); }
         assert!(app.edit_follows_cursor());
         super::edit::check_tab_navigation(&app);
-        for c in "x2".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "x2000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
         let l = &app.models[0].model.layers[0];
@@ -6395,7 +6395,7 @@ pub mod take_over {
         }
         let _ = app.update(Message::EditKey('1'));
         let _ = app.update(Message::EditKey('a'));
-        for c in "gz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "gz1000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         assert_eq!(app.edit_overlay(Color::BLACK, Color::WHITE).unwrap().points[0].z, 0.8);
         assert_eq!(app.mesh_preview().unwrap().len(), 12);
@@ -6403,7 +6403,7 @@ pub mod take_over {
         assert!(app.modeller.mesh_changes.is_empty());
         select(&mut app, 23);
         let _ = app.update(Message::EditProfile);
-        for c in "agz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        for c in "agz1000".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
         let top = |app: &App, source| {
@@ -7641,8 +7641,8 @@ pub mod typed_move {
         let mut app = modelling();
         let id = beam(&mut app);
         grab(&mut app, id, 1);
-        keys(&mut app, "z0.5");
-        assert_eq!(app.typed_distance(), Some("0.5"));
+        keys(&mut app, "z500");
+        assert_eq!(app.typed_distance(), Some("500"));
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(4.0, 0.0, 3.3)).length() < 1e-9, "{:?}", ends(&app, id));
         assert!(app.modeller.edit.is_some(), "edit mode stays");
@@ -7655,12 +7655,12 @@ pub mod typed_move {
         let mut app = modelling();
         let id = beam(&mut app);
         grab(&mut app, id, 1);
-        keys(&mut app, "1");
+        keys(&mut app, "1000");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(5.0, 0.0, 2.8)).length() < 1e-9, "{:?}", ends(&app, id));
         // its start, a minus: 0.5 m shorter from that end
         grab(&mut app, id, 0);
-        keys(&mut app, "-0,5");
+        keys(&mut app, "-500,0");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).0 - DVec3::new(0.5, 0.0, 2.8)).length() < 1e-9, "{:?}", ends(&app, id));
     }
@@ -7697,7 +7697,7 @@ pub mod typed_move {
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(4.0, 0.0, 0.0)).length() < 1e-9, "no direction: nothing moves");
         // held to x it does
-        keys(&mut app, "x2");
+        keys(&mut app, "x2000");
         let _ = app.update(Message::MeasureFinish);
         assert!((ends(&app, id).1 - DVec3::new(6.0, 0.0, 0.0)).length() < 1e-9, "{:?}", ends(&app, id));
     }
@@ -7711,7 +7711,7 @@ pub mod typed_move {
         app.select_modelled(id);
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         let _ = app.update(Message::Edit(EditEvent::Press { index: suite_modeller::shape_handles::TOP_GRIP, add: false }));
-        keys(&mut app, "0.4");
+        keys(&mut app, "400");
         let _ = app.update(Message::MeasureFinish);
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
         assert!((height - 3.4).abs() < 1e-9, "{height}");
@@ -11673,14 +11673,14 @@ pub mod mesh_edit {
         assert!(!app.begin_grab_objects());
         app.modeller.in_modeller = true;
         assert!(app.begin_grab_objects());
-        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "z1000".chars() { let _ = app.update(Message::EditKey(key)); }
         let (preview, _) = app.edit_points_now().unwrap();
         assert!(preview.iter().all(|p| p.z == 1.));
         let _ = app.update(Message::Escape);
         assert!(app.modeller.edit.is_none());
         assert!(app.modeller.mesh_changes.is_empty());
         assert!(app.begin_grab_objects());
-        for key in "x-1.5".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "x-1500".chars() { let _ = app.update(Message::EditKey(key)); }
         let _ = app.update(Message::MeasureFinish);
         assert!(app.modeller.edit.is_none());
         assert_eq!(app.modeller.mesh_changes.len(), 1);
@@ -11727,7 +11727,7 @@ pub mod mesh_edit {
         assert!(app.mesh_box_ready());
         let _ = app.update(Message::EditProfile);
         assert!(app.edit_follows_cursor());
-        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        for key in "z1000".chars() { let _ = app.update(Message::EditKey(key)); }
         let _ = app.update(Message::MeasureFinish);
         let (points, _) = app.edit_points_now().unwrap();
         assert_eq!(points, [DVec3::Z, DVec3::X * 4., DVec3::Y * 4.]);
@@ -11741,6 +11741,7 @@ mod studios;
 mod sketch_lines;
 mod installation;
 mod groups;
+mod wishes;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;

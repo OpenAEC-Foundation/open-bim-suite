@@ -156,8 +156,14 @@ pub struct Modeller {
     pub temp_dim: Option<(usize, String)>,
     /// The selected elements grabbed with G, following the cursor (see `grab`).
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
+    /// The arrow of the selection's gizmo a move is held to (see `gizmo`).
+    pub gizmo: Option<crate::app::kinds::modeller::gizmo::Gizmo>,
+    /// The numbering open in the right pane (see `numbering`).
+    pub numbering: Option<crate::app::kinds::modeller::numbering::NumberingUi>,
     /// The length being typed for the picked dimension (see `dim_refs`).
     pub dimension_value: Option<String>,
+    /// The name being typed for the type of the picked dimension.
+    pub dimension_type_name: Option<String>,
     /// What a click of the dimension tool on a wall or a grid line holds on to (see `dim_refs`).
     pub dimension_reference: DimensionReference,
     /// The dimension the tool is adding points to: its view and place. Every click while it is
@@ -466,7 +472,8 @@ pub struct Kept {
     pub model: Option<bim_core::Model>,
     pub levels: Vec<(String, String)>,
     pub library: Option<bim_library::Library>,
-    pub shown: std::collections::HashMap<ElementId, Option<Arc<Shown>>>,
+    /// What each element shows, a piece per layer it is drawn on (the first has its properties).
+    pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
     /// What follows from the library alone: its nodes in the file, its materials' cut patterns
     /// and the materials of the parts.
     #[allow(clippy::type_complexity)]
@@ -508,6 +515,9 @@ pub struct Step {
 #[derive(Debug)]
 pub struct Shown {
     pub class: &'static str,
+    /// The class of its parts, where these are a layer of their own under the element's: the
+    /// mullions and the panels of a system.
+    pub part: Option<&'static str>,
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub colours: Vec<[u8; 4]>,
@@ -671,6 +681,14 @@ pub struct Transform {
     /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of
     /// its lines that is the line or shape picked.
     pub drawn: Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
+    /// A dimension, a text or a section line picked on the drawing shown that it takes in place of
+    /// elements: the view and the mark.
+    pub mark: Option<(std::sync::Arc<str>, crate::app::drawings::marks::MarkPick)>,
+    /// The axis a turn is about when that is not the vertical: square to the section shown, or
+    /// that of the ring of the gizmo taken.
+    pub upright: Option<DVec3>,
+    /// It turns the imported object picked.
+    pub imported: bool,
 }
 }
 
@@ -1637,12 +1655,16 @@ pub enum ExplorerMessage {
     View(Arc<str>),
     /// Open this sheet.
     Sheet(Arc<str>),
+    /// Show the model in 3D.
+    Model3d,
     /// The project row: nothing is selected, and the project's panel shows in the right pane.
     Project,
     /// Of the design options and variants.
     Options(crate::app::kinds::modeller::options::OptionsMessage),
     /// Of a group of the model.
     Group(GroupMessage),
+    /// Of the numbering of the elements.
+    Numbering(crate::app::kinds::modeller::numbering::NumberingMessage),
 }
 
 /// What the properties of a group send.
@@ -1949,6 +1971,85 @@ pub struct ObjectGrab {
 }
 }
 
+pub mod numbering {
+use bim_core::numbering::{Numbered, Rule};
+
+/// A field of a numbering that is typed; with a number: of which direction or which part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberField {
+    Name,
+    Tolerance(usize),
+    Text(usize),
+    Keep(usize),
+    Start(usize),
+    Step(usize),
+    Width(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NumberingMessage {
+    /// Open the numbering kept under this name, or a new one; without a name while one is open:
+    /// close it.
+    Open(Option<String>),
+    Close,
+    /// The rule is this now.
+    Set(Box<Rule>),
+    Typed(NumberField, String),
+    Apply,
+    /// Keep the rule with the project.
+    Save,
+    Delete,
+}
+
+/// What a numbering would give, and the marks that would occur more than once.
+#[derive(Debug, Clone, Default)]
+pub struct NumberingPreview {
+    pub numbered: Vec<Numbered>,
+    pub doubles: Vec<String>,
+}
+
+/// The numbering in the right pane.
+#[derive(Debug, Clone, Default)]
+pub struct NumberingUi {
+    pub rule: Rule,
+    /// The name it is kept under, when it is.
+    pub saved: Option<String>,
+    pub typing: Option<(NumberField, String)>,
+    /// The classes of the elements it is for.
+    pub classes: Vec<String>,
+    pub preview: NumberingPreview,
+    /// The scene and the selection the preview is of; none: it has to be worked out.
+    pub key: Option<(u64, Vec<bim_core::ElementId>)>,
+}
+}
+
+pub mod gizmo {
+/// A part of the gizmo of a selection, by its axis (0 to 2: x, y, z).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// An arrow: along that axis.
+    Arrow(usize),
+    /// The square in the middle: over the plane.
+    Square,
+    /// A ring: a turn about that axis.
+    Ring(usize),
+}
+
+/// What moves by the gizmo of a selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gizmo {
+    pub part: Part,
+}
+
+/// What the canvas of the gizmo says.
+#[derive(Debug, Clone, Copy)]
+pub enum GizmoEvent {
+    Press(Part),
+    Drag { x: f32, y: f32, width: f32, height: f32 },
+    Release,
+}
+}
+
 pub mod cursor3d {
 use glam::DVec3;
 
@@ -2095,6 +2196,8 @@ pub struct Sketch {
     /// The sketch is a driving zone's: what is drawn becomes a zone, a slab that carries values
     /// for the piles driven in it.
     pub zone: bool,
+    /// The sketch is a free body's: what is drawn becomes a face to push up.
+    pub body: bool,
     /// A stair's line: where it climbs along, from its foot.
     pub path: Vec<DVec2>,
     /// The lines of a roof's outline with an angle of their own (degrees; 0: no slope, a gable),

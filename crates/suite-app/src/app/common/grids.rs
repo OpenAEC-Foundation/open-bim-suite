@@ -114,6 +114,20 @@ fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measureme
     out
 }
 
+/// The axis of the plan (0: x, 1: y) a section runs along most, and how much it runs along it.
+fn main_axis(s: &SectionView) -> (usize, f64) {
+    let (along, _) = s.axes();
+    let k = usize::from(along[1].abs() > along[0].abs());
+    (k, along[k])
+}
+
+/// From where to where along section `s` the area of a level reaches.
+fn level_run(s: &SectionView, [lo, hi]: [[f64; 2]; 2]) -> (f64, f64) {
+    let (k, along) = main_axis(s);
+    let (a, b) = ((lo[k] - s.from[k]) / along, (hi[k] - s.from[k]) / along);
+    (a.min(b), a.max(b))
+}
+
 impl App {
     /// Whether the grid lines are drawn (not in the flipped view, whose up is another axis).
     pub fn grids_shown(&self) -> bool {
@@ -155,7 +169,7 @@ impl App {
     /// The grid lines and levels the viewport draws, where the view shown draws them (nothing
     /// while the grid lines are off).
     pub fn datums(&self) -> Vec<Datum> {
-        let Some(model) = self.model.as_ref().filter(|_| self.grids_shown() || self.levels_3d) else { return Vec::new() };
+        let Some(model) = self.model.as_ref().filter(|_| self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) else { return Vec::new() };
         // the 3D view can draw the levels without the grids
         let none: &[GridLine] = &[];
         let off = self.grids_off();
@@ -194,11 +208,10 @@ impl App {
         self.document.section(view).map(|s| self.section_datums(s, &model.project.grids)).unwrap_or_default()
     }
 
-    /// The levels in the 3D view, when they are asked for: each a rectangle a metre around the
-    /// grids (or the model) at its height, its front and back with a level mark at both ends (so each corner
-    /// has one), its sides plain.
-    pub(crate) fn level_outlines(&self) -> Vec<Datum> {
-        let Some(world) = self.world_bounds().filter(|_| self.levels_3d) else { return Vec::new() };
+    /// The area a level covers in plan while it says none itself: a metre around the grids (or the
+    /// model), its lower left and upper right corner.
+    pub(crate) fn usual_level_area(&self) -> Option<[[f64; 2]; 2]> {
+        let world = self.world_bounds()?;
         // around the grids where the model has them (a model can hold its whole neighbourhood),
         // else around the model
         let ends: Vec<[f32; 3]> = self.model.as_ref().map(|m| m.project.grids.iter().flat_map(|g| [g.a, g.b]).collect()).unwrap_or_default();
@@ -207,9 +220,28 @@ impl App {
         } else {
             ([world.min[0], world.min[1]], [world.max[0], world.max[1]])
         };
-        let (x0, y0, x1, y1) = (lo[0] - 1.0, lo[1] - 1.0, hi[0] + 1.0, hi[1] + 1.0);
+        Some([lo.map(|v| f64::from(v) - 1.0), hi.map(|v| f64::from(v) + 1.0)])
+    }
+
+    /// The corners in 3D of the level picked, to fill its area lightly.
+    pub fn picked_level_areas(&self) -> Vec<[Vec3; 4]> {
+        let Some(level) = self.picked_level_now().filter(|_| self.shown_view().is_none()) else { return Vec::new() };
+        let Some([lo, hi]) = level.area.or_else(|| self.usual_level_area()) else { return Vec::new() };
+        vec![[[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].map(|[x, y]| Vec3::new(x as f32, y as f32, level.elevation as f32))]
+    }
+
+    /// The levels in the 3D view, when they are asked for (and always the one picked): each the
+    /// rectangle of its area at its height, its front and back with a level mark at both ends (so
+    /// each corner has one), its sides plain.
+    pub(crate) fn level_outlines(&self) -> Vec<Datum> {
+        let picked = self.picked_level_now().map(|l| l.path.clone());
+        if !self.levels_3d && picked.is_none() {
+            return Vec::new();
+        }
+        let Some(usual) = self.usual_level_area() else { return Vec::new() };
         let mut out = Vec::new();
-        for level in self.document.levels() {
+        for level in self.document.levels().iter().filter(|l| self.levels_3d || picked.as_ref() == Some(&l.path)) {
+            let [[x0, y0], [x1, y1]] = level.area.unwrap_or(usual).map(|c| c.map(|v| v as f32));
             let z = level.elevation as f32;
             let line = |a: [f32; 2], b: [f32; 2], kind| Datum { clipped: None, line: GridLine { name: level.name.clone(), a: [a[0], a[1], z], b: [b[0], b[1], z] }, kind };
             out.push(line([x0, y0], [x1, y0], DatumKind::Level(level.elevation)));
@@ -246,6 +278,8 @@ impl App {
         let model = self.model.as_ref().filter(|m| self.grid_heads_hidden && (self.grids_shown() || self.levels_3d) && self.shown_view().is_none() && !self.explode_on && (!m.project.grids.is_empty() || self.levels_3d))?;
         // what is drawn is part of it: the dimensions and the levels switch on and off
         let drawn = self.visible.iter().filter(|v| **v).count() * 4 + usize::from(self.grid_dims) * 2 + usize::from(self.levels_3d);
+        // (the level picked shows its area, how far it reaches included)
+        let drawn = self.picked_level_now().into_iter().flat_map(|l| l.area.into_iter().flatten().flatten().chain([l.elevation])).fold(drawn, |key, x| key.rotate_left(7) ^ x.to_bits() as usize);
         let drawn=self.section.filter(|_|self.section_on).map_or(drawn,|b|{
             b.min.to_array().into_iter().chain(b.max.to_array()).chain(b.pivot.to_array()).chain([b.turn])
                 .fold(drawn,|key,x|key.rotate_left(7) ^ x.to_bits() as usize)
@@ -340,29 +374,76 @@ impl App {
             out.push(Datum { clipped: None, line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1) }, kind: DatumKind::Grid(i) });
         }
         for level in levels.iter().filter(|l| (v0 - 1e-6..=v1 + 1e-6).contains(&l.elevation)) {
-            out.push(Datum { clipped: None, line: GridLine { name: level.name.clone(), a: at(u0, level.elevation), b: at(u1, level.elevation) }, kind: DatumKind::Level(level.elevation) });
+            // as far as its area reaches along the section, within its crop
+            let (from, to) = match level.area {
+                Some(area) => {
+                    let (a, b) = level_run(s, area);
+                    if s.crop.is_some() { (a.max(u0), b.min(u1)) } else { (a, b) }
+                }
+                None => (u0, u1),
+            };
+            let (from, to) = if to > from { (from, to) } else { (u0, u1) };
+            out.push(Datum { clipped: None, line: GridLine { name: level.name.clone(), a: at(from, level.elevation), b: at(to, level.elevation) }, kind: DatumKind::Level(level.elevation) });
         }
         out
+    }
+
+    /// An end of the line of level `level` on section `view` is put at `u` along the section (the
+    /// right one, or the left): its area reaches that far. One step to take back.
+    pub fn set_level_end(&mut self, view: &str, level: &str, right: bool, u: f64) {
+        let Some(s) = self.document.section(view).cloned().filter(|_| u.is_finite()) else { return };
+        let Some((name, own)) = self.document.level(level).map(|l| (l.name.clone(), l.area)) else { return };
+        // where its line runs now
+        let Some(now) = self.view_datums(view).into_iter().find(|d| d.level.is_some() && d.name == name) else { return };
+        let Some(mut area) = own.or_else(|| self.usual_level_area()) else { return };
+        let (from, to) = (now.a[0].min(now.b[0]), now.a[0].max(now.b[0]));
+        let (from, to) = if right { (from, u) } else { (u, to) };
+        // (a level keeps some length)
+        if to - from < 0.1 {
+            return;
+        }
+        let (k, along) = main_axis(&s);
+        let place = |u: f64| s.from[k] + along * u;
+        let (a, b) = (place(from), place(to));
+        (area[0][k], area[1][k]) = (a.min(b), a.max(b));
+        if self.document.set_level_area(level, Some(area)) {
+            self.modeller.touched = true;
+        }
     }
 
     /// The grid under viewport point (x, y) of a viewport of width x height, unless a triangle
     /// lies clearly in front of its line there (`triangle`: the world point of the triangle the
     /// same click hits); `None` while the grid lines are not drawn.
     pub fn grid_under(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<usize> {
+        // where nothing else is hit a grid line is meant, also from a little further off
+        let reach = if triangle.is_none() { crate::annotations::PICK_FREE } else { crate::annotations::PICK };
+        self.grid_within(x, y, width, height, triangle, reach)
+    }
+
+    /// [`Self::grid_under`], with how far from the line still counts (pixels).
+    pub fn grid_within(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>, reach: f32) -> Option<usize> {
+        // a view on paper draws its lines and bubbles at the size of the paper
+        if self.drawing_on_paper && self.shown_view().is_some() {
+            let marks = self.marks_layer(self.theme.palette(), crate::app::standalone_language())?;
+            let name = marks.grid_at(&marks.screen(iced::Rectangle::new(Point::ORIGIN, iced::Size::new(width, height))), Point::new(x, y), reach)?;
+            return self.model.as_ref()?.project.grids.iter().position(|g| g.name == name);
+        }
         let datums = self.datums();
         let view_proj = self.camera.view_proj(width / height);
-        crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), self.not_behind(triangle))
+        crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), reach, self.not_behind(triangle))
     }
 
     /// The level (its path) whose line a click on viewport point (x, y) takes in a section: the
     /// level lines of a section are the document's own, so what is picked is the level to change.
     /// `None` outside a section of the Modeller, or where a triangle lies clearly in front.
     pub fn level_under(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<String> {
-        if !self.modeller.in_modeller || !self.shown_view().is_some_and(|v| self.document.section(v).is_some()) {
+        // (in 3D the levels are picked by the edge of their area)
+        if !self.modeller.in_modeller || !self.shown_view().map_or(self.levels_3d, |v| self.document.section(v).is_some()) {
             return None;
         }
+        let reach = if triangle.is_none() { crate::annotations::PICK_FREE } else { crate::annotations::PICK };
         let view_proj = self.camera.view_proj(width / height);
-        let elevation = crate::annotations::level_at(&view_proj, (width, height), &self.datums(), Point::new(x, y), self.not_behind(triangle))?;
+        let elevation = crate::annotations::level_at(&view_proj, (width, height), &self.datums(), Point::new(x, y), reach, self.not_behind(triangle))?;
         self.document.levels().iter().find(|l| (l.elevation - elevation).abs() < 1e-6).map(|l| l.path.clone())
     }
 

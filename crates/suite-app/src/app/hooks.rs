@@ -19,6 +19,12 @@ pub struct Hooks {
     pub add_pile_legend: fn(&mut App, &str, &str) -> Option<String>,
     /// Provided by the Modeller; see [`App::anchor_last_dimension`].
     pub anchor_last_dimension: fn(&mut App, &str),
+    /// Provided by the Modeller; see [`App::hold_drawing`].
+    pub hold_drawing: fn(&mut App, &str, &[ElementId]),
+    /// Provided by the Modeller; see [`App::label_says`].
+    pub label_says: fn(&App, ElementId, &str) -> String,
+    /// Provided by the Modeller; see [`App::place_label`].
+    pub place_label: fn(&mut App, &str, ElementId, &str, [f64; 2], f64) -> bool,
     /// Provided by the Modeller; see [`App::dimension_value_field`].
     pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'a, Message>>,
     /// Provided by the Modeller; see [`App::drawn_picked`].
@@ -143,6 +149,25 @@ impl App {
     /// they lie on. Nothing outside the Modeller, or in a view that is no floor plan.
     pub fn anchor_last_dimension(&mut self, view: &str) {
         (hooks().anchor_last_dimension)(self, view)
+    }
+
+    /// The dimensions of view `view` that a drawing maker added by their stations: every end that
+    /// holds on to nothing yet takes the face, the corner or the place of one of `members` that
+    /// lies at its station, so the dimension follows them.
+    pub fn hold_drawing(&mut self, view: &str, members: &[ElementId]) {
+        (hooks().hold_drawing)(self, view, members)
+    }
+
+    /// What a label of type `ty` says of `element`; empty when it says nothing.
+    pub fn label_says(&self, element: ElementId, ty: &str) -> String {
+        (hooks().label_says)(self, element, ty)
+    }
+
+    /// Labels `element` on floor plan `view` with label type `ty`, the middle of its text at
+    /// `centre` and turned by `angle`; false when it cannot have that label. The plans say it after
+    /// the next [`App::tag_plans`].
+    pub fn place_label(&mut self, view: &str, element: ElementId, ty: &str, centre: [f64; 2], angle: f64) -> bool {
+        (hooks().place_label)(self, view, element, ty, centre, angle)
     }
 
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames

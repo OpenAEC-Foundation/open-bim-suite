@@ -9,6 +9,7 @@ pub(crate) mod drafts;
 pub mod drawn_edit;
 pub mod drawn_props;
 pub(crate) mod drawing_kinds;
+pub mod templates;
 pub mod hatch;
 pub(crate) mod colour_scheme;
 pub(crate) mod underlays;

@@ -146,6 +146,33 @@ fn the_drawing_of_a_group_measures_through_the_faces_of_its_concrete() {
     let up: Vec<Vec<f64>> = dims.iter().filter(|d| (d.from[0] - d.to[0]).abs() < 1e-9).map(|d| d.references().map(|(q, _)| (q[1] * 1000.0).round() / 1000.0).collect()).collect();
     assert!(up.contains(&vec![-0.1, 0.1, 1.9, 2.1]), "{up:?}");
     // every wall with nets says so in the plan
-    let notes = app.document.view_notes(&plan).unwrap();
-    assert_eq!(notes.iter().filter(|n| n.text.contains("#\u{d8}8-150")).count(), 3, "{:?}", notes.iter().map(|n| &n.text).collect::<Vec<_>>());
+    let tags = app.document.view_tags(&plan).to_vec();
+    assert_eq!(tags.iter().filter(|n| n.text.contains("#\u{d8}8-150")).count(), 3, "{:?}", tags.iter().map(|n| &n.text).collect::<Vec<_>>());
+    // as labels that hold on to their walls
+    assert_eq!(app.document.view_labels(&plan).iter().map(|l| l.element).collect::<std::collections::BTreeSet<_>>(), walls.iter().map(|w| w.0).collect());
+    // the plan shows the marks of its own two sections
+    let marks: Vec<String> = crate::drawing2d::plan_sections(&app.document, &plan).into_iter().map(|(mark, ..)| mark).collect();
+    assert_eq!(marks, ["A", "B"]);
+    // every end of a dimension holds on to a wall, in the plan and in the sections
+    let views: Vec<String> = std::iter::once(plan.clone()).chain(app.document.sections().iter().rev().take(2).map(|s| s.path.clone())).collect();
+    for view in &views {
+        for d in app.document.view_marks(view).unwrap().0 {
+            assert!(d.references().all(|(_, a)| a.is_some()), "{view}: {d:?}");
+        }
+    }
+    // so a wall that gets thicker takes its faces along: 0.2 becomes 0.3
+    let thick = |app: &crate::app::App, view: &str, end: usize| app.document.view_marks(view).unwrap().0.iter()
+        .filter(|d| d.references().count() == 4 && d.axis()[usize::from(view == plan)].abs() > 0.5).map(|d| {
+            let at: Vec<[f64; 2]> = d.measured_ends().to_vec().into_iter().chain(d.references().map(|(q, _)| q)).collect();
+            let way = usize::from(view == plan);
+            ((at[2 + end][way] - at[3 + end][way]).abs() * 1000.0).round()
+        }).next();
+    assert_eq!(thick(&app, &plan, 0), Some(200.0));
+    let mut e = app.modeller.model.get(ElementId(1)).unwrap().clone();
+    let bim_core::Shape::Planar(p) = &mut e.shape else { panic!("a wall") };
+    p.thickness = p.total_thickness() + 0.1;
+    p.build_up = None;
+    app.modeller.model.replace(e).unwrap();
+    app.show_modelled();
+    assert_eq!(thick(&app, &plan, 0), Some(300.0));
 }

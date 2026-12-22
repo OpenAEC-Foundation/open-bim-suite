@@ -211,7 +211,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     for (k, stretch) in stretches.iter().enumerate() {
         let m = usual + usize::from(has_usual) + k;
         texts.push(match **stretch {
-            Extra::Stirrups { from, to, diameter, spacing } => format!("({m}) Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
+            Extra::Stirrups { from, to, diameter, spacing, .. } => format!("({m}) Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
             Extra::Bars { from, to, count, diameter, .. } => format!("({m}) {count}Ø{} x = {}-{}", mm(diameter), mm(from), mm(to)),
             Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => continue,
         });

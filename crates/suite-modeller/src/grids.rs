@@ -475,7 +475,8 @@ pub impl App {
                     hit
                 }
             } else {
-                let Some(g) = self.grid_under(from.0, from.1, width, height, None) else { return false };
+                // (a drag takes a line from close by only: one that starts beside it is a box)
+                let Some(g) = self.grid_within(from.0, from.1, width, height, None, crate::annotations::PICK) else { return false };
                 let end = self.grid_end_at(g, from.0, from.1, width, height);
                 // In perspective a datum can be far behind the objects being boxed.
                 if !self.camera.ortho && end.is_none() && !self.grids_picked().contains(&g) {
@@ -624,16 +625,35 @@ pub impl App {
     /// anticlockwise; a comma or a point) about the centre clicked, else about its own middle.
     /// An angle that is no number leaves everything as it is.
     fn turn_by_typed(&mut self) {
-        use crate::transform::{Map, TransformKind};
+        use crate::transform::TransformKind;
         let Some(t) = self.modeller.transform.clone().filter(|t| t.kind == TransformKind::Rotate) else { return };
         let Ok(degrees) = self.modeller.turn_typed.trim().trim_end_matches('°').replace(',', ".").parse::<f64>() else { return };
-        let Some(about) = t.points.first().map(|p| p.truncate()).or_else(|| self.turn_centre(&t)) else { return };
+        // (a turn on a section is about the middle of what shows of it there)
+        let middle = || {
+            let all: Vec<glam::Vec3> = t.copy_faces.iter().flatten().flatten().copied().collect();
+            let (lo, hi) = all.iter().fold((glam::Vec3::MAX, glam::Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            (!all.is_empty()).then(|| ((lo + hi) / 2.0).as_dvec3())
+        };
+        let own = if t.upright.is_none() { self.turn_centre(&t).map(|c| c.extend(0.0)) } else { None };
+        let Some(about) = t.points.first().copied().or(own).or_else(middle) else { return };
         if !degrees.is_finite() {
             return;
         }
         self.modeller.transform = None;
         self.modeller.turn_typed.clear();
-        self.transform_picked(&t, &Map::Turn { about, angle: degrees.to_radians() });
+        let map = crate::transform::turn_map(t.upright, about, degrees.to_radians());
+        if let Some((view, run)) = t.drawn.clone() {
+            let moved = self.document.map_view_lines(&view, run, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
+            self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
+            return;
+        }
+        if let Some((view, pick)) = t.mark.clone() {
+            return self.transform_mark(&view, pick, &map);
+        }
+        if t.imported {
+            return self.turn_imported(&map);
+        }
+        self.transform_picked(&t, &map);
     }
 
     /// The angle field of Rotate, for the right pane, while a turn is under way.

@@ -39,6 +39,19 @@ pub enum LayersOf {
     Placed(String),
 }
 
+/// What a row of the Layers tab calls layer `name`: its own name (under its group), with what it
+/// is in words for the parts of a system and the reinforcement.
+pub fn layer_label(name: &str, l: Language) -> String {
+    let (group, own) = layer_group(name);
+    let word = match own {
+        "IfcMember" if group.is_some() => l.text("Stijlen en regels", "Mullions"),
+        "IfcPlate" if group.is_some() => l.text("Panelen", "Panels"),
+        _ if own.ends_with("IfcReinforcingBar") => l.text("Wapening", "Reinforcement"),
+        _ => return own.to_string(),
+    };
+    format!("{word} ({own})")
+}
+
 impl App {
     /// Whose layers the Layers tab shows: the viewport's, or on a sheet of the document the placed
     /// view picked; none on such a sheet without one, on a schedule or on a sheet of the model.
@@ -58,6 +71,10 @@ impl App {
     }
 
     pub fn discipline_default(&self, path: &str, name: &str, hidden: bool) -> bool {
+        // its drawing template says it first
+        if let Some(on) = self.template_shows(path, name) {
+            return on;
+        }
         use bim_library::drawing::Discipline;
         let discipline = self.document.view_discipline(path)
             .or_else(|| self.view_kind(path).map(|k| k.discipline))
@@ -95,12 +112,16 @@ impl App {
         if data["legend"].is_object() || data["schedule"].is_object() { return vec![false;model.layers.len()]; }
         let own = self.document.view_layers(path);
         model.layers.iter().map(|l| {
-            // A linked layer may acquire another filename prefix after Save As.
-            let mut key = l.name.as_str();
-            while let Some(switches) = own {
-                if let Some(&on) = switches.get(key) { return on; }
-                let Some((_, rest)) = key.split_once(" / ") else { break };
-                key = rest;
+            // a layer of parts without a switch of its own follows that of what they are parts of
+            let whole = layer_group(&l.name).0;
+            for name in std::iter::once(l.name.as_str()).chain(whole) {
+                // A linked layer may acquire another filename prefix after Save As.
+                let mut key = name;
+                while let Some(switches) = own {
+                    if let Some(&on) = switches.get(key) { return on; }
+                    let Some((_, rest)) = key.split_once(" / ") else { break };
+                    key = rest;
+                }
             }
             self.discipline_default(path, &l.name, l.hidden)
         }).collect()
@@ -272,7 +293,8 @@ impl App {
     pub fn layers_found(&self) -> Vec<usize> {
         let Some(model) = &self.model else { return Vec::new() };
         let query = self.layers_query.trim().to_lowercase();
-        (0..model.layers.len()).filter(|&i| query.is_empty() || model.layers[i].name.to_lowercase().contains(&query)).collect()
+        let found = |name: &str| name.to_lowercase().contains(&query) || [Language::Dutch, Language::English].iter().any(|&l| layer_label(name, l).to_lowercase().contains(&query));
+        (0..model.layers.len()).filter(|&i| query.is_empty() || found(&model.layers[i].name)).collect()
     }
 
     /// The name of the view whose layers the Layers tab shows.
@@ -428,12 +450,12 @@ impl App {
             body = body.push(row![eye, title].spacing(0).align_y(Center));
             if open {
                 for &i in members {
-                    body = body.push(indent(layer_row(i, layer_group(&model.layers[i].name).1.to_string())));
+                    body = body.push(indent(layer_row(i, layer_label(&model.layers[i].name, l))));
                 }
             }
         }
         for &i in order.iter().filter(|&&i| layer_group(&model.layers[i].name).0.is_none()) {
-            body = body.push(layer_row(i, model.layers[i].name.clone()));
+            body = body.push(layer_row(i, layer_label(&model.layers[i].name, l)));
         }
         let search = text_input(l.text("Zoeken in lagen…", "Search layers…"), &self.layers_query).on_input(Message::LayersQuery).size(12).padding([5, 8]);
         let id = iced::widget::Id::new("layers");

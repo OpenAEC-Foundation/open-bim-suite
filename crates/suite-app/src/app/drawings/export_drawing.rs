@@ -102,7 +102,7 @@ impl App {
 
     /// The grid lines and levels a view's tab shows (none while the grid lines are off), on the
     /// view's drawing: a floor plan's in plan, a section's along its line and up.
-    pub(crate) fn view_datums(&self, view: &str) -> Vec<Datum2> {
+    pub fn view_datums(&self, view: &str) -> Vec<Datum2> {
         if self.document.view_is_schedule(view) {
             return Vec::new();
         }
@@ -118,7 +118,7 @@ impl App {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
                     None => (a, b),
                 };
-                Some(Datum2 { name: g.name.clone(), a, b, level: None })
+                Some(Datum2 { name: g.name.clone(), a, b, level: None, one_head: false })
             }).collect();
         }
         let Some(s) = self.document.section(view) else { return Vec::new() };
@@ -127,6 +127,7 @@ impl App {
         self.section_datums(s, &model.project.grids)
             .into_iter()
             .map(|d| Datum2 {
+                one_head: matches!(d.kind, crate::annotations::DatumKind::Grid(_)),
                 a: uv(d.line.a),
                 b: uv(d.line.b),
                 level: match d.kind {

@@ -9,6 +9,7 @@ pub mod structural;
 pub mod drawings;
 pub mod aids;
 pub mod groups;
+pub mod numbering;
 pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
@@ -677,6 +678,7 @@ pub impl App {
             "construction_aids" => crate::remote::aids::command(self, a),
             "groups" => crate::remote::groups::groups(self, a),
             "reinforce" => crate::remote::groups::reinforce(self, a),
+            "numbering" => crate::remote::numbering::numbering(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),

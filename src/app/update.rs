@@ -37,6 +37,7 @@ pub impl App {
         self.keep_views_in_3d();
         let faces = self.keep_cut_faces();
         self.follow_selection();
+        self.refresh_numbering();
         // the view in its tab is cut, to show its cut faces in their hatch
         if let Some(view) = self.shown_view().filter(|v| !self.cuts.contains_key(*v)).map(str::to_string) {
             self.cut_view(&view);
@@ -212,6 +213,8 @@ pub impl App {
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::ExtraRemove(k) => self.remove_extra(k),
             Message::ExtraForm(k) => self.next_extra_form(k),
+            Message::ExtraSort(k, sort) => self.set_extra_sort(k, sort),
+            Message::BarSort(sort) => self.set_bar_sort(sort),
             Message::AddStarters => self.add_wall_bars(false),
             Message::AddHeadHairpins => self.add_wall_bars(true),
             Message::SelectTool => self.select_tool(),
@@ -234,6 +237,7 @@ pub impl App {
             }
             Message::MeshPress { x, y, width, height, add } => self.mesh_press(x,y,width,height,add),
             Message::Edit(event) => self.edit_event(event),
+            Message::Gizmo(event) => self.gizmo_event(event),
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
@@ -273,6 +277,8 @@ pub impl App {
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::ZoneTool => self.start_zone_tool(),
+            Message::BodyTool(tool) => self.start_body_tool(tool),
+            Message::PushPull => self.push_pull(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
@@ -598,6 +604,17 @@ pub impl App {
                 if let Some(path) = self.properties_view() {
                     if self.document.set_view_discipline(&path, value) {
                         self.refresh_discipline(&path);
+                    }
+                }
+            }
+            Message::ViewTemplateFollow(key) => {
+                if let Some(path) = self.properties_view().filter(|path| self.document.plan(path).is_some() || self.document.section(path).is_some()) {
+                    if self.set_view_template(&path, key.as_deref()) {
+                        // the drawing set of the template annotates a plan, once
+                        let set = key.and_then(|key| self.library.template_pile(&key).iter().find_map(|t| t.drawing_set.clone()));
+                        if let Some(set) = set {
+                            self.follow_drawing_set(&path, Some(&set), crate::document::AnnotateMode::Once);
+                        }
                     }
                 }
             }
@@ -989,6 +1006,10 @@ pub impl App {
                 }
             }
             Message::LevelCopyCancel => self.level_copy = None,
+            Message::LevelEnd(view, level, right, u) => self.set_level_end(&view, &level, right, u),
+            Message::LevelAreaReset(level) => {
+                self.modeller.touched |= self.document.set_level_area(&level, None);
+            }
             Message::NoteTool(on) => {
                 self.level_tool = false;
                 self.coordinate_tool = false;
@@ -1072,15 +1093,15 @@ pub impl App {
             Message::InsertDimensionReference(view, index, at) => {
                 let (at, anchor) = self.hold_reference(&view, at);
                 self.document.insert_dimension_reference(&view, index, at, anchor);
-                self.reference_target = None;
             }
             Message::AddChainTotal(view, index) => { self.document.add_dimension_chain_total(&view, index); }
             Message::RemoveDimensionReference(view, index, reference) => {
                 self.document.remove_dimension_reference(&view, index, reference);
-                self.reference_target = None;
             }
             Message::FlipDimension => self.flip_dimension(),
             Message::DimensionLook(edit) => self.edit_dimension_look(edit),
+            Message::DimensionTypeName(name) => self.modeller.dimension_type_name = Some(name),
+            Message::DimensionTypeNameApply => self.apply_dimension_type_name(),
             Message::StandardDimensions(view) => {
                 self.standard_dimensions(&view);
             }

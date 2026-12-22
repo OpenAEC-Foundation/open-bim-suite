@@ -178,6 +178,19 @@ impl Document {
         true
     }
 
+    /// Turns a view's text by `angle` (radians, anticlockwise), its place put through `onto`. A level
+    /// mark stays level: only its place goes along.
+    pub fn turn_note(&mut self, view: &str, index: usize, angle: f64, onto: &dyn Fn([f64; 2]) -> [f64; 2]) -> bool {
+        let Some(at) = self.view_notes(view).and_then(|n| n.get(index)).map(|n| onto(n.at)) else { return false };
+        if !self.move_note(view, index, at) {
+            return false;
+        }
+        if let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)).filter(|n| !n.level) {
+            note.angle = (note.angle + angle).rem_euclid(std::f64::consts::TAU);
+        }
+        true
+    }
+
     /// Gives a view's text another wording; it keeps one. A level mark's text is its height, so
     /// it is not typed over.
     pub fn set_note_text(&mut self, view: &str, index: usize, text: &str) -> bool {

@@ -3,6 +3,9 @@
 //! - **Picking.** A click on a level line or on what it says (its name and height) picks that
 //!   level. The right pane then shows its name and elevation to change, its NAP height, and
 //!   buttons to copy and remove it; its form is the Modeller's level form.
+//! - **Its reach.** The level picked has a grip on both ends of its line: a drag makes its area
+//!   that much larger or smaller. The area is the level's own: every section that runs the same
+//!   way shows it, and in 3D it is the rectangle at the level's height.
 //! - **Copying.** Copy (CO, or its button) with a level picked copies it to a height: clicked on
 //!   the drawing, or typed as a distance in millimetres up (positive) or down (negative) from the
 //!   level. The copy gets a name no other level has, and a floor plan like any new level.
@@ -21,6 +24,8 @@ use iced::{Element, Point};
 use openaec_ui::Language;
 use std::sync::Arc;
 
+/// How near a click must come to a level's line to pick it (logical pixels).
+const LEVEL_PICK: f32 = 8.0;
 /// How wide a letter of a level's text is, in millimetres of paper.
 const LETTER_MM: f32 = 2.0;
 
@@ -117,7 +122,7 @@ impl App {
 
     /// The right pane for the level picked on the view shown: its name and elevation, its NAP
     /// height, and what can be done with it.
-    pub(crate) fn level_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn level_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let level = self.picked_level_now().filter(|_| self.annotates)?;
         let hint = |line: &'static str| text(line).size(12).color(p.text_secondary);
         let tool = |label: &'static str, on: bool, message: Message| -> Element<'static, Message> {
@@ -150,6 +155,14 @@ impl App {
                 rows = rows.push(text(why).size(11).color(if p.dark { iced::Color::from_rgb8(0xF8, 0x71, 0x71) } else { iced::Color::from_rgb8(0xDC, 0x26, 0x26) }));
             }
             rows = rows.push(tool(l.text("Toepassen", "Apply"), false, send(M::Apply)));
+        }
+        if let Some([lo, hi]) = level.area.or_else(|| self.usual_level_area()) {
+            rows = rows.push(text(format!("{}  {:.0} × {:.0} mm", l.text("Gebied", "Area"), (hi[0] - lo[0]) * 1000.0, (hi[1] - lo[1]) * 1000.0)).size(12));
+        }
+        if level.area.is_some() {
+            rows = rows.push(tool(l.text("Gebied volgt het gebouw", "Area follows the building"), false, Message::LevelAreaReset(Arc::from(level.path.as_str()))));
+        } else if self.shown_view().is_some() {
+            rows = rows.push(hint(l.text("Sleep de grepen links en rechts om de lijn langer of korter te maken.", "Drag the grips left and right to make the line longer or shorter.")));
         }
         let mut actions: Vec<Element<'static, Message>> = vec![tool(l.text("Kopiëren (CO)", "Copy (CO)"), self.level_copy.is_some(), Message::Transform(crate::app::kinds::modeller::transform::TransformKind::Copy))];
         if level.added {
@@ -188,6 +201,46 @@ impl App {
 }
 
 impl ViewMarks {
+    /// The grips of the level picked: its path, whether it is the right one, and where it is on
+    /// screen.
+    pub fn level_grips(&self, screen: &Screen) -> Vec<(Arc<str>, bool, Point)> {
+        let Some(name) = self.picked_level.as_deref().filter(|_| !self.busy() && !self.transforming) else { return Vec::new() };
+        let Some((path, _, a, b)) = self.level_hits.iter().find(|(_, label, ..)| label.split("  ").next() == Some(name)) else { return Vec::new() };
+        let path: Arc<str> = Arc::from(path.as_str());
+        [(*a, a[0] > b[0]), (*b, b[0] >= a[0])].into_iter().filter_map(|(at, right)| Some((path.clone(), right, self.px(screen, at)?))).collect()
+    }
+
+    /// How far along the section the end of a level dragged to `p` comes: straight over or under
+    /// the end of another level when it is near that, else on whole centimetres.
+    pub(crate) fn level_end_at(&self, screen: &Screen, p: Point) -> Option<f64> {
+        let u = self.at(screen, p)?[0];
+        let others = self.level_hits.iter().filter(|(_, label, ..)| label.split("  ").next() != self.picked_level.as_deref()).flat_map(|(_, _, a, b)| [*a, *b]);
+        let near = others.filter_map(|q| Some((q[0], (self.px(screen, q)?.x - p.x).abs()))).filter(|(_, d)| *d <= 10.0).min_by(|a, b| a.1.total_cmp(&b.1));
+        Some(near.map_or((u * 100.0).round() / 100.0, |(u, _)| u))
+    }
+
+    /// The name of the grid line whose bubble or line, as the view on paper draws it, is within
+    /// `reach` pixels of the pointer.
+    pub(crate) fn grid_at(&self, screen: &Screen, pointer: Point, reach: f32) -> Option<String> {
+        self.datums
+            .iter()
+            .filter(|d| d.level.is_none())
+            .filter_map(|d| {
+                let (da, db) = crate::annotations::extended_2d(d.a, d.b);
+                let (a, b) = (self.px(screen, da)?, self.px(screen, db)?);
+                let length = a.distance(b).max(1.0);
+                let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
+                let per_mm = self.paper(screen, d.a) / 1000.0;
+                let radius = crate::annotations::grid_label_radius(4.0 * per_mm, crate::kept_canvas::text_size(2.5 * per_mm / 0.72).0, &d.name);
+                let heads = [Point::new(a.x - ux * radius, a.y - uy * radius), Point::new(b.x + ux * radius, b.y + uy * radius)];
+                let on_head = heads.into_iter().skip(usize::from(d.one_head)).any(|c| c.distance(pointer) <= radius.max(reach));
+                Some((&d.name, if on_head { 0.0 } else { near(a, b, pointer) }))
+            })
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(name, _)| name.clone())
+    }
+
     /// The level whose line, or whose text past its end, is under the pointer: its path.
     pub(crate) fn level_at(&self, screen: &Screen, pointer: Point) -> Option<Arc<str>> {
         self.level_hits
@@ -202,7 +255,7 @@ impl ViewMarks {
                 let on_text = pointer.x >= from && pointer.x <= to && (pointer.y - end.y).abs() <= (2.0 * per_mm).max(super::marks::PICK);
                 Some((path, if on_text { 0.0 } else { line }))
             })
-            .filter(|(_, d)| *d <= super::marks::PICK)
+            .filter(|(_, d)| *d <= LEVEL_PICK)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(path, _)| Arc::from(path.as_str()))
     }

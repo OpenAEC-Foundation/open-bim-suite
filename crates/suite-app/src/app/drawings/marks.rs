@@ -305,19 +305,83 @@ impl DrawKind {
     }
 }
 
-/// A change to the look of the picked dimension, from the bar.
+/// A change to the type of the picked dimension (its style): every dimension of the type follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LookEdit {
-    /// The dimension takes the document's next style.
-    NextStyle,
-    /// Its style marks the ends of the line the next way.
-    NextTick,
-    /// Its style writes the figure in the other unit.
-    NextUnit,
-    NextFont,
-    /// Its style's figures half a millimetre smaller, or larger.
+    /// How it marks the ends of its line.
+    Tick(Tick),
+    /// The unit it writes its figure in, with the decimals usual for that unit.
+    Unit(DimensionUnit),
+    Decimals(u8),
+    /// The typeface: one of [`DIMENSION_FACES`].
+    Font(&'static str),
+    /// Whether the figure reads along the line.
+    Aligned(bool),
+    /// Its figures half a millimetre smaller, or larger.
     Smaller,
     Larger,
+}
+
+/// The typefaces a dimension type can be given.
+const DIMENSION_FACES: [&str; 3] = [crate::typeface::ARIAL_NARROW, "Segoe UI", "Inter"];
+
+/// A choice in a list of the dimension type: its value, and how the list says it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Said<T>(T, &'static str);
+
+impl<T> std::fmt::Display for Said<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// Which witness line of `d` is under the pointer, as the place of its reference: the line from
+/// the point it measures to the dimension line, within [`PICK`] pixels, the nearest first. `px`
+/// puts a point of the drawing on screen; `offset` is how far the line stands off (pixels).
+pub fn witness_at(d: &Dimension, px: &dyn Fn([f64; 2]) -> Option<Point>, offset: f32, pointer: Point) -> Option<usize> {
+    witnesses(d, px, offset).into_iter().enumerate()
+        .filter_map(|(i, line)| line.map(|[a, b]| (i, near(a, b, pointer))))
+        .filter(|(_, off)| *off <= PICK)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The witness lines of `d` on screen, one to each of its references: from the point measured to
+/// the dimension line.
+pub(crate) fn witnesses(d: &Dimension, px: &dyn Fn([f64; 2]) -> Option<Point>, offset: f32) -> Vec<Option<[Point; 2]>> {
+    let axis = d.axis();
+    let origin = d.measured_ends()[0];
+    d.references().map(|(q, _)| {
+        let t = (q[0] - origin[0]) * axis[0] + (q[1] - origin[1]) * axis[1];
+        let foot = px([origin[0] + axis[0] * t, origin[1] + axis[1] * t])?;
+        let ahead = px([origin[0] + axis[0] * (t + 1.0), origin[1] + axis[1] * (t + 1.0)])? - foot;
+        let run = (ahead.x * ahead.x + ahead.y * ahead.y).sqrt().max(1e-6);
+        // to the left of the way it measures (the screen's y runs down)
+        Some([px(q)?, foot + iced::Vector::new(ahead.y / run * offset, -ahead.x / run * offset)])
+    }).collect()
+}
+
+/// What a click means while the witness lines of `d` are edited: on one, that goes (a dimension
+/// keeps two); elsewhere, one is added at `at`.
+pub fn witness_click(view: &Arc<str>, index: usize, d: &Dimension, hit: Option<usize>, at: [f64; 2]) -> Option<Message> {
+    match hit {
+        Some(_) if d.references().count() <= 2 => None,
+        Some(k) => Some(Message::RemoveDimensionReference(view.clone(), index, k)),
+        None => Some(Message::InsertDimensionReference(view.clone(), index, at)),
+    }
+}
+
+/// The grips of the witness lines being edited, one where each measures from; `lit` is the one
+/// under the pointer, that a click takes away.
+pub(crate) fn draw_witness_grips(frame: &mut Frame, lines: &[Option<[Point; 2]>], lit: Option<usize>, accent: Color, paper: Color) {
+    for (i, [at, foot]) in lines.iter().enumerate().filter_map(|(i, l)| Some((i, (*l)?))) {
+        if lit == Some(i) {
+            frame.stroke(&Path::line(at, foot), Stroke::default().with_color(accent).with_width(3.0));
+        }
+        let grip = Path::rectangle(Point::new(at.x - 4.0, at.y - 4.0), Size::new(8.0, 8.0));
+        frame.fill(&grip, if lit == Some(i) { accent } else { paper });
+        frame.stroke(&grip, Stroke::default().with_color(accent).with_width(1.5));
+    }
 }
 
 /// A view's drawing in the model: the model point of its origin and the model directions of its
@@ -562,33 +626,8 @@ impl App {
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
             }
             Some(MarkPick::Dimension(k)) => {
-                let style = self.document.view_marks(view).and_then(|(d, _)| d.get(k)).map_or(0, |d| d.style);
-                let style = self.document.dimension_style(style);
-                let named = |label: String, edit: LookEdit| -> Element<'static, Message> {
-                    button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit)).into()
-                };
-                let family = style.font_family.as_deref().unwrap_or(l.text("Standaard", "Default"));
-                rows = rows.push(named(format!("{}: {family}", l.text("Lettertype", "Typeface")), LookEdit::NextFont));
-                let tick = match style.tick {
-                    Tick::Slash => l.text("Streepje", "Slash"),
-                    Tick::Arrow => l.text("Pijl", "Arrow"),
-                    Tick::Dot => l.text("Stip", "Dot"),
-                    Tick::None => l.text("Geen eindteken", "No end mark"),
-                };
-                rows = rows.push(choices(vec![
-                    named(format!("{}: {}", l.text("Stijl", "Style"), style.name), LookEdit::NextStyle),
-                    named(tick.to_string(), LookEdit::NextTick),
-                    named(style.unit.key().to_string(), LookEdit::NextUnit),
-                ]));
-                rows = rows.push(
-                    Row::new()
-                        .spacing(6)
-                        .align_y(Center)
-                        .push(named("A−".to_string(), LookEdit::Smaller))
-                        .push(text(style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"))).size(12).color(p.text_secondary))
-                        .push(named("A+".to_string(), LookEdit::Larger)),
-                );
                 rows = rows.push(self.dimension_value_field(view, k)).push(self.reference_controls(view, k, l));
+                rows = rows.push(self.dimension_type_controls(view, k, p, l));
                 rows = rows.push(choices(vec![tool(l.text("Andere kant", "Other side"), false, Message::FlipDimension), tool(l.text("Maat verwijderen", "Remove dimension"), false, Message::RemoveMark)]));
             }
             Some(MarkPick::Section(k)) => {
@@ -737,12 +776,18 @@ impl App {
         let target = (path.clone(), index);
         let armed = self.reference_target.as_ref() == Some(&target);
         let caption = if armed {
-            l.text("Klik de referentie in de tekening (Esc annuleert)", "Click the reference in the drawing (Esc cancels)")
+            l.text("Hulplijnen klaar", "Finish witness lines")
         } else {
-            l.text("Referentie toevoegen", "Add reference")
+            l.text("Hulplijnen bewerken", "Edit witness lines")
         };
         let mut controls = column![button(text(caption).size(12))
             .on_press(Message::ArmDimensionReference((!armed).then_some(target)))].spacing(4);
+        if armed {
+            controls = controls.push(text(l.text(
+                "Klik een lijn of punt om een hulplijn toe te voegen, klik een hulplijn om hem weg te halen. Esc of Enter: klaar.",
+                "Click a line or a point to add a witness line, click a witness line to take it away. Esc or Enter: done.",
+            )).size(11));
+        }
         if let Some(dimension) = self.document.view_marks(view).and_then(|(dims, _)| dims.get(index)) {
             let choices: Vec<_> = dimension.references().enumerate().map(|(i, (at, _))| ReferenceChoice(i, at)).collect();
             if choices.len() > 2 {
@@ -750,10 +795,62 @@ impl App {
                     .on_press(Message::AddChainTotal(path.clone(), index)));
                 controls = controls.push(pick_list(choices, None::<ReferenceChoice>, move |r|
                     Message::RemoveDimensionReference(path.clone(), index, r.0))
-                    .placeholder(l.text("Referentie verwijderen...", "Remove reference...")).text_size(12));
+                    .placeholder(l.text("Hulplijn verwijderen...", "Remove witness line...")).text_size(12));
             }
         }
         controls.into()
+    }
+
+    /// The type of dimension `index` of `view` in the pane: its name, the unit and the decimals of
+    /// its figure, its end marks, its letters. A change counts for every dimension of the type.
+    pub fn dimension_type_controls(&self, view: &str, index: usize, p: Palette, l: Language) -> Element<'static, Message> {
+        use iced::widget::column;
+        use openaec_ui::design::a11y::menu::pick_list;
+        let Some(at) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)).map(|d| d.style) else { return iced::widget::Space::new().into() };
+        let style = self.document.dimension_style(at);
+        let hint = |words: String| text(words).size(11).color(p.text_secondary);
+        let line = |name: &'static str, field: Element<'static, Message>| -> Element<'static, Message> {
+            iced::widget::row![container(text(name).size(12).color(p.text_secondary)).width(92), field].spacing(4).align_y(Center).into()
+        };
+        let ticks = [
+            Said(Tick::Slash, l.text("Streepje", "Slash")),
+            Said(Tick::Arrow, l.text("Pijl", "Arrow")),
+            Said(Tick::Dot, l.text("Stip", "Dot")),
+            Said(Tick::None, l.text("Geen eindteken", "No end mark")),
+        ];
+        let units = DimensionUnit::ALL.map(|u| Said(u, u.key()));
+        let decimals: Vec<Said<u8>> = ["0", "1", "2", "3"].into_iter().zip(0..).map(|(word, n)| Said(n, word)).collect();
+        let reads = [Said(false, l.text("Horizontaal", "Horizontal")), Said(true, l.text("Langs de maatlijn", "Along the line"))];
+        let face = style.font_family.as_deref().and_then(|f| DIMENSION_FACES.into_iter().find(|k| *k == f));
+        // the standard type keeps its name: a dimension that names no type has it
+        let name: Element<'static, Message> = if at == 0 {
+            text(style.name.clone()).size(12).into()
+        } else {
+            text_input("", self.modeller.dimension_type_name.as_ref().unwrap_or(&style.name))
+                .on_input(Message::DimensionTypeName).on_submit(Message::DimensionTypeNameApply).size(12).padding([3, 6]).into()
+        };
+        let step = |word: &'static str, edit: LookEdit| button(text(word).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit));
+        let height = style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"));
+        column![
+            hint(l.text("Maattype (geldt voor alle maten van dit type)", "Dimension type (counts for every dimension of this type)").to_string()),
+            line(l.text("Naam", "Name"), name),
+            line(l.text("Eenheid", "Unit"), pick_list(units.to_vec(), units.into_iter().find(|u| u.0 == style.unit), |u| Message::DimensionLook(LookEdit::Unit(u.0))).text_size(12).into()),
+            line(l.text("Decimalen", "Decimals"), pick_list(decimals.clone(), decimals.into_iter().find(|d| d.0 == style.decimals), |d| Message::DimensionLook(LookEdit::Decimals(d.0))).text_size(12).into()),
+            line(l.text("Eindteken", "End mark"), pick_list(ticks.to_vec(), ticks.into_iter().find(|t| t.0 == style.tick), |t| Message::DimensionLook(LookEdit::Tick(t.0))).text_size(12).into()),
+            line(l.text("Lettertype", "Typeface"), pick_list(DIMENSION_FACES.to_vec(), face, |f| Message::DimensionLook(LookEdit::Font(f))).placeholder(l.text("Standaard", "Default")).text_size(12).into()),
+            line(l.text("Letterhoogte", "Text height"), iced::widget::row![step("A−", LookEdit::Smaller), text(height).size(12), step("A+", LookEdit::Larger)].spacing(6).align_y(Center).into()),
+            line(l.text("Cijfers", "Figures"), pick_list(reads.to_vec(), reads.into_iter().find(|r| r.0 == style.aligned_text), |r| Message::DimensionLook(LookEdit::Aligned(r.0))).text_size(12).into()),
+        ].spacing(6).into()
+    }
+
+    /// Enter in the name of the picked dimension's type: the type is called that, unless another
+    /// is.
+    pub fn apply_dimension_type_name(&mut self) {
+        let Some(name) = self.modeller.dimension_type_name.take() else { return };
+        let Some((view, k)) = self.picked_dimension() else { return };
+        if let Some(at) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) {
+            self.document.rename_dimension_style(at, &name);
+        }
     }
 
     pub fn shift_mark(&mut self, view: &str, pick: MarkPick, d: [f64; 2]) {
@@ -796,6 +893,7 @@ impl App {
         }
         self.more_marks.clear();
         self.modeller.dimension_value = None;
+        self.modeller.dimension_type_name = None;
         if let (Some(MarkPick::Note(k)), Some(view)) = (pick, self.shown_view()) {
             if let Some(note) = self.document.view_notes(view).and_then(|n| n.get(k)) {
                 self.note_text = note.text.clone();
@@ -924,39 +1022,20 @@ impl App {
         }
     }
 
-    /// Changes the look of the picked dimension: the style it has, or that style itself (and so
-    /// every dimension of it).
+    /// Changes the type of the picked dimension (its style), and so every dimension of it.
     pub fn edit_dimension_look(&mut self, edit: LookEdit) {
         let Some((view, k)) = self.picked_dimension() else { return };
         let Some(style) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) else { return };
         match edit {
-            LookEdit::NextStyle => {
-                let next = (style + 1) % self.document.dimension_styles().len().max(1);
-                self.document.set_dimension_style_of(&view, k, next);
-            }
-            LookEdit::NextFont => {
+            LookEdit::Font(face) => { self.document.edit_dimension_style(style, |s| s.font_family = Some(Arc::from(face))); }
+            LookEdit::Tick(tick) => { self.document.edit_dimension_style(style, |s| s.tick = tick); }
+            LookEdit::Unit(unit) => {
                 self.document.edit_dimension_style(style, |s| {
-                    s.font_family = Some(Arc::from(match s.font_family.as_deref() {
-                        Some(crate::typeface::ARIAL_NARROW) => "Segoe UI",
-                        Some("Segoe UI") => "Inter",
-                        _ => crate::typeface::ARIAL_NARROW,
-                    }));
+                    if s.unit != unit { (s.unit, s.decimals) = (unit, unit.usual_decimals()); }
                 });
             }
-            LookEdit::NextTick => {
-                self.document.edit_dimension_style(style, |s| {
-                    let at = Tick::ALL.iter().position(|t| *t == s.tick).unwrap_or(0);
-                    s.tick = Tick::ALL[(at + 1) % Tick::ALL.len()];
-                });
-            }
-            LookEdit::NextUnit => {
-                self.document.edit_dimension_style(style, |s| {
-                    (s.unit, s.decimals) = match s.unit {
-                        DimensionUnit::Millimetres => (DimensionUnit::Metres, 3),
-                        DimensionUnit::Metres => (DimensionUnit::Millimetres, 0),
-                    };
-                });
-            }
+            LookEdit::Decimals(n) => { self.document.edit_dimension_style(style, |s| s.decimals = n.min(6)); }
+            LookEdit::Aligned(on) => { self.document.edit_dimension_style(style, |s| s.aligned_text = on); }
             LookEdit::Smaller | LookEdit::Larger => {
                 let step: f64 = if edit == LookEdit::Larger { 0.0005 } else { -0.0005 };
                 self.document.edit_dimension_style(style, |s| {
@@ -1091,6 +1170,9 @@ pub struct MarksState {
     pub drag: Option<(usize, [f64; 2])>,
     /// A section's mark being dragged: its place, which part of it and where the pointer was last.
     pub section_drag: Option<(usize, SectionGrip, [f64; 2])>,
+    /// An end of the picked level's line being dragged: the level, whether it is its right end,
+    /// and how far along the section it is now.
+    pub level_drag: Option<(Arc<str>, bool, f64)>,
     /// The mark picked by the last click and when: a second click on it soon after is a double click.
     pub last_click: Option<(std::time::Instant, MarkPick)>,
     pub hover: bool,
@@ -1371,6 +1453,17 @@ impl ViewMarks {
             let n = iced::Vector::new((b.y - a.y) / run * offset, -(b.x - a.x) / run * offset);
             (a + n, b + n)
         })
+    }
+
+    /// The witness lines of dimension `k` on screen (see [`witnesses`]).
+    fn witness_lines(&self, screen: &Screen, k: usize) -> Vec<Option<[Point; 2]>> {
+        self.dimensions.get(k).map_or(Vec::new(), |d| witnesses(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32))
+    }
+
+    /// The witness line of dimension `k` under the pointer.
+    pub(crate) fn witness_hit(&self, screen: &Screen, k: usize, pointer: Point) -> Option<usize> {
+        let d = self.dimensions.get(k)?;
+        witness_at(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32, pointer)
     }
 
     /// Where text `k` is on screen: from its point to the right and up.
@@ -1771,11 +1864,11 @@ impl canvas::Program<Message> for ViewMarks {
             state.drawing = self.drawing;
             state.points.clear();
         }
-        if !self.busy() {
+        if !self.busy() && self.reference_index.is_none() {
             state.aim = None;
         }
         let pointer = cursor.position_in(bounds);
-        let picked = self.pick.filter(|_| !self.busy() && !self.transforming);
+        let picked = self.pick.filter(|_| !self.busy() && !self.transforming && self.reference_index.is_none());
         let target = picked.and_then(|m| match m {
             MarkPick::Note(k) => Some((self.view.clone(), k, 0, 1)),
             MarkPick::Dimension(k) => Some((self.view.clone(), k, 0, 2)),
@@ -1800,9 +1893,17 @@ impl canvas::Program<Message> for ViewMarks {
                     state.section_drag = Some((k, grip, q));
                     return Some(canvas::Action::publish(Message::SetSectionLine(k, from, to)).and_capture());
                 }
+                if let (Some((_, _, u)), Some(p)) = (state.level_drag.as_mut(), pointer) {
+                    *u = self.level_end_at(&screen, p)?;
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((k, grip)), Some(p)) = (state.drag, pointer) {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, [q[0] + grip[0], q[1] + grip[1]])).and_capture());
+                }
+                if self.reference_index.is_some() {
+                    state.aim = pointer.and_then(|p| self.snap(&screen, p));
+                    return Some(canvas::Action::request_redraw());
                 }
                 if self.busy() {
                     let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, &state.points)) } else { None };
@@ -1824,7 +1925,11 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = pointer?;
                 if let Some(i) = self.reference_index {
-                    return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
+                    let d = self.dimensions.get(i)?;
+                    return Some(match witness_click(&self.view, i, d, self.witness_hit(&screen, i, p), self.snap(&screen, p)?) {
+                        Some(message) => canvas::Action::publish(message).and_capture(),
+                        None => canvas::Action::capture(),
+                    });
                 }
                 if let Some(kind) = self.drawing {
                     let (q, _) = self.draw_snap(&screen, p, &state.points)?;
@@ -1886,6 +1991,11 @@ impl canvas::Program<Message> for ViewMarks {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, wording.clone())).and_capture());
                 }
+                // a grip of the level picked: that end follows the pointer
+                if let Some((path, right, at)) = self.level_grips(&screen).into_iter().find(|(.., at)| at.distance(p) <= GRIP) {
+                    state.level_drag = Some((path, right, self.at(&screen, at)?[0]));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 match self.mark_at(&screen, p) {
                     Some(MarkPick::Section(k)) => {
                         let again = state.last_click.is_some_and(|(when, last)| last == MarkPick::Section(k) && when.elapsed() < std::time::Duration::from_millis(500));
@@ -1919,10 +2029,16 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let Some((path, right, u)) = state.level_drag.take() {
+                    return Some(canvas::Action::publish(Message::LevelEnd(self.view.clone(), path, right, u)).and_capture());
+                }
                 let dragged = state.section_drag.take().is_some();
                 state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
             }
-            // the right button and Enter end the chain being made, or the polyline being drawn
+            // the right button and Enter end the witness lines being edited, the chain being
+            // made, or the polyline being drawn
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.reference_index.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.reference_index.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
@@ -1960,7 +2076,7 @@ impl canvas::Program<Message> for ViewMarks {
         }
     }
 
-    fn draw(&self, state: &MarksState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+    fn draw(&self, state: &MarksState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("ViewMarks");
         let p = self.palette;
         let screen = self.screen(bounds);
@@ -1989,12 +2105,16 @@ impl canvas::Program<Message> for ViewMarks {
         // the grid lines and levels of the view, as its drawing has them
         for d in &self.datums {
             // a grid line runs on past its ends to its bubbles
-            let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+            let (mut da, mut db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+            // an end being dragged shows where it is going
+            if let Some((_, right, u)) = state.level_drag.as_ref().filter(|_| d.level.is_some() && self.picked_level.as_deref() == Some(d.name.as_str())) {
+                if (da[0] > db[0]) == *right { da[0] = *u } else { db[0] = *u }
+            }
             if let (Some(a), Some(b)) = (self.px(&screen, da), self.px(&screen, db)) {
                 let mark = GridMark { picked: if d.level.is_none() { self.picked_grids.contains(&d.name) } else { self.picked_level.as_deref() == Some(d.name.as_str()) }, locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
                 // a level says its name and its height, on the basis the document shows heights on
                 let label = datum_label(&d.name, d.level, self.heights);
-                draw_datum(&mut frame, a, b, &label, d.level.is_some(), self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+                draw_datum(&mut frame, a, b, &label, d.level.is_some(), d.one_head, self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
             }
         }
         // over the model the viewport draws the levels; the one picked is lit here
@@ -2005,6 +2125,16 @@ impl canvas::Program<Message> for ViewMarks {
                     frame.stroke(&Path::line(a, b), Stroke::default().with_color(crate::annotations::PICKED).with_width(2.0));
                 }
             }
+        }
+        // the grips of the level picked, on its ends
+        for (_, right, at) in self.level_grips(&screen) {
+            let at = match state.level_drag.as_ref().filter(|(_, r, _)| *r == right).and_then(|(_, _, u)| self.px(&screen, [*u, self.at(&screen, at)?[1]])) {
+                Some(moved) => moved,
+                None => at,
+            };
+            let grip = Path::rectangle(Point::new(at.x - 5.0, at.y - 5.0), Size::new(10.0, 10.0));
+            frame.fill(&grip, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(2.0));
         }
         for (at, selected) in &self.grid_grips {
             if let Some(at) = self.px(&screen, *at) {
@@ -2022,6 +2152,13 @@ impl canvas::Program<Message> for ViewMarks {
                 let mut look = self.look(&screen, from, d.style);
                 look.offset = look.paper * d.paper_offset() as f32;
                 draw_interval_px(&mut frame, a, b, [first, last], i == 0, d.interval_value(from,to,look.style), color, look);
+            }
+        }
+        if let Some(k) = self.reference_index {
+            let lit = cursor.position_in(bounds).and_then(|at| self.witness_hit(&screen, k, at));
+            draw_witness_grips(&mut frame, &self.witness_lines(&screen, k), lit, p.accent, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            if let (None, Some(c)) = (lit, state.aim.and_then(|q| self.px(&screen, q))) {
+                frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
         // what is selected: the whole of each cut face of it, filled and outlined
@@ -2325,14 +2462,16 @@ pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
     (mm as f32 * px_per_mm).max(1.0)
 }
 
-pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, one_head: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
     }
     let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
     let at = |d: f32| Point::new(a.x + ux * d, a.y + uy * d);
-    let dash: Vec<f32> = grid.dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
+    // its dashes fitted, so it reaches its bubbles
+    let dash: Vec<f32> = crate::drawing2d::fitted_dashes(grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
     let weight = pen_px(grid.width, px_per_mm);
     let ink = if mark.picked {
         crate::annotations::PICKED
@@ -2366,7 +2505,7 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     }
     let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
     let bubble = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
-    for centre in [at(-bubble), at(length + bubble)] {
+    for centre in [at(-bubble), at(length + bubble)].into_iter().skip(usize::from(one_head)) {
         let circle = Path::circle(centre, bubble);
         frame.fill(&circle, paper);
         frame.stroke(&circle, Stroke::default().with_color(ink).with_width(weight));

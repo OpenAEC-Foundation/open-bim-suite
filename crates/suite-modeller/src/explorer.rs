@@ -10,7 +10,9 @@
 //!   - **Types**: each type the elements use, with how many use it; a click selects them.
 //!   - **Design options**, the base first, and **Variants**, the base alone first: a click edits
 //!     an option or shows a variant (see `options`).
-//!   - **Views and sheets**; a click opens one.
+//!   - **Views and sheets**, by kind: floor plans, sections, elevations, 3D views (the model itself
+//!     first) and sheets; the drawings of an assembly stand apart, under **Assemblies**, each
+//!     with its sheets and its views. A click opens one.
 //!
 //! A branch shows what it holds while it is open, at most [`MOST`] rows, then a row "More" with how
 //! many more there are, which selects them.
@@ -189,6 +191,18 @@ pub impl App {
                 }
             }
         }
+        // the numberings kept with the project
+        let rules = self.modeller.model.numberings();
+        if !rules.is_empty() {
+            rows.push(branch(1, "numberings", l.text("Nummeringen", "Numberings"), rules.len()));
+            if open("numberings") {
+                let mine = self.modeller.numbering.as_ref().and_then(|ui| ui.saved.as_deref());
+                for rule in rules.iter().take(MOST) {
+                    let message = crate::app::kinds::modeller::numbering::NumberingMessage::Open(Some(rule.name.clone()));
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label: rule.name.clone(), beside: String::new(), count: None, open: None, picked: mine == Some(rule.name.as_str()), on_click: ExplorerMessage::Numbering(message) });
+                }
+            }
+        }
         // the types the elements use, by name
         // (a build-up's name follows from all those of its role: they are named once a role,
         // not once an element, or a large model would take its time at every frame)
@@ -278,19 +292,45 @@ pub impl App {
         // the design options and the variants
         self.options_rows(&mut rows, l);
         // the views and the sheets
+        use crate::document::SectionKind;
         let d = &self.document;
-        let views: Vec<(String, ExplorerMessage)> = d
-            .plans()
-            .iter()
-            .map(|v| (v.name.clone(), ExplorerMessage::View(Arc::from(v.path.as_str()))))
-            .chain(d.sections().iter().map(|v| (v.name.clone(), ExplorerMessage::View(Arc::from(v.path.as_str())))))
-            .chain(d.views_3d().iter().map(|v| (v.name.clone(), ExplorerMessage::View(Arc::from(v.path.as_str())))))
-            .chain(d.sheets().iter().map(|s| (s.name.clone(), ExplorerMessage::Sheet(Arc::from(s.path.as_str())))))
-            .collect();
-        rows.push(branch(1, "views", l.text("Weergaven en tekeningen", "Views and sheets"), views.len()));
+        let shown = |path: &str| self.active_plan.as_deref() == Some(path) && self.active_doc_sheet.is_none();
+        let view = |depth: u8, path: &str, name: &str| ExplorerRow { depth, key: String::new(), label: name.to_string(), beside: String::new(), count: None, open: None, picked: shown(path), on_click: ExplorerMessage::View(Arc::from(path)) };
+        let sheet = |depth: u8, path: &str, name: String| ExplorerRow { depth, key: String::new(), label: name, beside: String::new(), count: None, open: None, picked: self.active_doc_sheet.as_deref() == Some(path), on_click: ExplorerMessage::Sheet(Arc::from(path)) };
+        let of_model = |path: &str| self.assembly_of_view(path).is_none();
+        let plans: Vec<_> = d.plans().iter().filter(|v| of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect();
+        let sections = |kind: SectionKind| -> Vec<_> { d.sections().iter().filter(|v| v.kind == kind && of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect() };
+        // the model in 3D is always there, before the 3D views that were kept
+        let model = ExplorerRow { depth: 3, key: String::new(), label: l.text("Model in 3D", "Model in 3D").to_string(), beside: String::new(), count: None, open: None, picked: self.active_plan.is_none() && self.active_doc_sheet.is_none(), on_click: ExplorerMessage::Model3d };
+        let views_3d: Vec<_> = std::iter::once(model).chain(d.views_3d().iter().map(|v| view(3, &v.path, &v.name))).collect();
+        let sheets: Vec<_> = d.sheets().iter().filter(|s| self.assembly_of_sheet(&s.path).is_none()).map(|s| sheet(3, &s.path, format!("{}  {}", s.number, s.name))).collect();
+        let kinds = [
+            ("views-plans", l.text("Plattegronden", "Floor plans"), plans),
+            ("views-sections", l.text("Doorsneden", "Sections"), sections(SectionKind::Section)),
+            ("views-elevations", l.text("Aanzichten", "Elevations"), sections(SectionKind::Elevation)),
+            ("views-3d", l.text("3D-weergaven", "3D views"), views_3d),
+            ("views-sheets", l.text("Tekenbladen", "Sheets"), sheets),
+        ];
+        rows.push(branch(1, "views", l.text("Weergaven en tekeningen", "Views and sheets"), kinds.iter().map(|(_, _, of)| of.len()).sum()));
         if open("views") {
-            for (name, on_click) in views.into_iter().take(MOST) {
-                rows.push(ExplorerRow { depth: 2, key: String::new(), label: name, beside: String::new(), count: None, open: None, picked: false, on_click });
+            for (key, label, of) in kinds {
+                rows.push(branch(2, key, label, of.len()));
+                if open(key) {
+                    rows.extend(of.into_iter().take(MOST));
+                }
+            }
+        }
+        // the drawings of the assemblies, apart from those of the model
+        let assemblies = self.assembly_drawings();
+        rows.push(branch(1, "assemblies", l.text("Assemblies", "Assemblies"), assemblies.len()));
+        if open("assemblies") {
+            for of in assemblies {
+                let key = format!("assembly:{}", of.group);
+                rows.push(branch(2, &key, &of.title, of.sheets.len() + of.views.len()));
+                if open(&key) {
+                    rows.extend(of.sheets.iter().map(|(path, name)| sheet(3, path, name.clone())));
+                    rows.extend(of.views.iter().map(|(path, name)| view(3, path, name)));
+                }
             }
         }
         rows
@@ -323,6 +363,10 @@ pub impl App {
             ExplorerMessage::Grid(i) => self.browser_message(BrowserMessage::Grid(i)),
             ExplorerMessage::View(path) => {
                 let _ = self.update(Message::OpenPlan(path));
+            }
+            ExplorerMessage::Numbering(m) => crate::NumberingExt::numbering_message(self, m),
+            ExplorerMessage::Model3d => {
+                let _ = self.select_tab(0);
             }
             ExplorerMessage::Sheet(path) => {
                 let _ = self.update(Message::OpenDocSheet(path));

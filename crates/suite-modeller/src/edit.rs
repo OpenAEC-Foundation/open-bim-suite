@@ -69,8 +69,14 @@ pub fn with_points(shape: &Shape, points: &[DVec3]) -> Shape {
     match &mut shape {
         Shape::Point(p) => p.at = points[0],
         Shape::Linear(l) => {
+            let up = l.end.z > l.start.z;
             l.start = points[0];
             l.end = points[1];
+            // a drawn section pulled through its foot stays the way it was drawn: it is still
+            // counted from its lower end
+            if up && l.end.z < l.start.z && (l.end - l.start).truncate().length() < 1e-9 && matches!(l.profile, bim_core::profile::ProfileDef::Polygon { .. }) {
+                std::mem::swap(&mut l.start, &mut l.end);
+            }
         }
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, openings, .. }) => {
             // its doors and windows stay where they stand: counted from the start, they are as

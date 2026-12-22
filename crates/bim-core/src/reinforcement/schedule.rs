@@ -91,21 +91,153 @@ pub enum LineForm {
 pub enum Extra {
     /// In a member: stirrups over the stretch `from` to `to` along it from its start, which
     /// stand there instead of its usual ones.
-    Stirrups { from: f64, to: f64, diameter: f64, spacing: f64 },
+    ///
+    /// Every extra may say what sort of reinforcement it is; else it is the usual for its kind
+    /// (see [`Extra::sort`]).
+    Stirrups {
+        from: f64,
+        to: f64,
+        diameter: f64,
+        spacing: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<BarSort>,
+    },
     /// In a member: `count` more bars along its top or its bottom over the stretch, a row
     /// inside its usual bars.
-    Bars { from: f64, to: f64, count: u32, diameter: f64, top: bool },
+    Bars {
+        from: f64,
+        to: f64,
+        count: u32,
+        diameter: f64,
+        top: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<BarSort>,
+    },
     /// In a slab: bars square to the line from `a` to `b`, `spacing` apart along it (in the
     /// middle of it, the cover inside its ends), each
     /// `length` long (a hairpin: each leg). The line is given from the first corner of the
     /// slab's outline, along its first edge and square to it, so it moves and turns with the slab.
-    Line { a: glam::DVec2, b: glam::DVec2, diameter: f64, spacing: f64, length: f64, form: LineForm },
+    Line {
+        a: glam::DVec2,
+        b: glam::DVec2,
+        diameter: f64,
+        spacing: f64,
+        length: f64,
+        form: LineForm,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<BarSort>,
+    },
     /// In a wall: L-shaped starter bars along its foot, `spacing` apart, each with a leg `up`
     /// standing in the wall and a leg `into` the slab it stands on, which lies to its left
     /// (`left`) or to its right, seen from its start to its end.
-    Starters { diameter: f64, spacing: f64, up: f64, into: f64, left: bool },
+    Starters {
+        diameter: f64,
+        spacing: f64,
+        up: f64,
+        into: f64,
+        left: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<BarSort>,
+    },
     /// In a wall: hairpins over its head, `spacing` apart, with a leg of `leg` down each face.
-    HeadHairpins { diameter: f64, spacing: f64, leg: f64 },
+    HeadHairpins {
+        diameter: f64,
+        spacing: f64,
+        leg: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<BarSort>,
+    },
+}
+
+/// What reinforcement is for, as a reinforcement drawing and a bar schedule name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarSort {
+    /// The bars that carry the member (hoofdwapening).
+    Main,
+    /// A net over the whole face (basisnet).
+    BaseNet,
+    /// More bars where the usual ones do not do (bijlegwapening).
+    Additional,
+    /// A net that ties two pieces together, half in each (steknet).
+    StarterNet,
+    /// Loose bars that tie two pieces together (stekken).
+    Starters,
+    Hairpins,
+    Stirrups,
+    /// Bars across the main ones (verdeelwapening).
+    Distribution,
+    /// Bars along an edge or an opening (randwapening).
+    Edge,
+    /// Against cracks by shrinkage (krimpwapening).
+    Shrinkage,
+}
+
+impl BarSort {
+    pub const ALL: [BarSort; 10] = [BarSort::Main, BarSort::BaseNet, BarSort::Additional, BarSort::StarterNet, BarSort::Starters, BarSort::Hairpins, BarSort::Stirrups, BarSort::Distribution, BarSort::Edge, BarSort::Shrinkage];
+
+    /// Its key in a file and in the remote control.
+    pub fn key(self) -> &'static str {
+        match self {
+            BarSort::Main => "main",
+            BarSort::BaseNet => "base-net",
+            BarSort::Additional => "additional",
+            BarSort::StarterNet => "starter-net",
+            BarSort::Starters => "starters",
+            BarSort::Hairpins => "hairpins",
+            BarSort::Stirrups => "stirrups",
+            BarSort::Distribution => "distribution",
+            BarSort::Edge => "edge",
+            BarSort::Shrinkage => "shrinkage",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|sort| sort.key() == key)
+    }
+
+    /// Its name in Dutch and in English.
+    pub fn names(self) -> (&'static str, &'static str) {
+        match self {
+            BarSort::Main => ("hoofdwapening", "main reinforcement"),
+            BarSort::BaseNet => ("basisnet", "base net"),
+            BarSort::Additional => ("bijlegwapening", "additional bars"),
+            BarSort::StarterNet => ("steknet", "starter net"),
+            BarSort::Starters => ("stekken", "starters"),
+            BarSort::Hairpins => ("haarspelden", "hairpins"),
+            BarSort::Stirrups => ("beugels", "stirrups"),
+            BarSort::Distribution => ("verdeelwapening", "distribution bars"),
+            BarSort::Edge => ("randwapening", "edge reinforcement"),
+            BarSort::Shrinkage => ("krimpwapening", "shrinkage reinforcement"),
+        }
+    }
+}
+
+impl Extra {
+    fn sort_field(&mut self) -> &mut Option<BarSort> {
+        match self {
+            Extra::Stirrups { sort, .. } | Extra::Bars { sort, .. } | Extra::Line { sort, .. } | Extra::Starters { sort, .. } | Extra::HeadHairpins { sort, .. } => sort,
+        }
+    }
+
+    /// What it is for: as it says, else the usual for its kind.
+    pub fn sort(&self) -> BarSort {
+        let mut own = *self;
+        own.sort_field().unwrap_or(match self {
+            Extra::Stirrups { .. } => BarSort::Stirrups,
+            Extra::Line { form: LineForm::Hairpin, .. } | Extra::HeadHairpins { .. } => BarSort::Hairpins,
+            Extra::Bars { .. } | Extra::Line { .. } => BarSort::Additional,
+            Extra::Starters { .. } => BarSort::Starters,
+        })
+    }
+
+    /// Says what it is for; the usual for its kind is not written.
+    pub fn set_sort(&mut self, sort: BarSort) {
+        *self.sort_field() = None;
+        if self.sort() != sort {
+            *self.sort_field() = Some(sort);
+        }
+    }
 }
 
 /// Equal bars of a member, as its bar schedule lists them.
@@ -117,6 +249,8 @@ pub struct BarRow {
     /// The length one bar is cut to (metres).
     pub length: f64,
     pub shape: BarShape,
+    /// Which of the element's extras it is of, when it is of one.
+    pub extra: Option<usize>,
 }
 
 impl BarRow {
@@ -157,12 +291,12 @@ impl Reinforcement {
             if needed > inner + 1e-9 || bars.diameter > tall {
                 return Err(Refusal::BarsDoNotFit);
             }
-            rows.push(BarRow { kind, diameter: bars.diameter, count: bars.count, length: straight, shape: BarShape::Straight });
+            rows.push(BarRow { kind, diameter: bars.diameter, count: bars.count, length: straight, shape: BarShape::Straight, extra: None });
         }
         // a stirrup: round the section on its centre line, and its two hooks
         let (w, h) = (width - 2.0 * self.cover - self.stirrup, height - 2.0 * self.cover - self.stirrup);
         let count = (straight / self.spacing + 1e-9).floor() as u32 + 1;
-        rows.push(BarRow { kind: BarKind::Stirrup, diameter: self.stirrup, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * self.stirrup, shape: BarShape::Stirrup(w, h) });
+        rows.push(BarRow { kind: BarKind::Stirrup, diameter: self.stirrup, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * self.stirrup, shape: BarShape::Stirrup(w, h), extra: None });
         Ok(rows)
     }
 
@@ -198,7 +332,7 @@ impl Reinforcement {
             .iter()
             .enumerate()
             .filter_map(|(k, e)| match *e {
-                Extra::Stirrups { from, to, diameter, spacing } => Some((k, from.min(to).max(ends.0), from.max(to).min(ends.1), diameter, spacing)),
+                Extra::Stirrups { from, to, diameter, spacing, .. } => Some((k, from.min(to).max(ends.0), from.max(to).min(ends.1), diameter, spacing)),
                 _ => None,
             })
             .filter(|(_, lo, hi, _, spacing)| hi > lo && *spacing > crate::LINEAR_TOLERANCE)
@@ -223,7 +357,7 @@ impl Reinforcement {
         let inset = self.cover + self.stirrup;
         let mut bars = Vec::new();
         for (k, e) in extras.iter().enumerate() {
-            let Extra::Bars { from, to, count, diameter, top } = *e else { continue };
+            let Extra::Bars { from, to, count, diameter, top, .. } = *e else { continue };
             let (start, end) = (from.min(to).max(self.cover), from.max(to).min(length - self.cover));
             if end <= start {
                 continue;
@@ -271,7 +405,7 @@ impl Reinforcement {
                     if !positive(w) || !positive(h) {
                         return Err(Refusal::BarsDoNotFit);
                     }
-                    rows.push(BarRow { kind: BarKind::Stirrup, diameter, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Stirrup(w, h) });
+                    rows.push(BarRow { kind: BarKind::Stirrup, diameter, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Stirrup(w, h), extra: Some(k) });
                 }
                 Extra::Bars { count, diameter, .. } => {
                     let Some(&(_, _, _, start, end)) = extra_bars.iter().find(|b| b.0 == k) else { return Err(Refusal::NotPositive) };
@@ -282,7 +416,7 @@ impl Reinforcement {
                     if f64::from(count) * diameter + f64::from(count - 1) * diameter.max(CLEAR) > inner + 1e-9 {
                         return Err(Refusal::BarsDoNotFit);
                     }
-                    rows.push(BarRow { kind: BarKind::Extra, diameter, count, length: end - start, shape: BarShape::Straight });
+                    rows.push(BarRow { kind: BarKind::Extra, diameter, count, length: end - start, shape: BarShape::Straight, extra: Some(k) });
                 }
                 Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => {}
             }
@@ -535,7 +669,7 @@ impl Nets {
         let plan = |p: glam::DVec2| corners[0] + x * p.x + x.perp() * p.y;
         let (above, below) = (self.cover + self.top.map_or(0.0, |n| 2.0 * n.diameter), self.cover + 2.0 * self.bottom.diameter);
         for (k, e) in extras.iter().enumerate() {
-            let Extra::Line { a, b, diameter, spacing, length, form } = *e else { continue };
+            let Extra::Line { a, b, diameter, spacing, length, form, .. } = *e else { continue };
             let (a, b) = (plan(a), plan(b));
             let Some(way) = (b - a).try_normalize() else { return Err(Refusal::ZeroLength) };
             if !positive(diameter) || !positive(spacing) || !positive(length) {
@@ -669,7 +803,7 @@ pub fn net_rows(bars: &[NetBar]) -> Vec<BarRow> {
                 (None, false) => BarKind::NetBottom,
             };
             let shape = if bar.drop > 0.0 { BarShape::Hairpin(bar.a.distance(bar.b), bar.drop) } else { BarShape::Straight };
-            BarRow { kind, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape }
+            BarRow { kind, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape, extra: bar.extra }
         })
         .collect()
 }
@@ -725,7 +859,7 @@ impl Nets {
         for (k, e) in extras.iter().enumerate() {
             let (diameter, spacing) = match *e {
                 Extra::Starters { diameter, spacing, up, into, .. } if positive(up) && positive(into) => (diameter, spacing),
-                Extra::HeadHairpins { diameter, spacing, leg } if positive(leg) => (diameter, spacing),
+                Extra::HeadHairpins { diameter, spacing, leg, .. } if positive(leg) => (diameter, spacing),
                 Extra::Starters { .. } | Extra::HeadHairpins { .. } => return Err(Refusal::NotPositive),
                 _ => continue,
             };
@@ -838,7 +972,7 @@ pub fn bent_rows(bars: &[BentBar]) -> Vec<BarRow> {
             let bar = &row[0];
             let leg = |i: usize| bar.path[i].distance(bar.path[i + 1]);
             let shape = if bar.path.len() == 3 { BarShape::Starter(leg(0), leg(1)) } else { BarShape::Hairpin(leg(0), leg(1)) };
-            BarRow { kind: BarKind::Extra, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape }
+            BarRow { kind: BarKind::Extra, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape, extra: Some(bar.extra) }
         })
         .collect()
 }
@@ -846,6 +980,20 @@ pub fn bent_rows(bars: &[BentBar]) -> Vec<BarRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extra_says_what_it_is_for_and_an_older_file_reads_as_the_usual() {
+        let mut starters: Extra = serde_json::from_value(serde_json::json!({"kind": "starters", "diameter": 0.008, "spacing": 0.1, "up": 0.9, "into": 0.8, "left": true})).unwrap();
+        assert_eq!(starters.sort(), BarSort::Starters);
+        starters.set_sort(BarSort::StarterNet);
+        let written = serde_json::to_value(starters).unwrap();
+        assert_eq!(written["sort"], "starter-net");
+        assert_eq!(serde_json::from_value::<Extra>(written).unwrap(), starters);
+        // the usual again: nothing is written
+        starters.set_sort(BarSort::Starters);
+        assert!(serde_json::to_value(starters).unwrap().get("sort").is_none());
+        assert!(BarSort::ALL.into_iter().all(|sort| BarSort::from_key(sort.key()) == Some(sort)));
+    }
 
     #[test]
     fn a_beam_lists_its_bars_with_lengths_and_weights() {
@@ -990,7 +1138,7 @@ mod tests {
         let section = Profile::rectangle(0.3, 0.5).unwrap();
         let r = Reinforcement::default();
         // stirrups Ø10 every 100 over the first 1.5 m, and 2 Ø20 below from 2 to 4 m
-        let extras = [Extra::Stirrups { from: 0.0, to: 1.5, diameter: 0.01, spacing: 0.1 }, Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.02, top: false }];
+        let extras = [Extra::Stirrups { from: 0.0, to: 1.5, diameter: 0.01, spacing: 0.1, sort: None }, Extra::Bars { from: 2.0, to: 4.0, count: 2, diameter: 0.02, top: false, sort: None }];
         let stirrups = r.stirrups_in(6.0, &extras);
         // from the cover to 1.5: 1.47 takes 15 at 100; the usual ones stand only past 1.5
         assert_eq!(stirrups.iter().filter(|s| s.2 == Some(0)).count(), 15);
@@ -1009,8 +1157,8 @@ mod tests {
         // with no extras the rows are those of `bars`
         assert_eq!(r.rows(&section, 6.0, &[]).unwrap(), r.bars(&section, 6.0).unwrap());
         // too many bars beside each other, and a stretch outside the beam
-        assert_eq!(r.rows(&section, 6.0, &[Extra::Bars { from: 2.0, to: 4.0, count: 9, diameter: 0.02, top: false }]), Err(Refusal::BarsDoNotFit));
-        assert_eq!(r.rows(&section, 6.0, &[Extra::Bars { from: 7.0, to: 8.0, count: 2, diameter: 0.02, top: false }]), Err(Refusal::NotPositive));
+        assert_eq!(r.rows(&section, 6.0, &[Extra::Bars { from: 2.0, to: 4.0, count: 9, diameter: 0.02, top: false, sort: None }]), Err(Refusal::BarsDoNotFit));
+        assert_eq!(r.rows(&section, 6.0, &[Extra::Bars { from: 7.0, to: 8.0, count: 2, diameter: 0.02, top: false, sort: None }]), Err(Refusal::NotPositive));
     }
 
     #[test]
@@ -1022,7 +1170,7 @@ mod tests {
         let slab = PlanarDef { form: PlanarForm::Slab { outline: vec![p(1.0, 1.0), p(7.0, 1.0), p(7.0, 5.0), p(1.0, 5.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None };
         let nets = Nets::default();
         // hairpins Ø8 every 150 along its first edge, legs of 600
-        let hairpins = Extra::Line { a: p(0.0, 0.0), b: p(6.0, 0.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Hairpin };
+        let hairpins = Extra::Line { a: p(0.0, 0.0), b: p(6.0, 0.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Hairpin, sort: None };
         let bars = nets.laid(&slab, &[], &[hairpins]).unwrap();
         let own: Vec<&NetBar> = bars.iter().filter(|b| b.extra == Some(0)).collect();
         assert_eq!(own.len(), 40);
@@ -1035,13 +1183,13 @@ mod tests {
         // three rods a hairpin
         assert_eq!(nets.solids(&slab, &[], &[hairpins]).unwrap().iter().filter(|s| s.0 == BarKind::Extra).count(), 120);
         // straight bars Ø12 of 2 m on top over a line in the middle: half to each side
-        let over = Extra::Line { a: p(3.0, 0.5), b: p(3.0, 3.5), diameter: 0.012, spacing: 0.15, length: 2.0, form: LineForm::Top };
+        let over = Extra::Line { a: p(3.0, 0.5), b: p(3.0, 3.5), diameter: 0.012, spacing: 0.15, length: 2.0, form: LineForm::Top, sort: None };
         let bars = nets.laid(&slab, &[], &[over]).unwrap();
         let own: Vec<&NetBar> = bars.iter().filter(|b| b.extra == Some(0)).collect();
         assert_eq!(own.len(), 20);
         assert!(own.iter().all(|b| (b.a.x.min(b.b.x) - 3.0).abs() < 1e-9 && (b.a.x.max(b.b.x) - 5.0).abs() < 1e-9 && b.drop == 0.0 && b.top));
         // a line outside the slab makes nothing, and is refused
-        let outside = Extra::Line { a: p(0.0, -3.0), b: p(6.0, -3.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Bottom };
+        let outside = Extra::Line { a: p(0.0, -3.0), b: p(6.0, -3.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Bottom, sort: None };
         assert_eq!(nets.laid(&slab, &[], &[outside]), Err(Refusal::BarsDoNotFit));
     }
 
@@ -1057,7 +1205,7 @@ mod tests {
     fn starter_bars_along_the_foot_of_a_wall_are_ls_inside_the_wall_and_its_slab() {
         let (wall, footing) = wall_on_a_slab();
         let nets = Nets::default();
-        let starters = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true };
+        let starters = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, sort: None };
         let bars = nets.bent(&wall, &[], &[starters], Some(&footing)).unwrap();
         // from the cover to the cover along 5 m, every 100: 50 bars
         assert_eq!(bars.len(), 50);
@@ -1080,7 +1228,7 @@ mod tests {
         assert_eq!(solids.len(), 100);
         assert!(solids.iter().all(|(k, s)| *k == BarKind::Extra && s.bounds().1.z <= 3.0 - 0.03 && s.bounds().0.z >= -0.25 + 0.03 - 1e-9));
         // pointing right, the lying leg goes the other way; without a slab it lies the cover under the base
-        let right = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: false };
+        let right = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: false, sort: None };
         let bars = nets.bent(&wall, &[], &[right], None).unwrap();
         assert!(bars[0].path[2].x < bars[0].path[1].x && (bars[0].path[1].y + 0.034).abs() < 1e-9);
         // a door in the wall takes the bars standing in it away
@@ -1089,7 +1237,7 @@ mod tests {
         // legs that do not fit are refused: a slab leg under the slab's own bottom, a leg out of the wall's head
         let thin = Footing { thickness: 0.05, ..footing };
         assert_eq!(nets.bent(&wall, &[], &[starters], Some(&thin)), Err(Refusal::BarsDoNotFit));
-        let tall = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 3.2, into: 0.8, left: true };
+        let tall = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 3.2, into: 0.8, left: true, sort: None };
         assert_eq!(nets.bent(&wall, &[], &[tall], Some(&footing)), Err(Refusal::BarsDoNotFit));
     }
 
@@ -1097,7 +1245,7 @@ mod tests {
     fn hairpins_over_the_head_of_a_wall_have_a_leg_down_each_face() {
         let (wall, footing) = wall_on_a_slab();
         let nets = Nets::default();
-        let hairpins = Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3 };
+        let hairpins = Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3, sort: None };
         let bars = nets.bent(&wall, &[], &[hairpins], Some(&footing)).unwrap();
         assert_eq!(bars.len(), 50);
         for bar in &bars {
@@ -1110,7 +1258,7 @@ mod tests {
         assert!(rows.len() == 1 && rows[0].count == 50 && (rows[0].length - 0.696).abs() < 1e-9 && matches!(rows[0].shape, BarShape::Hairpin(leg, apart) if (leg - 0.3).abs() < 1e-9 && (apart - 0.096).abs() < 1e-9), "{:?}", rows);
         assert_eq!(nets.bent_solids(&wall, &[], &[hairpins], None).unwrap().len(), 150);
         // a leg longer than the wall is high does not fit
-        assert_eq!(nets.bent(&wall, &[], &[Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 3.0 }], None), Err(Refusal::BarsDoNotFit));
+        assert_eq!(nets.bent(&wall, &[], &[Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 3.0, sort: None }], None), Err(Refusal::BarsDoNotFit));
         // a slab has none of them
         let slab = crate::element::PlanarDef { form: crate::element::PlanarForm::Slab { outline: vec![glam::DVec2::ZERO, glam::DVec2::X, glam::DVec2::ONE], holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None };
         assert_eq!(nets.bent(&slab, &[], &[hairpins], None), Ok(Vec::new()));

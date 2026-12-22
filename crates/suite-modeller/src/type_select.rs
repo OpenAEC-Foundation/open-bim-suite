@@ -751,6 +751,16 @@ pub impl App {
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
             return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: format!("{tool:?}") });
         }
+        // a whole group picked: the group itself, not what its elements are
+        if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {
+            let count = format!("{} {}", group.members.len(), l.text("elementen", "elements"));
+            let why = match &group.mark {
+                Some(mark) if group.assembly => format!("{} {mark} · {count}", l.text("Merk", "Mark")),
+                _ => count,
+            };
+            let category = if group.assembly { "Assembly" } else { l.text("Groep", "Group") };
+            return Some(TypeChoices { current: Current::Type(Choice { id: None, name: group.name.clone() }), options: Vec::new(), off: Some(why), category: category.to_string(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: "Object".into() });
+        }
         let subjects = self.subjects();
         let first = subjects.first()?;
         let category = name_of(self, first, l);

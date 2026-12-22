@@ -49,6 +49,9 @@ pub struct Model {
     /// The groups of elements (see [`crate::group`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) groups: Vec<crate::group::Group>,
+    /// The numberings kept with the project (see [`crate::numbering`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) numberings: Vec<crate::numbering::Rule>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
     /// for, and again after every change of the elements.
     #[serde(skip)]
@@ -103,7 +106,7 @@ fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>
 
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), index: Kept::default() }
+        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -209,6 +212,8 @@ impl Model {
         element.id = id;
         // A copy is a new pile. Zero requests the next issued number on refresh.
         element.kind_data.issued_afresh();
+        // (and the mark of what it was copied from is that one's)
+        element.mark = None;
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
         self.elements.insert(id, element);
@@ -895,7 +900,7 @@ impl Model {
             let mut solid = form.solid(&element.shape)?;
             // Measured openings already belong to the contour. New openings cut across it.
             if let Shape::Planar(p) = &element.shape {
-                if let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (element.wall_profile.split_first(), &p.form) {
+                if let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (element.wall_rings().split_first(), &p.form) {
                     // Clip the measured body without replacing its recesses or angled ends.
                     let thickness = p.total_thickness() + 0.02;
                     let (axes, length) = crate::element::wall_axes(*start, *end, *base, thickness)?;
@@ -919,10 +924,11 @@ impl Model {
             Shape::Planar(p) => {
                 // a wall meeting other walls is cut to its corners; when that cannot be made, it is
                 // made as it is
-                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &element.wall_profile, &join).ok());
+                let rings = element.wall_rings();
+                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &rings, &join).ok());
                 let parts = match joined {
                     Some(parts) => parts,
-                    None => profiled_parts(p, &element.wall_profile, [0.0; 2])?,
+                    None => profiled_parts(p, &rings, [0.0; 2])?,
                 };
                 Ok(parts.into_iter().map(|(material, solid)| Part { material, ..part(solid) }).collect())
             }

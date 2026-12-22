@@ -211,6 +211,13 @@ pub(super) struct Prefs {
     pub(super) recent: Vec<PathBuf>,
     /// The ribbon groups switched off, each by its first command.
     pub(super) ribbon_hidden: Vec<String>,
+    /// The order the tabs of a product ("tabs:" and its key) and the groups of a tab were dragged
+    /// into, by their keys. Nothing: the usual order.
+    #[serde(default)]
+    pub(super) ribbon_order: std::collections::BTreeMap<String, Vec<String>>,
+    /// The fields of work switched off on the Modeller's ribbon, by their keys.
+    #[serde(default)]
+    pub(super) disciplines_off: Vec<String>,
     /// The extensions switched off: the integrated tools not on the switch, each by its key.
     #[serde(default)]
     pub(super) extensions_off: Vec<String>,
@@ -246,6 +253,8 @@ impl Default for Prefs {
             right_width: 280.0,
             recent: Vec::new(),
             ribbon_hidden: Vec::new(),
+            ribbon_order: Default::default(),
+            disciplines_off: Vec::new(),
             extensions_off: Vec::new(),
             product: Product::Viewer,
             grid_heads_hidden: true,

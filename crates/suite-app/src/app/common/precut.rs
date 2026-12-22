@@ -46,7 +46,7 @@ impl CutJob {
             && self.halftone == other.halftone && self.axes == other.axes
             && self.signs == other.signs && match (&self.looks, &other.looks) {
                 (None, None) => true,
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
                 _ => false,
             }
     }

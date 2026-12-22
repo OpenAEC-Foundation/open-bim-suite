@@ -87,9 +87,9 @@ pub mod tests {
         let d = app.drawing_to_export().unwrap();
         assert!(d.texts.iter().any(|t| t.text == "A") && d.texts.iter().any(|t| t.text == "1"), "{:?}", d.texts);
         // in the grid line style of the plan's kind of drawing: 0.18 mm wide, a chain line whose
-        // long dash is 24 line widths on paper
+        // long dash is 24 line widths on paper, fitted so that the line ends in a whole dash
         let dash = 0.18 * 24.0 / 1000.0 / d.paper_per_unit();
-        assert!(d.lines.iter().any(|l| l.pen == crate::drawing2d::Pen::Grids && l.width == 0.18 && l.a == [-2.0, 2.5] && (l.b[0] - (-2.0 + dash)).abs() < 1e-9 && l.b[1] == 2.5), "the first dash of the horizontal grid");
+        assert!(d.lines.iter().any(|l| l.pen == crate::drawing2d::Pen::Grids && l.width == 0.18 && l.a == [-2.0, 2.5] && (l.b[0] - (-2.0 + dash)).abs() < 0.2 * dash && l.b[1] == 2.5), "the first dash of the horizontal grid");
         // a section across: grid 1 upright where it crosses, the levels across
         let _ = app.update(Message::NewSection([0.0, 2.0], [8.0, 2.0], "Section"));
         let d = app.drawing_to_export().unwrap();
