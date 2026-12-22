@@ -31,7 +31,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::TwoMembers => "Deze verbinding vraagt twee elementen.",
         Refusal::BoltsDoNotFit => "De bouten of de maten van de verbinding passen niet.",
         Refusal::NotInLine => "De elementen liggen niet op één lijn.",
-        Refusal::NotRectangular => "Alleen een rechthoekige doorsnede krijgt deze wapening.",
+        Refusal::NotRectangular => "Alleen een doorsnede met haakse hoeken krijgt deze wapening.",
         Refusal::BarsDoNotFit => "De staven passen niet in de doorsnede.",
         Refusal::NoLayers => "Een opbouw heeft een laag nodig die geen spouw is.",
         Refusal::TooManyParts => "Een systeem zou uit meer dan 50000 delen bestaan.",

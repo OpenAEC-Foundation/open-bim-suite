@@ -1832,6 +1832,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     if parts.is_empty() {
         return None;
     }
+    let planks = structure::floor_planks(model, library, element, &parts);
     // a framed system: its parts in the order of its prefab units, and where each unit ends
     let units = bim_core::system::assemblies(model, element, &parts).unwrap_or_default();
     let mut ends: Vec<usize> = Vec::with_capacity(units.len());
@@ -1844,7 +1845,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         }
     }
     let mut unit_firsts: Vec<u32> = Vec::with_capacity(ends.len() + 1);
-    let mut shown = Shown { class: element.class(), positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
+    let mut shown = Shown { class: element.class(), positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks, props: String::new() };
     // of several materials: each part is told from the others where it is cut
     // (its reinforcing bars are no part of that: no drawing cuts them)
     let bar = |p: &bim_core::Part| p.class == bim_core::reinforcement::BAR_CLASS;

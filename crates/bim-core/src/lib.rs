@@ -166,7 +166,7 @@ impl Refusal {
             Refusal::TwoMembers => "This join takes two members.",
             Refusal::BoltsDoNotFit => "The bolts or the sizes of the connector do not fit.",
             Refusal::NotInLine => "The members do not lie in one line.",
-            Refusal::NotRectangular => "Only a rectangular section takes this reinforcement.",
+            Refusal::NotRectangular => "Only a section with square corners takes this reinforcement.",
             Refusal::BarsDoNotFit => "The bars do not fit in the section.",
             Refusal::NoLayers => "A build-up needs a layer that is not a cavity.",
             Refusal::TooManyParts => "A system would have more than 50000 parts.",

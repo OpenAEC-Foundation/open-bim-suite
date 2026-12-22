@@ -513,8 +513,14 @@ pub struct Shown {
     pub symbol: Option<(u32, u32)>,
     /// Its assemblies: `layer` is not set, `first` counts from its own first index.
     pub assemblies: Vec<crate::model::Assembly>,
+    /// The planks of a precast floor.
+    pub planks: Vec<PlankBox>,
     pub props: String,
 }
+
+/// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
+/// millimetres, and whether it spans along the project's y axis.
+pub type PlankBox = (glam::DVec2, [i64; 3], bool);
 
 pub const SERVICE_HEIGHT: f64 = 2.6;
 
@@ -869,6 +875,8 @@ pub enum ElementField {
     BottomBar,
     Stirrup,
     StirrupSpacing,
+    /// The diameter of the bars in the stirrups' corners of a stepped section.
+    CornerBar,
     /// The nets of a slab or a wall: how far apart the bars of the bottom one and of the top one
     /// lie (their diameters are `BottomBar` and `TopBar`; no top net where that is 0).
     BottomSpacing,

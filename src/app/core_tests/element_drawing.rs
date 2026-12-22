@@ -98,7 +98,7 @@ pub mod tests {
         let mut e = Element::in_project(&bim_core::TileGrid::default(), "Column", None, column.clone());
         e.reinforcement = Some(Default::default());
         let f = frame(&column).unwrap();
-        let b = bar_drawing(&e, &column, &f, 20.0, 0.1, 1).unwrap();
+        let b = bar_drawing(&e, &column, &f, 20.0, 0.1, 1, &[]).unwrap();
         // seen across its width: the bars at 44, 46, 150, 254 and 256 from its side, upright
         let upright: Vec<&Line> = b.lines.iter().filter(|l| (l[0][0] - l[1][0]).abs() < 1e-9).collect();
         assert_eq!(upright.len(), 5);
@@ -106,9 +106,9 @@ pub mod tests {
         assert_eq!(b.lines.len() - 5, 20, "a stirrup every 150 over 2.94");
         // a sloping member has none drawn, nor one without reinforcement
         let rafter = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(4.0, 0.0, 2.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
-        assert!(bar_drawing(&e, &rafter, &frame(&rafter).unwrap(), 20.0, 0.1, 1).is_none());
+        assert!(bar_drawing(&e, &rafter, &frame(&rafter).unwrap(), 20.0, 0.1, 1, &[]).is_none());
         e.reinforcement = None;
-        assert!(bar_drawing(&e, &column, &f, 20.0, 0.1, 1).is_none());
+        assert!(bar_drawing(&e, &column, &f, 20.0, 0.1, 1, &[]).is_none());
     }
 
     #[test]
@@ -183,6 +183,23 @@ pub mod tests {
         assert_eq!((count(ShapeKind::Rectangle), count(ShapeKind::Circle)), (14, 12 + 14 + 12 + 24 + 4));
         let (_, high) = view.crop.unwrap();
         assert!(high[0] > 7.5 && high[1] > 3.6, "{high:?}");
+        // at 1:20, on the paper that takes, and no grid lines through the bars
+        let (path, crop) = (view.path.clone(), view.crop.unwrap());
+        assert_eq!((view.scale, app.document.view_presentation(&path)["grids"].as_bool()), (20.0, Some(false)));
+        let sheet = app.document.sheets().iter().find(|s| s.name.starts_with("Reinforcement drawing")).unwrap();
+        assert!(sheet.views[0].scale == 20.0 && (0..2).all(|i| (crop.1[i] - crop.0[i]) / 20.0 < sheet.paper[i]), "{crop:?} on {:?}", sheet.paper);
+        // a window standing in a wall is measured as an opening of its own is
+        let window = Shape::Point(bim_core::PointDef { at: glam::DVec3::new(2.0, 20.0, 0.9), rotation: 0.0, size: glam::DVec3::new(1.0, 0.04, 1.2), opening: Some(bim_core::OpeningKind::Window), mirrored: false, role: Default::default() });
+        let mut open = panel(20.0, 7.4);
+        if let Shape::Planar(p) = &mut open {
+            p.openings.clear();
+        }
+        let bare = app.add_element("Bare", None, open).unwrap();
+        app.add_element("Window", None, window).unwrap();
+        app.select_modelled(bare);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let view = app.document.sections().iter().find(|v| v.name.contains("Bare")).expect("the drawing");
+        assert!(view.dimensions.iter().any(|d| d.references().any(|(p, _)| (p[0] - 1.5).abs() < 1e-6)), "{:?}", view.dimensions);
         // nets again
         app.select_modelled(ids[0]);
         let _ = app.update(Message::Cages(false));
@@ -224,6 +241,87 @@ pub mod tests {
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::TopBar, "0".into());
         assert!(app.modeller.model.get(id).unwrap().nets.unwrap().top.is_none());
         assert_eq!(app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap().rows.len(), 2);
+    }
+
+    #[test]
+    fn a_stepped_beam_shows_a_stirrup_per_block_and_lists_its_marks_as_the_schedule_does() {
+        let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(7.17, 0.0, 0.0), profile: ProfileDef::Catalogue { designation: "ring".into(), shape: ring }, roll: 0.0 });
+        let mut e = Element::in_project(&bim_core::TileGrid::default(), "Beam", None, beam.clone());
+        e.reinforcement = Some(Default::default());
+        e.extras = vec![bim_core::reinforcement::Extra::Stirrups { from: 0.03, to: 1.2, diameter: 0.008, spacing: 0.1 }];
+        let d = bar_drawing(&e, &beam, &frame(&beam).unwrap(), 20.0, 0.1, 1, &[]).unwrap();
+        assert_eq!(d.shapes.iter().filter(|(k, _)| *k == ShapeKind::Polyline).map(|(_, l)| l.len()).collect::<Vec<_>>(), [10]);
+        assert_eq!(d.shapes.iter().filter(|(k, _)| *k == ShapeKind::Rectangle).count(), 4);
+        // top, bottom, corners, then four rows of stirrups and four in the stretch
+        let notes: Vec<&str> = d.notes.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(notes[0].starts_with("(1) ") && notes[1] == "(4-7) Ø8-150" && notes[2].starts_with("(2) ") && notes[3].starts_with("(3) ") && notes[3].ends_with("Ø12") && notes[4] == "(8-11) Ø8-100 x = 30-1200", "{notes:?}");
+    }
+
+    #[test]
+    fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
+        use bim_library::joint::Param;
+        let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let grid = app.modeller.model.grid;
+        let ids: Vec<_> = (0..3).map(|k| {
+            let from = f64::from(k) * 7.2;
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(from, 0.0, 0.0), end: DVec3::new(from + 7.2, 0.0, 0.0), profile: ProfileDef::Catalogue { designation: "ring".into(), shape: ring.clone() }, roll: 0.0 });
+            let mut e = Element::in_project(&grid, "Ring beam", None, shape);
+            e.reinforcement = Some(Default::default());
+            app.modeller.model.add(e).unwrap()
+        }).collect();
+        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(Param::Length, 0.2).with(Param::Height, 0.413).with(Param::Bolt, 0.0);
+        for pair in ids.windows(2) {
+            app.modeller.model.connect_with(pair, &seat, "Seat").unwrap();
+        }
+        app.select_modelled(ids[1]);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let view = app.document.sections().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
+        let mm = |d: &crate::document::Dimension| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>();
+        let sizes: Vec<Vec<i64>> = view.dimensions.iter().map(mm).collect();
+        // along its foot the tongues and what is between them, then all of it; up both ends the cut
+        assert!(sizes.iter().any(|s| s.len() == 3 && (s[0] - 220).abs() <= 1 && (s[2] - 220).abs() <= 1), "{sizes:?}");
+        assert!(sizes.iter().any(|s| s.len() == 1 && s[0] == 7400), "{sizes:?}");
+        assert!(sizes.iter().filter(|s| s.len() == 2 && s.iter().sum::<i64>() == 1030 && s.iter().any(|v| (v - 413).abs() <= 10)).count() == 2, "{sizes:?}");
+        // the section's steps: 70, 100, 250 and 150 along its foot
+        assert!(sizes.iter().any(|s| s.len() == 4 && s.iter().sum::<i64>() == 570), "{sizes:?}");
+        // no bar reaches out of the beam
+        let (from, to) = view.dimensions.iter().filter(|d| d.references().count() == 2 && d.length() > 7.0).map(|d| (d.to[0], d.from[0])).next().unwrap();
+        let shown = view.lines.iter().flatten().filter(|p| p[0] < to + 0.3).collect::<Vec<_>>();
+        assert!(!shown.is_empty() && shown.iter().all(|p| p[0] > from + 0.02 && p[0] < to - 0.02), "{from} {to}");
+    }
+
+    #[test]
+    fn a_wall_between_two_others_shows_its_ducts_and_its_starter_bars() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let level = app.work_plane().2;
+        let wall = |base: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(1.0, 2.0), end: DVec2::new(7.0, 2.0), base, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let ids: Vec<_> = (0..3).map(|k| app.add_element("Wall", level.clone(), wall(3.02 * k as f64)).unwrap()).collect();
+        let ducts = bim_library::joint::entry("precast.ducts.wall").unwrap().joint;
+        for pair in [[ids[0], ids[1]], [ids[1], ids[2]]] {
+            app.modeller.model.connect_with(&pair, &ducts, "Ducts").unwrap();
+        }
+        let shape = app.modeller.model.get(ids[1]).unwrap().shape.clone();
+        let f = frame(&shape).unwrap();
+        let c = coupling(&app.modeller.model, ids[1], &f);
+        // 6 m at 800, at least 120 from the ends: eight of each, the same distance from both ends
+        assert_eq!((c.ducts.len(), c.starters.len()), (8, 8));
+        assert!((c.ducts[0] - 0.2).abs() < 1e-3 && (c.ducts[7] - 5.8).abs() < 1e-3 && (c.duct, c.high) == (0.06, 0.65), "{c:?}");
+        assert!((c.out - 0.67).abs() < 2e-3 && (c.length - 1.22).abs() < 2e-3, "{c:?}");
+        // the lowest has starter bars only, the highest ducts only
+        let of = |k: usize| { let s = app.modeller.model.get(ids[k]).unwrap().shape.clone(); coupling(&app.modeller.model, ids[k], &frame(&s).unwrap()) };
+        assert_eq!((of(0).ducts.len(), of(0).starters.len(), of(2).ducts.len(), of(2).starters.len()), (0, 8, 8, 0));
+        app.select_modelled(ids[1]);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let view = app.document.sections().iter().find(|v| v.name.starts_with("Element drawing")).expect("the drawing");
+        let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
+        assert!(text.contains(&"8 ducts Ø60, 650 high") && text.contains(&"8 starter bars Ø20 L = 1220, 670 standing out"), "{text:?}");
+        // a chain through the ducts under it and one through the starter bars over it
+        let chains: Vec<f64> = view.dimensions.iter().filter(|d| d.references().count() == 10).map(|d| d.from[1]).collect();
+        assert!(chains.len() == 2 && (chains[0] - 3.02).abs() < 1e-9 && chains[1] > 6.02, "{:?}", view.dimensions);
     }
 
     #[test]

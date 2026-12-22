@@ -379,7 +379,7 @@ impl App {
         }
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
         let signs = match kind {
-            CutKind::Section { from, to, depth } => self.rebar_signs(from, to, depth),
+            CutKind::Section { from, to, depth } => self.rebar_signs(from, to, depth, self.document.view_hidden(path).map(|h| &**h)),
             CutKind::Plan { .. } => Vec::new(),
         };
         Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })

@@ -61,6 +61,53 @@ impl Model {
         all
     }
 
+    /// What the connectors of concrete member `id` leave of its ends where they halve it: its
+    /// reinforcement stays in that. Empty for a member that is not cut over its whole width.
+    pub fn tongues(&self, id: ElementId) -> Vec<crate::reinforcement::Tongue> {
+        let mut found = Vec::new();
+        let halving = |e: &&Element| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.of == bim_library::joint::Material::Precast && !precast::joins_blocks(j.form));
+        let mut joints = self.connections_of(id).filter(halving).peekable();
+        if joints.peek().is_none() {
+            return found;
+        }
+        let Ok(def) = self.member(id) else { return found };
+        let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return found };
+        let (lo, hi) = profile.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        for e in joints {
+            let Shape::Connection(c) = &e.shape else { continue };
+            let ConnectionKind::Joint(j) = &c.kind else { continue };
+            let Ok((ids, made)) = self.connector_join(c, j) else { continue };
+            let own = |k: &usize| ids.get(*k) == Some(&id);
+            let from = found.len();
+            for (_, tool) in made.removals.iter().filter(|(k, _)| own(k)) {
+                let within: Vec<DVec3> = tool.positions.iter().map(|p| *p - axes.origin).map(|q| DVec3::new(q.dot(axes.x), q.dot(axes.y), q.dot(axes.z))).collect();
+                let (a, b) = within.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(a, b), q| (a.min(*q), b.max(*q)));
+                if a.x > lo.x + 1e-3 || b.x < hi.x - 1e-3 {
+                    continue;
+                }
+                let left = if a.y <= lo.y + 1e-3 && b.y < hi.y - 1e-3 { (b.y, hi.y) } else if b.y >= hi.y - 1e-3 && a.y > lo.y + 1e-3 { (lo.y, a.y) } else { continue };
+                // how far it goes in on the member's own line
+                let at_start = a.z + b.z < length;
+                let on_line = within.iter().flat_map(|p| within.iter().map(move |q| (*p, *q))).filter(|(p, q)| p.x < 0.0 && q.x > 0.0).map(|(p, q)| p.z + (q.z - p.z) * p.x / (p.x - q.x));
+                let cut = on_line.reduce(|m, z| if at_start { m.max(z) } else { m.min(z) }).unwrap_or(if at_start { b.z } else { a.z });
+                found.push(crate::reinforcement::Tongue { from: a.z, to: b.z, lo: left.0, hi: left.1, cut });
+            }
+            // each as far as the member is left
+            for (_, end, plane) in made.trims.iter().filter(|(k, ..)| own(k)) {
+                let at = (plane.point - axes.origin).dot(axes.z);
+                for t in &mut found[from..] {
+                    if *end == MemberEnd::Start { t.from = t.from.max(at) } else { t.to = t.to.min(at) }
+                }
+            }
+            for t in &mut found[from..] {
+                if made.trims.iter().all(|(k, ..)| !own(k)) {
+                    (t.from, t.to) = (t.from.max(0.0), t.to.min(length));
+                }
+            }
+        }
+        found
+    }
+
     /// Where a connector between precast slabs and walls stands: the middle of what their boxes
     /// have in common, or lies between them; of one floor its own middle.
     pub(super) fn blocks_node(&self, c: &ConnectionDef) -> Option<DVec3> {
@@ -196,11 +243,27 @@ impl Model {
     }
 
     /// The groups of `ids` the connector `j` can be tried on: each element for one of a single
-    /// element; for one of precast slabs and walls every two or three of them that touch in a row.
+    /// element; for one of precast slabs and walls every two or three of them that touch in a row;
+    /// for one of two members in a line every two that meet end to end, first the one that runs
+    /// up to the joint, so that along a row of beams drawn one way each carries the next.
     /// None for a connector of more members: which of them it joins has to be picked.
     pub fn connector_groups(&self, ids: &[ElementId], j: &Joint) -> Vec<Vec<ElementId>> {
         if j.members == 1 {
             return ids.iter().map(|id| vec![*id]).collect();
+        }
+        if j.members == 2 && j.place == bim_library::joint::Place::Line {
+            let members: Vec<(ElementId, Member)> = ids.iter().filter(|id| self.kind_of(**id).is_some_and(LinearKind::is_member)).filter_map(|id| Some((*id, Member::of(&self.member(*id).ok()?).ok()?))).collect();
+            let mut groups = Vec::new();
+            for (k, (a, first)) in members.iter().enumerate() {
+                for (b, second) in &members[k + 1..] {
+                    match crate::join::nearly_in_line(first, second, crate::connector::SEAT_TURN) {
+                        Ok(((MemberEnd::Start, MemberEnd::End), ..)) => groups.push(vec![*b, *a]),
+                        Ok(_) => groups.push(vec![*a, *b]),
+                        Err(_) => {}
+                    }
+                }
+            }
+            return groups;
         }
         if !precast::joins_blocks(j.form) || j.members > 3 {
             return Vec::new();
@@ -439,6 +502,28 @@ mod tests {
         let PlanarForm::Wall { base, .. } = &mut p.form else { panic!() };
         *base += 1.0;
         assert!(m.edit_connected(vec![away], &[]).is_err() || m.evaluate(duct).is_err());
+    }
+
+    #[test]
+    fn ducts_are_spread_over_the_wall_above_however_it_lies_over_those_below() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let mut wall = |from: f64, to: f64, base: f64| {
+            let form = PlanarForm::Wall { start: DVec2::new(from, 0.0), end: DVec2::new(to, 0.0), base, height: 2.8 };
+            m.add(Element::in_project(&grid, "wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None }))).unwrap()
+        };
+        let (left, right, above) = (wall(-3.0, 1.0, 0.0), wall(1.02, 6.0, 0.0), wall(0.0, 5.0, 2.82));
+        let ducts = entry("precast.ducts.wall").unwrap().joint.with(Param::Pitch, 1.1).with(Param::Edge, 0.3);
+        let mut at: Vec<f64> = Vec::new();
+        for below in [left, right] {
+            let (id, _) = m.connect_with(&[below, above], &ducts, "Ducts").unwrap();
+            let bars = m.evaluate(id).unwrap().into_iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS);
+            at.extend(bars.map(|p| p.solid.bounds()).map(|(lo, hi)| (lo.x + hi.x) / 2.0));
+        }
+        at.sort_by(f64::total_cmp);
+        // 300 from both ends of the wall above and 1100 apart: one over the one, four over the other
+        let wanted = [0.3, 1.4, 2.5, 3.6, 4.7];
+        assert!(at.len() == 5 && at.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{at:?}");
     }
 
     #[test]

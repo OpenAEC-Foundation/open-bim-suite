@@ -42,6 +42,7 @@ fn rebar_value(r: &bim_core::reinforcement::Reinforcement, field: ElementField) 
         F::BottomBar => r.bottom.diameter,
         F::Stirrup => r.stirrup,
         F::StirrupSpacing => r.spacing,
+        F::CornerBar => r.corner,
         _ => return None,
     })
 }
@@ -58,6 +59,7 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
         F::BottomBar if v > 0.0 => r.bottom.diameter = v,
         F::Stirrup if v > 0.0 => r.stirrup = v,
         F::StirrupSpacing if v > 0.0 => r.spacing = v,
+        F::CornerBar if v > 0.0 => r.corner = v,
         _ => return None,
     }
     Some(r)
@@ -511,6 +513,9 @@ pub impl App {
     /// Takes what is typed in a field, and uses it when it is valid and the kernel can make the
     /// element with it.
     fn type_element_field(&mut self, field: ElementField, typed: String) {
+        if let (ElementField::Joint(param), true) = (field, self.selected_modelled().len() > 1) {
+            return self.type_on_connectors(param, typed);
+        }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         use ElementField as F;
@@ -1284,8 +1289,11 @@ pub impl App {
                     .push(field(l.text("Staven onder", "Bottom bars"), F::BottomBars))
                     .push(field(l.text("Diameter onder (m)", "Bottom diameter (m)"), F::BottomBar))
                     .push(field(l.text("Beugel (m)", "Stirrup (m)"), F::Stirrup))
-                    .push(field(l.text("Beugelafstand (m)", "Stirrup spacing (m)"), F::StirrupSpacing))
-                    .push(self.extra_rows(e, p, l));
+                    .push(field(l.text("Beugelafstand (m)", "Stirrup spacing (m)"), F::StirrupSpacing));
+                if bars.iter().any(|b| b.kind == bim_core::reinforcement::BarKind::Lying) {
+                    rows = rows.push(field(l.text("Hoekstaven (m)", "Corner bars (m)"), F::CornerBar));
+                }
+                rows = rows.push(self.extra_rows(e, p, l));
             }
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh

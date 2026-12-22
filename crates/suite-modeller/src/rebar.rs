@@ -182,14 +182,10 @@ pub impl App {
                 let (axes, length) = bim_core::element::linear_axes(l).ok()?;
                 (from, to) = (axes.origin + axes.z * first.x, axes.origin + axes.z * second.x);
                 if let Ok(profile) = l.profile.profile() {
-                    let outer = profile.outer();
-                    let lo = outer.iter().fold(DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-                    let hi = outer.iter().fold(DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
-                    let (lo, hi) = (lo + DVec2::splat(r.cover), hi - DVec2::splat(r.cover));
                     let extras = [extra];
                     let stirrups: Vec<_> = r.stirrups_in(length, &extras).into_iter().filter(|s| s.2.is_some()).collect();
-                    for (s, _, _) in &stirrups {
-                        rings.push([lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].iter().map(|c| axes.point(*c) + axes.z * *s).collect());
+                    for (s, _, _, ring) in r.stirrup_rings(&profile, length, &extras).into_iter().filter(|s| s.2.is_some()) {
+                        rings.push(ring.iter().map(|c| axes.point(*c) + axes.z * s).collect());
                     }
                     let bars = r.extra_bars(&profile, length, &extras);
                     lines.extend(bars.iter().map(|(_, c, _, start, end)| [axes.point(*c) + axes.z * *start, axes.point(*c) + axes.z * *end]));
@@ -229,8 +225,8 @@ pub impl App {
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
-    /// their concrete.
-    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+    /// their concrete. Nor do those `hidden` in the view.
+    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, hidden: Option<&crate::units::UnitKeySet>) -> Vec<crate::drawing::Segment> {
         let (from, to) = (DVec2::from(from), DVec2::from(to));
         let run = from.distance(to);
         let Some(way) = (to - from).try_normalize() else { return Vec::new() };
@@ -238,9 +234,11 @@ pub impl App {
         let seen = |p: DVec3| DVec3::new((p.truncate() - from).dot(way), p.z, (p.truncate() - from).dot(way.perp()));
         let model = &self.modeller.model;
         let mut signs = Vec::new();
-        for e in model.iter() {
+        let entry = self.modelled_entry();
+        let left_out = |id: bim_core::ElementId| hidden.is_some_and(|h| h.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model: entry, source: id.0 })));
+        for e in model.iter().filter(|e| !left_out(e.id)) {
             let lines = match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
-                (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras),
+                (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras, &self.modeller.model.tongues(e.id)),
                 (Shape::Planar(p), _, Some(n)) => n.lines(&p, &model.openings_of(e.id), &e.extras),
                 _ => continue,
             };

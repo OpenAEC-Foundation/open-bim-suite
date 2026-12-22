@@ -149,7 +149,10 @@ impl Studio {
                         // entire project for each digit. Explicit targets still receive
                         // the click and key through their own widgets.
                         let window_key = call.cmd == "ui_key" && target.is_none() && point.is_none();
-                        let mut messages = if window_key { Vec::new() } else { run(size, first) };
+                        // a control scrolled out of its list can lie under the status bar: what is drawn
+                        // there is not clicked in its place
+                        let covered = matches!(&target, Some(Ok((k, f))) if ui::covered(&found, *k, f, size));
+                        let mut messages = if window_key || covered { Vec::new() } else { run(size, first) };
                         // a control at the very edge of the window lies under the border the window
                         // is resized by: the click on it is not a pull at that border, and the
                         // control is clicked where it shows whole (see below)

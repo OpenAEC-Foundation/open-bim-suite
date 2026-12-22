@@ -65,10 +65,11 @@ fn material(m: Material, l: Language) -> &'static str {
 
 /// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
 /// that stands on a single element (a base plate, the recesses of a floor): each gets its own;
-/// and for one of precast slabs and walls, which is made wherever those selected meet.
+/// for one of precast slabs and walls, which is made wherever those selected meet, and for one of
+/// two members in a line, which is made at every joint of a row of them.
 fn joins(entry: &Entry, count: usize) -> bool {
     let members = usize::from(entry.joint.members);
-    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form))
+    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line)
 }
 
 /// Whether a size says nothing while another is off: the depth of a haunch that is not there.
@@ -99,6 +100,74 @@ pub impl App {
             },
             _ => None,
         }
+    }
+
+    /// The connectors selected, where nothing but two or more of one form are: their sizes are
+    /// changed together.
+    fn selected_connectors(&self) -> Vec<(ElementId, Joint)> {
+        let ids = self.selected_modelled();
+        let found: Vec<(ElementId, Joint)> = ids
+            .iter()
+            .filter_map(|id| match &self.modeller.model.get(*id)?.shape {
+                Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) => Some((*id, *j)),
+                _ => None,
+            })
+            .collect();
+        let same = found.windows(2).all(|w| (w[0].1.form, w[0].1.members, w[0].1.of) == (w[1].1.form, w[1].1.members, w[1].1.of));
+        if found.len() > 1 && found.len() == ids.len() && same { found } else { Vec::new() }
+    }
+
+    /// Gives every connector selected the size typed for `param`, as one step; refused where one
+    /// of them cannot be made with it, and then none changes.
+    fn type_on_connectors(&mut self, param: Param, typed: String) {
+        let chosen = self.selected_connectors();
+        let Some((first, _)) = chosen.first().copied() else { return };
+        self.modeller.refusal = None;
+        let changed: Vec<bim_core::Element> = crate::element_props::number(&typed)
+            .map(|v| {
+                chosen
+                    .iter()
+                    .filter_map(|(id, j)| {
+                        let j = j.typed(param, v).filter(|new| new != j)?;
+                        let mut e = self.modeller.model.get(*id)?.clone();
+                        let Shape::Connection(c) = &mut e.shape else { return None };
+                        c.kind = ConnectionKind::Joint(j);
+                        Some(e)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !changed.is_empty() {
+            match self.modeller.model.edit_connected(changed, &[]) {
+                Ok(_) => {
+                    self.show_modelled();
+                    self.select_modelled_all(&chosen.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+                }
+                Err(why) => self.modeller.refusal = Some(why),
+            }
+        }
+        self.modeller.typing = Some((first, ElementField::Joint(param), typed));
+    }
+
+    /// The sizes of the connectors selected together: one they do not share stays open.
+    fn connectors_together(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+        if !self.annotates {
+            return None;
+        }
+        let chosen = self.selected_connectors();
+        let (first, j) = *chosen.first()?;
+        let form = j.form.names();
+        let count = l.text("{n} verbindingen", "{n} connectors").replace("{n}", &chosen.len().to_string());
+        let mut rows = Column::new().spacing(5).push(prop_row(p, l.text("Soort", "Kind").to_string(), l.text(form.0, form.1).to_string())).push(prop_row(p, l.text("Samen", "Together").to_string(), count));
+        rows = self.size_rows(p, l, rows, &j, |param| {
+            if let Some((id, ElementField::Joint(q), typed)) = &self.modeller.typing {
+                if *id == first && *q == param {
+                    return typed.clone();
+                }
+            }
+            if chosen.iter().all(|(_, o)| (o.shown(param) - j.shown(param)).abs() < 1e-6) { shown(&j, param) } else { String::new() }
+        });
+        Some(rows.into())
     }
 
     /// What a connector picked now joins: the members of the connection selected, else the
@@ -136,9 +205,18 @@ pub impl App {
             if let Some((_, j)) = self.selected_connector() {
                 return Some(j.of);
             }
-            let steel = ids.iter().any(|id| matches!(self.modeller.model.get(*id).map(|e| &e.shape), Some(Shape::Linear(l)) if matches!(l.profile, ProfileDef::Catalogue { .. } | ProfileDef::ISection { .. })));
+            use bim_library::ProfileShape as P;
+            // a beam with ledges or of a concrete grade is of concrete, a rolled section of steel
+            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
+            let rolled = |l: &bim_core::LinearDef| match &l.profile {
+                ProfileDef::Catalogue { shape, designation } => !matches!(shape, P::Rectangle { .. } | P::Circle { .. } | P::Ledge { .. }) || bim_library::profile::steel(designation).is_some(),
+                ProfileDef::ISection { .. } => true,
+                _ => false,
+            };
+            let members = || ids.iter().filter_map(|id| self.modeller.model.get(*id));
+            let steel = members().any(|e| matches!(&e.shape, Shape::Linear(l) if rolled(l)));
             // walls and floors are joined by the connectors of precast concrete
-            let precast = !steel && ids.iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != BaseKind::Linear));
+            let precast = !steel && members().any(|e| match &e.shape { Shape::Linear(l) => concrete(e, l), _ => true });
             if precast { Some(Material::Precast) } else { steel.then_some(Material::Steel) }
         });
         (members, of, joint::find(members, of, &pick.typed))
@@ -300,7 +378,12 @@ pub impl App {
         }
         rows = rows.push(buttons.wrap());
         let Some(e) = self.defined() else { return rows };
-        for param in j.params().into_iter().filter(|q| !idle(&j, *q)) {
+        self.size_rows(p, l, rows, &j, |param| self.element_field_text(e, ElementField::Joint(param)))
+    }
+
+    /// The sizes of connector `j` to type in, each showing what `value` says of it.
+    fn size_rows<'a>(&'a self, p: Palette, l: Language, mut rows: Column<'a, Message>, j: &Joint, value: impl Fn(Param) -> String) -> Column<'a, Message> {
+        for param in j.params().into_iter().filter(|q| !idle(j, *q)) {
             let (nl, en) = param.names();
             let (name, field) = (l.text(nl, en), ElementField::Joint(param));
             rows = match param.unit() {
@@ -314,7 +397,7 @@ pub impl App {
                         Unit::Degrees => format!("{name} (°)"),
                         _ => name.to_string(),
                     };
-                    rows.push(crate::element_props::field_row(p, &label, self.element_field_text(e, field), field))
+                    rows.push(crate::element_props::field_row(p, &label, value(param), field))
                 }
             };
         }

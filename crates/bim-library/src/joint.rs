@@ -325,7 +325,7 @@ impl Form {
             Form::Dovetail => &[Width, Height, Depth, Flare, Clearance],
             Form::Tenon => &[Width, Height, Depth, Clearance, Rows, Bolt],
             Form::Step => &[Depth, Bolt],
-            Form::Lap => &[Length, Tapered, Rows, Bolt, Hole],
+            Form::Lap => &[Length, Tapered, Height, Flip, Gap, Thickness, Rows, Columns, Gauge, Bolt, Hole, Anchor],
             Form::Bracket => &[Thickness, Width, Height, Length, BraceBolts, Bolt, Rows, Columns, Depth, Edge, Gap],
             Form::Hanger => &[Thickness, Length, Height, Leg, Rows, Bolt, Depth, Gap],
             Form::Screws => &[Bolt, Length, Rows, Pitch, Columns, Gauge, Angle],
@@ -403,6 +403,11 @@ impl Joint {
     /// The sizes that say something for it, in the order a pane shows them.
     pub fn params(&self) -> Vec<Param> {
         let mut all = self.form.sizes().to_vec();
+        // a halved joint of timber has bolts, one of precast beams a seat, a bed and starter bars
+        if self.form == Form::Lap {
+            let timber = [Param::Length, Param::Tapered, Param::Rows, Param::Bolt, Param::Hole];
+            all.retain(|p| if self.of == Material::Precast { *p != Param::Tapered } else { timber.contains(p) });
+        }
         // a brace beside the beams of a joint: its bolts on its own gusset
         if self.members > 2 && matches!(self.form, Form::EndPlate | Form::FinPlate | Form::Cleats | Form::Welded) {
             all.push(Param::BraceBolts);
@@ -524,10 +529,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn the_catalogue_has_a_hundred_of_steel_twenty_of_timber_and_twenty_two_precast() {
+    fn the_catalogue_has_a_hundred_of_steel_twenty_of_timber_and_twenty_three_precast() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (100, 20, 22));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (100, 20, 23));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");

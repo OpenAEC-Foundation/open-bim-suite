@@ -3924,7 +3924,7 @@ pub mod rebar {
         let long = |s: &crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]);
         // across the beam: a ring of eight sides for every bar, and the stirrups beyond the
         // plane as the four sides of one rectangle, all inside the beam's section
-        let signs = app.rebar_signs([2.0, -1.0], [2.0, 1.0], 10.0);
+        let signs = app.rebar_signs([2.0, -1.0], [2.0, 1.0], 10.0, None);
         let bars = (r.top.count + r.bottom.count) as usize;
         let rings = signs.iter().filter(|s| long(s) < 0.01).count();
         assert_eq!(rings, 8 * bars);
@@ -3933,7 +3933,7 @@ pub mod rebar {
         assert!(signs.iter().flatten().all(|p| (0.85..=1.15).contains(&p[0]) && (2.75..=3.25).contains(&p[1])), "inside 300 × 500 round (1, 3)");
         // along the slab's short side: the bars along the cut as lines over its width, those
         // across as rings, all within its thickness
-        let signs = app.rebar_signs([3.0, 1.0], [3.0, 7.0], 10.0);
+        let signs = app.rebar_signs([3.0, 1.0], [3.0, 7.0], 10.0, None);
         assert!(signs.iter().any(|s| long(s) > 3.5) && signs.iter().filter(|s| long(s) < 0.01).count() >= 8 * 2 * 20);
         assert!(signs.iter().flatten().all(|p| (1.0..=5.0).contains(&p[0]) && (-0.25..=0.0).contains(&p[1])));
         // the section's drawing has the signs with its cut lines, and the beam's cut face whole
@@ -3957,7 +3957,10 @@ pub mod rebar {
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // a section that goes through nothing reinforced shows none
-        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0).is_empty());
+        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0, None).is_empty());
+        // what is hidden in a view shows no bars there either
+        let all = app.modeller.model.iter().map(|e| crate::units::UnitKey::Element(crate::model::ElementKey { model: 0, source: e.id.0 })).collect();
+        assert!(app.rebar_signs([2.0, -1.0], [2.0, 1.0], 10.0, Some(&all)).is_empty());
     }
 
     #[test]
@@ -10082,6 +10085,37 @@ pub mod join_finishes {
         let _ = app.update(Message::Undo);
         let _ = app.update(Message::Undo);
         assert!(connectors(&app).is_empty());
+    }
+
+    #[test]
+    fn a_row_of_edge_beams_is_connected_at_once_and_the_sizes_are_changed_together() {
+        use bim_library::joint::Param;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let ring = ProfileDef::Catalogue { designation: "ring".into(), shape: bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 } };
+        let beam = |x: f64| Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 3.0), end: DVec3::new(x + 4.0, 0.0, 3.0), profile: ring.clone(), roll: 0.0, role: Default::default() });
+        let beams: Vec<_> = (0..4).map(|i| app.add_element("Beam", None, beam(f64::from(i) * 4.0)).unwrap()).collect();
+        let _ = app.update(Message::Escape);
+        app.select_modelled_all(&beams);
+        assert_eq!(app.connectors_listed().1, Some(bim_library::joint::Material::Precast), "a beam with ledges is of concrete");
+        pick_connector(&mut app, "precast.lap.beams");
+        let made = connectors(&app);
+        assert_eq!(made.len(), 3, "one at every joint: {:?}", app.modeller.refusal);
+        // the three are selected: a size typed goes to all of them, as one step a time
+        assert!(app.connectors_together(app.theme.palette(), Language::English).is_some());
+        let size = |app: &App, p: Param| connectors(app).iter().map(|(_, j)| (j.get(p) * 1000.0).round()).collect::<Vec<_>>();
+        let was = size(&app, Param::Gauge);
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::Gauge), "150".into()));
+        assert_eq!(size(&app, Param::Gauge), vec![150.0; 3], "{:?}", app.modeller.refusal);
+        assert_eq!(app.selected_modelled().len(), 3);
+        // one that does not fit changes none
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::Anchor), "2500".into()));
+        assert!(app.modeller.refusal.is_some());
+        assert_eq!(size(&app, Param::Anchor), vec![400.0; 3]);
+        let _ = app.update(Message::Undo);
+        assert_eq!(size(&app, Param::Gauge), was);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step back takes them all");
     }
 
     #[test]

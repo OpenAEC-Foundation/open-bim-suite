@@ -475,6 +475,7 @@ pub impl App {
             .flat_map(|p| p.presentation["legend"]["elementIds"].as_array().into_iter().flatten())
             .filter_map(|id| id.as_u64().map(bim_core::ElementId)).collect();
         let library = &self.library;
+        let kept = &self.modeller.kept.shown;
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         self.document.set_plan_tags(|plan| {
@@ -495,7 +496,7 @@ pub impl App {
                 // which members were left unlabelled. Keep explicit drawing-set labels.
                 let authored = plan.presentation.get("origin").is_some() || !plan.lines.is_empty() || !plan.notes.is_empty();
                 let mut bindings = Vec::new();
-                let mut tags = super::structure::member_tags(model, library, &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
+                let mut tags = super::structure::member_tags(model, |e| super::structure::kept_planks(kept, model, library, e), &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
                     |e| visible(e) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 for (k,key) in bindings {

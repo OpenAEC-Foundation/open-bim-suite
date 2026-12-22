@@ -1430,8 +1430,89 @@ impl Make<'_> {
         Ok(())
     }
 
+    /// Two precast beams in one line that rest on each other's end: the first keeps a tongue under
+    /// `Height` (half its depth for 0), the second lies on it with one over that, on a bed of
+    /// mortar and with room at both ends. Starter bars cast in the lower tongue stand in grouted
+    /// ducts through the upper one. They may turn a little from each other, as in a bent front.
+    fn seat_beams(&mut self, first: &Member, second: &Member) -> Result<(), Refusal> {
+        let (first, second, k) = if self.j.on(P::Flip) { (second, first, [1, 0]) } else { (first, second, [0, 1]) };
+        let ((e0, e1), p, n) = crate::join::nearly_in_line(first, second, SEAT_TURN)?;
+        let (s, y) = (Section::of(first), first.axes.y);
+        // lying, upright, and of one height
+        let low = |m: &Member| (m.start().z + Section::of(m).lo.y, m.start().z + Section::of(m).hi.y);
+        if y.z < 1.0 - 1e-6 || second.axes.y.z < 1.0 - 1e-6 || (low(first).0 - low(second).0).abs() > 0.005 || (low(first).1 - low(second).1).abs() > 0.005 {
+            return Err(Refusal::NotInLine);
+        }
+        let side = n.cross(y);
+        let (half, gap, bed) = (self.get(P::Length) / 2.0, self.get(P::Gap), self.get(P::Thickness));
+        let split = s.lo.y + if self.get(P::Height) > 0.0 { self.get(P::Height) } else { s.depth() / 2.0 };
+        let (bar, duct, reach) = (self.get(P::Bolt), self.get(P::Hole), self.get(P::Anchor) / 2.0);
+        if split - 0.1 < s.lo.y || split + bed + 0.1 > s.hi.y || half < 0.05 || (bar > 0.0 && (duct < bar + 0.008 || reach + 0.03 > split - s.lo.y)) {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        self.r.trims.push((k[0], e0, Plane { point: p + n * half, normal: n }));
+        self.r.trims.push((k[1], e1, Plane { point: p - n * half, normal: -n }));
+        let over = 0.05;
+        let wide = 2.0 * first.radius().max(second.radius()) + 0.1;
+        let o = p - side * (wide / 2.0);
+        let q = DVec2::new;
+        self.cut(k[0], vec![q(-half - gap, split), q(half + over, split), q(half + over, s.hi.y + over), q(-half - gap, s.hi.y + over)], o, n, side, wide)?;
+        self.cut(k[1], vec![q(-half - over, s.lo.y - over), q(half + gap, s.lo.y - over), q(half + gap, split + bed), q(-half - over, split + bed)], o, n, side, wide)?;
+        // the bars stand spread over what both have where they lie on each other: beside a web as
+        // well, in its ledge
+        let crossed = |m: &Member, at: f64| {
+            let c = crossings(&m.profile, DVec2::X, DVec2::Y, at);
+            let turned = m.axes.x.dot(side).signum();
+            let (a, b) = (c.last().copied().unwrap_or(0.0) * turned, c.first().copied().unwrap_or(0.0) * turned);
+            (a.min(b), a.max(b))
+        };
+        let (a, b) = crossed(second, split + bed + 1e-4);
+        let (c, d) = crossed(first, split - 1e-4);
+        let (from, to) = (a.max(c), b.min(d));
+        if to - from < 0.05 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        if bed > 0.002 {
+            let (from, to) = (from + 0.01, to - 0.01);
+            self.solid(PART, "grout", rect(-half + 0.005, -to, half - 0.005, -from), Vec::new(), p + y * split, n, y, bed)?;
+        }
+        if bar <= 0.0 {
+            return Ok(());
+        }
+        let (across, along) = (self.j.count(P::Columns).max(1), self.j.count(P::Rows).max(1));
+        let gauge = self.get(P::Gauge);
+        if gauge * (across - 1) as f64 + duct + 0.02 > to - from || across > 1 && gauge < duct + 0.02 || along as f64 * (duct + 0.02) > 2.0 * half {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        for u in spread(along, -half + 2.0 * half / (along as f64 + 1.0), half - 2.0 * half / (along as f64 + 1.0)) {
+            for v in 0..across {
+                let v = (from + to) / 2.0 + gauge * (v as f64 - (across - 1) as f64 / 2.0);
+                let at = p + n * u + side * v;
+                // the concrete over the seat there: a bar in a ledge ends under its top
+                let x = v * second.axes.x.dot(side).signum();
+                let roof = [x - duct / 2.0, x, x + duct / 2.0].iter().filter_map(|x| crossings(&second.profile, DVec2::Y, DVec2::X, *x).into_iter().filter(|q| *q > split + bed + 0.01).reduce(f64::min)).fold(s.hi.y, f64::min);
+                let up = reach.min(roof - split - bed - 0.01);
+                if up < 0.1 {
+                    return Err(Refusal::BoltsDoNotFit);
+                }
+                self.drill(k[1], at, y, split + bed - 0.002, s.hi.y + 0.002, duct)?;
+                let size = |d: f64| disc(d / 2.0);
+                self.solid(PART, "grout", size(duct), vec![size(bar)], at + y * (split + bed), n, y, up)?;
+                if roof - split - bed - up > 0.002 {
+                    self.solid(PART, "grout", size(duct), Vec::new(), at + y * (split + bed + up), n, y, roof - split - bed - up)?;
+                }
+                let steel = precast::bar(&[at + y * (split - reach), at + y * (split + bed + up)], bar, false)?;
+                self.r.parts.push(PartSolid { class: crate::reinforcement::BAR_CLASS, solid: steel, material: Some(crate::reinforcement::BAR_MATERIAL.to_string()) });
+            }
+        }
+        Ok(())
+    }
+
     /// Two members halved into each other: where one ends on or crosses the other, or in line.
     fn lap(&mut self, first: &Member, second: &Member) -> Result<(), Refusal> {
+        if self.j.of == Material::Precast {
+            return self.seat_beams(first, second);
+        }
         let bolts = if self.get(P::Bolt) > 0.0 { self.j.count(P::Rows) } else { 0 };
         if let Ok(((e0, e1), p, n)) = in_line(first, second) {
             let half = self.get(P::Length) / 2.0;
@@ -1873,6 +1954,9 @@ fn meeting(members: &[Member]) -> Result<(DVec3, Vec<MemberEnd>), Refusal> {
     Err(Refusal::NotTouching)
 }
 
+/// How far two beams resting on each other's end may turn from each other, in radians.
+pub(crate) const SEAT_TURN: f64 = 0.12;
+
 /// The members as the blocks a connector between precast slabs and walls joins; none for a
 /// connector of another kind.
 fn blocks(j: &Joint, members: &[Member]) -> Option<Result<Vec<precast::Block>, Refusal>> {
@@ -2003,7 +2087,7 @@ pub fn example(j: &Joint) -> Vec<LinearDef> {
         Place::Base if n == 1 => vec![line([0.0, 0.0, 0.0], [0.0, 0.0, 1.2 * r], tube.as_ref().unwrap_or(&column), 0.0)],
         Place::Base => vec![line([-r, 0.0, -0.3], [r, 0.0, -0.3], &solid(0.6, 0.6), 0.0), line([0.0, 0.0, 0.0], [0.0, 0.0, 1.2 * r], tube.as_ref().unwrap_or(&column), 0.0)],
         Place::Line => {
-            let p = tube.as_ref().unwrap_or(if j.of == Material::Precast { &column } else { &beam });
+            let p = tube.as_ref().unwrap_or(if j.of == Material::Precast && j.form != Form::Lap { &column } else { &beam });
             vec![line([-r, 0.0, 0.0], [0.0, 0.0, 0.0], p, 0.0), line([0.0, 0.0, 0.0], [r, 0.0, 0.0], p, 0.0)]
         }
         Place::Top => {
@@ -2271,6 +2355,78 @@ fn shared(a: &Solid, b: &Solid) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precast_beams_rest_on_each_others_end_and_may_turn_a_little() {
+        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(P::Height, 0.413).with(P::Anchor, 0.55).with(P::Gauge, 0.2);
+        let ring = ProfileDef::Catalogue { designation: "ring".into(), shape: bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 } };
+        let mut m = crate::Model::default();
+        // two beams of a bent front: they turn 3 degrees
+        let turn = 3f64.to_radians();
+        let beam = |a: DVec3, b: DVec3| crate::Shape::Linear(LinearDef { start: a, end: b, profile: ring.clone(), roll: 0.0, role: Default::default() });
+        let at = DVec3::new(5.0, 5.0, 0.5);
+        let ids = [(at - DVec3::X * 3.0, at), (at, at + DVec3::new(turn.cos(), turn.sin(), 0.0) * 3.0)].map(|(a, b)| m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b))).unwrap());
+        let whole: Vec<f64> = ids.iter().map(|id| m.evaluate(*id).unwrap()[0].solid.volume()).collect();
+        let (joint, _) = m.connect_with(&ids, &seat, "Seat").unwrap();
+        let parts = m.evaluate(joint).unwrap();
+        let bars: Vec<_> = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds()).collect();
+        assert_eq!(bars.len(), 2);
+        // 200 apart over the seat: one goes up in the web, the other ends under the top of the ledge
+        let mut tops: Vec<f64> = bars.iter().map(|(_, hi)| hi.z + 0.015).collect();
+        tops.sort_by(f64::total_cmp);
+        assert!((bars[0].0.y - bars[1].0.y).abs() > 0.19 && (tops[0] - 0.67).abs() < 0.01 && (tops[1] - 0.698).abs() < 0.01, "{bars:?}");
+        let after: Vec<Solid> = ids.iter().map(|id| m.evaluate(*id).unwrap().remove(0).solid).collect();
+        // the first reaches 110 past the meeting point under the seat, the second as far back over it
+        assert!((after[0].bounds().1.x - 5.11).abs() < 0.01 && (after[1].bounds().0.x - 4.89).abs() < 0.01, "{:?} {:?}", after[0].bounds(), after[1].bounds());
+        assert!(after.iter().zip(&whole).all(|(s, v)| (s.volume() - v).abs() < 0.05), "{whole:?}");
+        // they do not run into each other
+        assert_eq!(crate::boolean(&after[0], &after[1], crate::BooleanOp::Intersection).err(), Some(Refusal::Empty));
+        // their reinforcement stays in what is left of their ends, and is listed as it is made
+        // (without starter bars, whose ducts cross those of a full cage)
+        let mut caged = m.clone();
+        caged.remove(joint);
+        caged.connect_with(&ids, &seat.with(P::Bolt, 0.0), "Seat").unwrap();
+        for id in ids {
+            let mut e = caged.get(id).unwrap().clone();
+            e.reinforcement = Some(crate::reinforcement::Reinforcement { spacing: 0.1, ..Default::default() });
+            caged.edit_connected(vec![e], &[]).unwrap();
+            let tongues = caged.tongues(id);
+            assert_eq!(tongues.len(), 1, "{tongues:?}");
+            // on the beam's line half the seat and the joint from where they meet, though the cut
+            // is askew to a beam that turns
+            let deep = if tongues[0].from + tongues[0].to < 3.0 { tongues[0].cut } else { 3.0 - tongues[0].cut };
+            assert!((deep - 0.13).abs() < 2e-3, "{tongues:?}");
+            let e = caged.get(id).unwrap();
+            let parts = caged.evaluate(id).unwrap();
+            let bars: Vec<&crate::Part> = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).collect();
+            assert!(bars.len() > 90, "{}", bars.len());
+            for bar in &bars {
+                let steel = bar.solid.volume();
+                let within = crate::boolean(&bar.solid, &parts[0].solid, crate::BooleanOp::Intersection).map_or(0.0, |s| s.volume());
+                assert!((steel - within).abs() < 1e-3 * steel, "{:?} sticks out of {id:?}", bar.solid.bounds());
+            }
+            let crate::Shape::Linear(l) = &e.shape else { panic!() };
+            let rows = e.reinforcement.unwrap().rows_cut(&l.profile.profile().unwrap(), 3.0, &e.extras, &tongues).unwrap();
+            assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), bars.len(), "{rows:?}");
+        }
+        let ends = |id: crate::ElementId, up: bool| caged.evaluate(id).unwrap().iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds()).filter(|(lo, hi)| hi.x - lo.x > 1.0 && (lo.z > 0.4) == up).map(|(_, hi)| hi.x).fold(0.0, f64::max);
+        assert!((ends(ids[0], false) - 5.08).abs() < 0.01 && (ends(ids[0], true) - 4.84).abs() < 0.02, "on into the tongue below, short of the cut above");
+        // the other way round the second carries the first
+        let flipped = seat.with(P::Flip, 1.0);
+        let mut m = m.clone();
+        m.remove(joint);
+        m.connect_with(&ids, &flipped, "Seat").unwrap();
+        assert!(m.evaluate(ids[0]).unwrap()[0].solid.bounds().1.x > 5.10);
+        // a whole row at once, in whatever order it was picked: each beam carries the next
+        let ahead = at + DVec3::new(turn.cos(), turn.sin(), 0.0) * 3.0;
+        let third = m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(ahead, ahead + DVec3::new((2.0 * turn).cos(), (2.0 * turn).sin(), 0.0) * 3.0))).unwrap();
+        let mut groups = m.connector_groups(&[third, ids[0], ids[1]], &seat);
+        groups.sort();
+        assert_eq!(groups, vec![vec![ids[0], ids[1]], vec![ids[1], third]]);
+        // beams at a corner are refused
+        let away = m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(at, at + DVec3::Y * 3.0))).unwrap();
+        assert!(m.connect_with(&[ids[0], away], &seat, "Seat").is_err());
+    }
     use bim_library::joint::catalogue;
 
     /// `check` of every connector of the catalogue, over four threads; what is wrong, by key.

@@ -23,6 +23,12 @@ mod nodes;
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
 const STANDS_IN: f64 = 0.01;
+/// Its foot may lie this far under the wall's (metres): a door on the floor, the wall on a bed of
+/// mortar.
+const UNDER: f64 = 0.1;
+/// Less of it than this within the wall's height is no opening (metres): one of the storey over
+/// it that starts at the wall's top.
+const SHOWS: f64 = 1e-3;
 /// And faces along it: the sine of the angle between them is at most this.
 const FACES_ALONG: f64 = 0.02;
 
@@ -651,9 +657,10 @@ impl Model {
             }
         }
         // its reinforcement: the bars and stirrups in its concrete, as its definition gives them
-        // (not cut or trimmed with it); one that cannot be made is left out of the body
+        // (within what a halved end leaves of it; not cut otherwise); one that cannot be made is
+        // left out of the body
         if let (Some(r), Shape::Linear(l)) = (&element.reinforcement, &element.shape) {
-            if let Ok(bars) = r.solids(l, &element.extras) {
+            if let Ok(bars) = r.solids_cut(l, &element.extras, &self.tongues(element.id)) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
@@ -693,11 +700,13 @@ impl Model {
                 continue;
             }
             let (left, sill) = (from_start.dot(along) - p.size.x / 2.0, at.z - base);
+            // what of it lies within the wall's height
             let sill = if sill.abs() < crate::LINEAR_TOLERANCE { 0.0 } else { sill };
-            if left < 0.0 || left + p.size.x > length || sill < 0.0 || sill >= height {
+            let high = (p.size.z + sill.min(0.0)).min(height - sill.max(0.0));
+            if left < 0.0 || left + p.size.x > length || sill < -UNDER || high < SHOWS {
                 continue;
             }
-            out.push((e.id,Opening { along: left, sill, width: p.size.x, height: p.size.z.min(height - sill), framing: None }));
+            out.push((e.id,Opening { along: left, sill: sill.max(0.0), width: p.size.x, height: high, framing: None }));
         }
         out
     }
@@ -1794,6 +1803,17 @@ mod tests {
         add(&mut m, hole(4.0, 1.0, 1.0, 1.0, OpeningKind::Window));
         add(&mut m, hole(4.6, 0.0, 1.0, 2.1, OpeningKind::Door));
         assert!((volume(&m) - (whole - 0.2 * (1.2 * 1.9 + 0.6 * 1.0 + 2.1))).abs() < 1e-6, "{}", volume(&m));
+        // a wall on a bed of mortar: a door that stands on the floor opens it from its foot, and
+        // one on the floor over it, that starts at the wall's top, leaves the others alone
+        let mut m = Model::new(TileGrid::default());
+        let id = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(7.0, 0.0), base: 11.32, height: 3.28 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let at = |x: f64, z: f64, h: f64| Shape::Point(PointDef { at: DVec3::new(x, 0.0, z), rotation: 0.0, size: DVec3::new(1.1, 0.04, h), opening: Some(OpeningKind::Window), mirrored: false, role: Default::default() });
+        for shape in [at(1.0, 12.3, 1.26), at(3.0, 11.3, 2.12), at(5.0, 14.6, 1.0), at(5.0, 14.6 - 1e-10, 1.0)] {
+            add(&mut m, shape);
+        }
+        assert_eq!(m.openings_of(id).len(), 2, "{:?}", m.openings_of(id));
+        let volume = m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        assert!((volume - 0.2 * (7.0 * 3.28 - 1.1 * (1.26 + 2.1))).abs() < 1e-6, "{volume}");
     }
 
     #[test]

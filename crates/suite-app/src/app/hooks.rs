@@ -28,7 +28,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::level_added`].
     pub level_added: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::rebar_signs`].
-    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64) -> Vec<crate::drawing::Segment>,
+    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64, Option<&crate::units::UnitKeySet>) -> Vec<crate::drawing::Segment>,
     /// Provided by the Modeller; see [`App::selected_modelled`].
     pub selected_modelled: fn(&App) -> Vec<ElementId>,
     /// Provided by the Modeller; see [`App::select_modelled`].
@@ -188,9 +188,9 @@ impl App {
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
-    /// their concrete.
-    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
-        (hooks().rebar_signs)(self, from, to, depth)
+    /// their concrete. Nor do those `hidden` in the view.
+    pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64, hidden: Option<&crate::units::UnitKeySet>) -> Vec<crate::drawing::Segment> {
+        (hooks().rebar_signs)(self, from, to, depth, hidden)
     }
 
     /// Makes the index of the work packages of the model shown again.

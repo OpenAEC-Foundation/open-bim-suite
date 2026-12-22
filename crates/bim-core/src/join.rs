@@ -686,6 +686,12 @@ fn profile_box(member: &Member, at: DVec3, origin: DVec3, u: DVec3, v: DVec3) ->
 /// Two members in one line: the ends with which they meet, the point where, and the direction
 /// from the first into the second.
 pub(crate) fn in_line(first: &Member, second: &Member) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3), Refusal> {
+    nearly_in_line(first, second, 1e-6)
+}
+
+/// As [`in_line`], for two members that turn at most `turn` radians from each other where they
+/// meet (the beams of a bent front): the direction is then halfway between theirs.
+pub(crate) fn nearly_in_line(first: &Member, second: &Member, turn: f64) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3), Refusal> {
     let ends = [MemberEnd::Start, MemberEnd::End];
     let (e0, e1) = ends
         .iter()
@@ -699,10 +705,11 @@ pub(crate) fn in_line(first: &Member, second: &Member) -> Result<((MemberEnd, Me
     if (q0 - q1).length() > JOIN_TOLERANCE {
         return Err(Refusal::NotTouching);
     }
-    if into0.cross(into1).length() > 1e-6 || into0.dot(into1) > 0.0 {
+    if into0.cross(into1).length() > turn || into0.dot(into1) > 0.0 {
         return Err(Refusal::NotInLine);
     }
-    Ok(((e0, e1), (q0 + q1) / 2.0, into1))
+    let along = if turn > 1e-6 { (into1 - into0).normalize() } else { into1 };
+    Ok(((e0, e1), (q0 + q1) / 2.0, along))
 }
 
 /// A splice of two members in one line: each stops a plate's thickness short of where they meet;

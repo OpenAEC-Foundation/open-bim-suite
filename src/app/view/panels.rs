@@ -426,6 +426,10 @@ pub impl App {
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
         }
+        // several connectors: their sizes together
+        if let Some(rows) = self.connectors_together(p, l) {
+            content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
+        }
         // the design option the selected elements belong to
         if let Some(rows) = self.option_of_selection(p, l) {
             content = content.push(section(l.text("Ontwerpoptie", "Design option"))).push(rows).push(rule::horizontal(1));

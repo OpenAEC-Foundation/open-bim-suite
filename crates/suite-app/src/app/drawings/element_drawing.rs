@@ -16,15 +16,20 @@
 //!   where the two cross, and its mark, diameter, spacing and net ("(1) Ø10-150 ondernet").
 //!   Of a wall with cages round its openings, as a precast panel's drawing has them: see
 //!   [`cage_drawing`]. Such a drawing is named a reinforcement drawing, and its text block lists the bars.
+//! - **Ducts and starter bars** of the connections with what stands under and on it (see
+//!   [`Coupling`]): the ducts dashed with a row of dimensions of their own along the foot, the
+//!   starter bars a short way out of the top with theirs over it, and how many in the text block.
 //! - **Alone**: the other elements of the model are hidden in the view.
 //! - **A text block** under it: its name, its type or profile, its sizes in millimetres, its
 //!   strength class and its volume.
 //! - **The sheet**: A3, named after the element, the view at the largest usual scale that fits.
+//!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
+//! - **No grid lines or levels** through a reinforcement drawing: they would run through its bars.
 //!
 //! The view and the sheet are ordinary ones: they follow the model and can be changed as any.
 
 use crate::app::App;
-use crate::document::{PlanKind, SectionKind, ShapeKind, NOTE_HEIGHT};
+use crate::document::{PlanKind, SectionKind, ShapeKind, A3_LANDSCAPE, NOTE_HEIGHT, PAPERS};
 use bim_core::element::PlanarForm;
 use bim_core::{Element, PlanarDef, Shape};
 use glam::DVec2;
@@ -35,6 +40,11 @@ pub const SCALES: [f64; 6] = [5.0, 10.0, 20.0, 50.0, 100.0, 200.0];
 /// How much of an A3 sheet the element itself may take (metres on paper): the rest is for its
 /// dimensions, its text block and the sheet's edge.
 pub(crate) const ROOM: [f64; 2] = [0.30, 0.17];
+/// The smallest scale cages are drawn at (1 : this), and what an A1 sheet has for them.
+const CAGE_SCALE: f64 = 20.0;
+const CAGE_ROOM: [f64; 2] = [0.72, 0.36];
+/// Free paper beside and over a view on its sheet, both sides together: the sheet's edge.
+const EDGE: [f64; 2] = [0.04, 0.03];
 /// Between dimension lines, and from the element to the first (metres on paper).
 pub(crate) const STEP: f64 = 0.008;
 
@@ -129,6 +139,8 @@ pub struct BarDrawing {
     pub shapes: Vec<(ShapeKind, Vec<Line>)>,
     /// What the bars are, beside the section.
     pub notes: Vec<([f64; 2], String)>,
+    /// The steps of a stepped section, along its foot and up its side: a chain of dimensions each.
+    pub chains: Vec<Vec<[f64; 2]>>,
     /// How far all of it reaches to the right, and up over the element.
     pub right: f64,
     pub over: f64,
@@ -140,10 +152,154 @@ pub fn rectangle(lo: DVec2, hi: DVec2) -> Vec<Line> {
     (0..4).map(|i| [c[i], c[(i + 1) % 4]]).collect()
 }
 
+/// The ends of a level member of which only `tongues` are left, in its drawing: how far it reaches
+/// with them, where along it each cut stops, and how high the cuts at its start and at its end are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ends {
+    pub from: f64,
+    pub to: f64,
+    pub cuts: Vec<f64>,
+    pub first: Vec<f64>,
+    pub last: Vec<f64>,
+}
+
+pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::Tongue]) -> Ends {
+    let mut found = Ends { from: frame.lo.x, to: frame.hi.x, cuts: Vec::new(), first: Vec::new(), last: Vec::new() };
+    let Shape::Linear(l) = shape else { return found };
+    let Ok(profile) = l.profile.profile() else { return found };
+    if (l.end.z - l.start.z).abs() > 1e-6 {
+        return found;
+    }
+    let low = profile.outer().iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+    let length = (l.end - l.start).length();
+    for t in tongues {
+        let at_start = t.from + t.to < length;
+        // the height of the cut: the side of what is left that is not a side of the section
+        let cut = frame.lo.y + if t.lo > low + 1e-3 { t.lo } else { t.hi } - low;
+        found.cuts.push(frame.lo.x + t.cut);
+        if at_start {
+            found.from = found.from.min(frame.lo.x + t.from);
+            found.first.push(cut);
+        } else {
+            found.to = found.to.max(frame.lo.x + t.to);
+            found.last.push(cut);
+        }
+    }
+    found
+}
+
+/// The values in order, each once.
+fn once(mut at: Vec<f64>) -> Vec<f64> {
+    at.sort_by(f64::total_cmp);
+    at.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    at
+}
+
+/// The ducts in the foot of an element and the starter bars out of its top: where each stands
+/// along it, and their sizes (metres).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Coupling {
+    pub ducts: Vec<f64>,
+    /// A duct's diameter, and how high it reaches in the element.
+    pub duct: f64,
+    pub high: f64,
+    pub starters: Vec<f64>,
+    /// A starter bar's diameter, its length, and how far it stands out.
+    pub bar: f64,
+    pub length: f64,
+    pub out: f64,
+}
+
+/// The ducts and the starter bars element `id` has in `frame`, an elevation: the standing bars of
+/// the duct connections it is a member of, those from under its foot and those over its top.
+pub fn coupling(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame) -> Coupling {
+    let mut found = Coupling::default();
+    let Some((from, to, _)) = frame.side else { return found };
+    let from = DVec2::from(from);
+    let along = (DVec2::from(to) - from).normalize_or_zero();
+    for c in model.connections_of(id) {
+        let Shape::Connection(def) = &c.shape else { continue };
+        let bim_core::ConnectionKind::Joint(joint) = &def.kind else { continue };
+        if joint.form != bim_library::joint::Form::Ducts {
+            continue;
+        }
+        let Ok(parts) = model.evaluate(c.id) else { continue };
+        for part in parts.iter().filter(|p| p.class == "IfcReinforcingBar") {
+            let (lo, hi) = part.solid.bounds();
+            let at = model.grid.origin(part.tile);
+            let (lo, hi) = (lo + at, hi + at);
+            let x = frame.lo.x + ((lo + hi).truncate() / 2.0 - from).dot(along);
+            if x < frame.lo.x || x > frame.hi.x {
+                continue;
+            }
+            if lo.z < frame.lo.y - 1e-6 && hi.z > frame.lo.y && hi.z < frame.hi.y {
+                found.ducts.push(x);
+                (found.duct, found.high) = (joint.get(bim_library::joint::Param::Duct), joint.get(bim_library::joint::Param::Length));
+            } else if hi.z > frame.hi.y + 1e-6 && lo.z < frame.hi.y && lo.z > frame.lo.y {
+                found.starters.push(x);
+                (found.bar, found.length, found.out) = (joint.get(bim_library::joint::Param::Bar), hi.z - lo.z, hi.z - frame.hi.y);
+            }
+        }
+    }
+    for at in [&mut found.ducts, &mut found.starters] {
+        at.sort_by(f64::total_cmp);
+        at.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+    }
+    found
+}
+
+impl Coupling {
+    /// How far its starter bars are drawn out of the top (metres on paper).
+    const OUT: f64 = 0.008;
+
+    /// Its lines in an elevation at 1 : `scale`: a duct's sides and its top dashed, a starter bar
+    /// as deep as it goes in and a short way out.
+    pub fn lines(&self, frame: &Frame, scale: f64) -> Vec<Line> {
+        const DASH: (f64, f64) = (0.002, 0.001);
+        let mut lines = Vec::new();
+        let mut dashed = |a: DVec2, b: DVec2| {
+            let (way, long) = ((b - a).normalize_or_zero(), a.distance(b));
+            let mut at = 0.0;
+            while at < long - 1e-9 {
+                lines.push([(a + way * at).to_array(), (a + way * (at + DASH.0 * scale).min(long)).to_array()]);
+                at += (DASH.0 + DASH.1) * scale;
+            }
+        };
+        let (foot, top) = (frame.lo.y, frame.lo.y + self.high);
+        for x in &self.ducts {
+            let (l, r) = (x - self.duct / 2.0, x + self.duct / 2.0);
+            dashed(DVec2::new(l, foot), DVec2::new(l, top));
+            dashed(DVec2::new(r, foot), DVec2::new(r, top));
+            dashed(DVec2::new(l, top), DVec2::new(r, top));
+        }
+        lines.extend(self.starters.iter().map(|x| [[*x, frame.hi.y - (self.length - self.out).max(0.0)], [*x, self.over(frame, scale)]]));
+        lines
+    }
+
+    /// How high its starter bars are drawn in an elevation at 1 : `scale`.
+    pub fn over(&self, frame: &Frame, scale: f64) -> f64 {
+        frame.hi.y + if self.starters.is_empty() { 0.0 } else { self.out.min(Self::OUT * scale) }
+    }
+
+    /// What it has, for the text block: "7 gaines Ø60, 650 hoog".
+    pub fn text(&self, l: Language) -> Vec<String> {
+        let mm = |v: f64| (v * 1000.0).round() as i64;
+        let mut text = Vec::new();
+        if !self.ducts.is_empty() {
+            text.push(format!("{} {} Ø{}, {} {}", self.ducts.len(), l.text("gaines", "ducts"), mm(self.duct), mm(self.high), l.text("hoog", "high")));
+        }
+        if !self.starters.is_empty() {
+            text.push(format!("{} {} Ø{} L = {}, {} {}", self.starters.len(), l.text("stekken", "starter bars"), mm(self.bar), mm(self.length), mm(self.out), l.text("uitstekend", "standing out")));
+        }
+        text
+    }
+}
+
 /// The reinforcement of `e` in its drawing at 1 : `scale`: the bars and stirrups of a level
-/// beam or a standing column with a rectangular section, drawn in the elevation `frame`, and
-/// its section `gap` to the right of it. `None` for what has none, or lies sloping.
-pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f64, mark: usize) -> Option<BarDrawing> {
+/// beam or a standing column with a rectangular or a stepped section, drawn in the elevation
+/// `frame`, and its section `gap` to the right of it. Where only `tongues` are left of its ends the
+/// bars stay in those, and what is made shorter there is named with its own mark. `None` for what has none, or lies sloping.
+pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f64, mark: usize, tongues: &[bim_core::reinforcement::Tongue]) -> Option<BarDrawing> {
     const SEGMENTS: usize = 24;
     let (Some(r), Shape::Linear(l)) = (&e.reinforcement, shape) else { return None };
     let profile = l.profile.profile().ok()?;
@@ -174,12 +330,30 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
         drawing.lines.extend(extra.iter().map(|(_, c, _, from, to)| [[x + c.x, lo.y + from], [x + c.x, lo.y + to]]));
     } else {
         let y = lo.y - min.y;
-        drawing.lines.extend(seen.iter().map(|at| [[lo.x + r.cover, y + at], [hi.x - r.cover, y + at]]));
-        drawing.lines.extend(r.stirrups_in(length, &e.extras).iter().map(|(s, _, _)| [[lo.x + s, lo.y + leg], [lo.x + s, hi.y - leg]]));
-        drawing.lines.extend(extra.iter().map(|(_, c, _, from, to)| [[lo.x + from, y + c.y], [lo.x + to, y + c.y]]));
+        let thick = |at: f64| centres.iter().find(|(c, _)| (c.y - at).abs() < 1e-9).map_or(0.0, |(_, d)| *d);
+        let bar = |at: f64, d: f64, run: (f64, f64)| {
+            let (from, to) = r.run((at, d), run, length, tongues);
+            [[lo.x + from, y + at], [lo.x + to, y + at]]
+        };
+        drawing.lines.extend(seen.iter().map(|at| bar(*at, thick(*at), (r.cover, length - r.cover))));
+        drawing.lines.extend(r.stirrups_in(length, &e.extras).iter().filter_map(|(s, d, _)| {
+            let (a, b) = r.upright((*s, *d), (min.y + leg, max.y - leg), length, tongues)?;
+            Some([[lo.x + s, y + a], [lo.x + s, y + b]])
+        }));
+        drawing.lines.extend(extra.iter().map(|(_, c, d, from, to)| bar(c.y, *d, (*from, *to))));
     }
-    drawing.shapes.push((ShapeKind::Rectangle, rectangle(origin + min, origin + max)));
-    drawing.shapes.push((ShapeKind::Rectangle, rectangle(origin + min + DVec2::splat(leg), origin + max - DVec2::splat(leg))));
+    // a stepped section: its own outline, and a stirrup round each of its blocks
+    let blocks = bim_core::reinforcement::section_blocks(&profile)?;
+    if blocks.len() == 1 {
+        drawing.shapes.push((ShapeKind::Rectangle, rectangle(origin + min, origin + max)));
+    } else {
+        let outer = profile.outer();
+        drawing.shapes.push((ShapeKind::Polyline, (0..outer.len()).map(|i| [(origin + outer[i]).to_array(), (origin + outer[(i + 1) % outer.len()]).to_array()]).collect()));
+        let foot = once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, origin.y + min.y]).collect();
+        let side = once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [origin.x + min.x, y]).collect();
+        drawing.chains.extend([foot, side]);
+    }
+    drawing.shapes.extend(blocks.iter().map(|(a, b)| (ShapeKind::Rectangle, rectangle(origin + *a + DVec2::splat(leg), origin + *b - DVec2::splat(leg)))));
     let drawn: Vec<(DVec2, f64)> = r.extra_bars(&profile, length, &e.extras).iter().map(|b| (b.1, b.2)).collect();
     for (c, d) in centres.iter().chain(&drawn) {
         let point = |i: usize| {
@@ -197,27 +371,43 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     // stirrups (where a stretch has not taken them all), then what is drawn over a stretch
     use bim_core::reinforcement::Extra;
     let stretches: Vec<&Extra> = e.extras.iter().filter(|x| !matches!(x, Extra::Line { .. })).collect();
+    // (a stepped section: the bars in its corners before the stirrups, a row for each block)
     let below = mark + usize::from(r.top.count > 0);
-    let usual = below + usize::from(r.bottom.count > 0);
-    let has_usual = rows.len() > usual - mark + stretches.len();
+    let corner = below + usize::from(r.bottom.count > 0);
+    let corners = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Lying);
+    let usual = corner + usize::from(corners.is_some());
+    let of = |x: &Extra| if matches!(x, Extra::Stirrups { .. }) { blocks.len() } else { 1 };
+    let has_usual = rows.len() > usual - mark + stretches.iter().map(|x| of(x)).sum::<usize>();
+    let marks = |first: usize, many: usize| if many > 1 { format!("({first}-{})", first + many - 1) } else { format!("({first})") };
     let mut texts = Vec::new();
     if r.top.count > 0 {
         texts.push(format!("({mark}) {}Ø{}", r.top.count, mm(r.top.diameter)));
     }
     if has_usual {
-        texts.push(format!("({usual}) Ø{}-{}", mm(r.stirrup), mm(r.spacing)));
+        texts.push(format!("{} Ø{}-{}", marks(usual, blocks.len()), mm(r.stirrup), mm(r.spacing)));
     }
     if r.bottom.count > 0 {
         texts.push(format!("({below}) {}Ø{}", r.bottom.count, mm(r.bottom.diameter)));
     }
-    for (k, stretch) in stretches.iter().enumerate() {
-        let m = usual + usize::from(has_usual) + k;
+    if let Some(c) = corners {
+        texts.push(format!("({corner}) {}Ø{}", c.count, mm(c.diameter)));
+    }
+    let mut next = usual + if has_usual { blocks.len() } else { 0 };
+    for stretch in &stretches {
+        let m = marks(next, of(stretch));
+        next += of(stretch);
         texts.push(match **stretch {
-            Extra::Stirrups { from, to, diameter, spacing } => format!("({m}) Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
-            Extra::Bars { from, to, count, diameter, .. } => format!("({m}) {count}Ø{} x = {}-{}", mm(diameter), mm(from), mm(to)),
+            Extra::Stirrups { from, to, diameter, spacing } => format!("{m} Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
+            Extra::Bars { from, to, count, diameter, .. } => format!("{m} {count}Ø{} x = {}-{}", mm(diameter), mm(from), mm(to)),
             Extra::Line { .. } => continue,
         });
     }
+    // what is made shorter in a halved end
+    let all = r.rows_cut(&profile, length, &e.extras, tongues).ok()?;
+    texts.extend(all.iter().enumerate().skip(rows.len()).map(|(k, row)| match row.shape {
+        bim_core::reinforcement::BarShape::Stirrup(a, b) => format!("({}) {}Ø{} {} × {}", mark + k, row.count, mm(row.diameter), mm(a), mm(b)),
+        _ => format!("({}) {}Ø{} L = {}", mark + k, row.count, mm(row.diameter), mm(row.length)),
+    }));
     let line = letter * 1.6;
     let top = origin.y + (min.y + max.y) / 2.0 + (texts.len() as f64 / 2.0 - 1.0) * line;
     let longest = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
@@ -465,11 +655,20 @@ impl App {
         lines
     }
 
+    /// The place of the modelled elements among the models shown, as their keys have it.
+    pub fn modelled_entry(&self) -> u32 {
+        if self.models.len() <= 1 { 0 } else { self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32 }
+    }
+
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
     pub fn element_drawing(&mut self, l: Language) {
         let Some(e) = self.defined().cloned() else { return };
-        let shape = e.shape_in_project(&self.modeller.model.grid);
+        let mut shape = e.shape_in_project(&self.modeller.model.grid);
+        // the doors and windows standing in a wall open it as its own openings do
+        if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
+            p.openings = self.modeller.model.openings_of(e.id);
+        }
         let Some(frame) = frame(&shape) else { return };
         let reinforced = e.reinforcement.is_some() || e.nets.is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
@@ -494,10 +693,22 @@ impl App {
         // a reinforced member: its section stands beside it, so the scale leaves room for both
         let mut scale = scale_for(frame.hi - frame.lo);
         let mark = self.first_mark(e.id);
-        let mut bars = bar_drawing(&e, &shape, &frame, scale, 3.0 * scale * STEP, mark);
+        let tongues = self.modeller.model.tongues(e.id);
+        let ends = ends(&shape, &frame, &tongues);
+        // (between a cut end and the section stand the dimensions of both)
+        let gap = |scale: f64| 3.0 * scale * STEP + 2.0 * (ends.to - frame.hi.x);
+        let mut bars = bar_drawing(&e, &shape, &frame, scale, gap(scale), mark, &tongues);
         if let Some(b) = &bars {
-            scale = scale_for(DVec2::new(b.right - frame.lo.x, frame.hi.y - frame.lo.y));
-            bars = bar_drawing(&e, &shape, &frame, scale, 3.0 * scale * STEP, mark);
+            let height = frame.hi.y - frame.lo.y;
+            scale = scale_for(DVec2::new(b.right - ends.from, height));
+            // the steps of a section and its small bars are read at 1 : 20, on larger paper
+            if scale > CAGE_SCALE && !b.chains.is_empty() {
+                let large = bar_drawing(&e, &shape, &frame, CAGE_SCALE, gap(CAGE_SCALE), mark, &tongues);
+                if large.is_some_and(|b| (b.right - ends.from) / CAGE_SCALE <= CAGE_ROOM[0] && height / CAGE_SCALE <= CAGE_ROOM[1]) {
+                    scale = CAGE_SCALE;
+                }
+            }
+            bars = bar_drawing(&e, &shape, &frame, scale, gap(scale), mark, &tongues);
         }
         // a slab's or a wall's nets
         if bars.is_none() {
@@ -509,7 +720,11 @@ impl App {
             bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
             // with sections beside it and over it, the scale leaves room for them
             if let Some(b) = bars.as_ref().filter(|b| b.over > 0.0) {
-                scale = scale_for(DVec2::new(b.right - frame.lo.x, b.over - frame.lo.y));
+                let size = DVec2::new(b.right - frame.lo.x, b.over - frame.lo.y);
+                scale = scale_for(size);
+                if scale > CAGE_SCALE && size.x / CAGE_SCALE <= CAGE_ROOM[0] && size.y / CAGE_SCALE <= CAGE_ROOM[1] {
+                    scale = CAGE_SCALE;
+                }
                 bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
             }
         }
@@ -526,49 +741,86 @@ impl App {
             for (at, text) in &b.notes {
                 self.document.add_note(&view, *at, text);
             }
+            for points in &b.chains {
+                self.document.add_dimension_chain(&view, points);
+            }
         }
+        // the ducts and starter bars of its connections with what stands under and on it
+        let coupled = coupling(&self.modeller.model, e.id, &frame);
+        self.document.add_view_lines(&view, &coupled.lines(&frame, scale));
         // a dimension's line lies to the left of the way it is measured, a step from its points:
         // along the foot it is measured from the end back, so its line lies under the element
-        // along its foot: through its openings, then its whole length
+        // along its foot: through its openings and its cut ends, then its whole length
         let mut rows = 1.0;
-        if !frame.across.is_empty() {
-            let mut at = vec![lo.x];
+        if !frame.across.is_empty() || !ends.cuts.is_empty() {
+            let mut at = vec![ends.from, ends.to];
             at.extend(frame.across.iter().map(|a| lo.x + a));
-            at.push(hi.x);
-            at.sort_by(f64::total_cmp);
-            at.dedup_by(|a,b| (*a-*b).abs() < 0.001);
-            let points = at.into_iter().rev().map(|x| [x,lo.y]).collect::<Vec<_>>();
+            at.extend(&ends.cuts);
+            let points = once(at).into_iter().rev().map(|x| [x,lo.y]).collect::<Vec<_>>();
             self.document.add_dimension_chain(&view, &points);
             rows = 2.0;
         }
-        self.document.add_dimension(&view, [hi.x, lo.y - (rows - 1.0) * step], [lo.x, lo.y - (rows - 1.0) * step]);
-        // up its start: through its first opening, then its whole height
+        // through its ducts, and over it through its starter bars
+        let chain = |ends: [f64; 2], places: &[f64], y: f64| -> Vec<[f64; 2]> {
+            once(places.iter().copied().chain(ends).collect()).into_iter().map(|x| [x, y]).collect()
+        };
+        if !coupled.ducts.is_empty() {
+            let mut points = chain([ends.from, ends.to], &coupled.ducts, lo.y - (rows - 1.0) * step);
+            points.reverse();
+            self.document.add_dimension_chain(&view, &points);
+            rows += 1.0;
+        }
+        let over = if coupled.starters.is_empty() {
+            over
+        } else {
+            let y = coupled.over(&frame, scale);
+            self.document.add_dimension_chain(&view, &chain([ends.from, ends.to], &coupled.starters, y));
+            over.max(y + step)
+        };
+        self.document.add_dimension(&view, [ends.to, lo.y - (rows - 1.0) * step], [ends.from, lo.y - (rows - 1.0) * step]);
+        // down its end, through the cut there
+        if !ends.last.is_empty() {
+            let points = once([lo.y, hi.y].into_iter().chain(ends.last.iter().copied()).collect()).into_iter().rev().map(|y| [ends.to, y]).collect::<Vec<_>>();
+            self.document.add_dimension_chain(&view, &points);
+        }
+        // up its start: through its first opening or its cut, then its whole height
         let mut columns = 1.0;
-        if !frame.up.is_empty() {
+        if !frame.up.is_empty() || !ends.first.is_empty() {
             let mut at = vec![lo.y, hi.y];
             at.extend(&frame.up);
-            at.sort_by(f64::total_cmp);
-            at.dedup_by(|a,b| (*a-*b).abs() < 0.001);
-            let points = at.into_iter().map(|y| [lo.x,y]).collect::<Vec<_>>();
+            at.extend(&ends.first);
+            let points = once(at).into_iter().map(|y| [ends.from, y]).collect::<Vec<_>>();
             self.document.add_dimension_chain(&view, &points);
             columns = 2.0;
         }
-        self.document.add_dimension(&view, [lo.x - (columns - 1.0) * step, lo.y], [lo.x - (columns - 1.0) * step, hi.y]);
+        self.document.add_dimension(&view, [ends.from - (columns - 1.0) * step, lo.y], [ends.from - (columns - 1.0) * step, hi.y]);
         // its text block under the dimensions
         let line = scale * NOTE_HEIGHT * 1.6;
-        let text = self.element_text(&e, &shape, &frame, l);
+        let mut text = self.element_text(&e, &shape, &frame, l);
+        text.extend(coupled.text(l));
         let top = lo.y - (rows + 2.0) * step;
         for (k, row) in text.iter().enumerate() {
             self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
         }
         let low = top - (text.len() + 1) as f64 * line;
-        self.document.set_crop(&view, Some(([lo.x - (columns + 2.0) * step, low], [right + 2.0 * step, over + 2.0 * step])));
+        let crop = ([ends.from - (columns + 2.0) * step, low], [right + 2.0 * step, over + 2.0 * step]);
+        self.document.set_crop(&view, Some(crop));
+        if reinforced {
+            let mut presentation = self.document.view_presentation(&view).clone();
+            presentation["grids"] = false.into();
+            self.document.set_view_presentation(&view, presentation);
+        }
         // the element alone: the others of the model are hidden in this view (those drawn later
         // are not, as in any view)
-        let entry = if self.models.len() <= 1 { 0 } else { self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
+        let entry = self.modelled_entry();
         let others = self.modeller.model.iter().filter(|o| o.id != e.id).map(|o| crate::units::UnitKey::Element(crate::model::ElementKey { model: entry, source: o.id.0 }));
         self.document.set_view_hidden(&view, std::sync::Arc::new(others.collect()));
         let sheet = self.document.add_sheet(&name);
+        // on A3, or the smallest larger paper it fits on
+        let fits = |paper: &[f64; 2]| (0..2).all(|i| (crop.1[i] - crop.0[i]) / scale + EDGE[i] <= paper[i]);
+        if let Some(paper) = PAPERS.map(|(_, size)| size).into_iter().filter(|p| p[0] >= A3_LANDSCAPE[0]).find(fits) {
+            self.document.set_paper(&sheet, paper);
+        }
         if let Some(i) = self.document.place_plan(&sheet, &view) {
             self.document.set_scale(&sheet, i, scale);
             // a placed view stands on the middle of all it cuts: moved so that what the crop

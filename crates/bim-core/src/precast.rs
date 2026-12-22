@@ -632,19 +632,26 @@ impl Make<'_> {
         if y - y0 < duct / 2.0 + 0.02 || y1 - y < duct / 2.0 + 0.02 || up + 0.05 > above.height() || down + 0.02 > below.height() || duct < d + 0.008 {
             return Err(Refusal::BoltsDoNotFit);
         }
-        // from the edge on at the pitch, as many as go in
-        let edge = self.get(P::Edge).max(duct / 2.0 + 0.02);
-        let room = x1 - x0 - 2.0 * edge;
+        // from the edge of the wall above on at the pitch, as many as go in: walls that are alike
+        // are made alike however they lie over what is below, and those over it are its bars
+        let least = duct / 2.0 + 0.02;
+        let edge = self.get(P::Edge).max(least);
+        let (w0, w1) = above.reach(t);
+        let room = w1 - w0 - 2.0 * edge;
         if room < 0.0 {
             return Err(Refusal::BoltsDoNotFit);
         }
         let pitch = self.get(P::Pitch).max(1.5 * duct);
         let many = (room / pitch + 1e-6).floor() as usize + 1;
-        if many > 60 {
+        if many > 1000 {
             return Err(Refusal::BoltsDoNotFit);
         }
-        let first = (x0 + x1 - pitch * (many - 1) as f64) / 2.0;
-        let spots: Vec<DVec2> = (0..many).map(|k| t * (first + pitch * k as f64) + n * y).collect();
+        let first = (w0 + w1 - pitch * (many - 1) as f64) / 2.0;
+        let over = |u: &f64| *u >= x0 + least - 1e-6 && *u <= x1 - least + 1e-6;
+        let spots: Vec<DVec2> = (0..many).map(|k| first + pitch * k as f64).filter(over).map(|u| t * u + n * y).collect();
+        if !(1..=60).contains(&spots.len()) {
+            return Err(Refusal::BoltsDoNotFit);
+        }
         if gap > 0.002 {
             let o = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| t * x + n * y).to_vec();
             let bed = Self::flat(Block::new(o, 0.0, 1.0).outline, foot, above.bottom)?;
