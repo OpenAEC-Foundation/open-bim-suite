@@ -2631,6 +2631,11 @@
     "Ramp: click its upper end": "Rampa: üst ucuna tıklayın",
     "Ramp: click its upper end · Esc: stop": "Rampa: üst ucuna tıklayın · Esc: durdur",
     "Ramp: click its lower end · Esc: stop": "Rampa: alt ucuna tıklayın · Esc: durdur",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Alt ve üst uca tıklayın: rampa bu kattan bir sonrakine yükselir. Eğimi görünümün üstündeki çubukta görünür."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Alt ve üst uca tıklayın: rampa bu kattan bir sonrakine yükselir. Eğimi görünümün üstündeki çubukta görünür.",
+    "Select all instances: in the entire project": "Tüm örnekleri seç: tüm projede",
+    "Select all instances: visible in view": "Tüm örnekleri seç: görünümde görünenler",
+    "Instances in view": "Görünümdeki örnekler",
+    "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Seçili olanla aynı tipteki tüm öğeleri tüm projede seçer: bu kapı tipindeki tüm kapılar, bu duvar tipindeki tüm duvarlar.",
+    "Selects every element of the same type that the view shows now.": "Görünümün şu anda gösterdiği aynı tipteki tüm öğeleri seçer."
   }
 }

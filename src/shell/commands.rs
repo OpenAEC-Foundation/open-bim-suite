@@ -140,6 +140,14 @@ impl Studio {
             Command::new("selection.layer", l.text("Laag selecteren", "Select layer"), go(Message::SelectLayerOfSelection))
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .enabled(!app.sel.is_empty()),
+            Command::new("selection.instances", l.text("Alle exemplaren selecteren", "Select all instances"), go(Message::ContextMenu(crate::app::MenuItem::SelectInstances)))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Selecteert alle elementen van hetzelfde type als wat geselecteerd is, in het hele project: alle deuren van dit deurtype, alle wanden van dit wandtype.", "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type."))
+                .enabled(app.instance_key().is_some()),
+            Command::new("selection.instances-view", l.text("Exemplaren in aanzicht", "Instances in view"), go(Message::ContextMenu(crate::app::MenuItem::SelectInstancesInView)))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Selecteert alle elementen van hetzelfde type die het aanzicht nu toont.", "Selects every element of the same type that the view shows now."))
+                .enabled(app.instance_key().is_some()),
             Command::new("object.hide", l.text("Verbergen", "Hide"), go(Message::HideSelection))
                 .icon(small("object.hide"), large("object.hide"))
                 .shortcut(key('h'))

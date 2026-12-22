@@ -800,6 +800,10 @@ pub impl App {
                         self.select_instances();
                         return Task::none();
                     }
+                    MenuItem::SelectInstancesInView => {
+                        self.select_instances_where(true);
+                        return Task::none();
+                    }
                     MenuItem::CreateSimilar => {
                         self.create_similar(crate::app::generated_language());
                         return Task::none();

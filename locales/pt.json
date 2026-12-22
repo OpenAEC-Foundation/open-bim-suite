@@ -2631,6 +2631,11 @@
     "Ramp: click its upper end": "Rampa: clique na extremidade superior",
     "Ramp: click its upper end · Esc: stop": "Rampa: clique na extremidade superior · Esc: parar",
     "Ramp: click its lower end · Esc: stop": "Rampa: clique na extremidade inferior · Esc: parar",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Clique na extremidade inferior e na superior: a rampa sobe deste nível para o seguinte. A inclinação aparece na barra sobre a vista."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Clique na extremidade inferior e na superior: a rampa sobe deste nível para o seguinte. A inclinação aparece na barra sobre a vista.",
+    "Select all instances: in the entire project": "Selecionar todas as instâncias: em todo o projeto",
+    "Select all instances: visible in view": "Selecionar todas as instâncias: visíveis na vista",
+    "Instances in view": "Instâncias na vista",
+    "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Seleciona todos os elementos do mesmo tipo que a seleção, em todo o projeto: todas as portas deste tipo, todas as paredes deste tipo.",
+    "Selects every element of the same type that the view shows now.": "Seleciona todos os elementos do mesmo tipo que a vista mostra agora."
   }
 }

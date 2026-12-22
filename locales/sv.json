@@ -2631,6 +2631,11 @@
     "Ramp: click its upper end": "Ramp: klicka på dess övre ände",
     "Ramp: click its upper end · Esc: stop": "Ramp: klicka på dess övre ände · Esc: sluta",
     "Ramp: click its lower end · Esc: stop": "Ramp: klicka på dess nedre ände · Esc: sluta",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicka på den nedre och den övre änden: rampen stiger från detta plan till nästa. Lutningen visas i fältet över vyn."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicka på den nedre och den övre änden: rampen stiger från detta plan till nästa. Lutningen visas i fältet över vyn.",
+    "Select all instances: in the entire project": "Markera alla förekomster: i hela projektet",
+    "Select all instances: visible in view": "Markera alla förekomster: synliga i vyn",
+    "Instances in view": "Förekomster i vyn",
+    "Selects every element of the same type as what is selected, in the entire project: all doors of this door type, all walls of this wall type.": "Markerar alla element av samma typ som det markerade, i hela projektet: alla dörrar av den här typen, alla väggar av den här typen.",
+    "Selects every element of the same type that the view shows now.": "Markerar alla element av samma typ som vyn visar nu."
   }
 }

@@ -46,6 +46,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("rc", ModelKey::DrawRectangle),
     ("ci", ModelKey::DrawCircle),
     ("cs", ModelKey::CreateSimilar),
+    ("sa", ModelKey::SelectInstances),
     ("de", ModelKey::Delete),
     ("mv", ModelKey::Move),
     ("co", ModelKey::Copy),

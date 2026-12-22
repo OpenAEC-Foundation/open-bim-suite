@@ -497,6 +497,8 @@ pub enum MenuItem {
     ShowAll,
     SelectLayer,
     SelectInstances,
+    /// All instances of the selected types that the view shows now.
+    SelectInstancesInView,
     CreateSimilar,
     ClearSelection,
     /// The point under the menu is the one to orbit about (shown) until let go.
