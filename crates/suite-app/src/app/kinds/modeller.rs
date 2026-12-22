@@ -66,6 +66,8 @@ pub struct Modeller {
     pub kept: Kept,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
+    /// Automatic ceiling is on: a click in a room gives it a ceiling along the walls around it.
+    pub ceiling_room: bool,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,

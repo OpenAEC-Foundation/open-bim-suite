@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Saisissez le nombre · Tab : jusqu'au deuxième ou au dernier · Entrée ou clic : créer · Échap : recommencer",
     "to the last": "jusqu'au dernier",
     "to the second": "jusqu'au deuxième",
-    "number": "nombre"
+    "number": "nombre",
+    "Automatic ceiling": "Plafond automatique",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Esquisse un plafond comme un sol ; il se trouve à la hauteur de plafond au-dessus du niveau.",
+    "Click in a room: the ceiling follows the walls around it.": "Cliquez dans une pièce : le plafond suit les murs qui l'entourent.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Plafond automatique · cliquez dans une pièce : le plafond suit les murs qui l'entourent · Échap : arrêter"
   }
 }

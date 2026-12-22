@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Skriv antalet · Tab: till den andra eller den sista · Enter eller klick: skapa · Esc: börja om",
     "to the last": "till den sista",
     "to the second": "till den andra",
-    "number": "antal"
+    "number": "antal",
+    "Automatic ceiling": "Automatiskt innertak",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Skissar ett innertak som ett golv; det ligger på takhöjden över planet.",
+    "Click in a room: the ceiling follows the walls around it.": "Klicka i ett rum: innertaket följer väggarna runt det.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Automatiskt innertak · klicka i ett rum: innertaket följer väggarna runt det · Esc: sluta"
   }
 }

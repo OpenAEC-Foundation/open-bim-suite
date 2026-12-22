@@ -169,6 +169,8 @@ pub impl App {
         let editing = self.modeller.edit.as_ref().and_then(|e| Some((e, self.modeller.model.get(e.element)?)));
         let banner = if self.modeller.rebar_edit.is_some() {
             Some(l.text("Wapeningsgebied · sluit op het beginpunt · Tab: klaar · Esc: annuleren","Reinforcement area · close at first point · Tab: finish · Esc: cancel").to_string())
+        } else if let Some(hint) = self.ceiling_room_hint(l) {
+            Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {

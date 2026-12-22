@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Sayıyı yazın · Tab: ikinciye veya sonuncuya kadar · Enter veya tıklama: oluştur · Esc: yeniden başla",
     "to the last": "sonuncuya kadar",
     "to the second": "ikinciye kadar",
-    "number": "sayı"
+    "number": "sayı",
+    "Automatic ceiling": "Otomatik tavan",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Tavanı bir döşeme gibi çizer; kat seviyesinin üzerinde tavan yüksekliğinde durur.",
+    "Click in a room: the ceiling follows the walls around it.": "Bir odanın içine tıklayın: tavan çevresindeki duvarları izler.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Otomatik tavan · bir odaya tıklayın: tavan çevresindeki duvarları izler · Esc: durdur"
   }
 }

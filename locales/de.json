@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Anzahl eingeben · Tab: bis zum zweiten oder zum letzten · Enter oder Klick: erstellen · Esc: neu beginnen",
     "to the last": "bis zum letzten",
     "to the second": "bis zum zweiten",
-    "number": "Anzahl"
+    "number": "Anzahl",
+    "Automatic ceiling": "Automatische Decke",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Skizziert eine Decke wie einen Boden; sie liegt auf Deckenhöhe über der Ebene.",
+    "Click in a room: the ceiling follows the walls around it.": "Klicken Sie in einen Raum: die Decke folgt den Wänden darum.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Automatische Decke · in einen Raum klicken: die Decke folgt den Wänden darum · Esc: beenden"
   }
 }

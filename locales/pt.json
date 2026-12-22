@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Digite o número · Tab: até o segundo ou o último · Enter ou clique: criar · Esc: recomeçar",
     "to the last": "até o último",
     "to the second": "até o segundo",
-    "number": "número"
+    "number": "número",
+    "Automatic ceiling": "Teto automático",
+    "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level.": "Esboça um teto como se esboça um piso; fica à altura do teto acima do nível.",
+    "Click in a room: the ceiling follows the walls around it.": "Clique numa divisão: o teto segue as paredes à sua volta.",
+    "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop": "Teto automático · clique numa divisão: o teto segue as paredes à sua volta · Esc: parar"
   }
 }

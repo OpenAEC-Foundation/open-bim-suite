@@ -271,6 +271,8 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::CeilingTool(name) => self.start_ceiling_tool(name),
+            Message::CeilingRoomTool => self.toggle_ceiling_room(),
             Message::ZoneTool => self.start_zone_tool(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
@@ -1512,6 +1514,7 @@ pub impl App {
                 self.measure.hover = None;
                 self.measure.tool = None;
             }
+            Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
