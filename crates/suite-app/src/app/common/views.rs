@@ -243,11 +243,11 @@ impl App {
         }
         let section = self.document.section(path)?;
         let world = self.world_bounds()?;
-        let (_, n) = section.axes();
+        let looks = section.looks().map(|v| v as f32);
         let middle = [(section.from[0] + section.to[0]) / 2.0, (section.from[1] + section.to[1]) / 2.0];
         let camera = crate::model::ViewCamera {
-            eye: [(middle[0] - n[0]) as f32, (middle[1] - n[1]) as f32, (world.min[2] + world.max[2]) / 2.0],
-            forward: [n[0] as f32, n[1] as f32, 0.0],
+            eye: [middle[0] as f32 - looks[0], middle[1] as f32 - looks[1], (world.min[2] + world.max[2]) / 2.0],
+            forward: looks,
             perspective: false,
             fov_y: None,
         };
@@ -257,7 +257,8 @@ impl App {
     /// The box a section or elevation shows: beyond its line up to its depth, within its crop
     /// (u along the line, v up), else the model's height.
     pub(crate) fn section_box(&self, path: &str) -> Option<SectionBox> {
-        let section = self.document.section(path)?;
+        // (an isometric view sees all of the model)
+        let section = self.document.section(path).filter(|s| !s.is_isometric())?;
         let world = self.world_bounds()?;
         let (d, n) = section.axes();
         let (u, v) = match section.crop {
@@ -591,10 +592,11 @@ impl App {
         }
 
         // sections, drawn on a sheet; elevations, the four at once
-        for kind in [SectionKind::Section, SectionKind::Elevation] {
+        for kind in [SectionKind::Section, SectionKind::Elevation, SectionKind::Isometric] {
             body = body.push(match kind {
                 SectionKind::Section => self.view_group_header(p, kind.key(), l.text("Doorsneden", "Sections")),
                 SectionKind::Elevation => self.view_group_header(p, kind.key(), l.text("Aanzichten", "Elevations")),
+                SectionKind::Isometric => self.view_group_header(p, kind.key(), l.text("Isometrieën", "Isometric views")),
             });
             if self.collapsed_view_groups.contains(kind.key()) { continue; }
             body = self.section_rows(p, body, kind);
@@ -602,6 +604,16 @@ impl App {
                 SectionKind::Section => {
                     let hint = l.text("Een doorsnede teken je op een blad: Doorsnede, dan twee punten op een plattegrond.", "Draw a section on a sheet: Section, then two points on a floor plan.");
                     container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]).into()
+                }
+                SectionKind::Isometric => {
+                    let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
+                    Element::from(
+                        button(row![plus, text(l.text("Isometrie maken", "Make an isometric view")).size(12).color(p.text)].spacing(6).align_y(Center))
+                            .padding([4, 8])
+                            .width(Fill)
+                            .style(move |_, s| p.row_button(s))
+                            .on_press(Message::NewIsometric(l.text("Isometrie", "Isometric"))),
+                    )
                 }
                 SectionKind::Elevation => {
                     let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });

@@ -557,6 +557,10 @@ impl Studio {
                 .enabled(annotatable),
         );
         list.push(
+            Command::new("project.isometric", l.text("Isometrie", "Isometric"), go(Message::NewIsometric(l.text("Isometrie", "Isometric")))).icon(small("view.isometric"), large("view.isometric")).enabled(loaded)
+                .detail(l.text("Maakt een isometrie van het model, om op een blad te zetten", "Makes an isometric view of the model, to place on a sheet")),
+        );
+        list.push(
             Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))
                 .icon(small("drawing.section"), large("drawing.section"))
                 .toggle(app.section_tool && sections)

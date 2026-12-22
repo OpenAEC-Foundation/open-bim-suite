@@ -1,5 +1,6 @@
 //! Drawings: paper, sheets and their export, marks, drafts, hatches, underlays and the drawing of elements.
 
+pub mod isometric;
 pub mod paper;
 pub mod sheets;
 pub mod sheet_export;

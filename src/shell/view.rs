@@ -406,7 +406,7 @@ impl Studio {
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
                 (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
-                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"])]),
+                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"]), smalls(&["project.isometric"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
             ],

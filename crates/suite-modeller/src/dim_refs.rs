@@ -185,7 +185,7 @@ pub impl App {
         if self.document.plan(view).is_some() {
             return Some(Plane::Plan);
         }
-        let s = self.document.section(view)?;
+        let s = self.document.section(view).filter(|s| !s.is_isometric())?;
         let (along, _) = s.axes();
         Some(Plane::Section { from: DVec2::from_array(s.from), along: DVec2::from_array(along) })
     }

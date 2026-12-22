@@ -64,7 +64,11 @@ impl App {
         self.cut_view(&placed.plan);
         let extent = self.cuts.get(&placed.plan).and_then(|c| c.extent).map(|(lo, hi)| [(f64::from(lo[0]) + f64::from(hi[0])) / 2.0, (f64::from(lo[1]) + f64::from(hi[1])) / 2.0]);
         let origin = self.document.view_origin(&placed.plan).or(extent).unwrap_or_default();
-        let section = self.document.sections().iter().find(|s| s.path == placed.plan);
+        let section = self.document.section(&placed.plan);
+        // (an isometric view and a schedule stand anywhere)
+        if section.is_some_and(|s| s.is_isometric()) || self.document.view_presentation(&placed.plan)["schedule"].is_object() {
+            return None;
+        }
         // (along x from left to right: what it shows runs as the plan does)
         let from_x = section.filter(|s| (s.to[1] - s.from[1]).abs() < 1e-6 && s.to[0] > s.from[0]).map(|s| s.from[0]);
         Some(Shown { at: placed.at, origin, scale: placed.scale, plan: section.is_none(), from_x })

@@ -341,7 +341,8 @@ impl App {
     /// length and its crop), upright from the bottom to the top of the model and its levels; the
     /// levels across the model's width along it, 1 m past it on both sides (or its crop).
     pub(crate) fn section_datums(&self, s: &SectionView, grids: &[GridLine]) -> Vec<Datum> {
-        let Some(world) = self.world_bounds() else { return Vec::new() };
+        // (an isometric view shows no grid lines and no levels)
+        let Some(world) = self.world_bounds().filter(|_| !s.is_isometric()) else { return Vec::new() };
         let (along, n) = s.axes();
         let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
         let u_of = |x: f64, y: f64| (x - s.from[0]) * along[0] + (y - s.from[1]) * along[1];

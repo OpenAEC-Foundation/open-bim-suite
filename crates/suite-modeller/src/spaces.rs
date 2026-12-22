@@ -15,6 +15,7 @@
 
 use crate::app::App;
 use crate::labels::LabelsExt;
+use crate::structure::StructureExt2;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
 use glam::{DVec2, Mat4, Vec3};
@@ -477,7 +478,11 @@ pub impl App {
         let library = &self.library;
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
+        let bar_words = self.bar_words();
         self.document.set_plan_tags(|plan| {
+            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words) {
+                return table;
+            }
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
             }

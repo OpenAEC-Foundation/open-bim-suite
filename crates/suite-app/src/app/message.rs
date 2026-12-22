@@ -368,6 +368,10 @@ pub enum Message {
     RemoveSection(Arc<str>),
     /// Make the four elevations of the model, named so (north, east, south, west).
     MakeElevations([&'static str; 4]),
+    /// Makes an isometric view of the model, named with this word, and opens it.
+    NewIsometric(&'static str),
+    /// Turns an isometric view (its path) so that it looks from this corner (0 to 3).
+    IsometricFrom(Arc<str>, usize),
     /// Make a section along a line drawn on a floor plan (plan x, y), named after this word.
     NewSection([f64; 2], [f64; 2], &'static str),
     /// Switch the section tool of the sheets on or off.

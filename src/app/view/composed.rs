@@ -391,6 +391,14 @@ pub impl App {
                 rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
                 rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
             }
+        } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {
+            // seen from which corner
+            let corners = [l.text("Zuidwest", "South-west"), l.text("Zuidoost", "South-east"), l.text("Noordoost", "North-east"), l.text("Noordwest", "North-west")];
+            let choices: Vec<Choice> = corners.iter().enumerate().map(|(k, c)| Choice { key: k.to_string(), label: c.to_string() }).collect();
+            let now = crate::app::drawings::isometric::isometric_corner(s).and_then(|k| choices.get(k).cloned());
+            let at: Arc<str> = Arc::from(path.as_str());
+            let picked = pick_list(choices, now, move |c: Choice| Message::IsometricFrom(at.clone(), c.key.parse().unwrap_or(0))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(row(l.text("Soort", "Kind"), l.text("Isometrie", "Isometric view").into())).push(pick_row(p, l.text("Gezien uit", "Seen from"), picked.into()));
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows

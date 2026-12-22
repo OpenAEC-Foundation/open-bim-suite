@@ -497,6 +497,28 @@ impl Library {
         pile
     }
 
+    /// The templates that each make a sheet of a piece whose trade template is `key`: those that
+    /// build on it and say how their sheet is put together, else `key` itself when it does; else
+    /// the same of the template it builds on.
+    pub fn sheet_templates(&self, key: &str) -> Vec<&ViewTemplate> {
+        for template in self.template_pile(key) {
+            let mut keys: Vec<String> = Vec::new();
+            for t in template::starter().into_iter().chain(self.view_templates.iter().cloned()) {
+                if !keys.contains(&t.key) {
+                    keys.push(t.key);
+                }
+            }
+            let on_it: Vec<&ViewTemplate> = keys.iter().filter_map(|k| self.template_known(k)).filter(|t| t.sheet.is_some() && t.on.as_deref() == Some(template.key.as_str())).collect();
+            if !on_it.is_empty() {
+                return on_it;
+            }
+            if template.sheet.is_some() {
+                return vec![template];
+            }
+        }
+        Vec::new()
+    }
+
     /// The view template `key` of the library, to change.
     pub fn view_template_mut(&mut self, key: &str) -> Option<&mut ViewTemplate> {
         self.view_templates.iter_mut().find(|t| t.key == key)

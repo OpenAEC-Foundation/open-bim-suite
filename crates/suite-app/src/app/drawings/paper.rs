@@ -368,7 +368,7 @@ impl App {
             }
         }
         let kind = if let Some(s) = self.document.section(path) {
-            CutKind::Section { from: s.from, to: s.to, depth: s.depth }
+            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section { from: s.from, to: s.to, depth: s.depth } }
         } else {
             let view = self.document.plan(path)?;
             let (low, high) = self.document.plan_range(view)?;
@@ -395,10 +395,26 @@ impl App {
             }
         }
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
-        let signs = match kind {
+        // the modelled elements hidden in the view: their bars are too
+        let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
+        let without = |app: &App| -> std::collections::HashSet<u64> {
+            app.document.view_hidden(path).into_iter().flat_map(|h| h.iter()).filter_map(|k| match k {
+                crate::units::UnitKey::Element(k) if k.model == slot => Some(k.source),
+                _ => None,
+            }).collect()
+        };
+        let signs = match &kind {
             // the bars' layer switched off in the view: no signs of them
-            CutKind::Section { .. } if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Vec::new(),
-            CutKind::Section { from, to, depth } => self.rebar_signs(from, to, depth),
+            _ if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Vec::new(),
+            &CutKind::Section { from, to, depth } => self.rebar_signs_without(from, to, depth, &without(self)),
+            // an isometric view shows every bar as a line, through the concrete
+            CutKind::Isometric(view) => {
+                let without = without(self);
+                let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
+                self.rebar_lines().into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, [a, b])| [seen(a), seen(b)])
+                    .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect()
+            }
             CutKind::Plan { .. } => Vec::new(),
         };
         Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })
@@ -407,7 +423,7 @@ impl App {
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
     /// else the whole cut, with the points its dimensions measure, around the middle of the
     /// whole cut (the point a placed view's place stands for). Views not cut yet are cut first.
-    pub(crate) fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
+    pub fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
         for view in views {
             self.cut_view(view);
         }

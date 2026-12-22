@@ -1267,6 +1267,8 @@ pub impl App {
                 self.cut_epoch += 1;
             }
             Message::MakeElevations(names) => self.make_elevations(names),
+            Message::NewIsometric(word) => self.new_isometric(word),
+            Message::IsometricFrom(path, corner) => self.isometric_from(&path, corner),
             Message::NewSection(from, to, word) => {
                 self.section_tool = false;
                 self.new_section(from, to, word);

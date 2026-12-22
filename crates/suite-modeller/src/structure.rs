@@ -194,6 +194,7 @@ pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: 
 }
 
 mod legend;
+pub mod tables;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
 /// said.
@@ -346,6 +347,11 @@ pub impl crate::app::App {
         1 + model.iter().take_while(|e| e.id != id).filter_map(|e| crate::element_props::bars_of(model, e)?.ok()).map(|rows| rows.len()).sum::<usize>()
     }
 
+    /// What the bar schedule and its columns are called.
+    fn bar_words(&self) -> [&'static str; 20] {
+        if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words }
+    }
+
     /// The bar schedule (the bending schedule), made again from the model: a row for the top
     /// bars, the bottom bars and the stirrups of every reinforced member and for the equal bars
     /// of every net of a slab or a wall, marked 1, 2, 3 … through the project, with their shape
@@ -353,49 +359,11 @@ pub impl crate::app::App {
     /// selects its element. It comes with the first reinforced element and stays, empty, when
     /// the last one loses its reinforcement.
     fn list_bars(&mut self) {
-        use bim_core::reinforcement::BarKind;
-        let words = if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words };
+        let words = self.bar_words();
         let alone = self.models.len() <= 1;
-        let mut rows = Vec::new();
-        let mut mark = 0;
-        for e in self.modeller.model.iter() {
-            let Some(Ok(bars)) = crate::element_props::bars_of(&self.modeller.model, e) else { continue };
-            for bar in bars {
-                mark += 1;
-                // (an extra by what it is for: additional bars, a starter net)
-                let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
-                let kind = match bar.kind {
-                    BarKind::Top => words[11],
-                    BarKind::Bottom => words[12],
-                    BarKind::Stirrup => words[13],
-                    BarKind::NetBottom => words[14],
-                    BarKind::NetTop => words[15],
-                    BarKind::Extra => words[17],
-                };
-                let kind = sort.unwrap_or(kind);
-                use bim_core::reinforcement::BarShape;
-                let (form, legs) = match bar.shape {
-                    BarShape::Straight => (words[16], None),
-                    BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
-                    BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
-                    BarShape::Starter(a, b) => (words[19], Some((a, b))),
-                };
-                let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-                let cells = [
-                    Some(e.name.clone()),
-                    Some(mark.to_string()),
-                    Some(kind.to_string()),
-                    Some(mm(bar.diameter)),
-                    Some(bar.count.to_string()),
-                    Some(form.to_string()),
-                    legs.map(|(a, _)| mm(a)),
-                    legs.map(|(_, b)| mm(b)),
-                    Some(mm(bar.length)),
-                    Some(format!("{:.1}", bar.weight())),
-                ];
-                rows.push(crate::model::ScheduleRow { cells: cells.into_iter().collect(), elements: if alone { vec![e.id.0] } else { Vec::new() }, ..Default::default() });
-            }
-        }
+        let rows: Vec<_> = tables::bar_rows(&self.modeller.model, &words).into_iter()
+            .map(|(id, cells, _)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { vec![id.0] } else { Vec::new() }, ..Default::default() })
+            .collect();
         let named = std::mem::replace(&mut self.modeller.bar_schedule, words[0].to_string());
         let schedule = crate::model::Schedule { name: words[0].to_string(), title: words[0].to_string(), columns: words[1..11].iter().map(|w| w.to_string()).collect(), rows, computed: true };
         match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {

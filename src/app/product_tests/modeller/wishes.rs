@@ -143,9 +143,12 @@ fn the_drawings_of_an_assembly_stand_apart_and_the_model_in_3d_is_always_listed(
     let (views, assemblies) = (at("Views and sheets"), at("Assemblies"));
     assert!(rows[views..assemblies].iter().any(|r| r.label == "Model in 3D"));
     let paths = |rows: &[suite_modeller::explorer::ExplorerRow]| rows.iter().filter(|r| matches!(r.on_click, ExplorerMessage::View(_) | ExplorerMessage::Sheet(_))).count();
-    // a plan, two sections and the sheet of it, and none of them among the views of the model
-    assert_eq!(paths(&rows[assemblies..]), 4);
-    assert_eq!(paths(&rows[views..assemblies]), app.document.plans().len() - 1);
+    // the views, tables and two sheets of it, and none of them among the views of the model
+    let (plans, sections, sheets) = (app.document.plans(), app.document.sections(), app.document.sheets());
+    let own = |path: &str| app.document.view_presentation(path)["assembly"].as_u64() == Some(id);
+    let of_it = plans.iter().filter(|v| own(&v.path)).count() + sections.iter().filter(|s| own(&s.path)).count() + sheets.len();
+    assert_eq!((paths(&rows[assemblies..]), sheets.len()), (of_it, 2));
+    assert_eq!(paths(&rows[views..assemblies]), plans.iter().filter(|v| !own(&v.path)).count());
 }
 
 #[test]

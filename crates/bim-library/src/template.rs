@@ -24,6 +24,13 @@
 //! gives the answer. A template without a kind of drawing is for every kind, one of scale 0
 //! leaves the view its scale. The program calls them drawing templates.
 //!
+//! **A sheet.** On the last level a template also says how the drawing of a piece is put together
+//! ([`SheetLayout`]): which views stand on its sheet and where, and what is measured and labelled
+//! in them. The drawings of an assembly are made from it without a hand: every template that
+//! builds on the one for what the piece is made of and has a layout gives one sheet
+//! ([`crate::Library::sheet_templates`]), as a formwork and a reinforcement drawing of a concrete
+//! hull.
+//!
 //! In IFCX a view template is a node with its English name and `openaec::viewtemplate` (all of
 //! it). A library holds its view templates ([`crate::Library::view_templates`]).
 
@@ -180,6 +187,81 @@ impl Look {
     }
 }
 
+/// Something that stands on the sheet of a piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SheetPart {
+    /// The plan, cut halfway up.
+    Plan,
+    /// The section along its length.
+    LongSection,
+    /// The section across it.
+    CrossSection,
+    /// The piece from a corner and from above.
+    Isometric,
+    /// The bending schedule of its bars.
+    BarSchedule,
+    /// The list of what is cast in.
+    CastInSchedule,
+}
+
+impl SheetPart {
+    pub const ALL: [SheetPart; 6] = [SheetPart::Plan, SheetPart::LongSection, SheetPart::CrossSection, SheetPart::Isometric, SheetPart::BarSchedule, SheetPart::CastInSchedule];
+
+    /// Its name in Dutch and in English.
+    pub fn name(self, lang: Lang) -> &'static str {
+        let (nl, en) = match self {
+            SheetPart::Plan => ("plattegrond", "plan"),
+            SheetPart::LongSection => ("langsdoorsnede", "long section"),
+            SheetPart::CrossSection => ("dwarsdoorsnede", "cross section"),
+            SheetPart::Isometric => ("isometrie", "isometric view"),
+            SheetPart::BarSchedule => ("buigstaat", "bar schedule"),
+            SheetPart::CastInSchedule => ("instortstaat", "cast-in schedule"),
+        };
+        if lang == Lang::Nl { nl } else { en }
+    }
+
+    /// Whether it is a table, else a view of the piece.
+    pub fn is_schedule(self) -> bool {
+        matches!(self, SheetPart::BarSchedule | SheetPart::CastInSchedule)
+    }
+}
+
+/// How the sheet of a piece is put together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetLayout {
+    /// What stands on it: rows from the top down, each from the left to the right. Those under
+    /// each other stand in one column.
+    pub rows: Vec<Vec<SheetPart>>,
+    /// Whether the faces of its elements and what is cast in are measured in chains; else the
+    /// whole sizes alone.
+    #[serde(default)]
+    pub chains: bool,
+    /// Whether the plan labels the reinforcement of its elements, and what is cast in.
+    #[serde(default)]
+    pub label_bars: bool,
+    #[serde(default)]
+    pub label_cast_in: bool,
+}
+
+impl SheetLayout {
+    /// The parts in words, the rows apart by a slash: "plan, isometric view / long section".
+    pub fn text(&self, lang: Lang) -> String {
+        self.rows.iter().map(|row| row.iter().map(|part| part.name(lang)).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join(" / ")
+    }
+
+    /// The rows `text` names, in Dutch or in English; none when it names something else, one part
+    /// twice, or nothing.
+    pub fn rows_of(text: &str) -> Option<Vec<Vec<SheetPart>>> {
+        let part = |word: &str| SheetPart::ALL.into_iter().find(|p| [Lang::Nl, Lang::En].iter().any(|lang| p.name(*lang).eq_ignore_ascii_case(word)));
+        let words = |row: &str| -> Vec<String> { row.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect() };
+        let rows: Option<Vec<Vec<SheetPart>>> = text.split('/').map(words).filter(|row| !row.is_empty()).map(|row| row.iter().map(|w| part(w)).collect()).collect();
+        let rows = rows.filter(|rows| !rows.is_empty())?;
+        let all: Vec<SheetPart> = rows.iter().flatten().copied().collect();
+        (0..all.len()).all(|k| !all[..k].contains(&all[k])).then_some(rows)
+    }
+}
+
 /// A rule of a view template: the elements a filter takes, and their look.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
@@ -220,6 +302,9 @@ pub struct ViewTemplate {
     /// The key of the drawing set that annotates it, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing_set: Option<String>,
+    /// How the sheet of a piece drawn by it is put together, when it makes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetLayout>,
 }
 
 impl ViewTemplate {
@@ -390,6 +475,7 @@ pub fn starter() -> Vec<ViewTemplate> {
             dimensions: phase >= Final,
             levels: phase >= Final && key != "detail",
             drawing_set: drawing_set.map(str::to_string),
+            sheet: None,
         }
     };
     let mut templates = vec![of(0, Sketch, 200)];
@@ -424,6 +510,7 @@ fn layers() -> Vec<ViewTemplate> {
         dimensions: true,
         levels: true,
         drawing_set: None,
+        sheet: None,
     };
     let drawing = |key: &str, on: &str, nl: &str, en: &str, kind: &str, scale: u32, rules: Vec<Rule>| ViewTemplate {
         kind: kind.into(),
@@ -436,6 +523,15 @@ fn layers() -> Vec<ViewTemplate> {
     let faint = || Look { faint: true, hatched: Some(false), ..Look::default() };
     let pens = |cut: &str, beyond: &str| Look { cut: Some(cut.into()), beyond: Some(beyond.into()), ..Look::default() };
     let hatched = || Look { hatched: Some(true), ..Look::default() };
+    use SheetPart::*;
+    // a piece as it is made: measured in chains, and what is cast in labelled
+    let made = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: true, label_bars: false, label_cast_in: true });
+    // the bars in it: labelled, with the whole sizes of the piece
+    let bars_in = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: false, label_bars: true, label_cast_in: false });
+    let sheet = |of: ViewTemplate, sheet: Option<SheetLayout>| ViewTemplate { sheet, ..of };
+    let formwork = || vec![rule("reinforcement", "wapening", "reinforcement", &BARS, hidden())];
+    // (the bars are what it is about: the concrete round them is thin and not hatched)
+    let reinforcement = || vec![rule("concrete", "beton", "concrete", &BEARING, Look { hatched: Some(false), ..pens("0.25", "0.18") })];
     // (only what the rules name shows)
     let nothing_else = hidden;
     const SERVICES: [&str; 8] = ["IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment", "IfcCableCarrierFitting", "IfcFlowSegment", "IfcFlowTerminal"];
@@ -476,10 +572,10 @@ fn layers() -> Vec<ViewTemplate> {
         layer("fabrication", "general", "fabricage", "fabrication", Look { detail: Some(Detail::Full), hatched: Some(true), ..shown() }, vec![
             rule("rooms", "ruimten en inrichting", "rooms and furnishing", &[&FURNISHING[..], &["IfcSpace"]].concat(), hidden()),
         ]),
-        layer("fabrication-steel", "fabrication", "staal", "steel", nothing_else(), vec![
+        sheet(layer("fabrication-steel", "fabrication", "staal", "steel", nothing_else(), vec![
             rule("steel", "profielen en platen", "sections and plates", &["IfcBeam", "IfcColumn", "IfcMember", "IfcPlate"], pens("0.5", "0.25")),
             rule("connections", "bouten, lassen en hulpstukken", "bolts, welds and accessories", &["IfcFastener", "IfcMechanicalFastener", "IfcDiscreteAccessory", "IfcElementAssembly"], pens("0.35", "0.18")),
-        ]),
+        ]), made(vec![vec![Plan, Isometric], vec![LongSection, CrossSection]])),
         layer("fabrication-concrete", "fabrication", "beton", "concrete", nothing_else(), vec![
             rule("concrete", "beton", "concrete", &BEARING, pens("0.5", "0.25")),
             rule("cast-in", "instortvoorzieningen", "cast-in items", &CAST_IN, pens("0.35", "0.25")),
@@ -488,17 +584,19 @@ fn layers() -> Vec<ViewTemplate> {
         layer("fabrication-prefab-concrete", "fabrication-concrete", "prefab beton", "prefab concrete", shown(), vec![
             rule("piles", "palen", "piles", &["IfcPile"], hidden()),
         ]),
-        layer("fabrication-prefab-concrete-formwork", "fabrication-prefab-concrete", "vormtekening", "formwork drawing", shown(), vec![
-            rule("reinforcement", "wapening", "reinforcement", &BARS, hidden()),
+        sheet(layer("fabrication-prefab-concrete-formwork", "fabrication-prefab-concrete", "vormtekening", "formwork drawing", shown(), formwork()), made(vec![vec![Plan, Isometric], vec![LongSection, CrossSection]])),
+        sheet(layer("fabrication-prefab-concrete-reinforcement", "fabrication-prefab-concrete", "wapeningstekening", "reinforcement drawing", shown(), reinforcement()), bars_in(vec![vec![Plan, BarSchedule], vec![LongSection, CrossSection]])),
+        // a hull: a floor with walls round it, watertight, that floats
+        layer("fabrication-prefab-concrete-hull", "fabrication-prefab-concrete", "betonbak", "concrete hull", shown(), vec![
+            rule("above", "wat op de bak staat", "what stands on the hull", &["IfcRoof", "IfcCovering", "IfcCurtainWall", "IfcDoor", "IfcWindow"], hidden()),
         ]),
-        layer("fabrication-prefab-concrete-reinforcement", "fabrication-prefab-concrete", "wapeningstekening", "reinforcement drawing", shown(), vec![
-            rule("concrete", "beton", "concrete", &BEARING, Look { hatched: Some(false), ..pens("0.25", "0.18") }),
-        ]),
-        layer("fabrication-wood", "fabrication", "houtskeletbouw", "wood framing", nothing_else(), vec![
+        sheet(layer("fabrication-prefab-concrete-hull-formwork", "fabrication-prefab-concrete-hull", "vormtekening", "formwork drawing", shown(), formwork()), made(vec![vec![Plan, Isometric, CastInSchedule], vec![LongSection, CrossSection]])),
+        sheet(layer("fabrication-prefab-concrete-hull-reinforcement", "fabrication-prefab-concrete-hull", "wapeningstekening", "reinforcement drawing", shown(), reinforcement()), bars_in(vec![vec![Plan, Isometric, BarSchedule], vec![LongSection, CrossSection]])),
+        sheet(layer("fabrication-wood", "fabrication", "houtskeletbouw", "wood framing", nothing_else(), vec![
             rule("framing", "stijlen, regels en balken", "studs, plates and beams", &["IfcMember", "IfcBeam", "IfcColumn"], pens("0.5", "0.25")),
             rule("panels", "elementen en beplating", "panels and sheathing", &["IfcWall", "IfcSlab", "IfcRoof", "IfcPlate", "IfcCovering"], pens("0.35", "0.18")),
             rule("connections", "verbindingsmiddelen", "fixings", &["IfcFastener", "IfcMechanicalFastener", "IfcDiscreteAccessory"], pens("0.25", "0.18")),
-        ]),
+        ]), made(vec![vec![Plan, Isometric], vec![LongSection, CrossSection]])),
     ]
 }
 
@@ -547,6 +645,29 @@ mod tests {
         assert!(templates.iter().filter(|t| t.kind == "detail").all(|t| t.scale == 5 && t.phase >= Phase::Final));
         assert_eq!((template("floor-plan-do-100").name(Lang::Nl), template("section-uo-50").name(Lang::En)), ("plattegrond DO 1:100", "section UO 1:50"));
         assert_eq!(Phase::ALL.map(Phase::code), ["SO", "VO", "DO", "OV", "TO", "UO"]);
+    }
+
+    #[test]
+    fn a_hull_has_a_formwork_and_a_reinforcement_drawing_each_with_its_sheet() {
+        let library = crate::Library::starter();
+        let keys = |of: &str| library.sheet_templates(of).iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys("fabrication-prefab-concrete-hull"), ["fabrication-prefab-concrete-hull-formwork", "fabrication-prefab-concrete-hull-reinforcement"]);
+        assert_eq!(keys("fabrication-prefab-concrete"), ["fabrication-prefab-concrete-formwork", "fabrication-prefab-concrete-reinforcement"]);
+        assert_eq!(keys("fabrication-steel"), ["fabrication-steel"]);
+        assert!(keys("architecture").is_empty());
+        // both show the piece from a corner; the bars are on the second alone
+        let drawings = library.sheet_templates("fabrication-prefab-concrete-hull");
+        for (t, bars) in drawings.iter().zip([false, true]) {
+            let sheet = t.sheet.as_ref().unwrap();
+            assert!(sheet.rows.iter().flatten().any(|p| *p == SheetPart::Isometric));
+            assert_eq!((sheet.label_bars, sheet.chains), (bars, !bars));
+            assert_eq!(layered_look(&library.template_pile(&t.key), &element("IfcReinforcingBar")).hidden, !bars);
+        }
+        // the layout in words, and back
+        let sheet = drawings[0].sheet.as_ref().unwrap();
+        assert_eq!(sheet.text(Lang::Nl), "plattegrond, isometrie, instortstaat / langsdoorsnede, dwarsdoorsnede");
+        assert_eq!(SheetLayout::rows_of(&sheet.text(Lang::En)), Some(sheet.rows.clone()));
+        assert!(SheetLayout::rows_of("plan, plan").is_none() && SheetLayout::rows_of("plan, roof").is_none() && SheetLayout::rows_of(" / ").is_none());
     }
 
     #[test]

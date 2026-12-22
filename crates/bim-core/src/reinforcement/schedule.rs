@@ -929,6 +929,15 @@ impl Nets {
         Ok(bars)
     }
 
+    /// The centre lines of the legs of the bars of [`Nets::bent`], in the element's own frame.
+    pub fn bent_lines(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], footing: Option<&Footing>) -> Result<Vec<BarLine>, Refusal> {
+        let crate::element::PlanarForm::Wall { start, end, base, .. } = &def.form else { return Ok(Vec::new()) };
+        let along = (*end - *start).normalize_or_zero();
+        let bars = self.bent(def, openings, extras, footing)?;
+        let place = |bar: &BentBar, p: glam::DVec2| (*start + along * bar.along + along.perp() * p.x).extend(base + p.y);
+        Ok(bars.iter().flat_map(|bar| bar.path.windows(2).map(|leg| BarLine { a: place(bar, leg[0]), b: place(bar, leg[1]), diameter: bar.diameter, stirrup: false })).collect())
+    }
+
     /// The bars of [`Nets::bent`] as round rods in the element's own frame, one for each leg of
     /// a bar (the bends are not made).
     pub fn bent_solids(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], footing: Option<&Footing>) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {

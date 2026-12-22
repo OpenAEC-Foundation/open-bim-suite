@@ -138,6 +138,14 @@ pub impl App {
                                 template.scale = scale;
                             }
                         }
+                        // taken once every word is a part; until then it stays as typed
+                        Field::Sheet if typed.trim().is_empty() => template.sheet = None,
+                        Field::Sheet => {
+                            if let Some(rows) = bim_library::template::SheetLayout::rows_of(&typed) {
+                                let usual = bim_library::template::SheetLayout { chains: true, ..Default::default() };
+                                template.sheet.get_or_insert(usual).rows = rows;
+                            }
+                        }
                     }
                     self.view_template_view.typing = Some((field, typed));
                 }
@@ -153,6 +161,15 @@ pub impl App {
                         Flag::Dimensions => template.dimensions = on,
                         Flag::Levels => template.levels = on,
                         Flag::Hatched => template.otherwise.hatched = Some(on),
+                        Flag::Chains | Flag::LabelBars | Flag::LabelCastIn => {
+                            if let Some(sheet) = &mut template.sheet {
+                                match flag {
+                                    Flag::Chains => sheet.chains = on,
+                                    Flag::LabelBars => sheet.label_bars = on,
+                                    _ => sheet.label_cast_in = on,
+                                }
+                            }
+                        }
                         Flag::Shown(rule) => {
                             if let Some(rule) = template.rules.iter_mut().find(|r| r.key == rule) {
                                 rule.look.hidden = !on;
@@ -322,6 +339,20 @@ pub impl App {
         } else {
             let copy = l.text("Kopieer naar het project", "Copy to the project");
             pane = pane.push(button(text(copy).size(12)).padding([5, 10]).style(move |_, s| p.primary_button(s)).on_press(message(ViewTemplateMessage::Copy(template.key.clone()))));
+        }
+        // the sheet of a piece drawn by it: what stands on it, in rows from the top down
+        let words = template.sheet.as_ref().map(|s| s.text(lang)).unwrap_or_default();
+        if project {
+            pane = pane.push(caption(l.text("Blad van een element (rijen met /)", "Sheet of a piece (rows with /)")));
+            let typed = self.view_template_view.typing.as_ref().filter(|(f, _)| *f == Field::Sheet).map_or(words, |(_, typed)| typed.clone());
+            pane = pane.push(text_input(l.text("plattegrond, isometrie / langsdoorsnede", "plan, isometric view / long section"), &typed).on_input(|typed| Message::ViewTemplate(ViewTemplateMessage::Typed(Field::Sheet, typed))).size(12).padding([3, 6]));
+            if let Some(sheet) = &template.sheet {
+                pane = pane.push(tick(l.text("maatketens", "chains of dimensions"), sheet.chains, Flag::Chains));
+                pane = pane.push(tick(l.text("wapening labelen", "label the reinforcement"), sheet.label_bars, Flag::LabelBars));
+                pane = pane.push(tick(l.text("instortvoorzieningen labelen", "label what is cast in"), sheet.label_cast_in, Flag::LabelCastIn));
+            }
+        } else if template.sheet.is_some() {
+            pane = pane.push(line(format!("{}: {words}", l.text("Blad van een element", "Sheet of a piece"))));
         }
         pane = pane.push(caption(l.text("Regels, in volgorde", "Rules, in order")));
         for (k, rule) in template.rules.iter().enumerate() {

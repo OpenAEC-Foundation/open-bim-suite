@@ -70,7 +70,8 @@ pub fn document_views(doc: &Document, cut: &dyn Fn(&str) -> Option<Arc<Cut>>, bo
         out.frame([world([lo[0], lo[1], z]), world([hi[0], lo[1], z]), world([hi[0], hi[1], z]), world([lo[0], hi[1], z])]);
         out.labels.push((plan.name.clone(), world([lo[0], hi[1], z])));
     }
-    for section in doc.sections() {
+    // (an isometric view is a picture of the model, not a plane in it)
+    for section in doc.sections().iter().filter(|s| !s.is_isometric()) {
         let (along, _) = section.axes();
         let run = (section.to[0] - section.from[0]).hypot(section.to[1] - section.from[1]);
         let at = |u: f64, v: f64| world([section.from[0] + along[0] * u, section.from[1] + along[1] * u, v]);
@@ -168,8 +169,7 @@ pub fn projected(doc: &Document, path: &str, cut: Option<&Cut>) -> Views3d {
         let Some(z) = doc.level(&plan.level).map(|l| l.elevation) else { return out };
         lay(plan.crop, &plan.lines, &plan.notes, &plan.dimensions, &|p| world([p[0], p[1], z]));
     } else if let Some(section) = doc.sections().iter().find(|s| s.path == path) {
-        let (along, _) = section.axes();
-        lay(section.crop, &section.lines, &section.notes, &section.dimensions, &|p| world([section.from[0] + along[0] * p[0], section.from[1] + along[1] * p[0], p[1]]));
+        lay(section.crop, &section.lines, &section.notes, &section.dimensions, &|p| world(section.place(p)));
     }
     out
 }

@@ -5,16 +5,18 @@
 
 use crate::app::{App, Message};
 use crate::document::PlanKind;
-use crate::drawing::{ceiling_at, plan_at, section_at, structural_at, Cut, Ink, Shown};
+use crate::drawing::{ceiling_at, isometric_at, plan_at, section_at, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
 use crate::model::Model;
 use iced::Task;
 use std::sync::Arc;
 
 /// What a view cuts through.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) enum CutKind {
     Section { from: [f64; 2], to: [f64; 2], depth: f64 },
+    /// Nothing: the model from a corner, as this isometric view sees it.
+    Isometric(Box<crate::document::SectionView>),
     Plan { kind: PlanKind, low: f64, high: f64 },
 }
 
@@ -74,12 +76,13 @@ impl CutJob {
         // the pieces joined elements of one material make: the seams within one are not drawn
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
         let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &dyn Fn(usize, u32) -> bool), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &dyn Fn(usize, u32) -> Option<usize>, inks.as_slice())) };
-        let mut cut = match kind {
-            CutKind::Section { from, to, depth } => section_at(&model, shown, from, to, depth),
-            CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
+        let mut cut = match &kind {
+            &CutKind::Section { from, to, depth } => section_at(&model, shown, from, to, depth),
+            CutKind::Isometric(view) => isometric_at(&model, shown, view),
+            &CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
             // a structural plan looks through the floor: what lies under it is drawn dashed
-            CutKind::Plan { kind: PlanKind::Structural, low, high } => structural_at(&model, shown, low as f32, high as f32),
-            CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
+            &CutKind::Plan { kind: PlanKind::Structural, low, high } => structural_at(&model, shown, low as f32, high as f32),
+            &CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
         };
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
@@ -95,9 +98,13 @@ impl CutJob {
 }
 
 impl CutKind {
-    fn project_axis(self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
+    fn project_axis(&self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
         use glam::{DVec2, DVec3};
-        let (points, low, high) = match self {
+        let (points, low, high) = match *self {
+            Self::Isometric(ref view) => {
+                let [a, b] = axis.map(|p| view.seen(p.to_array()).map(|v| v as f32));
+                return ((a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).then_some([a, b]);
+            }
             Self::Plan { low, high, .. } => (axis, low, high),
             Self::Section { from, to, depth } => {
                 let origin = DVec2::from_array(from);

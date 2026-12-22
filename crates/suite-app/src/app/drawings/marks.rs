@@ -419,9 +419,8 @@ impl App {
             let cut = self.document.cut_height(plan)?;
             return Some(DrawingFrame { origin: Vec3::new(0.0, 0.0, cut as f32), u: Vec3::X, v: Vec3::Y });
         }
-        let s = self.document.section(path)?;
-        let (along, _) = s.axes();
-        Some(DrawingFrame { origin: Vec3::new(s.from[0] as f32, s.from[1] as f32, 0.0), u: Vec3::new(along[0] as f32, along[1] as f32, 0.0), v: Vec3::Z })
+        let [origin, u, v] = self.document.section(path)?.frame().map(|p| Vec3::from(p.map(|x| x as f32)));
+        Some(DrawingFrame { origin, u, v })
     }
 
     /// Symbols can represent elements outside the 3D cut or on a deliberately
@@ -947,7 +946,7 @@ impl App {
                 }
             }
             (xs, ys)
-        } else if let Some(s) = self.document.section(view) {
+        } else if let Some(s) = self.document.section(view).filter(|s| !s.is_isometric()) {
             let (along, _) = s.axes();
             let us = grids.iter().filter_map(|g| {
                 // where the grid crosses the section's line, as u along it

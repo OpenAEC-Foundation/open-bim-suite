@@ -34,6 +34,7 @@ impl App {
         Some(match self.document.section(path)?.kind {
             SectionKind::Section => (View::Section, "section"),
             SectionKind::Elevation => (View::Elevation, "elevation"),
+            SectionKind::Isometric => (View::Model, "model"),
         })
     }
 

@@ -11741,6 +11741,7 @@ mod studios;
 mod sketch_lines;
 mod installation;
 mod groups;
+mod isometric;
 mod wishes;
 pub mod stair_studio {
     use crate::app::ext::*;

@@ -1114,6 +1114,8 @@ pub enum ViewTemplateMessage {
 pub enum Field {
     Name,
     Scale,
+    /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
+    Sheet,
 }
 
 /// Something of the picked template that is on or off.
@@ -1123,6 +1125,10 @@ pub enum Flag {
     Levels,
     /// Whether what no rule takes is hatched where it is cut.
     Hatched,
+    /// Of the sheet of a piece: measured in chains, the bars labelled, what is cast in labelled.
+    Chains,
+    LabelBars,
+    LabelCastIn,
     /// Whether the elements of a rule (its key) show.
     Shown(String),
     /// Whether the elements of a rule (its key) are drawn faint.

@@ -34,7 +34,9 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::level_added`].
     pub level_added: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::rebar_signs`].
-    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64) -> Vec<crate::drawing::Segment>,
+    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64, &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment>,
+    /// Provided by the Modeller; see [`App::rebar_lines`].
+    pub rebar_lines: fn(&App) -> Vec<(u64, [glam::DVec3; 2])>,
     /// Provided by the Modeller; see [`App::selected_modelled`].
     pub selected_modelled: fn(&App) -> Vec<ElementId>,
     /// Provided by the Modeller; see [`App::select_modelled`].
@@ -215,7 +217,17 @@ impl App {
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
     pub fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
-        (hooks().rebar_signs)(self, from, to, depth)
+        self.rebar_signs_without(from, to, depth, &Default::default())
+    }
+
+    /// The same, those of the modelled elements `without` left out.
+    pub(crate) fn rebar_signs_without(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
+        (hooks().rebar_signs)(self, from, to, depth, without)
+    }
+
+    /// The centre lines of the bars in every reinforced element of the model, by the element.
+    pub fn rebar_lines(&self) -> Vec<(u64, [glam::DVec3; 2])> {
+        (hooks().rebar_lines)(self)
     }
 
     /// Makes the index of the work packages of the model shown again.

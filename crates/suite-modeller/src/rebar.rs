@@ -230,7 +230,7 @@ pub impl App {
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
         let (from, to) = (DVec2::from(from), DVec2::from(to));
         let run = from.distance(to);
         let Some(way) = (to - from).try_normalize() else { return Vec::new() };
@@ -238,13 +238,11 @@ pub impl App {
         let seen = |p: DVec3| DVec3::new((p.truncate() - from).dot(way), p.z, (p.truncate() - from).dot(way.perp()));
         let model = &self.modeller.model;
         let mut signs = Vec::new();
-        for e in model.iter() {
-            let lines = match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
-                (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras),
-                (Shape::Planar(p), _, Some(n)) => n.lines(&p, &model.openings_of(e.id), &e.extras),
-                _ => continue,
-            };
-            let Ok(lines) = lines else { continue };
+        for e in model.iter().filter(|e| !without.contains(&e.id.0)) {
+            let lines = bar_lines(model, e);
+            if lines.is_empty() {
+                continue;
+            }
             let lines: Vec<(DVec3, DVec3, f64, bool)> = lines.iter().map(|l| (seen(l.a), seen(l.b), l.diameter, l.stirrup)).collect();
             // the plane goes through it, within the line's ends
             let ends = lines.iter().flat_map(|l| [l.0, l.1]);
@@ -284,5 +282,27 @@ pub impl App {
             }
         }
         signs
+    }
+
+    /// The centre lines of the bars in every reinforced element of the model, by the element.
+    fn rebar_lines_impl(&self) -> Vec<(u64, [DVec3; 2])> {
+        let model = &self.modeller.model;
+        model.iter().flat_map(|e| bar_lines(model, e).into_iter().map(|l| (e.id.0, [l.a, l.b]))).collect()
+    }
+}
+
+/// The centre lines of the bars in `e`, in the project's frame: a member's bars and stirrups, or
+/// the nets of a slab or a wall with its starter bars and hairpins. None when it has none, or
+/// when they do not fit.
+fn bar_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::reinforcement::BarLine> {
+    match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
+        (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras).unwrap_or_default(),
+        (Shape::Planar(p), _, Some(n)) => {
+            let openings = model.openings_of(e.id);
+            let mut lines = n.lines(&p, &openings, &e.extras).unwrap_or_default();
+            lines.extend(n.bent_lines(&p, &openings, &e.extras, model.footing_of(e).as_ref()).unwrap_or_default());
+            lines
+        }
+        _ => Vec::new(),
     }
 }

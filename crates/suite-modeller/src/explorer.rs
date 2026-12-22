@@ -308,6 +308,7 @@ pub impl App {
             ("views-plans", l.text("Plattegronden", "Floor plans"), plans),
             ("views-sections", l.text("Doorsneden", "Sections"), sections(SectionKind::Section)),
             ("views-elevations", l.text("Aanzichten", "Elevations"), sections(SectionKind::Elevation)),
+            ("views-isometric", l.text("Isometrieën", "Isometric views"), sections(SectionKind::Isometric)),
             ("views-3d", l.text("3D-weergaven", "3D views"), views_3d),
             ("views-sheets", l.text("Tekenbladen", "Sheets"), sheets),
         ];
