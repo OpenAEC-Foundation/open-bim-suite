@@ -69,6 +69,8 @@ pub struct Modeller {
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
+    /// The list of connectors in the right pane (see `connectors`).
+    pub connectors: crate::app::kinds::modeller::connectors::ConnectorPick,
     pub rebar_on: Option<ElementId>,
     /// Where the stretch or the line under way would end with a click where the cursor is
     /// (see `rebar::App::rebar_place`): the preview runs to it.
@@ -855,6 +857,8 @@ pub enum ElementField {
     Bolt,
     Hole,
     BoltRows,
+    /// A size of a connector of the catalogue, as its field shows it (millimetres).
+    Joint(bim_library::joint::Param),
     /// A concrete member's reinforcement: its cover, the number and diameter of its top and
     /// bottom bars, and its stirrups' diameter and spacing.
     Cover,
@@ -1739,6 +1743,41 @@ pub enum LevelEditError {
     Level(LevelError),
     /// An element of the level cannot be made at the new elevation.
     Element(bim_core::Refusal),
+}
+}
+
+pub mod connectors {
+use bim_library::joint::Material;
+use openaec_ui::Language;
+
+/// The list of connectors of the catalogue: whether it is open and what it shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConnectorPick {
+    pub open: bool,
+    /// The words it is searched with.
+    pub typed: String,
+    /// For how many members it shows them, and of what: as chosen (none of them for all), or
+    /// as what is selected has it.
+    pub members: Option<Option<u8>>,
+    pub of: Option<Option<Material>>,
+    /// The connector picked (its key) that waits for its members to be selected.
+    pub wanted: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectorMessage {
+    /// Opens the list, or closes it.
+    Open(bool),
+    Typed(String),
+    /// Show those for so many members, or for any number.
+    Members(Option<u8>),
+    /// Show those of a material, or of all.
+    Of(Option<Material>),
+    /// The connector with this key: of the members selected, or kept until they are. Named in
+    /// the language of the interface.
+    Pick(String, Language),
+    /// The other of the two members of the connector selected runs through.
+    Turn,
 }
 }
 

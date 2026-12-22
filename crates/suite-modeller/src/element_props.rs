@@ -220,6 +220,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => Some(e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => Some(j.shown(p)),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => Some(e.thickness),
             F::PlateMargin => Some(e.edge),
@@ -371,6 +372,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => set(&mut e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => *j = j.typed(p, v)?,
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => set(&mut e.thickness),
             F::PlateMargin => set(&mut e.edge),
@@ -413,6 +415,9 @@ pub impl App {
         }
         if field == ElementField::Name {
             return e.name.clone();
+        }
+        if let (ElementField::Joint(p), Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. })) = (field, &e.shape) {
+            return crate::connectors::shown(j, p);
         }
         if let Some(text) = self.pile_field_text(e, field).or_else(|| self.zone_field_text(e, field)) {
             return text;
@@ -1226,8 +1231,12 @@ pub impl App {
         // a wall: how it is joined to the walls it meets
         rows = rows.push(self.wall_joint_rows(e, p, l));
         // a join: its kind to choose, and an end plate's sizes
+        if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) = &shape {
+            let Shape::Connection(c) = &shape else { return None };
+            rows = rows.push(self.connector_rows(p, l, c, *j));
+        }
         if let Shape::Connection(c) = &shape {
-            if c.kind != ConnectionKind::Cut {
+            if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) {
                 let choice = |label: &str, kind: ConnectionKind| {
                     let on = std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind);
                     a11y::named(button(text(label.to_string()).size(12))
@@ -1311,6 +1320,8 @@ pub impl App {
                         _=>rows
                     }
                 } else {
+                    let library = l.text("Kies uit de catalogus…", "Pick from the catalogue…");
+                    rows = rows.push(a11y::named(button(text(library).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true))), a11y::Role::Button, library));
                     rows=rows.push(row![choice(l.text("Kopplaat","End plate"),ConnectionKind::EndPlate(bim_core::join::EndPlate::default())),
                         choice(l.text("Lip","Fin plate"),ConnectionKind::FinPlate(bim_core::join::FinPlate::default()))].spacing(4))
                         .push(row![choice(l.text("Stomp","Butt"),ConnectionKind::Butt),choice(l.text("Stomp op profiel","Butt to profile"),ConnectionKind::ButtToProfile)].spacing(4))

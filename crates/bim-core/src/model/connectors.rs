@@ -1,0 +1,348 @@
+//! The connectors of the catalogue in a model: one parametric connection of one to four members
+//! (see [`crate::connector`]). One of a single member (a cap, a base plate, a stiffener) names
+//! that member as its primary and its secondary.
+use super::*;
+use crate::precast::{self, Block};
+use bim_library::joint::{Form, Joint, Param};
+
+/// The elements of a connector as the kernel takes them.
+enum Joined {
+    Members(Vec<Member>),
+    /// Slabs and walls, by their outlines.
+    Blocks(Vec<Block>),
+    /// The joints between the slabs of one floor.
+    Floor(Vec<[Block; 2]>),
+}
+
+impl Joined {
+    fn cuts(&self, j: &Joint) -> Result<JoinResult, Refusal> {
+        match self {
+            Joined::Members(m) => connector::cuts(j, m),
+            Joined::Blocks(b) => precast::cuts(j, b),
+            Joined::Floor(seams) => precast::in_floor(j, seams),
+        }
+    }
+
+    fn fitted(&self, j: &Joint) -> Result<Joint, Refusal> {
+        match self {
+            Joined::Members(m) => connector::fitted(j, m),
+            Joined::Blocks(b) => precast::fitted(j, b),
+            Joined::Floor(seams) => {
+                let two = precast::between(j);
+                seams.iter().find_map(|s| precast::fitted(&two, s).ok()).map(|fits| fits.joining(1)).ok_or(Refusal::BoltsDoNotFit)
+            }
+        }
+    }
+}
+
+impl Model {
+    /// What the connector `j` of `c` does to its members, in the frame of tile (0, 0).
+    pub(super) fn connector_join(&self, c: &ConnectionDef, j: &Joint) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
+        let ids: Vec<ElementId> = if j.members == 1 { vec![c.primary] } else { c.members().collect() };
+        let single = c.primary == c.secondary && c.others.is_empty();
+        if single != (j.members == 1) || ids.len() != usize::from(j.members) {
+            return Err(Refusal::TwoMembers);
+        }
+        let result = self.connector_members(&ids, j)?.cuts(j)?;
+        Ok((ids, result))
+    }
+
+    /// What the connectors between precast slabs and walls take out of element `id`, a planar
+    /// one or a system, in its tile's frame.
+    pub(super) fn recesses(&self, element: &Element) -> Vec<Solid> {
+        let offset = self.grid.offset(TileKey::default(), element.tile);
+        let mut all = Vec::new();
+        for e in self.connections_of(element.id) {
+            let Shape::Connection(c) = &e.shape else { continue };
+            let ConnectionKind::Joint(j) = &c.kind else { continue };
+            if !precast::joins_blocks(j.form) {
+                continue;
+            }
+            let Ok((ids, made)) = self.connector_join(c, j) else { continue };
+            all.extend(made.removals.into_iter().filter(|(k, _)| ids.get(*k) == Some(&element.id)).map(|(_, s)| s.translated(offset)));
+        }
+        all
+    }
+
+    /// Element `id` as a block a connector between precast slabs and walls joins: a wall, a level
+    /// slab, a floor system, or a straight member that lies level or stands upright.
+    fn block(&self, id: ElementId) -> Result<Block, Refusal> {
+        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let offset = self.grid.origin(e.tile);
+        let at = |b: Block| Block { outline: b.outline.iter().map(|p| *p + offset.truncate()).collect(), bottom: b.bottom + offset.z, top: b.top + offset.z };
+        match &e.shape {
+            Shape::Planar(p) => match &p.form {
+                PlanarForm::Wall { start, end, base, height } => Ok(at(Block::strip(*start, *end, p.total_thickness(), *base, base + height))),
+                PlanarForm::Slab { outline, top, slope: None, .. } => Ok(at(Block::new(outline.clone(), top - p.total_thickness(), *top))),
+                _ => Err(Refusal::NotLinear),
+            },
+            Shape::System(s) => crate::system::deck(s).map(at).ok_or(Refusal::NotLinear),
+            Shape::Linear(_) if self.kind_of(id).is_some_and(LinearKind::is_member) => Block::of(&Member::of(&self.member(id)?)?).ok_or(Refusal::NotLinear),
+            _ => Err(Refusal::NotLinear),
+        }
+    }
+
+    /// The members `ids` as a connector `j` takes them: structural members, each once; for a base
+    /// plate the first may be the slab under the column's foot.
+    fn connector_members(&self, ids: &[ElementId], j: &Joint) -> Result<Joined, Refusal> {
+        if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
+            return Err(Refusal::SameMember);
+        }
+        if precast::joins_blocks(j.form) {
+            if let [only] = ids {
+                let e = self.elements.get(only).ok_or(Refusal::Missing)?;
+                let Shape::System(s) = &e.shape else { return Err(Refusal::NotLinear) };
+                let offset = self.grid.origin(e.tile);
+                let at = |b: Block| Block { outline: b.outline.iter().map(|p| *p + offset.truncate()).collect(), bottom: b.bottom + offset.z, top: b.top + offset.z };
+                return Ok(Joined::Floor(crate::system::slab_seams(s).into_iter().map(|pair| pair.map(at)).collect()));
+            }
+            return ids.iter().map(|id| self.block(*id)).collect::<Result<_, _>>().map(Joined::Blocks);
+        }
+        ids.iter()
+            .enumerate()
+            .map(|(k, &id)| {
+                let on_slab = k == 0 && j.form == Form::Foot && ids.len() == 2 && self.member(id) == Err(Refusal::NotLinear);
+                let def = if on_slab {
+                    self.slab_under(id, &self.member(ids[1])?)?
+                } else {
+                    let def = self.member(id)?;
+                    if !self.kind_of(id).is_some_and(LinearKind::is_member) {
+                        return Err(Refusal::NotLinear);
+                    }
+                    def
+                };
+                Member::of(&def)
+            })
+            .collect::<Result<_, _>>()
+            .map(Joined::Members)
+    }
+
+    /// The order of `ids` and the sizes with which the connector `j` can be made of them: the
+    /// order given where it goes, else one in which it does (a beam picked before its column);
+    /// the sizes of `j` where they fit, else the nearest that do ([`connector::fitted`]). The
+    /// reason it cannot be made in the order given where it goes in none.
+    pub fn connector_for(&self, ids: &[ElementId], j: &Joint) -> Result<(Vec<ElementId>, Joint), Refusal> {
+        if ids.is_empty() || ids.len() != usize::from(j.members) {
+            return Err(Refusal::TwoMembers);
+        }
+        let mut orders = vec![Vec::new()];
+        for _ in ids {
+            orders = orders.iter().flat_map(|o: &Vec<ElementId>| ids.iter().filter(|id| !o.contains(id)).map(|id| o.iter().copied().chain([*id]).collect()).collect::<Vec<_>>()).collect();
+        }
+        if orders.is_empty() {
+            return Err(Refusal::SameMember);
+        }
+        let mut first = None;
+        let mut sized = Vec::new();
+        for order in orders {
+            let made = self.connector_members(&order, j).and_then(|members| members.cuts(j).map_err(|why| {
+                if why == Refusal::BoltsDoNotFit {
+                    sized.push((order.clone(), members));
+                }
+                why
+            }));
+            match made {
+                Ok(_) => return Ok((order, *j)),
+                Err(why) => _ = first.get_or_insert(why),
+            }
+        }
+        for (order, members) in sized {
+            if let Ok(fits) = members.fitted(j) {
+                return Ok((order, fits));
+            }
+        }
+        Err(first.unwrap_or(Refusal::NotTouching))
+    }
+
+    /// Joins `ids` (one to four members, in any order) with the connector `j`, named `name`, in
+    /// the place of the connections that joined just these before. Returns the connection and
+    /// the connector as it was made: smaller where the members are too small for `j`.
+    pub fn connect_with(&mut self, ids: &[ElementId], j: &Joint, name: &str) -> Result<(ElementId, Joint), Refusal> {
+        let (order, made) = self.connector_for(ids, j)?;
+        let kind = ConnectionKind::Joint(made);
+        let id = if let [only] = order[..] {
+            self.connect_single(only, made, name)?
+        } else {
+            self.connect_node(&order, kind, name)?
+        };
+        Ok((id, made))
+    }
+
+    /// A connector of one member: in the place of one of the same form at the same end.
+    fn connect_single(&mut self, id: ElementId, made: Joint, name: &str) -> Result<ElementId, Refusal> {
+        let shape = Shape::Connection(ConnectionDef::new(ConnectionKind::Joint(made), id, id));
+        let same = self.connections_of(id).find(|e| matches!(&e.shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Joint(o) if o.members == 1 && o.form == made.form && o.on(Param::AtStart) == made.on(Param::AtStart)))).cloned();
+        let mut next = self.clone();
+        let joint = match same {
+            Some(mut e) => {
+                (e.shape, e.name) = (shape, name.into());
+                let id = e.id;
+                next.replace(e)?;
+                id
+            }
+            None => next.add(Element::in_project(&self.grid, name, self.elements[&id].level.clone(), shape))?,
+        };
+        if next.evaluate(id)?.is_empty() {
+            return Err(Refusal::TooShortForFitting);
+        }
+        *self = next;
+        Ok(joint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SystemDef;
+    use bim_library::joint::{catalogue, entry};
+
+    fn model_of(j: &Joint) -> (Model, Vec<ElementId>) {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        // one for the joints of a floor: a floor of three slabs
+        if precast::joins_blocks(j.form) && j.members == 1 {
+            let id = m.add(Element::in_project(&grid, "floor", None, Shape::System(floor(3.6, 6.0)))).unwrap();
+            return (m, vec![id]);
+        }
+        let ids = connector::example(j).into_iter().map(|l| m.add(Element::in_project(&grid, "m", None, Shape::Linear(l))).unwrap()).collect();
+        (m, ids)
+    }
+
+    #[test]
+    fn every_connector_joins_the_members_of_a_model_picked_in_any_order() {
+        let wrong: Vec<String> = std::thread::scope(|scope| {
+            let work: Vec<_> = (0..4)
+                .map(|t| {
+                    scope.spawn(move || {
+                        catalogue()
+                            .iter()
+                            .skip(t)
+                            .step_by(4)
+                            .filter_map(|e| {
+                                let (mut m, mut ids) = model_of(&e.joint);
+                                ids.reverse();
+                                let (joint, made) = match m.connect_with(&ids, &e.joint, "C") {
+                                    Ok(done) => done,
+                                    Err(why) => return Some(format!("{}: {why:?}", e.key)),
+                                };
+                                if made.members != e.joint.members || ids.iter().any(|id| m.connections_of(*id).count() != 1) {
+                                    return Some(format!("{}: not one connection", e.key));
+                                }
+                                // it stays when the joins are looked over, and comes back from a file as it was
+                                m.update_joins("J", Some(&ids));
+                                let Some(kept) = m.get(joint) else { return Some(format!("{}: gone", e.key)) };
+                                let text = serde_json::to_string(kept).unwrap();
+                                (serde_json::from_str::<Element>(&text).ok().as_ref() != Some(kept)).then(|| format!("{}: not read back", e.key))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+        });
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// A floor of 200 thick hollow-core slabs with its top at 0.
+    fn floor(length: f64, span: f64) -> SystemDef {
+        let library = bim_library::Library::starter();
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height: span, spacing: DVec2::ONE, member: DVec2::splat(0.05), panel: 0.1, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        s.laid(library.system_type("system.hollow-core-200").unwrap()).unwrap()
+    }
+
+    fn volume(m: &Model, id: ElementId) -> f64 {
+        m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum()
+    }
+
+    #[test]
+    fn a_hammerhead_recess_is_taken_out_of_the_slabs_of_a_floor_in_one_joint_or_in_each() {
+        let j = entry("precast.hammer.floor").unwrap().joint;
+        let (mut m, ids) = model_of(&j);
+        let whole = volume(&m, ids[0]);
+        let (joint, made) = m.connect_with(&ids, &j, "Hammerhead").unwrap();
+        let each = whole - volume(&m, ids[0]);
+        assert!(each > 0.0);
+        let count = |m: &Model, class: &str| m.evaluate(joint).unwrap().iter().filter(|p| p.class == class).count();
+        // two joints between three slabs: two stirrups and four bars in each
+        assert_eq!(count(&m, "IfcReinforcingBar"), 12);
+        assert_eq!(m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("concrete")).count(), 2);
+        // only in the second joint
+        let mut one = m.get(joint).unwrap().clone();
+        let Shape::Connection(c) = &mut one.shape else { panic!() };
+        c.kind = ConnectionKind::Joint(made.with(Param::Seam, 2.0));
+        m.edit_connected(vec![one], &[]).unwrap();
+        assert_eq!(count(&m, "IfcReinforcingBar"), 6);
+        let second = whole - volume(&m, ids[0]);
+        assert!((each - 2.0 * second).abs() < 0.1 * each, "{each} {second}");
+        // taken away, the floor is whole again
+        m.remove(joint);
+        assert!((volume(&m, ids[0]) - whole).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wall_a_floor_and_a_wall_are_coupled_and_keep_a_slot_and_ducts_side_by_side() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let wall = |base: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(0.0, 0.03), end: DVec2::new(3.6, 0.03), base, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        // the floor lies 70 on the wall under it, on 10 of mortar
+        let under = m.add(Element::in_project(&grid, "under", None, wall(-3.01))).unwrap();
+        let deck = m.add(Element::in_project(&grid, "floor", None, Shape::System(floor(3.6, 6.0)))).unwrap();
+        let over = m.add(Element::in_project(&grid, "over", None, wall(0.02))).unwrap();
+        let free = [under, deck, over].map(|id| volume(&m, id));
+        let slots = entry("precast.slot.end").unwrap().joint;
+        let (slot, _) = m.connect_with(&[deck, under], &slots, "Slots").unwrap();
+        let ducts = entry("precast.ducts.floor").unwrap().joint.with(Param::Flip, 1.0);
+        let made = m.connect_with(&[under, over, deck], &ducts, "Ducts");
+        let made = made.or_else(|_| m.connect_with(&[under, over, deck], &ducts.with(Param::Flip, 0.0), "Ducts"));
+        let (duct, _) = made.unwrap();
+        assert!(m.get(slot).is_some() && m.get(duct).is_some(), "one does not take the place of the other");
+        let now = [under, deck, over].map(|id| volume(&m, id));
+        assert!((now[0] - free[0]).abs() < 1e-9 && now[1] < free[1] && now[2] < free[2], "{free:?} {now:?}");
+        // moved off, the wall is no longer coupled
+        let mut away = m.get(over).unwrap().clone();
+        let Shape::Planar(p) = &mut away.shape else { panic!() };
+        let PlanarForm::Wall { base, .. } = &mut p.form else { panic!() };
+        *base += 1.0;
+        assert!(m.edit_connected(vec![away], &[]).is_err() || m.evaluate(duct).is_err());
+    }
+
+    #[test]
+    fn a_connector_follows_its_members_and_goes_with_them() {
+        let j = entry("timber.dovetail.beam").unwrap().joint;
+        let (mut m, ids) = model_of(&j);
+        let free: Vec<f64> = ids.iter().map(|id| m.evaluate(*id).unwrap()[0].solid.volume()).collect();
+        let (joint, _) = m.connect_with(&ids, &j, "Dovetail").unwrap();
+        let cut: Vec<f64> = ids.iter().map(|id| m.evaluate(*id).unwrap()[0].solid.volume()).collect();
+        assert!(cut[0] < free[0], "the socket is taken out of the first");
+        // a deeper dovetail takes more out of it: the sizes stay parameters of the connection
+        let mut deeper = m.get(joint).unwrap().clone();
+        let Shape::Connection(c) = &mut deeper.shape else { panic!() };
+        c.kind = ConnectionKind::Joint(j.with(Param::Depth, j.get(Param::Depth) + 0.01));
+        m.edit_connected(vec![deeper], &[]).unwrap();
+        assert!(m.evaluate(ids[0]).unwrap()[0].solid.volume() < cut[0]);
+        // the beam moved along the other keeps its joint; taken away, the joint goes too
+        let mut moved = m.get(ids[1]).unwrap().clone();
+        let Shape::Linear(l) = &mut moved.shape else { panic!() };
+        let along = m.member(ids[0]).unwrap();
+        let by = (along.end - along.start).normalize() * 0.2;
+        (l.start, l.end) = (l.start + by, l.end + by);
+        m.edit_connected(vec![moved], &[]).unwrap();
+        assert!(m.evaluate(joint).is_ok() && m.connections_of(ids[0]).count() == 1);
+        m.remove(ids[1]);
+        assert!(m.get(joint).is_none());
+    }
+
+    #[test]
+    fn a_connector_too_large_for_its_members_is_made_smaller_and_one_for_other_members_is_refused() {
+        let j = entry("steel.fin.single").unwrap().joint;
+        let (mut m, ids) = model_of(&j);
+        let mut small = m.get(ids[1]).unwrap().clone();
+        let Shape::Linear(l) = &mut small.shape else { panic!() };
+        l.profile = crate::ProfileDef::steel("IPE 160").unwrap();
+        m.replace(small).unwrap();
+        let (_, made) = m.connect_with(&ids, &j, "C").unwrap();
+        assert!(made != j && made.get(Param::Bolt) <= j.get(Param::Bolt), "{made:?}");
+        assert_eq!(m.connector_for(&ids[..1], &j), Err(Refusal::TwoMembers));
+        assert!(m.connect_with(&[ids[0], ids[0]], &j, "C").is_err());
+    }
+}

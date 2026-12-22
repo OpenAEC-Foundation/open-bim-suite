@@ -77,6 +77,11 @@ words! {
         Embedded "embedded" "Instortplaten" "Cast-in plates",
         Loops "loops" "Lussen in een natte knoop" "Loops in a cast joint",
         Insert "insert" "Verborgen stalen console" "Hidden steel corbel",
+        Hammer "hammer" "Hamerkopsparing" "Hammerhead recess",
+        Slot "slot" "Sleufsparing met koppelstaaf" "Slot with a coupling bar",
+        Ducts "ducts" "Stekken in gaines" "Starter bars in grouted ducts",
+        SeamBar "seam_bar" "Koppelstaaf in de voeg" "Coupling bar in the joint",
+        WeldPlates "weld_plates" "Gelaste koppelplaten" "Welded coupling plates",
     }
 }
 
@@ -93,6 +98,9 @@ words! {
         Truss "truss" "Vakwerkknoop" "Truss node",
         Base "base" "Kolomvoet" "Column base",
         Top "top" "Op een kolomkop" "On a column head",
+        Seam "seam" "Naad tussen platen of wanden" "Joint between slabs or walls",
+        Bearing "bearing" "Vloer op een wand of balk" "Floor on a wall or beam",
+        Stack "stack" "Wand op wand" "Wall on wall",
     }
 }
 
@@ -193,6 +201,23 @@ params! {
     Angle "angle" Degrees "Hoek" "Angle",
     Tapered "tapered" Switch "Schuine las" "Scarfed",
     Notch "notch" Switch "Tandoplegging" "Dapped end",
+    Number "number" Count "Aantal" "Number",
+    Seam "seam" Count "Voeg in de vloer (0 = elke)" "Joint in the floor (0 = each)",
+    Neck "neck" Length "Halsbreedte" "Neck width",
+    NeckLength "neck_length" Length "Halslengte" "Neck length",
+    HeadLength "head_length" Length "Hamerkop, lengte" "Head length",
+    HeadWidth "head_width" Length "Hamerkop, breedte" "Head width",
+    Stirrups "stirrups" Count "Beugels" "Stirrups",
+    Stirrup "stirrup" Length "Beugeldiameter" "Stirrup diameter",
+    Bar "bar" Length "Staafdiameter" "Bar diameter",
+    Cover "cover" Length "Dekking" "Cover",
+    Anchor "anchor" Length "Verankering" "Anchorage",
+    RingBars "ring_bars" Count "Randstaven" "Edge bars",
+    Ring "ring" Length "Diameter randstaven" "Edge bar diameter",
+    Strip "strip" Length "Oplegstrook" "Bearing strip",
+    Duct "duct" Length "Gainediameter" "Duct diameter",
+    Inset "inset" Length "Hart uit de buitenkant" "Centre from the outside",
+    Flip "flip" Switch "Andere zijde" "Other side",
 }
 
 /// A connector: its form, what it is made for and its sizes.
@@ -271,6 +296,11 @@ impl Form {
             Form::Embedded => &[(Thickness, 12.0), (Width, 150.0), (Height, 150.0), (Bolt, 12.0), (Length, 150.0), (Gap, 20.0), (Weld, 5.0)],
             Form::Loops => &[(Bolt, 12.0), (Length, 300.0), (Rows, 3.0), (Pitch, 120.0), (Gap, 200.0), (Edge, 40.0)],
             Form::Insert => &[(Width, 60.0), (Height, 120.0), (Length, 200.0), (Depth, 200.0), (Gap, 20.0), (Thickness, 10.0)],
+            Form::Hammer => &[(Number, 1.0), (Pitch, 1200.0), (Neck, 150.0), (NeckLength, 115.0), (HeadLength, 450.0), (HeadWidth, 100.0), (Depth, 150.0), (Sides, 2.0), (Stirrups, 2.0), (Stirrup, 12.0), (Bar, 8.0), (Length, 440.0), (Cover, 20.0), (Anchor, 100.0)],
+            Form::Slot => &[(Number, 2.0), (Pitch, 600.0), (Width, 100.0), (Length, 600.0), (Depth, 120.0), (Bar, 12.0), (Cover, 25.0), (RingBars, 3.0), (Ring, 16.0), (Strip, 40.0)],
+            Form::Ducts => &[(Pitch, 800.0), (Edge, 120.0), (Bar, 20.0), (Duct, 60.0), (Length, 650.0), (Anchor, 550.0)],
+            Form::SeamBar => &[(Number, 1.0), (Pitch, 2400.0), (Bar, 12.0), (Length, 1200.0), (Height, 80.0)],
+            Form::WeldPlates => &[(Number, 2.0), (Width, 100.0), (Height, 200.0), (Thickness, 10.0), (Sides, 1.0)],
         }
     }
 
@@ -305,6 +335,11 @@ impl Form {
             Form::Embedded => &[Thickness, Width, Height, Bolt, Length, Gap, Weld, Sides],
             Form::Loops => &[Bolt, Length, Rows, Pitch, Edge, Gap],
             Form::Insert => &[Width, Height, Length, Depth, Thickness, Gap],
+            Form::Hammer => &[Number, Pitch, Offset, Seam, Sides, Neck, NeckLength, HeadLength, HeadWidth, Depth, Stirrups, Stirrup, Bar, Length, Cover, Anchor],
+            Form::Slot => &[Number, Pitch, Offset, Width, Length, Depth, Bar, Cover, RingBars, Ring, Strip],
+            Form::Ducts => &[Pitch, Edge, Inset, Flip, Bar, Duct, Length, Anchor],
+            Form::SeamBar => &[Number, Pitch, Offset, Seam, Bar, Length, Height],
+            Form::WeldPlates => &[Number, Width, Height, Thickness, Sides],
         }
     }
 }
@@ -336,6 +371,11 @@ impl Joint {
     pub fn with(mut self, p: Param, value: f64) -> Self {
         self.values[p as usize] = value;
         self
+    }
+
+    /// The same connector for `members` members.
+    pub fn joining(self, members: u8) -> Self {
+        Joint { members, ..self }
     }
 
     /// The connector with `p` as typed (`shown`: millimetres for a length); none for what the
@@ -372,7 +412,7 @@ impl Joint {
 
     /// Whether its sizes can be: none negative but the plate past the profile, bolts between 2
     /// and 64 mm in holes no smaller, plates at most 100 mm thick, counts of at most 12, and
-    /// nothing over 3 m.
+    /// nothing over 3 m. Of recesses along a joint there may be 60.
     pub fn check(&self) -> Result<(), &'static str> {
         use Param::*;
         if !(1..=4).contains(&self.members) {
@@ -384,6 +424,7 @@ impl Joint {
             let most = match p.unit() {
                 Unit::Length => 3.0,
                 Unit::Degrees => 90.0,
+                Unit::Count if matches!(p, Number | Seam) => 60.0,
                 Unit::Count => 12.0,
                 Unit::Switch => 1.0,
             };

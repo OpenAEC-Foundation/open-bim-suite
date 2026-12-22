@@ -33,6 +33,7 @@ pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
 pub mod connector;
+pub mod precast;
 pub mod fitted;
 pub mod frame_joints;
 pub mod surface;
@@ -102,7 +103,8 @@ pub enum Refusal {
     NoBody,
     /// A join of this kind takes two members.
     TwoMembers,
-    /// An end plate's bolts do not fit beside the member's profile or along it.
+    /// An end plate's bolts do not fit beside the member's profile or along it, or a recess in a
+    /// slab or a wall.
     BoltsDoNotFit,
     /// A splice takes two members in one line, end to end.
     NotInLine,
@@ -162,7 +164,7 @@ impl Refusal {
             Refusal::BooleanFailed => "The cut could not be made exactly.",
             Refusal::NoBody => "A connection has no body to cut with.",
             Refusal::TwoMembers => "This join takes two members.",
-            Refusal::BoltsDoNotFit => "The bolts do not fit on the plate.",
+            Refusal::BoltsDoNotFit => "The bolts or the sizes of the connector do not fit.",
             Refusal::NotInLine => "The members do not lie in one line.",
             Refusal::NotRectangular => "Only a rectangular section takes this reinforcement.",
             Refusal::BarsDoNotFit => "The bars do not fit in the section.",

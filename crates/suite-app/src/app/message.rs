@@ -473,6 +473,8 @@ pub enum Message {
     /// Join the whole steel frame: the connection that fits wherever its steel members meet and
     /// none joins them yet (see `bim_core::frame_joints`).
     ConnectFrame,
+    /// The connectors of the catalogue: their list, and one picked from it.
+    Connector(crate::app::kinds::modeller::connectors::ConnectorMessage),
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.
     Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.

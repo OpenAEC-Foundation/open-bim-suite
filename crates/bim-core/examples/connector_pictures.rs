@@ -1,4 +1,5 @@
-//! The pictures of every connector of the catalogue, as one raw RGBA sheet of `columns` wide:
+//! The pictures of every connector of the catalogue, as one raw RGBA sheet of `columns` wide, on a clear
+//! ground (the Modeller's `assets/connectors.png` is this sheet of 10 columns of 96 pixels):
 //!
 //!   cargo run -p bim-core --example connector_pictures -- sheet.rgba [columns] [size]
 //!
@@ -20,17 +21,12 @@ fn main() {
     });
     let rows = all.len().div_ceil(columns);
     let (width, height) = (columns * size, rows * size);
-    let mut sheet = vec![255u8; width * height * 4];
+    let mut sheet = vec![0u8; width * height * 4];
     for (k, picture) in pictures.iter().enumerate() {
         let (x0, y0) = (k % columns * size, k / columns * size);
         for y in 0..size {
-            for x in 0..size {
-                let (from, at) = ((y * size + x) * 4, ((y0 + y) * width + x0 + x) * 4);
-                let alpha = u32::from(picture[from + 3]);
-                for c in 0..3 {
-                    sheet[at + c] = ((u32::from(picture[from + c]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-                }
-            }
+            let (from, at) = (y * size * 4, ((y0 + y) * width + x0) * 4);
+            sheet[at..at + size * 4].copy_from_slice(&picture[from..from + size * 4]);
         }
     }
     std::fs::write(to, sheet).expect("the sheet is written");

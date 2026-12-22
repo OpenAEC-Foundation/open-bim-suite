@@ -29,7 +29,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::BooleanFailed => "De snede kon niet exact worden gemaakt.",
         Refusal::NoBody => "Een verbinding heeft geen lichaam om mee te snijden.",
         Refusal::TwoMembers => "Deze verbinding vraagt twee elementen.",
-        Refusal::BoltsDoNotFit => "De bouten passen niet op de plaat.",
+        Refusal::BoltsDoNotFit => "De bouten of de maten van de verbinding passen niet.",
         Refusal::NotInLine => "De elementen liggen niet op één lijn.",
         Refusal::NotRectangular => "Alleen een rechthoekige doorsnede krijgt deze wapening.",
         Refusal::BarsDoNotFit => "De staven passen niet in de doorsnede.",

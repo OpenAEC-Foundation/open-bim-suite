@@ -222,6 +222,7 @@ pub impl App {
             Message::Top(message) => self.top_message(message),
             Message::Connect(kind, name) => self.connect_selected(kind, name),
             Message::ConnectFrame => self.connect_frame(),
+            Message::Connector(m) => self.connector_message(m),
             Message::Transform(kind) => self.begin_transform(kind),
             Message::EditMode => self.toggle_edit(),
             Message::EditProfile => self.toggle_profile(),

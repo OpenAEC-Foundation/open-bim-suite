@@ -32,6 +32,8 @@ glam = { version = "0.30", features = ["bytemuck"] }
 bim-core = { path = "../bim-core" }
 bim-library = { path = "../bim-library" }
 serde_json = "1"
+# the pictures of the connectors (MIT OR Apache-2.0)
+image = { version = "0.25", default-features = false, features = ["png"] }
 # triangulates the outlines of rooms (MIT OR Apache-2.0)
 earcutr = "0.5"
 # File dialogs: native dialogs on the desktop, the browser's file picker on the web (MIT)

@@ -14,7 +14,8 @@
 //!   trimmer either side of it: an angle under the cut ends, with a lug on the next slab at each
 //!   end.
 
-use super::Face;
+use super::{faces, Face};
+use crate::precast::Block;
 use crate::boolean::{boolean, BooleanOp};
 use crate::element::{Opening, PartSolid, SystemDef};
 use crate::profile::Profile;
@@ -53,6 +54,56 @@ pub(super) fn bounded(s: &SystemDef) -> Result<Option<(SystemDef, Vec<DVec2>)>, 
     let openings = s.openings.iter().map(|o| Opening { along: o.along - lo.x, sill: o.sill - lo.y, ..*o }).collect();
     let rectangle = SystemDef { start, end: start + dir * (hi.x - lo.x), height: hi.y - lo.y, openings, outline: Vec::new(), ..s.clone() };
     Ok(Some((rectangle, local.into_iter().map(|p| p - lo).collect())))
+}
+
+/// The slabs of lying system `s` as one block: its outline, from the underside to the top of its
+/// slabs (its layers left out). None for a standing system.
+pub(crate) fn deck(s: &SystemDef) -> Option<Block> {
+    if !s.lies() {
+        return None;
+    }
+    let own = s.member.y.max(s.panel) / 2.0;
+    let above = s.system_type.as_ref().map_or(0.0, |t| t.layers.iter().map(|l| l.offset + l.members.as_ref().map_or(0.0, |m| m.depth).max(l.panels.thickness) / 2.0).fold(own, f64::max));
+    let middle = s.base - above;
+    let outline = if s.outline.len() >= 3 {
+        s.outline.clone()
+    } else {
+        let up = (s.end - s.start).try_normalize()?.perp() * s.height;
+        vec![s.start, s.end, s.end + up, s.start + up]
+    };
+    Some(Block::new(outline, middle - s.panel / 2.0, middle + s.panel / 2.0))
+}
+
+/// The slabs either side of each joint between two bays of lying system `s`, over the length
+/// they have there within its outline.
+pub(crate) fn slab_seams(s: &SystemDef) -> Vec<[Block; 2]> {
+    let Some(whole) = deck(s) else { return Vec::new() };
+    let bounded = bounded(s).ok().flatten();
+    let s = bounded.as_ref().map_or(s, |(rectangle, _)| rectangle);
+    let Some(dir) = (s.end - s.start).try_normalize() else { return Vec::new() };
+    let up = dir.perp();
+    let face = &faces(s)[0];
+    let (lines, half) = (face.lines(s.start.distance(s.end)), face.width() / 2.0);
+    // where the joint at `u` runs within the outline
+    let run = |u: f64| -> Option<(f64, f64)> {
+        let local: Vec<DVec2> = whole.outline.iter().map(|p| DVec2::new((*p - s.start).dot(dir), (*p - s.start).dot(up))).collect();
+        let n = local.len();
+        let hits = (0..n).filter_map(|i| {
+            let (a, b) = (local[i], local[(i + 1) % n]);
+            ((a.x > u) != (b.x > u)).then(|| a.y + (u - a.x) / (b.x - a.x) * (b.y - a.y))
+        });
+        let (lo, hi) = hits.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        (hi - lo > LINEAR_TOLERANCE).then_some((lo, hi))
+    };
+    let at = |u: f64, v: f64| s.start + dir * u + up * v;
+    lines
+        .windows(3)
+        .filter_map(|w| {
+            let (lo, hi) = run(w[1])?;
+            let slab = |a: f64, b: f64| Block::new(vec![at(a, lo), at(b, lo), at(b, hi), at(a, hi)], whole.bottom, whole.top);
+            Some([slab(w[0] + half, w[1] - half), slab(w[1] + half, w[2] - half)])
+        })
+        .collect()
 }
 
 /// The slabs' seams either side of opening `o` in a face whose bays lie between `lines`, with

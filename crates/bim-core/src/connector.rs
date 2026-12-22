@@ -10,9 +10,9 @@
 //! - **Every size is the connector's own.** What does not fit is refused
 //!   ([`Refusal::BoltsDoNotFit`]); [`fitted`] looks for the nearest sizes that do.
 
-use crate::boolean::{boolean, BooleanOp};
 use crate::element::{LinearDef, PartSolid};
 use crate::join::{butt_frame, butt_to_profile, end_welds, fillet, in_line, ring, JoinResult, Member, MemberEnd, ProfileFace};
+use crate::precast;
 use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::Refusal;
@@ -210,7 +210,7 @@ fn disc(radius: f64) -> Vec<DVec2> {
 }
 
 /// `n` places from `a` to `b`, both of them; the middle for one.
-fn spread(n: usize, a: f64, b: f64) -> Vec<f64> {
+pub(crate) fn spread(n: usize, a: f64, b: f64) -> Vec<f64> {
     if n < 2 {
         return vec![(a + b) / 2.0; n];
     }
@@ -1574,7 +1574,7 @@ impl Make<'_> {
         let (gap, pad, edge, half) = (self.get(P::Gap), self.get(P::Thickness), self.get(P::Edge), self.get(P::Length) / 2.0);
         let hole = self.get(P::Hole);
         let fill = if self.j.of == Material::Timber { "hardwood" } else { "grout" };
-        let mut at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, both: bool| -> Result<(), Refusal> {
+        let at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, both: bool| -> Result<(), Refusal> {
             let s = Section::of(m);
             let (x, y) = (m.axes.x, m.axes.y);
             let turn = n.cross(x).dot(y).signum();
@@ -1873,11 +1873,20 @@ fn meeting(members: &[Member]) -> Result<(DVec3, Vec<MemberEnd>), Refusal> {
     Err(Refusal::NotTouching)
 }
 
+/// The members as the blocks a connector between precast slabs and walls joins; none for a
+/// connector of another kind.
+fn blocks(j: &Joint, members: &[Member]) -> Option<Result<Vec<precast::Block>, Refusal>> {
+    precast::joins_blocks(j.form).then(|| members.iter().map(|m| precast::Block::of(m).ok_or(Refusal::NotLinear)).collect())
+}
+
 /// What the connector `j` makes of `members`: as many as it is for, in their order (the first
 /// runs through, or is the column stood on).
 pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
     if members.len() != usize::from(j.members) {
         return Err(Refusal::TwoMembers);
+    }
+    if let Some(blocks) = blocks(j, members) {
+        return precast::cuts(j, &blocks?);
     }
     j.check().map_err(|_| Refusal::NotPositive)?;
     let mut make = Make { j, r: JoinResult::default(), drilled: Vec::new(), stations: Vec::new() };
@@ -1927,6 +1936,9 @@ pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
 /// fewer rows, smaller bolts closer together, and timber or concrete shapes in proportion. The
 /// reason it is refused where no size fits.
 pub fn fitted(j: &Joint, members: &[Member]) -> Result<Joint, Refusal> {
+    if let Some(blocks) = blocks(j, members) {
+        return precast::fitted(j, &blocks?);
+    }
     let first = match cuts(j, members) {
         Ok(_) => return Ok(*j),
         Err(why) => why,
@@ -1968,6 +1980,9 @@ fn standard(d: f64) -> f64 {
 /// Members a connector is made for, as an example of it: what a preview shows and a test joins.
 /// The point they meet at is the origin.
 pub fn example(j: &Joint) -> Vec<LinearDef> {
+    if precast::joins_blocks(j.form) {
+        return precast::example(j);
+    }
     let steel = |name: &str| ProfileDef::steel(name).unwrap_or(ProfileDef::Rectangle { width: 0.1, height: 0.2 });
     let solid = |width: f64, height: f64| ProfileDef::Rectangle { width, height };
     let (column, beam, small, brace) = match j.of {
@@ -2008,6 +2023,8 @@ pub fn example(j: &Joint) -> Vec<LinearDef> {
             vec![line([0.0, 0.0, -1.3 * r], [0.0, 0.0, half + 0.09], tube.as_ref().unwrap_or(&column), quarter), line([0.0, 0.0, 0.0], [1.3 * r, 0.0, 0.0], &beam, 0.0)]
         }
         Place::Brace => vec![if matches!(j.form, Form::Step) { line([-r, 0.0, 0.0], [r, 0.0, 0.0], &solid(0.14, 0.2), 0.0) } else { post(true) }],
+        // (slabs and walls: `precast::example`)
+        Place::Seam | Place::Bearing | Place::Stack => Vec::new(),
         Place::Truss => vec![line([-r, 0.0, 0.0], [r, 0.0, 0.0], tube.as_ref().unwrap_or(&if j.of == Material::Steel { steel("HEA 160") } else { solid(0.12, 0.2) }), 0.0)],
     };
     let s = std::f64::consts::FRAC_1_SQRT_2 * r;
@@ -2086,6 +2103,7 @@ fn steel_named(kind: &str, size: f64) -> ProfileDef {
 /// The solids of a connector on its example: the members as it leaves them, then its parts, each
 /// with its material. For a preview.
 pub fn preview(j: &Joint) -> Result<Vec<PartSolid>, Refusal> {
+    let j = &*precast::between(j);
     let members: Vec<Member> = example(j).iter().map(Member::of).collect::<Result<_, _>>()?;
     let made = cuts(j, &members)?;
     let mut all = Vec::new();
@@ -2107,6 +2125,7 @@ pub fn preview(j: &Joint) -> Result<Vec<PartSolid>, Refusal> {
 /// A picture of a connector on its example, `size` × `size` in RGBA, on a clear ground: seen
 /// from the front, the side and above at once, near enough to see its bolts.
 pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
+    let j = &*precast::between(j);
     let mut parts = preview(j)?;
     // what a joint hides in its members shows with these drawn apart, its filling left out
     if matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Bracket | Form::Screws | Form::Rods | Form::Loops | Form::Insert | Form::Corbel) {
@@ -2123,6 +2142,19 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         parts.retain(|p| {
             k += 1;
             k <= members || p.class != PART || p.material.as_deref() == Some("rubber")
+        });
+    }
+    // what is cast in a recess is left out: its bars show
+    if matches!(j.form, Form::Hammer | Form::Slot | Form::SeamBar | Form::Ducts) {
+        let members = usize::from(j.members);
+        // (a wall over its starter bars is lifted off them)
+        if j.form == Form::Ducts {
+            parts[1].solid = parts[1].solid.translated(DVec3::Z * (j.get(P::Length) + 0.1));
+        }
+        let mut k = 0;
+        parts.retain(|p| {
+            k += 1;
+            k <= members || p.class != precast::PART || p.material.as_deref() == Some("rubber")
         });
     }
     // twice as fine, brought down at the end
@@ -2233,7 +2265,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
 /// only touch.
 #[cfg(test)]
 fn shared(a: &Solid, b: &Solid) -> f64 {
-    boolean(a, b, BooleanOp::Intersection).map_or(0.0, |s| s.volume())
+    crate::boolean(a, b, crate::BooleanOp::Intersection).map_or(0.0, |s| s.volume())
 }
 
 #[cfg(test)]
@@ -2270,6 +2302,7 @@ mod tests {
     #[test]
     fn every_connector_of_the_catalogue_is_made_whole_and_its_plates_touch_and_do_not_clash() {
         let wrong = each(|j| {
+            let j = &*precast::between(j);
             let parts = preview(j).map_err(|why| format!("{why:?}"))?;
             for p in &parts {
                 let (lo, hi) = p.solid.bounds();

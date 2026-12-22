@@ -1350,6 +1350,10 @@ pub enum ConnectionKind {
     /// plate welded to that face in the plane of the two is bolted through the brace (see
     /// [`crate::join::Gusset`]).
     Gusset(crate::join::Gusset),
+    /// A connector of the catalogue: one parametric connection of one to four members, of steel,
+    /// timber or precast concrete (see [`crate::connector`]). One of a single member (a cap, a
+    /// base plate) has it as its primary and its secondary.
+    Joint(bim_library::joint::Joint),
     /// A bend between two runs of a building service that meet end to end: both stop short of the
     /// corner and a fitting turns from the one into the other (see [`crate::join::Bend`]).
     Bend(crate::join::Bend),
@@ -1401,6 +1405,18 @@ impl ConnectionKind {
         match self {
             ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) => Some(Fixity::Pinned),
             ConnectionKind::EndPlate(_) | ConnectionKind::Splice(_) => Some(Fixity::Rigid),
+            ConnectionKind::Joint(j) => {
+                use bim_library::joint::{Form, Material, Param, Place};
+                match j.form {
+                    // what is only an end, no joint
+                    Form::Cap | Form::Stiffener => None,
+                    Form::EndPlate | Form::Welded if matches!(j.place, Place::ColumnFlange | Place::Knee | Place::Line) => Some(Fixity::Rigid),
+                    Form::Splice | Form::Socket | Form::Loops => Some(Fixity::Rigid),
+                    Form::Cover if j.on(Param::Flanges) => Some(Fixity::Rigid),
+                    Form::Rods if j.of == Material::Timber => Some(Fixity::Rigid),
+                    _ => Some(Fixity::Pinned),
+                }
+            }
             _ => None,
         }
     }
@@ -1678,6 +1694,8 @@ impl Element {
             Shape::System(_) => "IfcCurtainWall",
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
+            // a connector is one too, but for a joint that is only the shape of its members
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.form != bim_library::joint::Form::Dovetail => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),

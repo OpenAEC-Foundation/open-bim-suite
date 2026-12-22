@@ -230,7 +230,7 @@ fn shares(o: &Wall, base: f64, top: f64) -> bool {
 /// Of several, the one added first (the lowest id) holds.
 fn connection_between(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
     model.connections_of(a).find_map(|e| match &e.shape {
-        Shape::Connection(c) if c.kind != ConnectionKind::Cut && c.joins(a) && c.joins(b) => Some(c),
+        Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && c.joins(a) && c.joins(b) => Some(c),
         _ => None,
     })
 }
@@ -582,7 +582,7 @@ fn node_join(model: &Model, walls: &[(Wall, bool)]) -> Node {
         .iter()
         .flat_map(|&id| model.connections_of(id))
         .filter_map(|e| match &e.shape {
-            Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Apart) => Some((e.id, c)),
+            Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Apart | ConnectionKind::Joint(_)) => Some((e.id, c)),
             _ => None,
         })
         .collect();

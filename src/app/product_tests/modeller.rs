@@ -9881,6 +9881,104 @@ pub mod join_finishes {
         assert!((volume(&app) - 4.85 * 0.2 * 0.4).abs() < 1e-9, "the square butt stops at the flange tips: {}", volume(&app));
     }
 
+    fn pick_connector(app: &mut App, key: &str) {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        let _ = app.update(Message::Connector(ConnectorMessage::Pick(key.into(), Language::English)));
+    }
+
+    /// The connectors in the model, as they are.
+    fn connectors(app: &App) -> Vec<(bim_core::ElementId, bim_library::joint::Joint)> {
+        app.modeller.model.iter().filter_map(|e| match &e.shape {
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) => Some((e.id, *j)),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn a_connector_is_picked_from_the_catalogue_and_its_sizes_are_typed_in_millimetres() {
+        use bim_library::joint::Param;
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        // selected in either order, the beam comes against the column
+        for turned in [false, true] {
+            let (mut app, column, beam) = i_column_and_beam();
+            app.select_modelled(column);
+            app.select_modelled_all(&if turned { [beam, column] } else { [column, beam] });
+            let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+            let entry = bim_library::joint::entry("steel.end-plate.flush").unwrap();
+            {
+                let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+                assert!(ui.find(entry.en.as_str()).is_ok() || ui.find(entry.nl.as_str()).is_ok(), "the list shows it");
+            }
+            let before = app.modeller.model.iter().count();
+            pick_connector(&mut app, "timber.bracket.beam");
+            let made = connectors(&app);
+            assert_eq!(made.len(), 1, "refused: {:?}", app.modeller.refusal);
+            assert_eq!(app.selected_modelled(), [made[0].0], "it is selected");
+            assert!(!app.modeller.connectors.open, "and the list is closed");
+            let was = made[0].1.shown(Param::Thickness);
+            let _ = app.update(Message::ElementField(ElementField::Joint(Param::Thickness), format!("{}", was + 2.0)));
+            assert!((connectors(&app)[0].1.shown(Param::Thickness) - was - 2.0).abs() < 1e-6, "typed in millimetres");
+            // each is a step of its own
+            let _ = app.update(Message::Undo);
+            assert!((connectors(&app)[0].1.shown(Param::Thickness) - was).abs() < 1e-6);
+            let _ = app.update(Message::Undo);
+            assert!(connectors(&app).is_empty());
+            assert_eq!(app.modeller.model.iter().count(), before);
+        }
+    }
+
+    #[test]
+    fn a_connector_picked_with_nothing_selected_waits_for_its_members_and_another_takes_its_place() {
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled_all(&[]);
+        pick_connector(&mut app, "timber.bracket.beam");
+        assert!(connectors(&app).is_empty());
+        assert_eq!(app.modeller.connectors.wanted.as_deref(), Some("timber.bracket.beam"));
+        app.select_modelled(column);
+        app.select_modelled_all(&[column, beam]);
+        pick_connector(&mut app, "timber.bracket.beam");
+        let (id, first) = connectors(&app)[0];
+        // with the connector selected, another is made of the same members
+        app.select_modelled(id);
+        pick_connector(&mut app, "timber.hanger.plain");
+        let now = connectors(&app);
+        assert_eq!(now.len(), 1, "one in the place of the other: {:?}", app.modeller.refusal);
+        assert_ne!(now[0].1.form, first.form);
+    }
+
+    #[test]
+    fn a_connector_of_one_member_goes_on_its_end() {
+        let (mut app, column, _) = i_column_and_beam();
+        app.select_modelled(column);
+        pick_connector(&mut app, "steel.cap.over");
+        assert_eq!(connectors(&app).len(), 1, "refused: {:?}", app.modeller.refusal);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty());
+    }
+
+    #[test]
+    fn a_hollow_core_floor_gets_hammerhead_recesses_in_its_joints_from_the_list() {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        use bim_library::joint::Param;
+        let mut app = super::slab_handles::lying_selected().0;
+        let floor = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(floor);
+        let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+        let (members, of, listed) = app.connectors_listed();
+        assert_eq!((members, of), (Some(1), Some(bim_library::joint::Material::Precast)), "a floor asks for the connectors of precast concrete");
+        assert!(listed.iter().any(|e| e.key == "precast.hammer.floor"));
+        pick_connector(&mut app, "precast.hammer.floor");
+        let made = connectors(&app);
+        assert_eq!(made.len(), 1, "refused: {:?}", app.modeller.refusal);
+        let bars = |app: &App| app.modeller.model.evaluate(made[0].0).unwrap().iter().filter(|p| p.class == "IfcReinforcingBar").count();
+        assert_eq!(bars(&app), 12, "in both joints of the three slabs");
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::Seam), "1".into()));
+        assert_eq!(bars(&app), 6, "in the first joint only");
+        let _ = app.update(Message::Undo);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty());
+    }
+
     #[test]
     fn the_finish_of_a_selected_walls_joints_shows_in_its_properties() {
         let mut app = App::default();

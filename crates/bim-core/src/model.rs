@@ -12,10 +12,12 @@ use crate::join::{self, JoinKind, JoinResult, Member, MemberEnd};
 use crate::solid::{Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
 use crate::boolean::{boolean, BooleanOp};
+use crate::connector;
 use crate::Refusal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod connectors;
 mod nodes;
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
@@ -295,6 +297,13 @@ impl Model {
             return None;
         }
         if let Some(at) = self.movable_node(id) { return Some(at); }
+        // a connector of one member: the end it is on
+        if c.primary == c.secondary {
+            let (_, made) = self.join(c).ok()?;
+            let l = self.member(c.primary).ok()?;
+            let at = made.parts.first().map(|p| { let (a, b) = p.solid.bounds(); (a + b) / 2.0 })?;
+            return Some(if at.distance(l.start) <= at.distance(l.end) { l.start } else { l.end });
+        }
         if self.joins_systems(c) {
             return crate::system::connection_node(self, c);
         }
@@ -598,6 +607,15 @@ impl Model {
                     if let Ok(rest) = crate::line_join::removals(self, c, element).and_then(|tools| take_out(&parts, &tools)) {
                         parts = rest;
                     }
+                }
+            }
+        }
+        // the recesses of connectors between precast slabs and walls; one that cannot be made is
+        // left out (a straight member has its own among the joins of its ends)
+        if !matches!(element.shape, Shape::Linear(_)) {
+            for tool in self.recesses(element) {
+                if let Ok(rest) = take_out(&parts, std::slice::from_ref(&tool)) {
+                    parts = rest;
                 }
             }
         }
@@ -913,6 +931,9 @@ impl Model {
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
+        if let ConnectionKind::Joint(j) = &c.kind {
+            return self.connector_join(c, j).map(|_| ());
+        }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
@@ -926,6 +947,7 @@ impl Model {
         }
         match c.kind {
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -998,6 +1020,9 @@ impl Model {
     /// What a connection does to its members (their ids, in order) in the frame of tile (0, 0);
     /// nothing for a cut, which [`Model::cut`] makes.
     fn join(&self, c: &ConnectionDef) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
+        if let ConnectionKind::Joint(j) = &c.kind {
+            return self.connector_join(c, j);
+        }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
@@ -1024,6 +1049,7 @@ impl Model {
         }
         let kind = match c.kind {
             ConnectionKind::Cut => return Ok((Vec::new(), JoinResult::default())),
+            ConnectionKind::Joint(j) => return self.connector_join(c, &j),
             ConnectionKind::Butt => JoinKind::Butt,
             ConnectionKind::ButtToProfile => JoinKind::ButtToProfile,
             ConnectionKind::Mitre => JoinKind::Mitre,

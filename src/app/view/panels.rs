@@ -386,6 +386,10 @@ pub impl App {
             content = content.push(section(name)).push(rows).push(rule::horizontal(1));
         }
         if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
+        // the connectors to pick from
+        if let Some(rows) = self.connector_list(p, l) {
+            content = content.push(section(l.text("Verbinding kiezen", "Pick a connector"))).push(rows).push(rule::horizontal(1));
+        }
         // a sheet of the file: its export
         if self.active_sheet.is_some() && self.active_doc_sheet.is_none() {
             content = content.push(section(l.text("Tekening", "Drawing"))).push(container(self.export_control(p, l)).padding([2, 8])).push(rule::horizontal(1));

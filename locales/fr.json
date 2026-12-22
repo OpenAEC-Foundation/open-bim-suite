@@ -466,7 +466,7 @@
     "Take off sheet": "Retirer de la feuille",
     "Tap: select · One finger: orbit · Two fingers: zoom and pan · Long press: menu, then drag: pan": "Toucher : sélectionner · Un doigt : orbiter · Deux doigts : zoomer et déplacer · Appui long : menu, puis glisser : déplacer",
     "Text": "Texte",
-    "The bolts do not fit on the plate.": "Les boulons ne tiennent pas sur la platine.",
+    "The bolts or the sizes of the connector do not fit.": "Les boulons ou les dimensions de l'assemblage ne conviennent pas.",
     "The cut could not be made exactly.": "La découpe n'a pas pu être réalisée exactement.",
     "The elevation is not a number.": "L'altitude n'est pas un nombre.",
     "The ends cross inside the member.": "Les extrémités se croisent dans l'élément.",
