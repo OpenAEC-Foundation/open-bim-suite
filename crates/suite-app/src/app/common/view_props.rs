@@ -45,7 +45,10 @@ impl App {
         }
         match field {
             ViewField::Name => self.document.view_name(path).unwrap_or_default().to_string(),
-            ViewField::Cut => self.document.plan(path).map_or(String::new(), |p| format!("{:.3}", p.cut)),
+            ViewField::Cut => {
+                let cut = self.document.plan(path).map(|p| p.cut).or_else(|| self.document.section(path)?.level());
+                cut.map_or(String::new(), |c| format!("{c:.3}"))
+            }
             ViewField::ColourScheme => self.document.colour_scheme(path).map_or(String::new(), |s| s.by),
             ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
             ViewField::Depth => {
@@ -70,7 +73,11 @@ impl App {
                 false
             }
             ViewField::Cut => parse_elevation(&typed).is_some_and(|cut| {
-                self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
+                if self.document.section(&path).is_some_and(|s| s.level().is_some()) {
+                    self.document.set_section_level(&path, cut)
+                } else {
+                    self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
+                }
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
             ViewField::ColourScheme | ViewField::ColourSchemeOf => false,

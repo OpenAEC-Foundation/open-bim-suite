@@ -8,8 +8,14 @@
 //! - **Dimensions**: its length and its height (a slab's two sizes), and for a wall with
 //!   openings a chain along its foot through their sides and one up through the first one's
 //!   sill and head.
+//! - **Sections**: each a view of its own that cuts the model (see [`Slice`]), so its concrete and
+//!   its bars are those of the element as it is. A reinforced beam or column has one across it, a
+//!   wall with cages one up through its first opening and one level through its piers. They stand
+//!   beside the elevation at its height and over it at its place along the sheet, and the
+//!   elevation shows their marks. Only what the bars are is written in them, and their sizes
+//!   hold on to the element.
 //! - **Reinforcement**: of a reinforced beam or column, its bars and stirrups in the elevation
-//!   and beside it its section with the bars in it and what they are, each with its mark in the
+//!   and in its section what they are, each with its mark in the
 //!   bending schedule ("(2) 3Ø16", "(3) Ø8-150"). Of a slab or a wall with nets, as a Dutch
 //!   reinforcement drawing has them: of every row of equal bars one bar drawn (of the bottom
 //!   net a whole line, of the top net a dashed one), the line it is spread along with a dot
@@ -26,7 +32,7 @@
 //!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
 //! - **No grid lines or levels** through a reinforcement drawing: they would run through its bars.
 //!
-//! The view and the sheet are ordinary ones: they follow the model and can be changed as any.
+//! The views and the sheet are ordinary ones: they follow the model and can be changed as any.
 
 use crate::app::App;
 use crate::document::{PlanKind, SectionKind, ShapeKind, A3_LANDSCAPE, NOTE_HEIGHT, PAPERS};
@@ -43,6 +49,20 @@ pub(crate) const ROOM: [f64; 2] = [0.30, 0.17];
 /// The smallest scale cages are drawn at (1 : this), and what an A1 sheet has for them.
 const CAGE_SCALE: f64 = 20.0;
 const CAGE_ROOM: [f64; 2] = [0.72, 0.36];
+/// How far an elevation's line stands before the element, and how far a section's line runs on
+/// past it (metres).
+const OUT: f64 = 0.02;
+const BESIDE: f64 = 0.05;
+/// How far a section looks beyond its cut (metres): to the next stirrup, whatever they are apart.
+const LOOK: f64 = 0.35;
+/// How far a section's line runs on past the element in the elevation, the room between the
+/// views, and what a caption takes under one (metres on paper).
+const RUN_ON: f64 = 0.004;
+/// How far an upright section stands off the middle of what it goes through (metres on paper), so
+/// that its letter is clear of the size in the middle of the dimension line there.
+const OFF_MIDDLE: f64 = 0.006;
+const BETWEEN: f64 = 0.008;
+const CAPTION: f64 = 0.008;
 /// Free paper beside and over a view on its sheet, both sides together: the sheet's edge.
 const EDGE: [f64; 2] = [0.04, 0.03];
 /// Between dimension lines, and from the element to the first (metres on paper).
@@ -67,7 +87,6 @@ pub struct Frame {
 /// An elevation of what runs from `a` to `b` in plan, `half` to each side of that line and from
 /// `low` to `high`: seen from its right, a little outside it.
 pub(crate) fn side(a: DVec2, b: DVec2, half: f64, low: f64, high: f64) -> (Option<([f64; 2], [f64; 2], f64)>, DVec2, DVec2) {
-    const OUT: f64 = 0.02;
     let along = (b - a).normalize_or_zero();
     let right = -along.perp() * (half + OUT);
     (Some(((a + right).to_array(), (b + right).to_array(), 2.0 * (half + OUT))), DVec2::new(0.0, low), DVec2::new((b - a).length(), high))
@@ -130,20 +149,70 @@ pub fn scale_for(size: DVec2) -> f64 {
 /// A line of a view's drawing.
 pub type Line = [[f64; 2]; 2];
 
+/// A section of the element: a view of its own that cuts the model, beside its elevation or over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slice {
+    /// Its letter on the elevation.
+    pub mark: char,
+    /// The line it is cut along (plan), looking to its left, and how far it looks beyond that.
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    pub depth: f64,
+    /// The height it is cut level at, looking down; `None`: upright.
+    pub level: Option<f64>,
+    /// Whether it stands over the elevation, else to the right of it.
+    pub over: bool,
+    /// The element in its drawing, and how far to the right and up what is written there reaches.
+    pub lo: DVec2,
+    pub hi: DVec2,
+    pub reach: DVec2,
+    /// What the bars are, and the chains of its sizes: along its foot and up its side.
+    pub notes: Vec<([f64; 2], String)>,
+    pub chains: Vec<Vec<[f64; 2]>>,
+}
+
+impl Slice {
+    /// Upright across an element `thick` thick, whose near face is at `near` (plan) and which
+    /// lies on `into` from there, `lo` to `hi` high.
+    fn upright(mark: char, near: DVec2, into: DVec2, thick: f64, depth: f64, (lo, hi): (f64, f64)) -> Self {
+        let (from, to) = (near - into * BESIDE, near + into * (thick + BESIDE));
+        let (lo, hi) = (DVec2::new(BESIDE, lo), DVec2::new(BESIDE + thick, hi));
+        Self { mark, from: from.to_array(), to: to.to_array(), depth, level: None, over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() }
+    }
+
+    /// Level at height `z` through what `frame` shows; `None` for what has no elevation.
+    fn level(mark: char, frame: &Frame, z: f64, depth: f64) -> Option<Self> {
+        let (from, to, deep) = frame.side?;
+        let (lo, hi) = (DVec2::new(frame.lo.x, OUT), DVec2::new(frame.hi.x, deep - OUT));
+        Some(Self { mark, from, to, depth, level: Some(z), over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() })
+    }
+}
+
 /// What the drawing of a reinforced member adds to its elevation.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BarDrawing {
     /// Its bars and its stirrups in the elevation, each a line.
     pub lines: Vec<Line>,
-    /// Its section beside the elevation: its outline, its stirrup, and a circle per bar.
+    /// The dots where a row of bars crosses the line it is spread along.
     pub shapes: Vec<(ShapeKind, Vec<Line>)>,
     /// What the bars are, beside the section.
     pub notes: Vec<([f64; 2], String)>,
-    /// The steps of a stepped section, along its foot and up its side: a chain of dimensions each.
-    pub chains: Vec<Vec<[f64; 2]>>,
-    /// How far all of it reaches to the right, and up over the element.
-    pub right: f64,
-    pub over: f64,
+    /// Its sections: views of their own.
+    pub slices: Vec<Slice>,
+    /// Whether what is in them is small, and wants a scale and paper to read it.
+    pub fine: bool,
+}
+
+impl BarDrawing {
+    /// The room `wide` × `high` of an elevation takes with its sections beside it and over it at
+    /// 1 : `scale` (metres in the model).
+    pub fn room(&self, wide: f64, high: f64, scale: f64) -> DVec2 {
+        let gap = 3.0 * scale * STEP;
+        self.slices.iter().fold(DVec2::new(wide, high), |room, s| {
+            let own = s.reach - s.lo;
+            if s.over { DVec2::new(room.x.max(own.x), room.y + gap + own.y) } else { DVec2::new(room.x + gap + own.x, room.y.max(own.y)) }
+        })
+    }
 }
 
 /// The four sides of the rectangle from `lo` to `hi`.
@@ -297,10 +366,9 @@ impl Coupling {
 
 /// The reinforcement of `e` in its drawing at 1 : `scale`: the bars and stirrups of a level
 /// beam or a standing column with a rectangular or a stepped section, drawn in the elevation
-/// `frame`, and its section `gap` to the right of it. Where only `tongues` are left of its ends the
+/// `frame`, and its section halfway with what they are. Where only `tongues` are left of its ends the
 /// bars stay in those, and what is made shorter there is named with its own mark. `None` for what has none, or lies sloping.
-pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f64, mark: usize, tongues: &[bim_core::reinforcement::Tongue]) -> Option<BarDrawing> {
-    const SEGMENTS: usize = 24;
+pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: usize, tongues: &[bim_core::reinforcement::Tongue]) -> Option<BarDrawing> {
     let (Some(r), Shape::Linear(l)) = (&e.reinforcement, shape) else { return None };
     let profile = l.profile.profile().ok()?;
     let centres = r.centres(&profile).ok()?;
@@ -321,8 +389,17 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     let mut seen: Vec<f64> = centres.iter().map(|(c, _)| if standing { c.x } else { c.y }).collect();
     seen.sort_by(f64::total_cmp);
     seen.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-    // where the section's own axes stand in the drawing: beside the elevation, at its foot
-    let origin = DVec2::new(hi.x + gap - min.x, lo.y - min.y);
+    // its section halfway, and where the profile's own axes stand in that: of a level member seen
+    // along it with the profile's x to the right, of a standing one from above
+    let (mut slice, origin) = if standing {
+        let at = (lo.y + hi.y) / 2.0;
+        (Slice::level('A', frame, at, LOOK)?, DVec2::new(lo.x - min.x, OUT - min.y))
+    } else {
+        let along = (l.end - l.start).truncate().normalize();
+        let half = (l.start.truncate() + l.end.truncate()) / 2.0 - along * (OFF_MIDDLE * scale).min(length / 4.0);
+        let into = along.perp();
+        (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
+    };
     if standing {
         let x = lo.x - min.x;
         drawing.lines.extend(seen.iter().map(|at| [[x + at, lo.y + r.cover], [x + at, hi.y - r.cover]]));
@@ -342,31 +419,17 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
         }));
         drawing.lines.extend(extra.iter().map(|(_, c, d, from, to)| bar(c.y, *d, (*from, *to))));
     }
-    // a stepped section: its own outline, and a stirrup round each of its blocks
+    // its sizes: along its foot and up its side, through the steps of a stepped one
     let blocks = bim_core::reinforcement::section_blocks(&profile)?;
-    if blocks.len() == 1 {
-        drawing.shapes.push((ShapeKind::Rectangle, rectangle(origin + min, origin + max)));
-    } else {
-        let outer = profile.outer();
-        drawing.shapes.push((ShapeKind::Polyline, (0..outer.len()).map(|i| [(origin + outer[i]).to_array(), (origin + outer[(i + 1) % outer.len()]).to_array()]).collect()));
-        let foot = once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, origin.y + min.y]).collect();
-        let side = once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [origin.x + min.x, y]).collect();
-        drawing.chains.extend([foot, side]);
-    }
-    drawing.shapes.extend(blocks.iter().map(|(a, b)| (ShapeKind::Rectangle, rectangle(origin + *a + DVec2::splat(leg), origin + *b - DVec2::splat(leg)))));
-    let drawn: Vec<(DVec2, f64)> = r.extra_bars(&profile, length, &e.extras).iter().map(|b| (b.1, b.2)).collect();
-    for (c, d) in centres.iter().chain(&drawn) {
-        let point = |i: usize| {
-            let a = std::f64::consts::TAU * i as f64 / SEGMENTS as f64;
-            (origin + *c + DVec2::new(a.cos(), a.sin()) * d / 2.0).to_array()
-        };
-        drawing.shapes.push((ShapeKind::Circle, (0..SEGMENTS).map(|i| [point(i), point(i + 1)]).collect()));
-    }
+    drawing.fine = blocks.len() > 1;
+    let outer = profile.outer();
+    slice.chains.push(once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, slice.lo.y]).collect());
+    slice.chains.push(once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [slice.lo.x, y]).collect());
     // what they are, beside the section and under each other: the top bars, the stirrups, the
     // bottom bars, about the middle of its height
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let letter = scale * NOTE_HEIGHT;
-    let x = origin.x + max.x + gap / 2.0;
+    let x = slice.hi.x + 1.5 * letter;
     // their marks as the schedule gives them: the top bars, the bottom bars, the usual
     // stirrups (where a stretch has not taken them all), then what is drawn over a stretch
     use bim_core::reinforcement::Extra;
@@ -411,8 +474,9 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     let line = letter * 1.6;
     let top = origin.y + (min.y + max.y) / 2.0 + (texts.len() as f64 / 2.0 - 1.0) * line;
     let longest = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
-    drawing.notes.extend(texts.into_iter().enumerate().map(|(k, text)| ([x, top - k as f64 * line], text)));
-    drawing.right = x + longest as f64 * letter * 0.7;
+    slice.reach = DVec2::new(x + longest as f64 * letter * 0.7, slice.hi.y.max(top + line));
+    slice.notes.extend(texts.into_iter().enumerate().map(|(k, text)| ([x, top - k as f64 * line], text)));
+    drawing.slices.push(slice);
     Some(drawing)
 }
 
@@ -444,7 +508,7 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     };
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let rows = bim_core::reinforcement::net_groups(&bars);
-    let mut drawing = BarDrawing { right: frame.hi.x, ..Default::default() };
+    let mut drawing = BarDrawing::default();
     for (k, row) in rows.iter().enumerate() {
         let first = row[0];
         let u = (first.b - first.a).normalize_or_zero();
@@ -524,15 +588,15 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
 
 /// The cages of a wall with openings in its drawing at 1 : `scale`, as the drawing of a precast
 /// panel shows them: every bar along and up, a stirrup of each kind with the line it is spread
-/// along and its mark, diameter and spacing, and every hairpin; to the right the section through
-/// the first opening and over the wall the section through its piers, with what their bars are.
+/// along and its mark, diameter and spacing, and every hairpin; beside it the section through
+/// the first opening and over it the level one through its piers, with what their bars are.
 fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> BarDrawing {
     use bim_core::reinforcement::{net_groups, CagePart, NetBar};
     const SEGMENTS: usize = 12;
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let letter = scale * NOTE_HEIGHT;
-    let (gap, tick) = (3.0 * scale * STEP, 0.0012 * scale);
-    let mut drawing = BarDrawing::default();
+    let tick = 0.0012 * scale;
+    let mut drawing = BarDrawing { fine: true, ..Default::default() };
     let rows = net_groups(bars);
     let marked = |b: &NetBar| rows.iter().position(|r| r[0].cage == b.cage && r[0].cross == b.cross && r[0].diameter == b.diameter && (r[0].length() - b.length()).abs() < 6e-4).map_or(mark, |k| mark + k);
     let up = DVec2::new(0.0, frame.lo.y);
@@ -553,7 +617,8 @@ fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame:
         let mut at: Vec<&NetBar> = row.iter().filter(|b| (b.a.dot(u) - row[0].a.dot(u)).abs() < 1e-6).collect();
         at.sort_by(|a, b| a.a.dot(v).total_cmp(&b.a.dot(v)));
         let step = at.windows(2).map(|w| w[1].a.dot(v) - w[0].a.dot(v)).fold(f64::INFINITY, f64::min);
-        let shown = at[at.len() / 3];
+        // (the ties of a pier low in it: clear of the mark of the section through the piers)
+        let shown = at[at.len() / if v.y.abs() > 0.5 { 5 } else { 3 }];
         let cross = shown.a + (shown.b - shown.a) * 0.6 + up;
         drawing.lines.push([(shown.a + up).to_array(), (shown.b + up).to_array()]);
         if at.len() > 1 {
@@ -581,62 +646,65 @@ fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame:
         }
         texts.into_iter().map(|(from, to, n, d, m)| ((from + to) / 2.0, format!("({m}) {n}Ø{}", mm(d)))).collect::<Vec<_>>()
     };
-    let Some(first) = openings.iter().min_by(|a, b| a.along.total_cmp(&b.along)) else { return drawing };
-    // upright through the first opening: the strips over it and under it
-    let through = first.along + first.width / 2.0;
-    let left = frame.hi.x + gap;
+    let (Some(first), Some((from, to, _))) = (openings.iter().min_by(|a, b| a.along.total_cmp(&b.along)), frame.side) else { return drawing };
+    // upright through the first opening, looking back to its start and no further than its side:
+    // the strips over it and under it
+    let look = LOOK.min(first.width - 0.06).max(0.02);
+    let through = first.along + (first.width / 2.0 - OFF_MIDDLE * scale).max(look + 0.01);
+    let along = (DVec2::from(to) - DVec2::from(from)).normalize_or_zero();
+    let near = DVec2::from(from) + along * (frame.lo.x + through) + along.perp() * OUT;
+    let mut slice = Slice::upright('A', near, along.perp(), thickness, look, (frame.lo.y, frame.hi.y));
     let column: Vec<&bim_core::element::Opening> = openings.iter().filter(|o| o.along < through && o.along + o.width > through).collect();
     let (sill, head) = column.iter().fold((f64::INFINITY, 0.0f64), |(a, b), o| (a.min(o.sill), b.max(o.sill + o.height)));
     for (lo, hi) in [(0.0, sill), (head, frame.hi.y - frame.lo.y)] {
-        if hi - lo < 0.01 {
-            continue;
-        }
-        drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(left, lo) + up, DVec2::new(left + thickness, hi) + up)));
-        let inside = |b: &&NetBar| b.a.y >= lo && b.b.y <= hi && b.a.x.min(b.b.x) < through + 0.2 && b.a.x.max(b.b.x) > through - 0.2;
-        if let Some(s) = bars.iter().filter(|b| matches!(b.cage, Some(CagePart::Lower | CagePart::Upper))).find(inside) {
-            drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(left + s.depth, s.a.y) + up, DVec2::new(left + s.depth + s.drop, s.b.y) + up)));
-        }
-        let cut: Vec<&NetBar> = bars.iter().filter(|b| b.cage == Some(CagePart::Lying)).filter(inside).collect();
-        drawing.shapes.extend(cut.iter().map(|b| circle(DVec2::new(left + b.depth, b.a.y) + up, b.diameter)));
-        for (y, text) in named(cut.iter().map(|b| (b.a.y, **b)).collect()) {
-            drawing.notes.push((DVec2::new(left + thickness + letter, y - letter / 2.0).to_array(), text));
-            let note = drawing.notes.last_mut().expect("just added");
-            note.0[1] += up.y;
+        let inside = |b: &&NetBar| b.a.y >= lo && b.b.y <= hi && b.a.x.min(b.b.x) < through && b.a.x.max(b.b.x) > through;
+        let cut = bars.iter().filter(|b| b.cage == Some(CagePart::Lying)).filter(inside);
+        for (y, text) in named(cut.map(|b| (b.a.y, *b)).collect()) {
+            slice.notes.push(([slice.hi.x + letter, y - letter / 2.0 + up.y], text));
         }
     }
-    drawing.right = left + thickness + letter * 8.0;
-    // level through the openings: the piers
-    let foot = frame.hi.y + gap;
-    let mut at = 0.0;
-    let mut holes: Vec<(f64, f64)> = openings.iter().map(|o| (o.along, o.along + o.width)).collect();
+    slice.chains.push(vec![[slice.hi.x, slice.lo.y], [slice.lo.x, slice.lo.y]]);
+    slice.reach.x += letter * 8.0;
+    drawing.slices.push(slice);
+    // level halfway up that opening: the piers
+    let look = LOOK.min(first.height / 2.0 - 0.01).max(0.02);
+    let at = first.sill + first.height / 2.0;
+    let Some(mut slice) = Slice::level('B', frame, frame.lo.y + at, look) else { return drawing };
+    slice.over = true;
+    let mut start = 0.0;
+    let mut holes: Vec<(f64, f64)> = openings.iter().filter(|o| o.sill < at && o.sill + o.height > at).map(|o| (o.along, o.along + o.width)).collect();
     let length = frame.hi.x - frame.lo.x;
     holes.push((length, length));
     holes.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (from, to) in holes {
-        if from - at > 0.01 {
-            drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(frame.lo.x + at, foot), DVec2::new(frame.lo.x + from, foot + thickness))));
-            let inside = |b: &&NetBar| b.a.x >= at && b.b.x <= from;
-            if let Some(t) = bars.iter().filter(|b| b.cage == Some(CagePart::Tie)).find(inside) {
-                drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(frame.lo.x + t.a.x, foot + t.depth), DVec2::new(frame.lo.x + t.b.x, foot + t.depth + t.drop))));
-            }
-            let cut: Vec<&NetBar> = bars.iter().filter(|b| b.cage == Some(CagePart::Standing)).filter(inside).collect();
-            drawing.shapes.extend(cut.iter().map(|b| circle(DVec2::new(frame.lo.x + b.a.x, foot + b.depth), b.diameter)));
+        if from - start > 0.01 {
             // what they are, a line for each diameter
             let mut kinds: Vec<(f64, usize, usize)> = Vec::new();
-            for b in &cut {
+            for b in bars.iter().filter(|b| b.cage == Some(CagePart::Standing) && b.a.x >= start && b.b.x <= from && b.a.y.min(b.b.y) < at && b.a.y.max(b.b.y) > at) {
                 match kinds.iter_mut().find(|k| k.0 == b.diameter) {
                     Some(k) => k.1 += 1,
                     None => kinds.push((b.diameter, 1, marked(b))),
                 }
             }
             for (k, (d, n, m)) in kinds.iter().enumerate() {
-                drawing.notes.push(([frame.lo.x + at, foot + thickness + letter * (0.8 + 1.6 * k as f64)], format!("({m}) {n}Ø{}", mm(*d))));
+                slice.notes.push(([frame.lo.x + start, slice.hi.y + letter * (0.8 + 1.6 * k as f64)], format!("({m}) {n}Ø{}", mm(*d))));
             }
         }
-        at = f64::max(at, to);
+        start = f64::max(start, to);
     }
-    drawing.over = foot + thickness + letter * 5.0;
+    slice.reach.y += letter * 5.0;
+    drawing.slices.push(slice);
     drawing
+}
+
+/// A view on the sheet of an element: what its drawing shows, and the point of it that stands at
+/// `at` on the paper.
+struct Part {
+    view: String,
+    crop: ([f64; 2], [f64; 2]),
+    origin: DVec2,
+    at: DVec2,
+    caption: String,
 }
 
 impl App {
@@ -726,50 +794,36 @@ impl App {
             }
         };
         let Some(view) = view else { return };
-        // a reinforced member: its section stands beside it, so the scale leaves room for both
         let mut scale = scale_for(frame.hi - frame.lo);
         let mark = self.first_mark(e.id);
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
-        // (between a cut end and the section stand the dimensions of both)
-        let gap = |scale: f64| 3.0 * scale * STEP + 2.0 * (ends.to - frame.hi.x);
-        let mut bars = bar_drawing(&e, &shape, &frame, scale, gap(scale), mark, &tongues);
-        if let Some(b) = &bars {
-            let height = frame.hi.y - frame.lo.y;
-            scale = scale_for(DVec2::new(b.right - ends.from, height));
-            // the steps of a section and its small bars are read at 1 : 20, on larger paper
-            if scale > CAGE_SCALE && !b.chains.is_empty() {
-                let large = bar_drawing(&e, &shape, &frame, CAGE_SCALE, gap(CAGE_SCALE), mark, &tongues);
-                if large.is_some_and(|b| (b.right - ends.from) / CAGE_SCALE <= CAGE_ROOM[0] && height / CAGE_SCALE <= CAGE_ROOM[1]) {
-                    scale = CAGE_SCALE;
-                }
-            }
-            bars = bar_drawing(&e, &shape, &frame, scale, gap(scale), mark, &tongues);
-        }
-        // a slab's or a wall's nets
-        if bars.is_none() {
-            let words = match &shape {
-                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
-                _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
-            };
-            let openings = self.modeller.model.openings_of(e.id);
-            let footing = self.modeller.model.footing_of(&e);
-            bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref());
+        let words = match &shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
+            _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
+        };
+        let openings = self.modeller.model.openings_of(e.id);
+        let footing = self.modeller.model.footing_of(&e);
+        // the bars of a member, or a slab's or a wall's nets
+        let draw = |scale: f64| bar_drawing(&e, &shape, &frame, scale, mark, &tongues).or_else(|| net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref()));
+        let mut bars = draw(scale);
+        if let Some(b) = bars.as_ref().filter(|b| !b.slices.is_empty()) {
             // with sections beside it and over it, the scale leaves room for them
-            if let Some(b) = bars.as_ref().filter(|b| b.over > 0.0) {
-                let size = DVec2::new(b.right - frame.lo.x, b.over - frame.lo.y);
-                scale = scale_for(size);
-                if scale > CAGE_SCALE && size.x / CAGE_SCALE <= CAGE_ROOM[0] && size.y / CAGE_SCALE <= CAGE_ROOM[1] {
-                    scale = CAGE_SCALE;
+            let room = |b: &BarDrawing, scale: f64| b.room(ends.to - ends.from, frame.hi.y - frame.lo.y, scale);
+            let mut fits = scale_for(room(b, scale));
+            // the steps of a section and small bars are read at 1 : 20, on larger paper
+            if fits > CAGE_SCALE && b.fine {
+                let large = draw(CAGE_SCALE).map(|b| room(&b, CAGE_SCALE) / CAGE_SCALE);
+                if large.is_some_and(|r| r.x <= CAGE_ROOM[0] && r.y <= CAGE_ROOM[1]) {
+                    fits = CAGE_SCALE;
                 }
-                bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words, footing.as_ref());
             }
+            scale = fits;
+            bars = draw(scale);
         }
         self.document.set_view_scale(&view, scale);
         let step = scale * STEP;
         let (lo, hi) = (frame.lo, frame.hi);
-        let right = bars.as_ref().map_or(hi.x, |b| b.right);
-        let over = bars.as_ref().map_or(hi.y, |b| b.over.max(hi.y));
         if let Some(b) = &bars {
             self.document.add_view_lines(&view, &b.lines);
             for (kind, lines) in &b.shapes {
@@ -777,9 +831,6 @@ impl App {
             }
             for (at, text) in &b.notes {
                 self.document.add_note(&view, *at, text);
-            }
-            for points in &b.chains {
-                self.document.add_dimension_chain(&view, points);
             }
         }
         // the ducts and starter bars of its connections with what stands under and on it
@@ -808,11 +859,11 @@ impl App {
             rows += 1.0;
         }
         let over = if coupled.starters.is_empty() {
-            over
+            hi.y
         } else {
             let y = coupled.over(&frame, scale);
             self.document.add_dimension_chain(&view, &chain([ends.from, ends.to], &coupled.starters, y));
-            over.max(y + step)
+            y + step
         };
         self.document.add_dimension(&view, [ends.to, lo.y - (rows - 1.0) * step], [ends.from, lo.y - (rows - 1.0) * step]);
         // down its end, through the cut there
@@ -840,34 +891,120 @@ impl App {
             self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
         }
         let low = top - (text.len() + 1) as f64 * line;
-        let crop = ([ends.from - (columns + 2.0) * step, low], [right + 2.0 * step, over + 2.0 * step]);
+        let crop = ([ends.from - (columns + 2.0) * step, low], [hi.x.max(ends.to) + 2.0 * step, over + 2.0 * step]);
         self.document.set_crop(&view, Some(crop));
+        // (a plan of the model shows no marks of an element's own drawing)
+        self.present(&view, "element", e.id.0.into());
         if reinforced {
-            let mut presentation = self.document.view_presentation(&view).clone();
-            presentation["grids"] = false.into();
-            self.document.set_view_presentation(&view, presentation);
+            self.present(&view, "grids", false.into());
         }
-        // the element alone: the others of the model are hidden in this view (those drawn later
+        // the element alone: the others of the model are hidden in its views (those drawn later
         // are not, as in any view)
         let entry = self.modelled_entry();
-        let others = self.modeller.model.iter().filter(|o| o.id != e.id).map(|o| crate::units::UnitKey::Element(crate::model::ElementKey { model: entry, source: o.id.0 }));
-        self.document.set_view_hidden(&view, std::sync::Arc::new(others.collect()));
-        let sheet = self.document.add_sheet(&name);
-        // on A3, or the smallest larger paper it fits on
-        let fits = |paper: &[f64; 2]| (0..2).all(|i| (crop.1[i] - crop.0[i]) / scale + EDGE[i] <= paper[i]);
-        if let Some(paper) = PAPERS.map(|(_, size)| size).into_iter().filter(|p| p[0] >= A3_LANDSCAPE[0]).find(fits) {
-            self.document.set_paper(&sheet, paper);
+        let others: std::sync::Arc<crate::units::UnitKeySet> = std::sync::Arc::new(
+            self.modeller.model.iter().filter(|o| o.id != e.id).map(|o| crate::units::UnitKey::Element(crate::model::ElementKey { model: entry, source: o.id.0 })).collect(),
+        );
+        self.document.set_view_hidden(&view, others.clone());
+        // its sections, each at its place beside or over the elevation, which shows their marks
+        let point = |p: [f64; 2]| DVec2::from(p);
+        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: l.text("Aanzicht", "Elevation").to_string() }];
+        for slice in bars.iter().flat_map(|b| &b.slices) {
+            let span = if slice.level.is_some() { (lo.x, hi.x) } else { (lo.y, hi.y) };
+            let Some(part) = self.slice_view(&name, e.id, slice, span, scale, l) else { continue };
+            self.document.set_view_hidden(&part.view, others.clone());
+            // the first corner of the element in it straight over or beside that in the elevation
+            let (own, all) = ((point(part.crop.0) - part.origin) / scale, (point(crop.1) - lo) / scale);
+            let at = if slice.over { DVec2::new(0.0, all.y + BETWEEN + CAPTION - own.y) } else { DVec2::new(all.x + BETWEEN - own.x, 0.0) };
+            parts.push(Part { at, ..part });
         }
-        if let Some(i) = self.document.place_plan(&sheet, &view) {
-            self.document.set_scale(&sheet, i, scale);
-            // a placed view stands on the middle of all it cuts: moved so that what the crop
-            // keeps is in the middle of the paper
-            if let ([item], Some(paper)) = (&self.layout_items(std::slice::from_ref(&view))[..], self.document.sheet(&sheet).map(|s| s.paper)) {
-                let at = [paper[0] / 2.0 - (item.lo[0] + item.hi[0]) / 2.0 / scale, paper[1] / 2.0 - (item.lo[1] + item.hi[1]) / 2.0 / scale];
-                self.document.put_placed(&sheet, i, at);
+        let sheet = self.document.add_sheet(&name);
+        if parts.len() > 1 {
+            let marks: Vec<&String> = parts[1..].iter().map(|p| &p.view).collect();
+            self.present(&view, "section_marks", serde_json::json!(marks));
+            self.lay_out(&sheet, &parts, scale);
+        } else {
+            // on A3, or the smallest larger paper it fits on
+            let fits = |paper: &[f64; 2]| (0..2).all(|i| (crop.1[i] - crop.0[i]) / scale + EDGE[i] <= paper[i]);
+            if let Some(paper) = PAPERS.map(|(_, size)| size).into_iter().filter(|p| p[0] >= A3_LANDSCAPE[0]).find(fits) {
+                self.document.set_paper(&sheet, paper);
+            }
+            if let Some(i) = self.document.place_plan(&sheet, &view) {
+                self.document.set_scale(&sheet, i, scale);
+                // a placed view stands on the middle of all it cuts: moved so that what the crop
+                // keeps is in the middle of the paper
+                if let ([item], Some(paper)) = (&self.layout_items(std::slice::from_ref(&view))[..], self.document.sheet(&sheet).map(|s| s.paper)) {
+                    let at = [paper[0] / 2.0 - (item.lo[0] + item.hi[0]) / 2.0 / scale, paper[1] / 2.0 - (item.lo[1] + item.hi[1]) / 2.0 / scale];
+                    self.document.put_placed(&sheet, i, at);
+                }
             }
         }
         self.tag_plans();
         self.open_doc_sheet(&sheet);
+    }
+
+    /// Makes the view of `slice` of element `id` in the drawing `name`: it cuts the model, and has
+    /// what the bars are and the sizes written in it. Its mark runs over `span` of the elevation.
+    fn slice_view(&mut self, name: &str, id: bim_core::ElementId, slice: &Slice, span: (f64, f64), scale: f64, l: Language) -> Option<Part> {
+        let word = format!("{} {m}-{m}", l.text("Doorsnede", "Section"), m = slice.mark);
+        let view = self.document.add_section_of(SectionKind::Section, &format!("{name} · {word}"), slice.from, slice.to, slice.depth)?;
+        if let Some(z) = slice.level {
+            self.document.set_section_level(&view, z);
+        }
+        self.document.set_view_scale(&view, scale);
+        for (key, value) in [
+            ("mark", slice.mark.to_string().into()),
+            ("mark_span", serde_json::json!([span.0 - RUN_ON * scale, span.1 + RUN_ON * scale])),
+            ("element", id.0.into()),
+            ("grids", false.into()),
+            // its bars are what it is about: the concrete stays white in its outline
+            ("drawingStyle", serde_json::json!({"hatched": false})),
+        ] {
+            self.present(&view, key, value);
+        }
+        for (at, text) in &slice.notes {
+            self.document.add_note(&view, *at, text);
+        }
+        for points in &slice.chains {
+            self.document.add_dimension_chain(&view, points);
+        }
+        // its sizes follow the element
+        self.hold_drawing(&view, &[id]);
+        let step = scale * STEP;
+        let (foot, side) = (!slice.chains.is_empty(), slice.chains.len() > 1);
+        let crop = (
+            [slice.lo.x - if side { 2.0 } else { 0.5 } * step, slice.lo.y - if foot { 2.0 } else { 0.5 } * step],
+            [slice.reach.x.max(slice.hi.x) + 0.5 * step, slice.reach.y.max(slice.hi.y) + 0.5 * step],
+        );
+        self.document.set_crop(&view, Some(crop));
+        Some(Part { view, crop, origin: slice.lo, at: DVec2::ZERO, caption: word })
+    }
+
+    /// Lays the views `parts` of an element out on `sheet` as they stand to each other, on the
+    /// smallest usual paper from A3 they fit on clear of its title block, each held on the paper
+    /// by the first corner of the element in it: so they stay in line when the element changes.
+    fn lay_out(&mut self, sheet: &str, parts: &[Part], scale: f64) {
+        let boxes = parts.iter().map(|p| (p.at + (DVec2::from(p.crop.0) - p.origin) / scale, p.at + (DVec2::from(p.crop.1) - p.origin) / scale));
+        let Some((lo, hi)) = boxes.reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))) else { return };
+        let lo = lo - DVec2::Y * CAPTION;
+        for (_, paper) in PAPERS.into_iter().filter(|(_, p)| p[0] >= A3_LANDSCAPE[0]) {
+            self.document.set_paper(sheet, paper);
+            let (a, b) = self.placement_area(paper);
+            if hi.x - lo.x <= b[0] - a[0] && hi.y - lo.y <= b[1] - a[1] {
+                break;
+            }
+        }
+        let Some(paper) = self.document.sheet(sheet).map(|s| s.paper) else { return };
+        let (a, b) = self.placement_area(paper);
+        let shift = (DVec2::from(a) + DVec2::from(b) - lo - hi) / 2.0;
+        for part in parts {
+            let Some(i) = self.document.place_plan(sheet, &part.view) else { continue };
+            self.document.set_scale(sheet, i, scale);
+            self.present(&part.view, "origin", serde_json::json!(part.origin.to_array()));
+            self.document.put_placed(sheet, i, (part.at + shift).to_array());
+            // its caption is its own, under what it shows, and no frame stands round it
+            let foot = (DVec2::from(part.crop.0) - part.origin) / scale - DVec2::Y * CAPTION * 0.6;
+            self.present(&part.view, "sheet_caption", false.into());
+            self.present(&part.view, "caption", serde_json::json!({"text": part.caption, "offset": foot.to_array()}));
+        }
     }
 }

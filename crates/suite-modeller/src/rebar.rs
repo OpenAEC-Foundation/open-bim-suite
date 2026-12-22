@@ -219,19 +219,20 @@ pub impl App {
         let faces = rings.into_iter().chain(lines.into_iter().map(|l| l.to_vec())).map(|ring| vec![ring.into_iter().map(|p| p.as_vec3()).collect()]).collect();
         Some(crate::placing::PlacingOverlay { faces, points: vec![from.as_vec3()], cursor: to.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: None, readout })
     }
-    /// The signs of the reinforcement the section along `from` → `to` cuts, in the section's
-    /// own coordinates (along the line, up): of every reinforced element the upright plane goes
+    /// The signs of the reinforcement the section along `plane` cuts, in the section's own
+    /// coordinates (along the line, up): of every reinforced element the plane goes
     /// through, a bar that crosses the plane a ring as thick as it is, and a bar or a side of a
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
-        let (from, to) = (DVec2::from(from), DVec2::from(to));
-        let run = from.distance(to);
-        let Some(way) = (to - from).try_normalize() else { return Vec::new() };
-        // along the line, up, and how far beyond the plane
-        let seen = |p: DVec3| DVec3::new((p.truncate() - from).dot(way), p.z, (p.truncate() - from).dot(way.perp()));
+    fn rebar_signs_impl(&self, plane: crate::document::CutPlane, without: &std::collections::HashSet<u64>) -> Vec<crate::drawing::Segment> {
+        let (run, depth) = (DVec2::from(plane.from).distance(DVec2::from(plane.to)), plane.depth);
+        if run < 1e-9 {
+            return Vec::new();
+        }
+        // along the line, up (or across, of a level one), and how far beyond the plane
+        let seen = |p: DVec3| DVec3::from(plane.seen(p.to_array()));
         let model = &self.modeller.model;
         let mut signs = Vec::new();
         for e in model.iter().filter(|e| !without.contains(&e.id.0)) {

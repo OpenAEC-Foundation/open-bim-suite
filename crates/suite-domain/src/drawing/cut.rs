@@ -654,14 +654,12 @@ fn without_seams(edges: Vec<[[f32; 3]; 2]>, seams: &HashMap<LineKey, Vec<(f32, f
 /// the upright plane through the line meets what is shown, and the edges seen beyond it up to
 /// `depth`, left out where something nearer covers them.
 pub fn section_at(model: &Model, shown: Shown, from: [f64; 2], to: [f64; 2], depth: f64) -> Cut {
-    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-    let run = dx.hypot(dy).max(1e-9);
-    let (d, n) = ([dx / run, dy / run], [-dy / run, dx / run]);
-    let map = move |p: [f32; 3]| {
-        let (x, y) = (p[0] as f64 - from[0], p[1] as f64 - from[1]);
-        [(x * d[0] + y * d[1]) as f32, p[2], (x * n[0] + y * n[1]) as f32]
-    };
-    beyond_plane(model, shown, map, depth)
+    cut_along(model, shown, crate::document::CutPlane { from, to, depth, level: None })
+}
+
+/// A section's drawing along `plane`, upright or level (see [`crate::document::CutPlane`]).
+pub fn cut_along(model: &Model, shown: Shown, plane: crate::document::CutPlane) -> Cut {
+    beyond_plane(model, shown, move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32), plane.depth)
 }
 
 /// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for

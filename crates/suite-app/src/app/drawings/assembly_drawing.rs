@@ -119,7 +119,7 @@ fn stations(mut at: Vec<f64>) -> Vec<f64> {
 
 impl App {
     /// Sets `key` of how view `view` is presented, and leaves the rest of it.
-    fn present(&mut self, view: &str, key: &str, value: serde_json::Value) {
+    pub(crate) fn present(&mut self, view: &str, key: &str, value: serde_json::Value) {
         let mut all = self.document.view_presentation(view).clone();
         if !all.is_object() {
             all = serde_json::json!({});

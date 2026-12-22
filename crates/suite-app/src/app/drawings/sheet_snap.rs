@@ -71,7 +71,8 @@ impl App {
         }
         // (along x from left to right: what it shows runs as the plan does)
         let from_x = section.filter(|s| (s.to[1] - s.from[1]).abs() < 1e-6 && s.to[0] > s.from[0]).map(|s| s.from[0]);
-        Some(Shown { at: placed.at, origin, scale: placed.scale, plan: section.is_none(), from_x })
+        // (a level section has no heights: up the paper it lines up as a plan does)
+        Some(Shown { at: placed.at, origin, scale: placed.scale, plan: section.is_none_or(|s| s.level().is_some()), from_x })
     }
 
     /// Where the view `index` of `sheet`, dragged to `at`, comes to stand: lined up with another

@@ -368,7 +368,7 @@ impl App {
             }
         }
         let kind = if let Some(s) = self.document.section(path) {
-            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section { from: s.from, to: s.to, depth: s.depth } }
+            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section(s.plane()) }
         } else {
             let view = self.document.plan(path)?;
             let (low, high) = self.document.plan_range(view)?;
@@ -406,7 +406,7 @@ impl App {
         let signs = match &kind {
             // the bars' layer switched off in the view: no signs of them
             _ if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Vec::new(),
-            &CutKind::Section { from, to, depth } => self.rebar_signs_without(from, to, depth, &without(self)),
+            &CutKind::Section(plane) => self.rebar_signs_without(plane, &without(self)),
             // an isometric view shows every bar as a line, through the concrete
             CutKind::Isometric(view) => {
                 let without = without(self);

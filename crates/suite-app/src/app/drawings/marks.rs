@@ -543,6 +543,7 @@ impl App {
             picked_level: self.picked_level.as_ref().and_then(|p| self.document.level(p)).map(|l| l.name.clone()),
             level_copying: self.annotates && self.level_copy.is_some() && self.picked_level.as_ref().is_some_and(|p| self.document.level(p).is_some()),
             cutting: self.section_tool && is_plan,
+            sections_move: is_plan,
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
@@ -1120,7 +1121,7 @@ impl App {
                 }
             }
             (xs, ys)
-        } else if let Some(s) = self.document.section(view).filter(|s| !s.is_isometric()) {
+        } else if let Some(s) = self.document.section(view).filter(|s| s.is_upright()) {
             let (along, _) = s.axes();
             let us = grids.iter().filter_map(|g| {
                 // where the grid crosses the section's line, as u along it
@@ -1296,6 +1297,8 @@ pub struct ViewMarks {
     pub sections: Vec<(String, [f64; 2], [f64; 2])>,
     /// The place of each of those sections among the document's.
     pub section_marks: Vec<usize>,
+    /// Whether they are moved by dragging them: on a floor plan, not on an elevation.
+    pub sections_move: bool,
     /// The sections that have a tab open: their marks show highlighted.
     pub open_sections: Vec<usize>,
     /// What a new section is called before its letter.
@@ -2292,7 +2295,8 @@ impl canvas::Program<Message> for ViewMarks {
                         if again {
                             return Some(canvas::Action::publish(Message::OpenSection(k)).and_capture());
                         }
-                        if let (Some(q), Some((_, [a, b]))) = (self.at(&screen, p), self.section_at(&screen, p)) {
+                        // (on an elevation the mark only says where the section is)
+                        if let (true, Some(q), Some((_, [a, b]))) = (self.sections_move, self.at(&screen, p), self.section_at(&screen, p)) {
                             let picked = self.pick == Some(MarkPick::Section(k));
                             let grip = if picked && a.distance(p) <= GRIP { SectionGrip::Start } else if picked && b.distance(p) <= GRIP { SectionGrip::End } else { SectionGrip::Line };
                             state.section_drag = Some((k, grip, q));
@@ -2406,7 +2410,7 @@ impl canvas::Program<Message> for ViewMarks {
                 continue;
             }
             self.draw_section(&mut frame, &screen, *from, *to, letter, if lit { p.accent } else { ink });
-            if picked {
+            if picked && self.sections_move {
                 for end in [*from, *to] {
                     if let Some(at) = self.px(&screen, end) {
                         frame.fill_rectangle(Point::new(at.x - 3.5, at.y - 3.5), Size::new(7.0, 7.0), p.accent);

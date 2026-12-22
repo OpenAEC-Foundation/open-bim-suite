@@ -66,22 +66,51 @@ pub mod tests {
         let _ = app.update(Message::Reinforce(true));
         app.select_modelled(id);
         let _ = app.update(Message::ElementDrawing(Language::English));
-        let [view] = app.document.sections() else { panic!() };
-        // two levels of bars along it and 40 stirrups up it; then the section: its outline,
-        // its stirrup and five bars
+        let [view, section] = app.document.sections() else { panic!() };
+        // two levels of bars along it and 40 stirrups up it
         let level = |l: &&Line| (l[0][1] - l[1][1]).abs() < 1e-9;
-        let own = &view.lines[..42];
+        let own = &view.lines[..];
         assert_eq!((own.iter().filter(level).count(), own.iter().filter(|l| !level(l)).count()), (2, 40));
         assert!(own.iter().filter(level).all(|l| ((l[1][0] - l[0][0]).abs() - 5.94).abs() < 1e-9), "bars as long as the beam less its cover");
-        assert_eq!(view.shapes.iter().map(|s| s.kind).collect::<Vec<_>>(), [ShapeKind::Rectangle, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Circle, ShapeKind::Circle, ShapeKind::Circle, ShapeKind::Circle]);
-        // the section stands to the right of the beam, at its height, and the crop keeps it
-        let section = &view.lines[42..46];
-        let (left, right) = (section.iter().flatten().map(|p| p[0]).fold(f64::INFINITY, f64::min), section.iter().flatten().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max));
-        assert!(left > 6.0 && (right - left - 0.3).abs() < 1e-9, "{left} {right}");
-        let (_, high) = view.crop.unwrap();
-        assert!(high[0] > right);
+        // its section is a view of its own across the beam: nothing is drawn in it, it says what
+        // the bars are
+        assert!(view.shapes.is_empty() && section.shapes.is_empty() && section.lines.is_empty());
+        // (a little off the middle, where the size of its length stands)
+        let cut = 3.0 - 0.006 * app.document.sheets()[0].views[0].scale;
+        assert_eq!((section.name.as_str(), section.mark().as_str(), section.from[0], section.to[0]), ("Reinforcement drawing Beam 1 · Section A-A", "A", cut, cut));
+        let said: Vec<&str> = section.notes.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(said, ["(1) 2Ø12", "(3) Ø8-150", "(2) 3Ø16"]);
+        let (path, own) = (section.path.clone(), view.path.clone());
+        let sizes: Vec<i64> = section.dimensions.iter().map(|d| (d.length() * 1000.0).round() as i64).collect();
+        assert_eq!(sizes, [300, 500]);
+        // on the sheet they are two, the section right of the beam at its height; the beam's
+        // elevation shows the section's mark, up over all of it, and no floor plan does
+        let sheet = app.document.sheets()[0].clone();
+        let [a, b] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        assert!(a.plan == own && b.plan == path && a.scale == b.scale && b.at[0] > a.at[0] && (b.at[1] - a.at[1]).abs() < 1e-9);
+        let marks = crate::drawing2d::plan_sections(&app.document, &own);
+        assert!(matches!(&marks[..], [(name, from, to)] if name == "A" && (from[0] - cut).abs() < 1e-9 && (to[0] - cut).abs() < 1e-9 && from[1] < 2.75 && to[1] > 3.25), "{marks:?}");
+        let floor = app.document.levels()[0].path.clone();
+        let floor = app.document.add_plan(&floor).unwrap();
+        assert!(crate::drawing2d::plan_sections(&app.document, &floor).is_empty());
+        // the cut has the five bars as rings of their own thickness, and the stirrup round them
+        let rings = |app: &mut App| {
+            app.cut_view(&path);
+            let plane = app.document.section(&path).unwrap().plane();
+            let signs = app.rebar_signs_without(plane, &Default::default());
+            let long = |s: &crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]);
+            assert!(signs.iter().any(|s| (long(s) - 0.232).abs() < 1e-3) && signs.iter().any(|s| (long(s) - 0.432).abs() < 1e-3), "the stirrup's sides");
+            signs.iter().filter(|s| long(s) < 0.02).count()
+        };
+        assert_eq!(rings(&mut app), 5 * 8);
+        // four bars below: the section shows them with nothing done
+        app.select_modelled(id);
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "4".into());
+        assert_eq!(rings(&mut app), 6 * 8);
+        app.select_modelled(id);
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "3".into());
+        let view = app.document.section(&own).unwrap();
         let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
-        assert_eq!(&text[..3], ["(1) 2Ø12", "(3) Ø8-150", "(2) 3Ø16"]);
         assert!(text.contains(&"(3) 40 Ø8 L = 1488 stirrup 232 × 432") && view.name.starts_with("Reinforcement drawing"), "{text:?}");
         assert!(text.contains(&"Reinforcement: 2Ø12 + 3Ø16, Ø8-150"), "{text:?}");
         // without reinforcement: no lines of its own
@@ -89,7 +118,39 @@ pub mod tests {
         let _ = app.update(Message::Reinforce(false));
         app.select_modelled(id);
         let _ = app.update(Message::ElementDrawing(Language::English));
-        assert!(app.document.sections()[1].lines.is_empty());
+        assert!(app.document.sections().len() == 3 && app.document.sections()[2].lines.is_empty());
+    }
+
+    /// The sections of a wall that stands askew in the plan lie square to it and along it.
+    #[test]
+    fn the_sections_of_a_turned_panel_stand_straight() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let id = app.add_element("Panel", None, Shape::Planar(PlanarDef {
+            form: PlanarForm::Wall { start: DVec2::new(1.0, 2.0), end: DVec2::new(1.0 + 7.176 * 0.8, 2.0 + 7.176 * 0.6), base: 0.0, height: 3.28 },
+            thickness: 0.2,
+            openings: (0..4).map(|k| Opening { along: 0.345 + 1.793 * f64::from(k), sill: 0.955, width: 1.107, height: 1.259, framing: None }).collect(),
+            build_up: None,
+        })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        app.select_modelled(id);
+        let _ = app.update(Message::Cages(true));
+        app.select_modelled(id);
+        app.element_drawing(Language::English);
+        let sections: Vec<String> = app.document.sections()[1..].iter().map(|s| s.path.clone()).collect();
+        assert_eq!(sections.len(), 2);
+        // the cut of the upright one is as wide as the wall is thick and that of the level one as
+        // deep, each with its concrete in line with the drawing's own axes
+        for (path, axis, long) in [(&sections[0], 0, (0.0, 3.28)), (&sections[1], 1, (0.0, 7.176))] {
+            app.cut_view(path);
+            let cut = app.cuts.get(path).cloned().expect("cut");
+            let points: Vec<[f32; 2]> = cut.fills.iter().flat_map(|f| &f.loops).flatten().copied().collect();
+            let span = |k: usize| points.iter().map(|p| f64::from(p[k])).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            let (thin, run) = (span(axis), span(1 - axis));
+            assert!((thin.1 - thin.0 - 0.2).abs() < 1e-3, "{path}: {thin:?}");
+            assert!((run.0 - long.0).abs() < 1e-3 && (run.1 - long.1).abs() < 1e-3, "{path}: {run:?}");
+        }
     }
 
     #[test]
@@ -98,7 +159,10 @@ pub mod tests {
         let mut e = Element::in_project(&bim_core::TileGrid::default(), "Column", None, column.clone());
         e.reinforcement = Some(Default::default());
         let f = frame(&column).unwrap();
-        let b = bar_drawing(&e, &column, &f, 20.0, 0.1, 1, &[]).unwrap();
+        let b = bar_drawing(&e, &column, &f, 20.0, 1, &[]).unwrap();
+        // its section lies level halfway up it, beside the elevation
+        let [slice] = &b.slices[..] else { panic!() };
+        assert!(slice.level == Some(1.5) && !slice.over && (slice.hi - slice.lo - DVec2::new(0.3, 0.5)).length() < 1e-9, "{slice:?}");
         // seen across its width: the bars at 44, 46, 150, 254 and 256 from its side, upright
         let upright: Vec<&Line> = b.lines.iter().filter(|l| (l[0][0] - l[1][0]).abs() < 1e-9).collect();
         assert_eq!(upright.len(), 5);
@@ -106,9 +170,9 @@ pub mod tests {
         assert_eq!(b.lines.len() - 5, 20, "a stirrup every 150 over 2.94");
         // a sloping member has none drawn, nor one without reinforcement
         let rafter = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(4.0, 0.0, 2.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
-        assert!(bar_drawing(&e, &rafter, &frame(&rafter).unwrap(), 20.0, 0.1, 1, &[]).is_none());
+        assert!(bar_drawing(&e, &rafter, &frame(&rafter).unwrap(), 20.0, 1, &[]).is_none());
         e.reinforcement = None;
-        assert!(bar_drawing(&e, &column, &f, 20.0, 0.1, 1, &[]).is_none());
+        assert!(bar_drawing(&e, &column, &f, 20.0, 1, &[]).is_none());
     }
 
     #[test]
@@ -172,19 +236,63 @@ pub mod tests {
         // its drawing: the bars, the section through a window and the one through the piers
         app.select_modelled(ids[0]);
         let _ = app.update(Message::ElementDrawing(Language::English));
-        let view = app.document.sections().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
-        let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
+        let [view, across, level] = app.document.sections() else { panic!("{:?}", app.document.sections().iter().map(|s| &s.name).collect::<Vec<_>>()) };
+        let text: Vec<&str> = [view, across, level].into_iter().flat_map(|v| &v.notes).map(|n| n.text.as_str()).collect();
         for part in [") 4Ø20", ") 2Ø16", ") 2Ø8", ") 4Ø12", ") Ø8-100", ") Ø8-200", ") Ø6-200"] {
             assert!(text.iter().any(|t| t.ends_with(part)), "{part}: {text:?}");
         }
-        // two strips and five piers with their stirrups; a circle for every bar cut, and the dots
-        // of four kinds of stirrups (an end pier is narrower than one between windows)
-        let count = |kind: ShapeKind| view.shapes.iter().filter(|s| s.kind == kind).count();
-        assert_eq!((count(ShapeKind::Rectangle), count(ShapeKind::Circle)), (14, 12 + 14 + 12 + 24 + 4));
-        let (_, high) = view.crop.unwrap();
-        assert!(high[0] > 7.5 && high[1] > 3.6, "{high:?}");
+        // the elevation has the dots of four kinds of stirrups (an end pier is narrower than one
+        // between windows); in the sections nothing is drawn: they cut the panel
+        assert!(view.shapes.iter().all(|s| s.kind == ShapeKind::Circle) && view.shapes.len() == 4);
+        assert!([across, level].iter().all(|s| s.shapes.is_empty() && s.lines.is_empty() && s.kind == SectionKind::Section));
+        assert!((level.level().unwrap() - (0.955 + 1.259 / 2.0)).abs() < 1e-9 && across.level().is_none());
+        // beside each other and over each other in line: three views to pick one by one
+        let sheet = app.document.sheets()[0].clone();
+        let [a, b, c] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        assert!((b.at[1] - a.at[1]).abs() < 1e-9 && b.at[0] > a.at[0] + 7.176 / 20.0 && (c.at[0] - a.at[0]).abs() < 1e-9 && c.at[1] > a.at[1] + 3.28 / 20.0);
+        let marks: Vec<String> = crate::drawing2d::plan_sections(&app.document, &view.path).into_iter().map(|(m, ..)| m).collect();
+        assert_eq!(marks, ["A", "B"]);
+        let (path, across, level) = (view.path.clone(), across.path.clone(), level.path.clone());
+        // the bars cut: rings; the stirrups: lines with a side of the cage's depth
+        let signs = |app: &App, path: &str| {
+            let signs = app.rebar_signs_without(app.document.section(path).unwrap().plane(), &Default::default());
+            let small = |s: &&crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]) < 0.02;
+            let width = signs.iter().flatten().map(|p| p[1]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            (signs.iter().filter(small).count(), signs.iter().filter(|s| !small(s)).count(), width)
+        };
+        // 26 bars lie along it over and under the window: 8Ø20, 4Ø16 and 14Ø8
+        let (rings, sides, _) = signs(&app, &across);
+        assert!(rings == 26 * 8 && sides >= 8, "{rings} {sides}");
+        let (rings, sides, _) = signs(&app, &level);
+        assert!(rings % 8 == 0 && rings >= 20 * 8 && sides >= 20, "{rings} {sides}");
+        let concrete = |app: &mut App, path: &str, axis: usize| {
+            app.cut_view(path);
+            let cut = app.cuts.get(path).cloned().expect("cut");
+            let at = cut.fills.iter().flat_map(|f| &f.loops).flatten().map(|p| p[axis]);
+            let (lo, hi) = at.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            (cut.fills.len(), hi - lo)
+        };
+        for (view, axis, pieces) in [(&across, 0, 2), (&level, 1, 5)] {
+            let (many, thick) = concrete(&mut app, view, axis);
+            assert!(many >= 1 && (thick - 0.2).abs() < 1e-4, "{view}: {many} {thick}, {pieces} pieces");
+        }
+        // a thicker wall: the cuts and the size in the section with it, the views stay in line
+        let mut thicker = app.modeller.model.get(ids[0]).unwrap().clone();
+        if let Shape::Planar(p) = &mut thicker.shape {
+            p.thickness = 0.25;
+        }
+        app.modeller.model.replace(thicker).unwrap();
+        app.show_modelled();
+        for (view, axis) in [(&across, 0), (&level, 1)] {
+            let (_, thick) = concrete(&mut app, view, axis);
+            assert!((thick - 0.25).abs() < 1e-4, "{thick}");
+        }
+        let size = app.document.section(&across).unwrap().dimensions[0].length();
+        assert!((size - 0.25).abs() < 1e-6, "{size}");
+        assert_eq!(app.document.sheets()[0].views.iter().map(|v| v.at).collect::<Vec<_>>(), sheet.views.iter().map(|v| v.at).collect::<Vec<_>>());
+        let view = app.document.section(&path).unwrap();
         // at 1:20, on the paper that takes, and no grid lines through the bars
-        let (path, crop) = (view.path.clone(), view.crop.unwrap());
+        let crop = view.crop.unwrap();
         assert_eq!((view.scale, app.document.view_presentation(&path)["grids"].as_bool()), (20.0, Some(false)));
         let sheet = app.document.sheets().iter().find(|s| s.name.starts_with("Reinforcement drawing")).unwrap();
         assert!(sheet.views[0].scale == 20.0 && (0..2).all(|i| (crop.1[i] - crop.0[i]) / 20.0 < sheet.paper[i]), "{crop:?} on {:?}", sheet.paper);
@@ -250,11 +358,12 @@ pub mod tests {
         let mut e = Element::in_project(&bim_core::TileGrid::default(), "Beam", None, beam.clone());
         e.reinforcement = Some(Default::default());
         e.extras = vec![bim_core::reinforcement::Extra::Stirrups { from: 0.03, to: 1.2, diameter: 0.008, spacing: 0.1, sort: None }];
-        let d = bar_drawing(&e, &beam, &frame(&beam).unwrap(), 20.0, 0.1, 1, &[]).unwrap();
-        assert_eq!(d.shapes.iter().filter(|(k, _)| *k == ShapeKind::Polyline).map(|(_, l)| l.len()).collect::<Vec<_>>(), [10]);
-        assert_eq!(d.shapes.iter().filter(|(k, _)| *k == ShapeKind::Rectangle).count(), 4);
+        let d = bar_drawing(&e, &beam, &frame(&beam).unwrap(), 20.0, 1, &[]).unwrap();
+        let [slice] = &d.slices[..] else { panic!() };
+        // its steps along its foot and up its side
+        assert!(d.shapes.is_empty() && d.fine && slice.chains.len() == 2 && slice.chains[0].len() == 5, "{slice:?}");
         // top, bottom, corners, then four rows of stirrups and four in the stretch
-        let notes: Vec<&str> = d.notes.iter().map(|(_, t)| t.as_str()).collect();
+        let notes: Vec<&str> = slice.notes.iter().map(|(_, t)| t.as_str()).collect();
         assert!(notes[0].starts_with("(1) ") && notes[1] == "(4-7) Ø8-150" && notes[2].starts_with("(2) ") && notes[3].starts_with("(3) ") && notes[3].ends_with("Ø12") && notes[4] == "(8-11) Ø8-100 x = 30-1200", "{notes:?}");
     }
 
@@ -286,6 +395,8 @@ pub mod tests {
         assert!(sizes.iter().any(|s| s.len() == 1 && s[0] == 7400), "{sizes:?}");
         assert!(sizes.iter().filter(|s| s.len() == 2 && s.iter().sum::<i64>() == 1030 && s.iter().any(|v| (v - 413).abs() <= 10)).count() == 2, "{sizes:?}");
         // the section's steps: 70, 100, 250 and 150 along its foot
+        let section = app.document.sections().iter().find(|v| v.name.ends_with("Section A-A")).expect("its section");
+        let sizes: Vec<Vec<i64>> = section.dimensions.iter().map(mm).collect();
         assert!(sizes.iter().any(|s| s.len() == 4 && s.iter().sum::<i64>() == 570), "{sizes:?}");
         // no bar reaches out of the beam
         let (from, to) = view.dimensions.iter().filter(|d| d.references().count() == 2 && d.length() > 7.0).map(|d| (d.to[0], d.from[0])).next().unwrap();

@@ -5,7 +5,7 @@
 
 use crate::app::{App, Message};
 use crate::document::PlanKind;
-use crate::drawing::{ceiling_at, isometric_at, plan_at, section_at, structural_at, Cut, Ink, Shown};
+use crate::drawing::{ceiling_at, cut_along, isometric_at, plan_at, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
 use crate::model::Model;
 use iced::Task;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// What a view cuts through.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) enum CutKind {
-    Section { from: [f64; 2], to: [f64; 2], depth: f64 },
+    Section(crate::document::CutPlane),
     /// Nothing: the model from a corner, as this isometric view sees it.
     Isometric(Box<crate::document::SectionView>),
     Plan { kind: PlanKind, low: f64, high: f64 },
@@ -78,7 +78,7 @@ impl CutJob {
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
         let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &dyn Fn(usize, u32) -> bool), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &dyn Fn(usize, u32) -> Option<usize>, inks.as_slice())) };
         let mut cut = match &kind {
-            &CutKind::Section { from, to, depth } => section_at(&model, shown, from, to, depth),
+            &CutKind::Section(plane) => cut_along(&model, shown, plane),
             CutKind::Isometric(view) => isometric_at(&model, shown, view),
             &CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
             // a structural plan looks through the floor: what lies under it is drawn dashed
@@ -108,13 +108,9 @@ impl CutKind {
                 return ((a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).then_some([a, b]);
             }
             Self::Plan { low, high, .. } => (axis, low, high),
-            Self::Section { from, to, depth } => {
-                let origin = DVec2::from_array(from);
-                let u = (DVec2::from_array(to) - origin).try_normalize()?;
-                (axis.map(|q| {
-                    let xy = q.truncate() - origin;
-                    DVec3::new(xy.dot(u), q.z, xy.dot(u.perp()))
-                }), 0.0, depth)
+            Self::Section(plane) => {
+                (DVec2::from_array(plane.to) - DVec2::from_array(plane.from)).try_normalize()?;
+                (axis.map(|q| DVec3::from(plane.seen(q.to_array()))), 0.0, plane.depth)
             }
         };
         let [a, b] = points;
@@ -328,7 +324,7 @@ mod bar_projection_tests {
         let plan = CutKind::Plan { kind: PlanKind::Structural, low: -1.0, high: 1.0 };
         let axis = [DVec3::new(-2.0, 0.0, -2.0), DVec3::new(2.0, 0.0, 2.0)];
         assert_eq!(plan.project_axis(axis), Some([[-1.0, 0.0], [1.0, 0.0]]));
-        let section = CutKind::Section { from: [0.0, 0.0], to: [5.0, 0.0], depth: 1.0 };
+        let section = CutKind::Section(crate::document::CutPlane { from: [0.0, 0.0], to: [5.0, 0.0], depth: 1.0, level: None });
         let axis = [DVec3::new(-2.0, -2.0, -2.0), DVec3::new(2.0, 2.0, 2.0)];
         assert_eq!(section.project_axis(axis), Some([[0.0, 0.0], [1.0, 1.0]]));
         assert!(section.project_axis([DVec3::new(0.0, 2.0, -5.0), DVec3::new(3.0, 3.0, 0.0)]).is_none());

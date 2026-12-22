@@ -403,8 +403,11 @@ pub impl App {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows
                 .push(row(l.text("Soort", "Kind"), if s.kind == crate::document::SectionKind::Elevation { l.text("Aanzicht", "Elevation view") } else { l.text("Doorsnede", "Section") }.into()))
-                .push(row(l.text("Lengte", "Length"), format!("{length:.3} m")))
-                .push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
+                .push(row(l.text("Lengte", "Length"), format!("{length:.3} m")));
+            if s.level().is_some() {
+                rows = rows.push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut));
+            }
+            rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
         } else if let Some(v) = self.document.view_3d(&path) {
             // the projection shown now in its tab, else as it was left
             let perspective = if self.active_plan.as_deref() == Some(path.as_str()) { !self.camera.ortho } else { v.camera.perspective };

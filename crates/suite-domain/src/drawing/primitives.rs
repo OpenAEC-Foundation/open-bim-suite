@@ -719,20 +719,25 @@ pub fn clip(a: [f64; 2], b: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> Option<([f6
     (t0 <= t1).then(|| ([a[0] + t0 * d[0], a[1] + t0 * d[1]], [a[0] + t1 * d[0], a[1] + t1 * d[1]]))
 }
 
-/// Visible section references of a plan, clipped to its view window before placement.
+/// Visible section references of a plan or an elevation, clipped to its view window before placement.
 pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64; 2])> {
     plan_section_marks(doc, path).into_iter().map(|(_, mark, a, b)| (mark, a, b)).collect()
 }
 
-/// The same, each with the place of its section among the document's sections.
+/// The same, each with the place of its section among the document's sections. A plan shows all
+/// but those of one element's or one assembly's own drawing, unless it names the ones it shows
+/// (`section_marks` in its presentation); an elevation those it names.
 pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f64; 2], [f64; 2])> {
+    if let Some(view) = doc.section(path) {
+        return elevation_section_marks(doc, view);
+    }
     let Some(plan) = doc.plan(path) else { return Vec::new() };
     let marks = &plan.presentation["section_marks"];
     let sections = marks.as_array();
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().enumerate().filter(|(_, s)| !s.is_isometric()).filter_map(|(k, s)| {
+    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null())).filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }
@@ -741,6 +746,38 @@ pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f6
             None => (s.from, s.to),
         };
         (a != b).then(|| (k, s.mark(), a,b))
+    }).collect()
+}
+
+/// The marks of the sections that upright view `view` names: a line up it where an upright section
+/// crosses it, or along it at the height of a level one. The line runs over the section's
+/// `mark_span` (from, to), and each looks to the left of its line.
+fn elevation_section_marks(doc: &Document, view: &crate::document::SectionView) -> Vec<(usize, String, [f64; 2], [f64; 2])> {
+    let Some(named) = view.presentation["section_marks"].as_array().filter(|_| view.is_upright()) else { return Vec::new() };
+    let (along, _) = view.axes();
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    doc.sections().iter().enumerate().filter(|(_, s)| !s.is_isometric() && named.iter().any(|p| p.as_str() == Some(s.path.as_str()))).filter_map(|(k, s)| {
+        let own = &s.presentation["mark_span"];
+        let own = own[0].as_f64().zip(own[1].as_f64());
+        let (a, b) = if let Some(z) = s.level() {
+            let u = |p: [f64; 2]| view.seen([p[0], p[1], z])[0];
+            let (lo, hi) = own.unwrap_or((u(s.from).min(u(s.to)), u(s.from).max(u(s.to))));
+            ([hi, z], [lo, z])
+        } else {
+            let (way, looks) = s.axes();
+            let det = cross(along, way);
+            if det.abs() < 1e-6 {
+                return None;
+            }
+            let u = cross([s.from[0] - view.from[0], s.from[1] - view.from[1]], way) / det;
+            let (lo, hi) = own.or(view.crop.map(|(lo, hi)| (lo[1], hi[1]))).unwrap_or((0.0, 3.0));
+            if looks[0] * along[0] + looks[1] * along[1] < 0.0 { ([u, lo], [u, hi]) } else { ([u, hi], [u, lo]) }
+        };
+        let (a, b) = match view.crop {
+            Some((lo, hi)) => clip(a, b, lo, hi)?,
+            None => (a, b),
+        };
+        (a != b).then(|| (k, s.mark(), a, b))
     }).collect()
 }
 
