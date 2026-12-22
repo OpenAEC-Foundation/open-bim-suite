@@ -61,7 +61,7 @@ pub impl App {
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
         if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) { return true; }
-        if self.modeller.tool.is_none() && !self.following() && !arraying { return false; }
+        if self.modeller.tool.is_none() && !self.following() && !arraying && self.modeller.ramp.is_none() { return false; }
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -175,6 +175,21 @@ pub impl App {
             // rotation's or a scaling's arm
             faces.push(vec![vec![base.as_vec3(), cursor.as_vec3()]]);
             return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });
+        }
+        // the ramp being drawn: its outline from where it starts to the cursor
+        if let Some(first) = self.modeller.ramp {
+            let cursor = self.modeller.cursor?;
+            let grid = self.modeller.model.grid;
+            let mut faces = Vec::new();
+            if let Some(shape) = first.and_then(|from| crate::sketch::SketchExt::ramp_shape(self, from, cursor)) {
+                let mut alone = bim_core::Model::new(grid);
+                if let Ok(parts) = alone.add(Element::in_project(&grid, "", None, shape)).and_then(|id| alone.evaluate(id)) {
+                    for part in &parts {
+                        faces.extend(part_faces(&grid, part));
+                    }
+                }
+            }
+            return Some(PlacingOverlay { faces, points: first.iter().map(|p| p.as_vec3()).collect(), cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
         }
         if self.modeller.grid_tool {
             return self.grid_overlay(ink);

@@ -2625,6 +2625,12 @@
     "Click a point for the length, or type the factor and Enter · Esc: start again": "Uzunluk için bir noktaya tıklayın veya katsayıyı yazıp Enter'a basın · Esc: baştan",
     "Click what that length becomes, or type the factor and Enter · Esc: start again": "O uzunluğun ne olacağına tıklayın veya katsayıyı yazıp Enter'a basın · Esc: baştan",
     "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Böl · bir duvara, kirişe, kolona veya çizilmiş çizgiye ikiye bölüneceği yerde tıklayın · Esc: durdur",
-    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Bir duvarı, kirişi, kolonu veya çizilmiş çizgiyi tıkladığınız yerde ikiye böler; her parça bütünün sahip olduğunu korur."
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Bir duvarı, kirişi, kolonu veya çizilmiş çizgiyi tıkladığınız yerde ikiye böler; her parça bütünün sahip olduğunu korur.",
+    "Ramp": "Rampa",
+    "Edit ramp profile": "Rampa profilini düzenle",
+    "Ramp: click its upper end": "Rampa: üst ucuna tıklayın",
+    "Ramp: click its upper end · Esc: stop": "Rampa: üst ucuna tıklayın · Esc: durdur",
+    "Ramp: click its lower end · Esc: stop": "Rampa: alt ucuna tıklayın · Esc: durdur",
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Alt ve üst uca tıklayın: rampa bu kattan bir sonrakine yükselir. Eğimi görünümün üstündeki çubukta görünür."
   }
 }

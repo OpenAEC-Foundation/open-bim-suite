@@ -173,6 +173,8 @@ pub impl App {
             Some(hint)
         } else if let Some(hint) = self.split_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.ramp_hint(l) {
+            Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {

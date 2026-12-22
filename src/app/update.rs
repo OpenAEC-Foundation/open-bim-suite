@@ -281,6 +281,7 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::RampTool => self.toggle_ramp(),
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
             Message::SplitTool => self.toggle_split(),
@@ -1597,6 +1598,10 @@ pub impl App {
             }
             Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
             Message::Escape if self.modeller.split => self.modeller.split = false,
+            Message::Escape if self.modeller.ramp.is_some() => {
+                // the ramp begun is let go first, then the tool
+                self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };
+            }
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }

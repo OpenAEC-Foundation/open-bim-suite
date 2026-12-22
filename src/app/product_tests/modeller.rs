@@ -7087,6 +7087,46 @@ pub mod transform {
     }
 
     #[test]
+    fn a_ramp_is_drawn_with_two_clicks_and_rises_from_its_lower_end() {
+        use bim_core::{PlanarDef, SlabRole};
+        let (mut app, _) = a_wall();
+        let before = app.modeller.model.len();
+        let _ = app.update(Message::RampTool);
+        assert!(app.modeller.ramp == Some(None) && app.ramp_hint(openaec_ui::Language::English).is_some());
+        // its lower end, then its upper end six metres on
+        click(&mut app, 0.0, 5.0);
+        assert!(matches!(app.modeller.ramp, Some(Some(_))));
+        assert_eq!(app.modeller.model.len(), before, "one click makes nothing yet");
+        // the outline shows before the second click, and the bar says how steep
+        let (sx, sy) = app.on_screen(DVec3::new(6.0, 5.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        assert!(!app.placing_overlay(iced::Color::BLACK).expect("a preview").faces.is_empty());
+        assert!(app.ramp_hint(openaec_ui::Language::English).unwrap().contains("1:"), "{:?}", app.ramp_hint(openaec_ui::Language::English));
+        click(&mut app, 6.0, 5.0);
+        assert_eq!(app.modeller.model.len(), before + 1);
+        assert_eq!(app.modeller.ramp, Some(None), "on for the next ramp");
+        let grid = app.modeller.model.grid;
+        let rise = app.ramp_rise();
+        let (outline, slope, class) = app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, slope, role: SlabRole::Ramp, .. }, .. }) => Some((outline, slope, e.class())),
+            _ => None,
+        }).expect("a ramp");
+        assert_eq!(class, "IfcRamp");
+        // 1.2 m wide about the line clicked, rising from its last edge (the lower end) to the storey above
+        let (lo, hi) = outline.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+        assert!((lo.x - 0.0).abs() < 1e-6 && (hi.x - 6.0).abs() < 1e-6 && (lo.y - 4.4).abs() < 1e-6 && (hi.y - 5.6).abs() < 1e-6, "{lo} {hi}");
+        let slope = slope.expect("it rises");
+        assert_eq!(slope.edge, 3);
+        assert!((slope.angle.tan() - rise / 6.0).abs() < 1e-9 && rise > 0.0, "{} {rise}", slope.angle);
+        assert!(near(outline[3], [0.0, 5.6]) && near(outline[0], [0.0, 4.4]), "its last edge is the lower end: {outline:?}");
+        // Esc ends the tool; one step takes the ramp back
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.ramp.is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), before);
+    }
+
+    #[test]
     fn a_move_follows_the_cursor_and_says_so_in_its_pointer() {
         let (mut app, id) = a_wall();
         let hover = |app: &mut App, x: f64, y: f64| {

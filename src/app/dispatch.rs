@@ -69,6 +69,9 @@ pub impl App {
         if self.split_click(x, y, width, height) {
             return;
         }
+        if self.ramp_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height, add) {
             return;
         }

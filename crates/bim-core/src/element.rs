@@ -1081,6 +1081,8 @@ pub enum SlabRole {
     Floor,
     Roof,
     Ceiling,
+    /// A slab one walks or drives up: it rises from its lower end to its upper one.
+    Ramp,
 }
 
 impl SlabRole {
@@ -1778,6 +1780,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Roof, .. }, .. }) => "IfcRoof",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ramp, .. }, .. }) => "IfcRamp",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => "IfcSlab",
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
             Shape::System(_) => "IfcCurtainWall",

@@ -355,6 +355,13 @@ impl Studio {
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
         let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
         list.push(
+            Command::new("model.ramp", l.text("Hellingbaan", "Ramp"), go(Message::RampTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik het onderste en het bovenste eind: de hellingbaan stijgt van dit niveau naar het volgende. De helling staat in de balk boven het aanzicht.", "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view."))
+                .toggle(app.modeller.ramp.is_some())
+                .enabled(loaded),
+        );
+        list.push(
             Command::new("model.ceiling", l.text("Plafond", "Ceiling"), go(Message::CeilingTool(l.text("Plafond", "Ceiling"))))
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .detail(l.text("Schetst een plafond zoals een vloer; het ligt op de plafondhoogte boven het niveau.", "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level."))

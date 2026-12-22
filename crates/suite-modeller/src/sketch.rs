@@ -80,6 +80,12 @@ pub const ROOF_PITCH: f64 = 30.0;
 /// How far above its level a ceiling lies when no height was typed for it (metres).
 pub const CEILING_HEIGHT: f64 = 2.6;
 
+/// How wide a ramp is drawn (metres); its profile is edited to make it wider or narrower.
+pub const RAMP_WIDTH: f64 = 1.2;
+
+/// How far a ramp rises where its level has none above it (metres).
+pub const RAMP_RISE: f64 = 1.0;
+
 /// Points this close are one point (metres).
 pub const MEET: f64 = 1e-4;
 /// A click this near a point or a line takes it (logical pixels).
@@ -2274,6 +2280,89 @@ pub impl App {
         self.modeller.ceiling_room.then(|| l.text("Automatisch plafond · klik in een ruimte: het plafond volgt de wanden eromheen · Esc: stoppen", "Automatic ceiling · click in a room: the ceiling follows the walls around it · Esc: stop").to_string())
     }
 
+    /// The Ramp button: on, or off again. With it on two clicks draw a ramp: where it starts, on
+    /// the level worked on, and where it ends, a storey higher.
+    fn toggle_ramp(&mut self) {
+        let on = self.modeller.ramp.is_none();
+        self.set_model_tool(None);
+        self.modeller.transform = None;
+        self.modeller.refusal = None;
+        self.modeller.ramp = on.then_some(None);
+        self.modeller.cursor = None;
+    }
+
+    /// How far the ramp being drawn rises: to the level above the one worked on, else a metre.
+    fn ramp_rise(&self) -> f64 {
+        let (_, storey, _) = self.work_plane();
+        if storey > 1e-6 { storey } else { RAMP_RISE }
+    }
+
+    /// The ramp from `from` up to `to` (scene points on the work plane): a slab [`RAMP_WIDTH`]
+    /// wide about the line between them, that rises from its lower end at the level to
+    /// [`ramp_rise`](Self::ramp_rise) above it at its upper end. None while the two are one point.
+    fn ramp_shape(&self, from: DVec3, to: DVec3) -> Option<Shape> {
+        let (a, b) = (from.truncate(), to.truncate());
+        let length = a.distance(b);
+        if length < 0.05 {
+            return None;
+        }
+        let along = (b - a) / length;
+        let half = along.perp() * (RAMP_WIDTH / 2.0);
+        let (z, ..) = self.work_plane();
+        let mut shape = self.shape_for(super::ModelTool::Slab, from, to);
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges, role, slope }, .. }) = &mut shape else { return None };
+        // anticlockwise, its last edge the lower end: the slab rises from there
+        *outline = vec![a - half, b - half, b + half, a + half];
+        holes.clear();
+        bulges.clear();
+        *top = z;
+        *role = bim_core::SlabRole::Ramp;
+        *slope = Some(bim_core::element::Slope { edge: 3, angle: (self.ramp_rise() / length).atan() });
+        Some(shape)
+    }
+
+    /// A click at (x, y) while the Ramp tool is on: the first is where the ramp starts, the
+    /// second where it ends, and the ramp is made; the tool stays on for the next. False when
+    /// the tool is off, so the click is another's.
+    fn ramp_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        let Some(first) = self.modeller.ramp else { return false };
+        self.modeller.refusal = None;
+        let (z, _, level) = self.work_plane();
+        let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
+        let p = self.snapped(p, x, y, width, height);
+        let Some(from) = first else {
+            self.modeller.ramp = Some(Some(p));
+            self.modeller.cursor = Some(p);
+            return true;
+        };
+        let Some(shape) = self.ramp_shape(from, p) else { return true };
+        let name = self.placed_name(super::ModelTool::Slab, "Ramp");
+        match self.add_element(name, level, shape) {
+            Ok(made) => {
+                self.keep_model_history();
+                self.select_modelled(made);
+                self.modeller.ramp = Some(None);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+        true
+    }
+
+    /// What the Ramp tool waits for, said over the view while it is on, with how steep the ramp
+    /// drawn so far is.
+    fn ramp_hint(&self, l: Language) -> Option<String> {
+        let first = self.modeller.ramp?;
+        let rise = self.ramp_rise();
+        Some(match (first, self.modeller.cursor) {
+            (Some(from), Some(to)) if from.truncate().distance(to.truncate()) > 0.05 => {
+                let run = from.truncate().distance(to.truncate());
+                format!("{} · {:.2} m · 1:{:.1} ({:.1}%) · Esc", l.text("Hellingbaan: klik het bovenste eind", "Ramp: click its upper end"), rise, run / rise, 100.0 * rise / run)
+            }
+            (Some(_), _) => l.text("Hellingbaan: klik het bovenste eind · Esc: stoppen", "Ramp: click its upper end · Esc: stop").to_string(),
+            (None, _) => l.text("Hellingbaan: klik het onderste eind · Esc: stoppen", "Ramp: click its lower end · Esc: stop").to_string(),
+        })
+    }
+
     /// The Driving zone button: opens the sketch of a new driving zone, or closes it when it is
     /// open. The zone is a slab of the usual thickness, so there is no strip to ask for one.
     fn start_zone_tool(&mut self) {
@@ -2460,6 +2549,7 @@ pub impl App {
                 bim_core::SlabRole::Roof => l.text("Dakprofiel bewerken", "Edit roof profile"),
                 bim_core::SlabRole::Ceiling => l.text("Plafondprofiel bewerken", "Edit ceiling profile"),
                 bim_core::SlabRole::Floor => l.text("Vloerprofiel bewerken", "Edit floor profile"),
+                bim_core::SlabRole::Ramp => l.text("Profiel van de hellingbaan bewerken", "Edit ramp profile"),
             }
         };
         Some(match why {

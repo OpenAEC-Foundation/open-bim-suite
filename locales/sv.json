@@ -2625,6 +2625,12 @@
     "Click a point for the length, or type the factor and Enter · Esc: start again": "Klicka på en punkt för längden, eller skriv faktorn och Enter · Esc: börja om",
     "Click what that length becomes, or type the factor and Enter · Esc: start again": "Klicka på vad den längden blir, eller skriv faktorn och Enter · Esc: börja om",
     "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Dela · klicka på en vägg, en balk, en pelare eller en ritad linje där den ska delas i två · Esc: sluta",
-    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Delar en vägg, en balk, en pelare eller en ritad linje i två där du klickar; varje del behåller det helheten hade."
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Delar en vägg, en balk, en pelare eller en ritad linje i två där du klickar; varje del behåller det helheten hade.",
+    "Ramp": "Ramp",
+    "Edit ramp profile": "Redigera rampens profil",
+    "Ramp: click its upper end": "Ramp: klicka på dess övre ände",
+    "Ramp: click its upper end · Esc: stop": "Ramp: klicka på dess övre ände · Esc: sluta",
+    "Ramp: click its lower end · Esc: stop": "Ramp: klicka på dess nedre ände · Esc: sluta",
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicka på den nedre och den övre änden: rampen stiger från detta plan till nästa. Lutningen visas i fältet över vyn."
   }
 }

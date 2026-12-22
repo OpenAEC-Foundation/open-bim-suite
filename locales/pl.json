@@ -2625,6 +2625,12 @@
     "Click a point for the length, or type the factor and Enter · Esc: start again": "Kliknij punkt długości albo wpisz współczynnik i Enter · Esc: od nowa",
     "Click what that length becomes, or type the factor and Enter · Esc: start again": "Kliknij, czym ta długość się staje, albo wpisz współczynnik i Enter · Esc: od nowa",
     "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Podziel · kliknij ścianę, belkę, słup lub narysowaną linię tam, gdzie ma zostać przecięta na dwie · Esc: zakończ",
-    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Przecina ścianę, belkę, słup lub narysowaną linię na dwie tam, gdzie klikniesz; każda część zachowuje to, co miała całość."
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Przecina ścianę, belkę, słup lub narysowaną linię na dwie tam, gdzie klikniesz; każda część zachowuje to, co miała całość.",
+    "Ramp": "Rampa",
+    "Edit ramp profile": "Edytuj profil rampy",
+    "Ramp: click its upper end": "Rampa: kliknij jej górny koniec",
+    "Ramp: click its upper end · Esc: stop": "Rampa: kliknij jej górny koniec · Esc: zakończ",
+    "Ramp: click its lower end · Esc: stop": "Rampa: kliknij jej dolny koniec · Esc: zakończ",
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Kliknij dolny i górny koniec: rampa wznosi się z tego poziomu na następny. Jej spadek widać na pasku nad widokiem."
   }
 }

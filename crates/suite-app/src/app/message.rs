@@ -595,6 +595,8 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The Ramp button: two clicks draw a ramp from the level worked on up to the next.
+    RampTool,
     /// The Ceiling button: the sketch of a new ceiling, named this.
     CeilingTool(&'static str),
     /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.

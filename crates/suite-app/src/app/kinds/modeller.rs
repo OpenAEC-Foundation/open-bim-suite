@@ -66,6 +66,8 @@ pub struct Modeller {
     pub kept: Kept,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
+    /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
+    pub ramp: Option<Option<glam::DVec3>>,
     /// Automatic ceiling is on: a click in a room gives it a ceiling along the walls around it.
     pub ceiling_room: bool,
     /// Split is on: a click on a wall, a beam or a column cuts it in two there.

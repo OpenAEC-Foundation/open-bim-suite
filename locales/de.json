@@ -2641,6 +2641,12 @@
     "starters": "Anschlussbewehrung",
     "Click a line or a point to add a witness line, click a witness line to take it away. Esc or Enter: done.": "Linie oder Punkt anklicken, um eine Maßhilfslinie hinzuzufügen; eine Maßhilfslinie anklicken, um sie zu entfernen. Esc oder Enter: fertig.",
     "Add starter bars": "Anschlussbewehrung hinzufügen",
-    "Add hairpins over the head": "Steckbügel über dem Kopf hinzufügen"
+    "Add hairpins over the head": "Steckbügel über dem Kopf hinzufügen",
+    "Ramp": "Rampe",
+    "Edit ramp profile": "Rampenprofil bearbeiten",
+    "Ramp: click its upper end": "Rampe: oberes Ende klicken",
+    "Ramp: click its upper end · Esc: stop": "Rampe: oberes Ende klicken · Esc: beenden",
+    "Ramp: click its lower end · Esc: stop": "Rampe: unteres Ende klicken · Esc: beenden",
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicken Sie das untere und das obere Ende: die Rampe steigt von dieser Ebene zur nächsten. Ihre Neigung steht in der Leiste über der Ansicht."
   }
 }
