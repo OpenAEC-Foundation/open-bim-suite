@@ -1978,7 +1978,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
         Shape::Planar(p) => {
             put("Thickness", m(p.total_thickness()));
             if let Some(n) = &e.nets {
-                put("Reinforcement", crate::element_props::nets_text(n, "bottom", "top"));
+                put("Reinforcement", crate::element_props::nets_text(n, !model.openings_of(e.id).is_empty(), "bottom", "top"));
             }
             if let Some(b) = &p.build_up {
                 // property values are data, in English as an IFC file's

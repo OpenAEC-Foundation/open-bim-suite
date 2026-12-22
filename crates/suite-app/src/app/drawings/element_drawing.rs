@@ -14,7 +14,8 @@
 //!   reinforcement drawing has them: of every row of equal bars one bar drawn (of the bottom
 //!   net a whole line, of the top net a dashed one), the line it is spread along with a dot
 //!   where the two cross, and its mark, diameter, spacing and net ("(1) Ø10-150 ondernet").
-//!   Such a drawing is named a reinforcement drawing, and its text block lists the bars.
+//!   Of a wall with cages round its openings, as a precast panel's drawing has them: see
+//!   [`cage_drawing`]. Such a drawing is named a reinforcement drawing, and its text block lists the bars.
 //! - **Alone**: the other elements of the model are hidden in the view.
 //! - **A text block** under it: its name, its type or profile, its sizes in millimetres, its
 //!   strength class and its volume.
@@ -128,8 +129,9 @@ pub struct BarDrawing {
     pub shapes: Vec<(ShapeKind, Vec<Line>)>,
     /// What the bars are, beside the section.
     pub notes: Vec<([f64; 2], String)>,
-    /// How far all of it reaches to the right.
+    /// How far all of it reaches to the right, and up over the element.
     pub right: f64,
+    pub over: f64,
 }
 
 /// The four sides of the rectangle from `lo` to `hi`.
@@ -241,6 +243,9 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     const DOT: f64 = 0.0007;
     let (Some(n), Shape::Planar(p)) = (&e.nets, shape) else { return None };
     let bars = n.laid(p, openings, &e.extras).ok()?;
+    if bars.iter().any(|b| b.cage.is_some()) {
+        return Some(cage_drawing(&bars, p.total_thickness(), frame, scale, openings, mark, words));
+    }
     // a slab's bars lie in its plan; a wall's stand along it, above its base
     let lift = match &p.form {
         PlanarForm::Wall { base, .. } => DVec2::new(0.0, *base),
@@ -298,6 +303,123 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     Some(drawing)
 }
 
+/// The cages of a wall with openings in its drawing at 1 : `scale`, as the drawing of a precast
+/// panel shows them: every bar along and up, a stirrup of each kind with the line it is spread
+/// along and its mark, diameter and spacing, and every hairpin; to the right the section through
+/// the first opening and over the wall the section through its piers, with what their bars are.
+fn cage_drawing(bars: &[bim_core::reinforcement::NetBar], thickness: f64, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> BarDrawing {
+    use bim_core::reinforcement::{net_groups, CagePart, NetBar};
+    const SEGMENTS: usize = 12;
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    let letter = scale * NOTE_HEIGHT;
+    let (gap, tick) = (3.0 * scale * STEP, 0.0012 * scale);
+    let mut drawing = BarDrawing::default();
+    let rows = net_groups(bars);
+    let marked = |b: &NetBar| rows.iter().position(|r| r[0].cage == b.cage && r[0].cross == b.cross && r[0].diameter == b.diameter && (r[0].length() - b.length()).abs() < 6e-4).map_or(mark, |k| mark + k);
+    let up = DVec2::new(0.0, frame.lo.y);
+    let circle = |c: DVec2, d: f64| {
+        let point = |i: usize| (c + DVec2::from_angle(std::f64::consts::TAU * i as f64 / SEGMENTS as f64) * d / 2.0).to_array();
+        (ShapeKind::Circle, (0..SEGMENTS).map(|i| [point(i), point(i + 1)]).collect::<Vec<_>>())
+    };
+    // in the elevation: a bar at the back lies behind the one in front of it
+    for b in bars.iter().filter(|b| b.depth < thickness / 2.0) {
+        if !b.is_closed() {
+            drawing.lines.push([(b.a + up).to_array(), (b.b + up).to_array()]);
+        }
+    }
+    for row in rows.iter().filter(|r| r[0].is_closed()) {
+        let u = (row[0].b - row[0].a).normalize_or_zero();
+        let v = u.perp();
+        // the stretch the first of them stand in: as far as they follow each other
+        let mut at: Vec<&NetBar> = row.iter().filter(|b| (b.a.dot(u) - row[0].a.dot(u)).abs() < 1e-6).collect();
+        at.sort_by(|a, b| a.a.dot(v).total_cmp(&b.a.dot(v)));
+        let step = at.windows(2).map(|w| w[1].a.dot(v) - w[0].a.dot(v)).fold(f64::INFINITY, f64::min);
+        let shown = at[at.len() / 3];
+        let cross = shown.a + (shown.b - shown.a) * 0.6 + up;
+        drawing.lines.push([(shown.a + up).to_array(), (shown.b + up).to_array()]);
+        if at.len() > 1 {
+            let (from, to) = (cross + v * (at[0].a.dot(v) - shown.a.dot(v)), cross + v * (at[at.len() - 1].a.dot(v) - shown.a.dot(v)));
+            drawing.lines.push([from.to_array(), to.to_array()]);
+            drawing.lines.extend([from, to].map(|end| [(end - u * tick).to_array(), (end + u * tick).to_array()]));
+        }
+        drawing.shapes.push(circle(cross, 0.0014 * scale));
+        let text = if step.is_finite() { format!("({}) Ø{}-{}", marked(shown), mm(shown.diameter), mm(step)) } else { format!("({}) Ø{}", marked(shown), mm(shown.diameter)) };
+        drawing.notes.push(((cross + DVec2::splat(letter * 0.5)).to_array(), text));
+    }
+    if let Some(pin) = rows.iter().find(|r| r[0].cage == Some(CagePart::Pin) && r[0].cross) {
+        let at = pin[0].b + up + DVec2::new(letter * 0.5, 0.0);
+        drawing.notes.push((at.to_array(), format!("({}) {} Ø{}", marked(&pin[0]), words[2], mm(pin[0].diameter))));
+    }
+    // the bars a section cuts, those that lie close together as one: "4Ø20"
+    let named = |mut cut: Vec<(f64, NetBar)>| {
+        cut.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut texts: Vec<(f64, f64, usize, f64, usize)> = Vec::new();
+        for (at, b) in cut {
+            match texts.last_mut() {
+                Some((_, to, n, d, _)) if at - *to < 1.5 * letter && *d == b.diameter => (*to, *n) = (at, *n + 1),
+                _ => texts.push((at, at, 1, b.diameter, marked(&b))),
+            }
+        }
+        texts.into_iter().map(|(from, to, n, d, m)| ((from + to) / 2.0, format!("({m}) {n}Ø{}", mm(d)))).collect::<Vec<_>>()
+    };
+    let Some(first) = openings.iter().min_by(|a, b| a.along.total_cmp(&b.along)) else { return drawing };
+    // upright through the first opening: the strips over it and under it
+    let through = first.along + first.width / 2.0;
+    let left = frame.hi.x + gap;
+    let column: Vec<&bim_core::element::Opening> = openings.iter().filter(|o| o.along < through && o.along + o.width > through).collect();
+    let (sill, head) = column.iter().fold((f64::INFINITY, 0.0f64), |(a, b), o| (a.min(o.sill), b.max(o.sill + o.height)));
+    for (lo, hi) in [(0.0, sill), (head, frame.hi.y - frame.lo.y)] {
+        if hi - lo < 0.01 {
+            continue;
+        }
+        drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(left, lo) + up, DVec2::new(left + thickness, hi) + up)));
+        let inside = |b: &&NetBar| b.a.y >= lo && b.b.y <= hi && b.a.x.min(b.b.x) < through + 0.2 && b.a.x.max(b.b.x) > through - 0.2;
+        if let Some(s) = bars.iter().filter(|b| matches!(b.cage, Some(CagePart::Lower | CagePart::Upper))).find(inside) {
+            drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(left + s.depth, s.a.y) + up, DVec2::new(left + s.depth + s.drop, s.b.y) + up)));
+        }
+        let cut: Vec<&NetBar> = bars.iter().filter(|b| b.cage == Some(CagePart::Lying)).filter(inside).collect();
+        drawing.shapes.extend(cut.iter().map(|b| circle(DVec2::new(left + b.depth, b.a.y) + up, b.diameter)));
+        for (y, text) in named(cut.iter().map(|b| (b.a.y, **b)).collect()) {
+            drawing.notes.push((DVec2::new(left + thickness + letter, y - letter / 2.0).to_array(), text));
+            let note = drawing.notes.last_mut().expect("just added");
+            note.0[1] += up.y;
+        }
+    }
+    drawing.right = left + thickness + letter * 8.0;
+    // level through the openings: the piers
+    let foot = frame.hi.y + gap;
+    let mut at = 0.0;
+    let mut holes: Vec<(f64, f64)> = openings.iter().map(|o| (o.along, o.along + o.width)).collect();
+    let length = frame.hi.x - frame.lo.x;
+    holes.push((length, length));
+    holes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (from, to) in holes {
+        if from - at > 0.01 {
+            drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(frame.lo.x + at, foot), DVec2::new(frame.lo.x + from, foot + thickness))));
+            let inside = |b: &&NetBar| b.a.x >= at && b.b.x <= from;
+            if let Some(t) = bars.iter().filter(|b| b.cage == Some(CagePart::Tie)).find(inside) {
+                drawing.shapes.push((ShapeKind::Rectangle, rectangle(DVec2::new(frame.lo.x + t.a.x, foot + t.depth), DVec2::new(frame.lo.x + t.b.x, foot + t.depth + t.drop))));
+            }
+            let cut: Vec<&NetBar> = bars.iter().filter(|b| b.cage == Some(CagePart::Standing)).filter(inside).collect();
+            drawing.shapes.extend(cut.iter().map(|b| circle(DVec2::new(frame.lo.x + b.a.x, foot + b.depth), b.diameter)));
+            // what they are, a line for each diameter
+            let mut kinds: Vec<(f64, usize, usize)> = Vec::new();
+            for b in &cut {
+                match kinds.iter_mut().find(|k| k.0 == b.diameter) {
+                    Some(k) => k.1 += 1,
+                    None => kinds.push((b.diameter, 1, marked(b))),
+                }
+            }
+            for (k, (d, n, m)) in kinds.iter().enumerate() {
+                drawing.notes.push(([frame.lo.x + at, foot + thickness + letter * (0.8 + 1.6 * k as f64)], format!("({m}) {n}Ø{}", mm(*d))));
+            }
+        }
+        at = f64::max(at, to);
+    }
+    drawing.over = foot + thickness + letter * 5.0;
+    drawing
+}
+
 impl App {
     /// The lines of the text block of `e`'s drawing.
     pub(crate) fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
@@ -322,7 +444,7 @@ impl App {
             let weight: f64 = bars.iter().map(|b| b.weight()).sum();
             let what = match (&e.reinforcement, &e.nets) {
                 (Some(r), _) => crate::app::common::bars::bars_text(r),
-                (_, Some(n)) => crate::app::common::bars::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
+                (_, Some(n)) => crate::app::common::bars::nets_text(n, matches!(shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) && !self.modeller.model.openings_of(e.id).is_empty(), l.text("onder", "bottom"), l.text("boven", "top")),
                 _ => String::new(),
             };
             lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
@@ -380,15 +502,22 @@ impl App {
         // a slab's or a wall's nets
         if bars.is_none() {
             let words = match &shape {
-                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), "", "", "", ""],
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrsp", "hairpins"), "", "", ""],
                 _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
             };
-            bars = net_drawing(&e, &shape, &frame, scale, &self.modeller.model.openings_of(e.id), mark, words);
+            let openings = self.modeller.model.openings_of(e.id);
+            bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
+            // with sections beside it and over it, the scale leaves room for them
+            if let Some(b) = bars.as_ref().filter(|b| b.over > 0.0) {
+                scale = scale_for(DVec2::new(b.right - frame.lo.x, b.over - frame.lo.y));
+                bars = net_drawing(&e, &shape, &frame, scale, &openings, mark, words);
+            }
         }
         self.document.set_view_scale(&view, scale);
         let step = scale * STEP;
         let (lo, hi) = (frame.lo, frame.hi);
         let right = bars.as_ref().map_or(hi.x, |b| b.right);
+        let over = bars.as_ref().map_or(hi.y, |b| b.over.max(hi.y));
         if let Some(b) = &bars {
             self.document.add_view_lines(&view, &b.lines);
             for (kind, lines) in &b.shapes {
@@ -433,7 +562,7 @@ impl App {
             self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
         }
         let low = top - (text.len() + 1) as f64 * line;
-        self.document.set_crop(&view, Some(([lo.x - (columns + 2.0) * step, low], [right + 2.0 * step, hi.y + 2.0 * step])));
+        self.document.set_crop(&view, Some(([lo.x - (columns + 2.0) * step, low], [right + 2.0 * step, over + 2.0 * step])));
         // the element alone: the others of the model are hidden in this view (those drawn later
         // are not, as in any view)
         let entry = if self.models.len() <= 1 { 0 } else { self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32 };

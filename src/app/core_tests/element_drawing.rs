@@ -141,6 +141,55 @@ pub mod tests {
     }
 
     #[test]
+    fn a_panel_gets_cages_round_its_windows_its_equals_the_same_and_a_drawing_with_sections() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let panel = |y: f64, length: f64| Shape::Planar(PlanarDef {
+            form: PlanarForm::Wall { start: DVec2::new(0.0, y), end: DVec2::new(length, y), base: 0.0, height: 3.28 },
+            thickness: 0.2,
+            openings: (0..4).map(|k| bim_core::Opening { along: 0.345 + 1.793 * f64::from(k), sill: 0.955, width: 1.107, height: 1.259, framing: None }).collect(),
+            build_up: None,
+        });
+        let ids: Vec<_> = [(0.0, 7.176), (5.0, 7.176), (10.0, 7.176), (15.0, 7.4)].map(|(y, length)| app.add_element("Panel", None, panel(y, length)).unwrap()).to_vec();
+        let nets = |app: &App, k: usize| app.modeller.model.get(ids[k]).unwrap().nets;
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::Reinforce(true));
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::Cages(true));
+        assert!(app.modeller.refusal.is_none() && nets(&app, 0).unwrap().cages.is_some());
+        // a size typed in millimetres
+        app.select_modelled(ids[0]);
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::Cage(bim_core::reinforcement::CageSize::LowerSpacing), "100".into());
+        assert!((nets(&app, 0).unwrap().cages.unwrap().lower.spacing - 0.1).abs() < 1e-9);
+        // the two equal to it take it over in one step; the longer one does not
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::ReinforceEqual);
+        assert!(nets(&app, 1) == nets(&app, 0) && nets(&app, 2) == nets(&app, 0) && nets(&app, 3).is_none());
+        let _ = app.update(Message::Undo);
+        assert!(nets(&app, 1).is_none() && nets(&app, 2).is_none() && nets(&app, 0).is_some());
+        let _ = app.update(Message::Redo);
+        assert!(nets(&app, 2).is_some());
+        // its drawing: the bars, the section through a window and the one through the piers
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let view = app.document.sections().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
+        let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
+        for part in [") 4Ø20", ") 2Ø16", ") 2Ø8", ") 4Ø12", ") Ø8-100", ") Ø8-200", ") Ø6-200"] {
+            assert!(text.iter().any(|t| t.ends_with(part)), "{part}: {text:?}");
+        }
+        // two strips and five piers with their stirrups; a circle for every bar cut, and the dots
+        // of four kinds of stirrups (an end pier is narrower than one between windows)
+        let count = |kind: ShapeKind| view.shapes.iter().filter(|s| s.kind == kind).count();
+        assert_eq!((count(ShapeKind::Rectangle), count(ShapeKind::Circle)), (14, 12 + 14 + 12 + 24 + 4));
+        let (_, high) = view.crop.unwrap();
+        assert!(high[0] > 7.5 && high[1] > 3.6, "{high:?}");
+        // nets again
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::Cages(false));
+        assert!(nets(&app, 0).unwrap().cages.is_none());
+    }
+
+    #[test]
     fn a_slab_with_nets_gets_a_reinforcement_drawing_and_rows_in_the_schedule() {
         let mut app = App::default();
         app.new_model("Level 0");

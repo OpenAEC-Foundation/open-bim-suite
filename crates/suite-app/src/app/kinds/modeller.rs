@@ -97,7 +97,7 @@ pub struct Modeller {
     pub pile_schedule: String,
     /// What the bar schedule, its columns and its kinds of bar are called, in the interface
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
-    pub bar_words: [&'static str; 19],
+    pub bar_words: [&'static str; 21],
     pub bar_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
@@ -873,6 +873,8 @@ pub enum ElementField {
     /// lie (their diameters are `BottomBar` and `TopBar`; no top net where that is 0).
     BottomSpacing,
     TopSpacing,
+    /// A size of the cages round a wall's openings, as its field shows it (millimetres).
+    Cage(bim_core::reinforcement::CageSize),
     /// An extra of the element's reinforcement (stirrups or bars over a stretch of a member,
     /// bars along a line in a slab), by its place among them: where its stretch starts and
     /// ends, its diameter, how many bars or how far apart, and how long a bar along a line is.

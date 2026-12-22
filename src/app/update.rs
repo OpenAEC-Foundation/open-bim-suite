@@ -311,6 +311,8 @@ pub impl App {
             Message::DesignatePiles => self.designate_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
             Message::Reinforce(on) => self.reinforce(on),
+            Message::Cages(on) => self.set_cages(on),
+            Message::ReinforceEqual => self.reinforce_equal(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),

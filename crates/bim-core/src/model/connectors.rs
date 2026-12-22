@@ -156,16 +156,43 @@ impl Model {
                 why
             }));
             match made {
-                Ok(_) => return Ok((order, *j)),
+                Ok(_) => return Ok(self.from_outside(order, *j)),
                 Err(why) => _ = first.get_or_insert(why),
             }
         }
         for (order, members) in sized {
             if let Ok(fits) = members.fitted(j) {
-                return Ok((order, fits));
+                return Ok(self.from_outside(order, fits));
             }
         }
         Err(first.unwrap_or(Refusal::NotTouching))
+    }
+
+    /// Ducts measured from the outside of their walls: the outside is the side no floor lies on
+    /// near the joint. Where there is one on both sides or on neither, `j` as it was.
+    fn from_outside(&self, order: Vec<ElementId>, j: Joint) -> (Vec<ElementId>, Joint) {
+        if j.form != Form::Ducts || j.get(Param::Inset) <= 0.0 || order.len() < 2 {
+            return (order, j);
+        }
+        let turned = || -> Option<Joint> {
+            let (below, above) = (self.block(order[0]).ok()?, self.block(order[1]).ok()?);
+            let (t, n) = above.axis()?;
+            let ((x0, x1), (y0, y1)) = (above.reach(t), above.reach(n));
+            let floors: Vec<Block> = self
+                .iter()
+                .filter(|e| matches!(&e.shape, Shape::System(_)) || matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Slab { .. })))
+                .filter_map(|e| self.block(e.id).ok())
+                .filter(|b| b.top > below.top - 0.6 && b.top < above.bottom + 0.3)
+                .collect();
+            let lies = |p: DVec2| floors.iter().any(|f| crate::predicates::point_in_ring(p, &f.outline) == crate::predicates::Inside::Inside);
+            let side = |y: f64| [0.2, 0.5, 0.8].iter().filter(|s| lies(t * (x0 + (x1 - x0) * **s) + n * y)).count();
+            let (left, right) = (side(y0 - 0.4), side(y1 + 0.4));
+            (left != right).then(|| j.with(Param::Flip, f64::from(u8::from(right > left))))
+        };
+        match turned() {
+            Some(turned) if self.connector_members(&order, &turned).is_ok_and(|m| m.cuts(&turned).is_ok()) => (order, turned),
+            _ => (order, j),
+        }
     }
 
     /// The groups of `ids` the connector `j` can be tried on: each element for one of a single
@@ -412,6 +439,32 @@ mod tests {
         let PlanarForm::Wall { base, .. } = &mut p.form else { panic!() };
         *base += 1.0;
         assert!(m.edit_connected(vec![away], &[]).is_err() || m.evaluate(duct).is_err());
+    }
+
+    #[test]
+    fn ducts_are_measured_from_the_side_without_a_floor() {
+        // two walls on each other along the x axis, a floor at their joint to one side
+        for (y, turned) in [(0.1, false), (-6.1, true)] {
+            for way in [false, true] {
+                let mut m = Model::new(TileGrid::default());
+                let grid = m.grid;
+                let ends = if way { [3.6, 0.0] } else { [0.0, 3.6] };
+                let wall = |base: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(ends[0], 0.0), end: DVec2::new(ends[1], 0.0), base, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+                let walls = [0.0, 2.82].map(|base| m.add(Element::in_project(&grid, "wall", None, wall(base))).unwrap());
+                let corners = [(0.0, y), (3.6, y), (3.6, y + 6.0), (0.0, y + 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+                let slab = PlanarForm::Slab { outline: corners, holes: Vec::new(), top: 2.75, bulges: Vec::new(), role: Default::default(), slope: None };
+                m.add(Element::in_project(&grid, "floor", None, Shape::Planar(PlanarDef { form: slab, thickness: 0.2, openings: Vec::new(), build_up: None }))).unwrap();
+                let (id, _) = m.connect_with(&walls, &entry("precast.ducts.outside").unwrap().joint, "Ducts").unwrap();
+                // the bars stand 80 from the face away from the floor
+                let bars: Vec<_> = m.evaluate(id).unwrap().into_iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).collect();
+                assert!(!bars.is_empty());
+                for bar in bars {
+                    let (lo, hi) = bar.solid.bounds();
+                    let at = (lo.y + hi.y) / 2.0;
+                    assert!((at - if turned { 0.02 } else { -0.02 }).abs() < 1e-3, "{at}");
+                }
+            }
+        }
     }
 
     #[test]

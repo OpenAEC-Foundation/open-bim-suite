@@ -123,5 +123,7 @@ pub fn hairpin_solid(line: &crate::LinearDef, leg: f64) -> Result<crate::Solid, 
     Ok(solid)
 }
 
+mod cages;
+pub use cages::*;
 mod schedule;
 pub use schedule::*;

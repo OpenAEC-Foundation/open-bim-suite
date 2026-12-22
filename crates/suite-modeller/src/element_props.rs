@@ -63,6 +63,17 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
     Some(r)
 }
 
+/// The length, height and thickness of a wall; `None` for anything else.
+fn wall_of(e: &Element) -> Option<[f64; 3]> {
+    match &e.shape {
+        Shape::Planar(p) => match &p.form {
+            PlanarForm::Wall { start, end, height, .. } => Some([start.distance(*end), *height, p.total_thickness()]),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The value of a field of a slab's or a wall's nets.
 fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<f64> {
     use ElementField as F;
@@ -72,6 +83,7 @@ fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<
         F::BottomSpacing => n.bottom.spacing,
         F::TopBar => n.top.map_or(0.0, |t| t.diameter),
         F::TopSpacing => n.top.map_or(0.0, |t| t.spacing),
+        F::Cage(size) => size.of(n.cages.as_ref()?),
         _ => return None,
     })
 }
@@ -88,6 +100,7 @@ fn nets_with(mut n: bim_core::reinforcement::Nets, field: ElementField, v: f64) 
         F::TopBar if v == 0.0 => n.top = None,
         F::TopBar if v > 0.0 => n.top = Some(bim_core::reinforcement::Net { diameter: v, spacing: n.top.map_or(n.bottom.spacing, |t| t.spacing) }),
         F::TopSpacing if v > 0.0 => n.top.as_mut()?.spacing = v,
+        F::Cage(size) => n.cages = Some(size.with(n.cages?, v)?),
         _ => return None,
     }
     Some(n)
@@ -442,6 +455,9 @@ pub impl App {
         if field == ElementField::Grade {
             return e.grade.clone().unwrap_or_default();
         }
+        if let (ElementField::Cage(_), Some(v)) = (field, e.nets.as_ref().and_then(|n| nets_value(n, field))) {
+            return format!("{}", (v * 10.0).round() / 10.0);
+        }
         let digits = match field {
             ElementField::Turn | ElementField::Slope => 1,
             ElementField::AxisLength => 5,
@@ -593,6 +609,63 @@ pub impl App {
             Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
             _ if changed != e => self.change_element(changed),
             _ => {}
+        }
+    }
+
+    /// Gives the selected wall, reinforced or not yet, cages round its openings instead of nets,
+    /// or its nets again. Refused when they do not fit in its thickness.
+    fn set_cages(&mut self, on: bool) {
+        let Some(e) = self.defined().filter(|e| wall_of(e).is_some()).cloned() else { return };
+        self.modeller.refusal = None;
+        let mut changed = e.clone();
+        let mut nets = e.nets.unwrap_or_default();
+        nets.cages = on.then(|| nets.cages.unwrap_or_default());
+        changed.nets = Some(nets);
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ if changed != e => self.change_element(changed),
+            _ => {}
+        }
+    }
+
+    /// The walls equal to `e`: as long, high and thick, with the same openings in the same places
+    /// (within 5 mm), but reinforced otherwise.
+    fn equal_walls(&self, e: &Element) -> Vec<bim_core::ElementId> {
+        let Some(own) = wall_of(e) else { return Vec::new() };
+        let near = |a: f64, b: f64| (a - b).abs() < 0.005;
+        let openings = |id| {
+            let mut all: Vec<[f64; 4]> = self.modeller.model.openings_of(id).iter().map(|o| [o.along, o.sill, o.width, o.height]).collect();
+            all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            all
+        };
+        let mine = openings(e.id);
+        self.modeller
+            .model
+            .iter()
+            .filter(|o| o.id != e.id && o.nets != e.nets && wall_of(o).is_some_and(|w| (0..3).all(|k| near(w[k], own[k]))))
+            .filter(|o| {
+                let theirs = openings(o.id);
+                theirs.len() == mine.len() && theirs.iter().flatten().zip(mine.iter().flatten()).all(|(a, b)| near(*a, *b))
+            })
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// Gives every wall equal to the selected one its reinforcement; one step.
+    fn reinforce_equal(&mut self) {
+        let Some(e) = self.defined().cloned() else { return };
+        let walls: Vec<Element> = self.equal_walls(&e).into_iter().filter_map(|id| self.modeller.model.get(id)).map(|o| Element { nets: e.nets, ..o.clone() }).collect();
+        if walls.is_empty() {
+            return;
+        }
+        self.modeller.refusal = None;
+        match self.modeller.model.edit_connected(walls, &[]) {
+            Ok(ids) => {
+                self.joins_follow(&ids);
+                self.show_modelled();
+                self.select_modelled(e.id);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }
 
@@ -1221,14 +1294,36 @@ pub impl App {
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.nets.is_none())), a11y::Role::Button, label));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
                 let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let holed = wall_of(e).is_some() && !self.modeller.model.openings_of(e.id).is_empty();
+                let press = |label: String, message: Message| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+                let equal = self.equal_walls(e).len();
+                if equal > 0 {
+                    rows = rows.push(press(format!("{} {equal} {}", l.text("Zelfde wapening op", "Same reinforcement on"), if equal == 1 { l.text("gelijke wand", "equal wall") } else { l.text("gelijke wanden", "equal walls") }), Message::ReinforceEqual));
+                }
+                if holed {
+                    let on = n.cages.is_some();
+                    let label = l.text("Korven rond openingen", "Cages round openings");
+                    rows = rows.push(a11y::node(iced::widget::checkbox(on).label(label).on_toggle(Message::Cages).size(14).text_size(12), a11y::Node::new(a11y::Role::CheckBox, label).checked(on)));
+                    if on {
+                        rows = rows
+                            .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, true, "", ""))))
+                            .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover));
+                        for size in bim_core::reinforcement::CageSize::ALL {
+                            let (nl, en) = size.names();
+                            rows = rows.push(field(l.text(nl, en), F::Cage(*size)));
+                        }
+                    }
+                }
+                if !(holed && n.cages.is_some()) {
                 rows = rows
-                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")))))
+                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, false, l.text("onder", "bottom"), l.text("boven", "top")))))
                     .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover))
                     .push(field(l.text("Ondernet Ø (m)", "Bottom net Ø (m)"), F::BottomBar))
                     .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
                     .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))
                     .push(field(l.text("Bovennet h.o.h. (m)", "Top net spacing (m)"), F::TopSpacing))
                     .push(self.extra_rows(e, p, l));
+                }
             }
         }
         for (label, value) in self.member_rows(e, l) {

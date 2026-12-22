@@ -526,9 +526,22 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn mesh(&mut self, mesh: &Value, node: &Composed, name: &str, tree: &str, world: DMat4, color: Option<[f32; 4]>, element: Option<&Element>) {
         let points: Vec<DVec3> = mesh.get("points").map(points).unwrap_or_default().into_iter().map(|p| world.transform_point3(p)).collect();
+        // one for every point, or (as they are written now) one for so many points on
         let colours = mesh.get("openaec::vertexRGBA8")
             .and_then(|v| v.as_array()).filter(|v| v.len() == points.len())
-            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>());
+            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>())
+            .or_else(|| {
+                let runs = mesh.get(crate::export::ifcx::COLOUR_RUNS)?.as_array()?;
+                let mut all: Vec<[u8; 4]> = Vec::with_capacity(points.len());
+                for run in runs {
+                    let (n, r, g, b, a) = <(u32, u8, u8, u8, u8) as serde::Deserialize>::deserialize(run).ok()?;
+                    if all.len() + n as usize > points.len() {
+                        return None;
+                    }
+                    all.resize(all.len() + n as usize, [r, g, b, a]);
+                }
+                (all.len() == points.len()).then_some(all)
+            });
         let indices = ints(mesh.get("faceVertexIndices"));
         let mut counts = ints(mesh.get("faceVertexCounts"));
         if counts.is_empty() {

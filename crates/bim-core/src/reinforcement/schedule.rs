@@ -58,6 +58,9 @@ pub enum BarKind {
     /// A bar of the bottom net or of the top net of a slab or a wall.
     NetBottom,
     NetTop,
+    /// A bar along or up through the cages of a wall.
+    Lying,
+    Standing,
     /// A bar drawn besides the usual ones: see [`Extra`].
     Extra,
 }
@@ -376,12 +379,15 @@ pub struct Nets {
     pub bottom: Net,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<Net>,
+    /// A wall with openings: cages round them instead of the nets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cages: Option<super::Cages>,
 }
 
 impl Default for Nets {
     /// 30 mm cover, Ø10 every 150 mm below and Ø8 every 150 mm on top.
     fn default() -> Self {
-        Self { cover: 0.03, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }) }
+        Self { cover: 0.03, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }), cages: None }
     }
 }
 
@@ -410,20 +416,42 @@ pub struct NetBar {
     pub diameter: f64,
     /// The line it was drawn with (an entry of the element's extras); `None`: a bar of a net.
     pub extra: Option<usize>,
-    /// A hairpin: how far under this leg its other leg lies. 0: a straight bar.
+    /// A hairpin or a stirrup: how far under this leg its other leg lies. 0: a straight bar.
     pub drop: f64,
+    /// What it is in the cages of a wall; `None`: no part of them.
+    pub cage: Option<super::CagePart>,
 }
 
 impl NetBar {
-    /// The length it is cut to: a hairpin's two legs and what joins them.
+    pub fn kind(&self) -> BarKind {
+        match (self.cage, self.extra, self.top) {
+            (Some(c), ..) if c.is_stirrup() => BarKind::Stirrup,
+            (Some(super::CagePart::Pin), ..) | (None, Some(_), _) => BarKind::Extra,
+            (Some(super::CagePart::Lying), ..) => BarKind::Lying,
+            (Some(_), ..) => BarKind::Standing,
+            (None, None, true) => BarKind::NetTop,
+            (None, None, false) => BarKind::NetBottom,
+        }
+    }
+
+    /// Whether it goes round: a stirrup.
+    pub fn is_closed(&self) -> bool {
+        self.cage.is_some_and(|c| c.is_stirrup())
+    }
+
+    /// The length it is cut to: a hairpin's two legs and what joins them, a stirrup all round
+    /// and its two hooks.
     pub fn length(&self) -> f64 {
+        if self.is_closed() {
+            return 2.0 * (self.a.distance(self.b) + self.drop) + 2.0 * HOOK_DIAMETERS * self.diameter;
+        }
         if self.drop > 0.0 { 2.0 * self.a.distance(self.b) + self.drop } else { self.a.distance(self.b) }
     }
 }
 
 /// Where the line through `origin` along `u` (a unit way) lies inside `rings` (an outline and
 /// its holes): from and to, as distances along it, between every odd and even crossing.
-fn spans(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(f64, f64)> {
+pub(super) fn spans(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(f64, f64)> {
     let v = u.perp();
     let at = origin.dot(v);
     let mut crossings: Vec<f64> = rings
@@ -436,8 +464,23 @@ fn spans(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(
     crossings.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
 }
 
+/// The rectangles `openings` take of a wall, along it and up from its base: two that overlap (a
+/// window drawn over another) are one round both.
+fn united(openings: &[crate::element::Opening]) -> Vec<(glam::DVec2, glam::DVec2)> {
+    let mut all: Vec<(glam::DVec2, glam::DVec2)> = Vec::new();
+    for o in openings {
+        let mut one = (glam::DVec2::new(o.along, o.sill), glam::DVec2::new(o.along + o.width, o.sill + o.height));
+        while let Some(k) = all.iter().position(|h| h.0.cmplt(one.1 + 1e-9).all() && one.0.cmplt(h.1 + 1e-9).all()) {
+            let h = all.swap_remove(k);
+            one = (one.0.min(h.0), one.1.max(h.1));
+        }
+        all.push(one);
+    }
+    all
+}
+
 /// A bar shorter than this is not made (metres).
-const SHORTEST: f64 = 0.1;
+pub(super) const SHORTEST: f64 = 0.1;
 
 impl Nets {
     /// The bars of the nets in a plate of `outline` with `holes`, `thickness` thick: of each net
@@ -481,7 +524,7 @@ impl Nets {
                     for (from, to) in spans(&rings, v * at, u) {
                         let (from, to) = (from + self.cover, to - self.cover);
                         if to - from >= SHORTEST {
-                            bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, drop: 0.0 });
+                            bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, drop: 0.0, cage: None });
                         }
                     }
                 }
@@ -501,7 +544,7 @@ impl Nets {
             PlanarForm::Slab { slope: Some(_), .. } => Err(Refusal::NotRectangular),
             PlanarForm::Slab { outline, holes, bulges, .. } => Ok((crate::element::bowed(outline, bulges), holes.clone(), def.total_thickness())),
             PlanarForm::Wall { start, end, height, .. } => {
-                let holes = openings.iter().map(|o| rectangle(DVec2::new(o.along, o.sill), DVec2::new(o.along + o.width, o.sill + o.height))).collect();
+                let holes = united(openings).into_iter().map(|(lo, hi)| rectangle(lo, hi)).collect();
                 Ok((rectangle(DVec2::ZERO, DVec2::new(start.distance(*end), *height)), holes, def.total_thickness()))
             }
             // a stair has no nets of its own
@@ -518,6 +561,10 @@ impl Nets {
     pub fn laid(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra]) -> Result<Vec<NetBar>, Refusal> {
         use crate::element::PlanarForm;
         let (outline, holes, thickness) = Self::plate(def, openings)?;
+        if let (Some(cages), PlanarForm::Wall { start, end, height, .. }, false) = (&self.cages, &def.form, openings.is_empty()) {
+            let holes: Vec<_> = holes.iter().map(|h| (h[0], h[2])).collect();
+            return cages.bars(start.distance(*end), *height, thickness, self.cover, &holes);
+        }
         let mut bars = self.bars(&outline, &holes, thickness)?;
         let PlanarForm::Slab { outline: corners, .. } = &def.form else { return Ok(bars) };
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
@@ -558,7 +605,7 @@ impl Nets {
                 for (lo, hi) in spans(&rings, at, side) {
                     let (from, to) = (from.max(lo + self.cover), to.min(hi - self.cover));
                     if to - from >= SHORTEST {
-                        bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), drop });
+                        bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), drop, cage: None });
                     }
                 }
             }
@@ -587,11 +634,12 @@ impl Nets {
                 // (refused by `plate` before any bar is laid)
                 PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
             };
-            let kind = match (bar.extra, bar.top) {
-                (Some(_), _) => BarKind::Extra,
-                (None, true) => BarKind::NetTop,
-                (None, false) => BarKind::NetBottom,
-            };
+            let kind = bar.kind();
+            if bar.is_closed() {
+                let round = [(bar.a, bar.depth), (bar.b, bar.depth), (bar.b, bar.depth + bar.drop), (bar.a, bar.depth + bar.drop)].map(|(p, depth)| place(p, depth));
+                solids.push((kind, crate::precast::bar(&round, bar.diameter, true)?));
+                continue;
+            }
             let mut rod = |a: DVec3, b: DVec3| -> Result<(), Refusal> {
                 let way = b - a;
                 let side = if way.cross(DVec3::Z).length_squared() > 1e-12 { DVec3::Z } else { DVec3::X };
@@ -623,8 +671,11 @@ impl Nets {
                 // (refused by `plate` before any bar is laid)
                 PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
             };
-            let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: false });
+            let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: bar.is_closed() });
             line(place(bar.a, bar.depth), place(bar.b, bar.depth));
+            if bar.is_closed() {
+                line(place(bar.b, bar.depth), place(bar.b, bar.depth + bar.drop));
+            }
             if bar.drop > 0.0 {
                 line(place(bar.a, bar.depth + bar.drop), place(bar.b, bar.depth + bar.drop));
                 line(place(bar.a, bar.depth + bar.drop), place(bar.a, bar.depth));
@@ -640,7 +691,7 @@ pub fn net_groups(bars: &[NetBar]) -> Vec<Vec<NetBar>> {
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let mut rows: Vec<Vec<NetBar>> = Vec::new();
     for bar in bars {
-        let same = |row: &&mut Vec<NetBar>| row[0].extra == bar.extra && row[0].top == bar.top && row[0].cross == bar.cross && row[0].diameter == bar.diameter && mm(row[0].length()) == mm(bar.length());
+        let same = |row: &&mut Vec<NetBar>| row[0].extra == bar.extra && row[0].cage == bar.cage && row[0].top == bar.top && row[0].cross == bar.cross && row[0].diameter == bar.diameter && mm(row[0].length()) == mm(bar.length());
         match rows.iter_mut().find(same) {
             Some(row) => row.push(*bar),
             None => rows.push(vec![*bar]),
@@ -655,12 +706,8 @@ pub fn net_rows(bars: &[NetBar]) -> Vec<BarRow> {
         .iter()
         .map(|row| {
             let bar = row[0];
-            let kind = match (bar.extra, bar.top) {
-                (Some(_), _) => BarKind::Extra,
-                (None, true) => BarKind::NetTop,
-                (None, false) => BarKind::NetBottom,
-            };
-            let shape = if bar.drop > 0.0 { BarShape::Hairpin(bar.a.distance(bar.b), bar.drop) } else { BarShape::Straight };
+            let kind = bar.kind();
+            let shape = if bar.is_closed() { BarShape::Stirrup(bar.drop, bar.a.distance(bar.b)) } else if bar.drop > 0.0 { BarShape::Hairpin(bar.a.distance(bar.b), bar.drop) } else { BarShape::Straight };
             BarRow { kind, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape }
         })
         .collect()

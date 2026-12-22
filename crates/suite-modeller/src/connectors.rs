@@ -304,7 +304,10 @@ pub impl App {
             let (nl, en) = param.names();
             let (name, field) = (l.text(nl, en), ElementField::Joint(param));
             rows = match param.unit() {
-                Unit::Switch => rows.push(checkbox(j.on(param)).label(name).on_toggle(move |on| Message::ElementField(field, if on { "1" } else { "0" }.into())).size(14).text_size(12)),
+                Unit::Switch => rows.push(a11y::node(
+                    checkbox(j.on(param)).label(name).on_toggle(move |on| Message::ElementField(field, if on { "1" } else { "0" }.into())).size(14).text_size(12),
+                    a11y::Node::new(a11y::Role::CheckBox, name).checked(j.on(param)),
+                )),
                 unit => {
                     let label = match unit {
                         Unit::Length => format!("{name} (mm)"),

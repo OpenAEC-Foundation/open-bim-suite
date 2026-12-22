@@ -201,7 +201,7 @@ mod legend;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
 /// said.
-pub const BAR_WORDS: [&str; 19] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin"];
+pub const BAR_WORDS: [&str; 21] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin", "lying", "upright"];
 
 /// What the precast schedule and its columns are called when the interface has not said.
 pub const PLANK_WORDS: [&str; 8] = ["Precast schedule", "Level", "Mark", "Type", "Length (mm)", "Width (mm)", "Thickness (mm)", "Number"];
@@ -373,6 +373,8 @@ pub impl crate::app::App {
                     BarKind::NetBottom => words[14],
                     BarKind::NetTop => words[15],
                     BarKind::Extra => words[17],
+                    BarKind::Lying => words[19],
+                    BarKind::Standing => words[20],
                 };
                 use bim_core::reinforcement::BarShape;
                 let (form, legs) = match bar.shape {

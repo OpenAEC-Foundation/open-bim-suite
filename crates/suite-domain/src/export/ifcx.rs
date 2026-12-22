@@ -209,17 +209,20 @@ pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
 /// over them, and the mean colour of the vertices where the layer colours them.
 #[allow(clippy::type_complexity)]
 fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Option<[f64; 4]>, Vec<[u8; 4]>) {
-    let mut number: HashMap<u32, u32> = HashMap::new();
+    // a corner is one point however many faces meet in it: a reader finds their normals itself
+    let mut number: HashMap<([u32; 3], Option<[u8; 4]>), u32> = HashMap::new();
     let mut points: Vec<[f32; 3]> = Vec::new();
     let mut faces: Vec<u32> = Vec::with_capacity(indices.len());
     let mut colour = [0u64; 4];
     let mut colours = Vec::new();
     for &k in indices {
-        let n = *number.entry(k).or_insert_with(|| {
-            let p = &layer.positions[k as usize * 3..k as usize * 3 + 3];
-            points.push([p[0], p[1], p[2]]);
-            if let Some(c) = layer.colors.as_ref().and_then(|c| c.get(k as usize)) {
-                colours.push(*c);
+        let p = &layer.positions[k as usize * 3..k as usize * 3 + 3];
+        let p = [p[0], p[1], p[2]];
+        let c = layer.colors.as_ref().and_then(|c| c.get(k as usize)).copied();
+        let n = *number.entry((p.map(f32::to_bits), c)).or_insert_with(|| {
+            points.push(p);
+            if let Some(c) = c {
+                colours.push(c);
                 (0..4).for_each(|i| colour[i] += c[i] as u64);
             }
             points.len() as u32 - 1
@@ -240,6 +243,22 @@ fn short(v: f32) -> f64 {
     v.to_string().parse().unwrap_or(f64::from(v))
 }
 
+/// The colours of a mesh's points, as rows of how many points on have a colour and that colour's
+/// four numbers.
+pub(crate) const COLOUR_RUNS: &str = "openaec::vertexRGBARuns";
+
+fn runs(colours: &[[u8; 4]]) -> Vec<[u32; 5]> {
+    let mut runs: Vec<[u32; 5]> = Vec::new();
+    for c in colours {
+        let [r, g, b, a] = c.map(u32::from);
+        match runs.last_mut() {
+            Some([n, x, y, z, w]) if [*x, *y, *z, *w] == [r, g, b, a] => *n += 1,
+            _ => runs.push([1, r, g, b, a]),
+        }
+    }
+    runs
+}
+
 /// The mesh of a node, kept as it is until it is written: as a JSON value its numbers take ten
 /// times the memory, more than there is for a large model.
 struct MeshData {
@@ -253,7 +272,7 @@ impl MeshData {
         let points: Vec<[f64; 3]> = self.points.into_iter().map(|p| p.map(short)).collect();
         let mut mesh = json!({"points":points, "faceVertexIndices":self.indices});
         if !self.colours.is_empty() {
-            mesh["openaec::vertexRGBA8"] = json!(self.colours);
+            mesh[COLOUR_RUNS] = json!(runs(&self.colours));
         }
         mesh
     }
@@ -266,7 +285,7 @@ impl serde::Serialize for MeshData {
         let mut map = s.serialize_map(None)?;
         map.serialize_entry("faceVertexIndices", &self.indices)?;
         if !self.colours.is_empty() {
-            map.serialize_entry("openaec::vertexRGBA8", &self.colours)?;
+            map.serialize_entry(COLOUR_RUNS, &runs(&self.colours))?;
         }
         map.serialize_entry("points", &self.points)?;
         map.end()
@@ -723,10 +742,11 @@ mod tests {
     #[test]
     fn a_point_is_written_as_its_shortest_number_and_read_back_the_same() {
         let points = [[-0.26_f32, 30.4452229, 11.1623173], [1.0e-7, -1234.5678, 0.1], [f32::MIN_POSITIVE, 3.0, 16_777_215.0]];
-        let mesh = MeshData { points: points.to_vec(), indices: vec![0, 1, 2], colours: vec![[1, 2, 3, 255]; 3] };
+        let mesh = MeshData { points: points.to_vec(), indices: vec![0, 1, 2], colours: vec![[1, 2, 3, 255], [1, 2, 3, 255], [4, 5, 6, 255]] };
         let written = serde_json::to_string(&mesh).unwrap();
         let text = mesh.value().to_string();
         assert_eq!(written, text, "written as its value is");
+        assert!(text.contains("[[2,1,2,3,255],[1,4,5,6,255]]"), "{text}");
         assert!(text.contains("[-0.26,"), "{text}");
         let read: Value = serde_json::from_str(&text).unwrap();
         for (row, p) in read["points"].as_array().unwrap().iter().zip(points) {

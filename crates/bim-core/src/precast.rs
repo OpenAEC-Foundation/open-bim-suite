@@ -105,7 +105,7 @@ impl Block {
     }
 
     /// Where it lies along `d`.
-    fn reach(&self, d: DVec2) -> (f64, f64) {
+    pub(crate) fn reach(&self, d: DVec2) -> (f64, f64) {
         self.outline.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
     }
 
@@ -115,7 +115,7 @@ impl Block {
     }
 
     /// The shortest and the longest way through it in plan, along its longest side.
-    fn axis(&self) -> Option<(DVec2, DVec2)> {
+    pub(crate) fn axis(&self) -> Option<(DVec2, DVec2)> {
         let s = self.sides().max_by(|a, b| a.length.total_cmp(&b.length))?;
         Some((s.t, s.n))
     }
@@ -276,7 +276,7 @@ fn bears(support: &Block, deck: &Block) -> Result<Seam, Refusal> {
 
 /// A bar of diameter `d` along `path`, bent round at its corners (four times its diameter
 /// across, inside), closed for a stirrup. The path lies in one plane.
-fn bar(path: &[DVec3], d: f64, closed: bool) -> Result<Solid, Refusal> {
+pub(crate) fn bar(path: &[DVec3], d: f64, closed: bool) -> Result<Solid, Refusal> {
     let bend = 2.5 * d;
     let n = path.len();
     let side = (1..n).find_map(|i| (path[i] - path[0]).cross(path[(i + 1) % n] - path[0]).try_normalize());
@@ -296,7 +296,7 @@ fn bar(path: &[DVec3], d: f64, closed: bool) -> Result<Solid, Refusal> {
             continue;
         }
         let back = bend * (turn / 2.0).tan();
-        let steps = 4;
+        let steps = 3;
         let centre = p - into * back + (out - into * into.dot(out)).normalize() * bend;
         let from = p - into * back - centre;
         let round = into.cross(out).normalize();
@@ -305,7 +305,9 @@ fn bar(path: &[DVec3], d: f64, closed: bool) -> Result<Solid, Refusal> {
             line.push((centre + q * from, q * into));
         }
     }
-    let profile = ring(DVec2::ZERO, d);
+    // eight sides with the area of the round bar: a floor has hundreds
+    let r = d / 2.0 * (std::f64::consts::PI / (8.0 * std::f64::consts::FRAC_PI_8.sin() * std::f64::consts::FRAC_PI_8.cos())).sqrt();
+    let profile: Vec<DVec2> = (0..8).map(|k| DVec2::from_angle((f64::from(k) + 0.5) * std::f64::consts::FRAC_PI_4) * r).collect();
     let m = profile.len() as u32;
     let mut positions = Vec::new();
     for (p, way) in &line {

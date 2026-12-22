@@ -716,8 +716,8 @@ impl Model {
 
     /// An element's solids before any cut is made in it (with the ends its joints give it). A
     /// cutter cuts with this body, so cuts never depend on each other. A wall or a system is made
-    /// with the openings of the doors and windows standing in it; when it cannot be made with
-    /// them (one too near its end, or overlapping another), it is made without.
+    /// with the openings of the doors and windows standing in it, those of a wall also where they
+    /// overlap; when it cannot be made with them (one in a frame too near its end), without.
     pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let parts = self.body_with_openings(element)?;
         // a wall under a roof or a floor: up to its underside
@@ -849,6 +849,22 @@ impl Model {
             }
             if let Ok(parts) = self.body_as_defined(&with) {
                 return Ok(parts);
+            }
+            // one overlaps another or reaches the wall's end: each is taken out by itself
+            if let Shape::Planar(wall @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &element.shape {
+                let u = (*end - *start).normalize().extend(0.0);
+                let normal = u.cross(DVec3::Z);
+                let depth = wall.total_thickness() + 0.02;
+                let tools = hosted.iter().map(|(_, o)| {
+                    // a door's opening goes on under the wall's foot
+                    let under = if o.sill > 0.0 { 0.0 } else { 0.01 };
+                    let foot = start.extend(base + o.sill - under) + u * o.along - normal * depth / 2.0;
+                    let ring = [(0.0, 0.0), (o.width, 0.0), (o.width, o.height + under), (0.0, o.height + under)].map(|(x, z)| DVec2::new(x, z)).to_vec();
+                    Solid::extrude(&crate::Profile::new(ring, Vec::new())?, &crate::Axes::new(foot, u, normal)?, depth)
+                });
+                if let Ok(parts) = tools.collect::<Result<Vec<_>, _>>().and_then(|tools| take_out(&self.body_as_defined(element)?, &tools)) {
+                    return Ok(parts);
+                }
             }
         }
         self.body_as_defined(element)
@@ -1758,6 +1774,26 @@ mod tests {
         let (added, removed) = m.update_joins("Joint", None);
         assert_eq!((added.len(), removed.len()), (0, 1));
         assert!(joints(&m).is_empty());
+    }
+
+    #[test]
+    fn windows_that_overlap_are_both_cut_out_of_their_wall() {
+        use crate::element::OpeningKind;
+        let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(1.0, 2.0), end: DVec2::new(7.0, 5.0), base: 0.5, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let u = DVec2::new(2.0, 1.0).normalize();
+        let hole = |along: f64, sill: f64, w: f64, h: f64, kind| Shape::Point(PointDef { at: (DVec2::new(1.0, 2.0) + u * along).extend(0.5 + sill), rotation: u.to_angle(), size: DVec3::new(w, 0.04, h), opening: Some(kind), mirrored: false, role: Default::default() });
+        let mut m = Model::new(TileGrid::default());
+        let id = add(&mut m, wall);
+        let volume = |m: &Model| m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let whole = volume(&m);
+        // a window from 1.0 to 2.2, the same one from 0.3 to 1.6 over it, one beside them, a door
+        // that overlaps that one
+        add(&mut m, hole(1.5, 1.0, 1.2, 1.2, OpeningKind::Window));
+        add(&mut m, hole(1.5, 0.3, 1.2, 1.3, OpeningKind::Window));
+        assert!((volume(&m) - (whole - 0.2 * 1.2 * 1.9)).abs() < 1e-6, "{}", volume(&m));
+        add(&mut m, hole(4.0, 1.0, 1.0, 1.0, OpeningKind::Window));
+        add(&mut m, hole(4.6, 0.0, 1.0, 2.1, OpeningKind::Door));
+        assert!((volume(&m) - (whole - 0.2 * (1.2 * 1.9 + 0.6 * 1.0 + 2.1))).abs() < 1e-6, "{}", volume(&m));
     }
 
     #[test]

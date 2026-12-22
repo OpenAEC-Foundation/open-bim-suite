@@ -595,6 +595,10 @@ pub enum Message {
     ElementDrawing(Language),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
+    /// Give the selected wall cages round its openings instead of nets (true), or nets again.
+    Cages(bool),
+    /// Give every wall as the selected one the reinforcement it has.
+    ReinforceEqual,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.
