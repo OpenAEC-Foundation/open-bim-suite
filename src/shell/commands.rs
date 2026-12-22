@@ -84,6 +84,16 @@ impl Studio {
                 .icon(small("measure.distance"), large("measure.distance"))
                 .toggle(app.grid_dims && has_grids)
                 .enabled(has_grids),
+            Command::new("view.crop", l.text("Uitsnede", "Crop view"), go(Message::ToggleCropView))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Snijdt het aanzicht bij tot zijn kader: wat erbuiten valt wordt niet getekend. Nog een keer toont alles weer.", "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again."))
+                .toggle(app.shown_crop().is_some())
+                .enabled(app.shown_view().is_some()),
+            Command::new("view.crop-region", l.text("Kader tonen", "Show crop region"), go(Message::ToggleCropShown))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Toont het kader van de uitsnede in het aanzicht; sleep een greep op een zijde om het kader te verzetten.", "Shows the frame of the crop in the view; drag the grip on a side to move that side."))
+                .toggle(app.crop_shown)
+                .enabled(app.shown_view().is_some()),
             Command::new("view.levels-3d", l.text("Peilen in 3D", "Levels in 3D"), go(Message::ToggleLevels3d))
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)

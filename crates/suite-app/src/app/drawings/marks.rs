@@ -428,6 +428,7 @@ impl App {
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
             crop,
+            crop_frame: self.crop_shown,
             measuring: self.dimension_tool,
             chain: self.modeller.dimension_chain.as_ref().filter(|(path, i)| path.as_ref() == view && self.dimension_tool && *i < dimensions.len()).map(|(_, i)| *i),
             reference_index: self.reference_target.as_ref().and_then(|(path, i)|
@@ -777,6 +778,40 @@ impl App {
         }
     }
 
+    /// The crop of the view shown, if it has one.
+    pub fn shown_crop(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.document.view_marks(self.shown_view()?).and_then(|(_, crop)| crop)
+    }
+
+    /// Crops the view shown, or shows all of it again. Cropped anew it has the crop it had, or
+    /// else a frame about all it draws, to drag in from there; its frame then stands to be seen.
+    pub fn toggle_crop_view(&mut self) {
+        let Some(view) = self.shown_view().map(str::to_string) else { return };
+        let next = match self.shown_crop() {
+            Some(crop) => {
+                self.crop_kept.insert(view.clone(), crop);
+                None
+            }
+            None => {
+                // about what its cut draws; a plan not cut yet: about the model
+                let drawn = self.cuts.get(&view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+                let model = || {
+                    self.document.plan(&view)?;
+                    let b = crate::app::SectionBox::around(&self.world_bounds()?);
+                    Some(([f64::from(b.min.x), f64::from(b.min.y)], [f64::from(b.max.x), f64::from(b.max.y)]))
+                };
+                let about = drawn.or_else(model).map(|(lo, hi)| (lo.map(|v| v - CROP_MARGIN), hi.map(|v| v + CROP_MARGIN)));
+                let Some(crop) = self.crop_kept.get(&view).copied().or(about) else { return };
+                Some(crop)
+            }
+        };
+        if self.document.set_crop(&view, next) {
+            self.crop_shown |= next.is_some();
+            self.tag_plans();
+            self.fit_plan_section(&view);
+        }
+    }
+
     /// Removes what is picked on the view shown.
     pub fn remove_mark(&mut self) {
         let Some(view) = self.shown_view().map(str::to_string) else { return };
@@ -981,6 +1016,8 @@ pub struct ViewMarks {
     pub cut: Option<Arc<Cut>>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
+    /// The crop stands as a frame, with a grip on each side that a drag takes along.
+    pub crop_frame: bool,
     /// The dimension tool is on.
     pub measuring: bool,
     /// The dimension the tool is adding points to (its place in the view): a click is one more
@@ -1055,6 +1092,8 @@ pub struct MarksState {
     pub section_drag: Option<(usize, SectionGrip, [f64; 2])>,
     /// The mark picked by the last click and when: a second click on it soon after is a double click.
     pub last_click: Option<(std::time::Instant, MarkPick)>,
+    /// The side of the crop's frame a drag has hold of.
+    pub crop_drag: Option<crate::app::paper::Side>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -1076,6 +1115,9 @@ pub enum SectionGrip {
 /// How near the pointer must come to an end of a picked section's mark to take hold of that end
 /// (logical pixels).
 const GRIP: f32 = 10.0;
+
+/// How far about all a view draws its crop first stands (metres).
+const CROP_MARGIN: f64 = 0.5;
 
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
@@ -1401,6 +1443,33 @@ impl ViewMarks {
         let i = self.section_marks.iter().position(|m| *m == k)?;
         let (_, from, to) = self.sections.get(i)?;
         Some((*from, *to))
+    }
+
+    /// The grips of the crop's frame: the middle of each side, in the drawing. None while the
+    /// frame does not stand or a tool is on.
+    pub fn crop_grips(&self) -> Option<[(crate::app::paper::Side, [f64; 2]); 4]> {
+        use crate::app::paper::Side;
+        let (lo, hi) = self.crop.filter(|_| self.crop_frame && !self.busy() && !self.transforming)?;
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        Some([(Side::Left, [lo[0], mid[1]]), (Side::Right, [hi[0], mid[1]]), (Side::Bottom, [mid[0], lo[1]]), (Side::Top, [mid[0], hi[1]])])
+    }
+
+    /// The side of the crop's frame whose grip is under the pointer.
+    pub(crate) fn crop_grip_at(&self, screen: &Screen, pointer: Point) -> Option<crate::app::paper::Side> {
+        self.crop_grips()?.into_iter().find(|(_, q)| self.px(screen, *q).is_some_and(|p| p.distance(pointer) <= GRIP)).map(|(side, _)| side)
+    }
+
+    /// The crop with `side` taken to drawing point `q`: no narrower than a decimetre.
+    pub(crate) fn crop_with(&self, side: crate::app::paper::Side, q: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
+        use crate::app::paper::Side;
+        let (mut lo, mut hi) = self.crop?;
+        match side {
+            Side::Left => lo[0] = q[0].min(hi[0] - 0.1),
+            Side::Right => hi[0] = q[0].max(lo[0] + 0.1),
+            Side::Bottom => lo[1] = q[1].min(hi[1] - 0.1),
+            Side::Top => hi[1] = q[1].max(lo[1] + 0.1),
+        }
+        Some((lo, hi))
     }
 
     pub fn busy(&self) -> bool {
@@ -1748,6 +1817,11 @@ impl canvas::Program<Message> for ViewMarks {
             |d| Message::ShiftMark(self.view.clone(), picked.unwrap(), d)) { return Some(a); }
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // a side of the crop's frame follows the pointer
+                if let (Some(side), Some(p)) = (state.crop_drag, pointer) {
+                    let crop = self.crop_with(side, self.at(&screen, p)?)?;
+                    return Some(canvas::Action::publish(Message::CropPlan(self.view.clone(), Some(crop))).and_capture());
+                }
                 if let (Some((k, grip, last)), Some(p)) = (state.section_drag, pointer) {
                     let (from, to) = self.section_line(k)?;
                     let q = if grip == SectionGrip::Line { self.at(&screen, p)? } else { self.snap(&screen, p)? };
@@ -1785,6 +1859,11 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.transforming => None,
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = pointer?;
+                // a grip of the crop's frame: a drag takes that side along
+                if let Some(side) = self.crop_grip_at(&screen, p) {
+                    state.crop_drag = Some(side);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let Some(i) = self.reference_index {
                     return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
                 }
@@ -1872,7 +1951,7 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                let dragged = state.section_drag.take().is_some();
+                let dragged = state.section_drag.take().is_some() | state.crop_drag.take().is_some();
                 state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
             }
             // the right button and Enter end the chain being made, or the polyline being drawn
@@ -2020,6 +2099,27 @@ impl canvas::Program<Message> for ViewMarks {
                 match state.osnap {
                     Some(kind) => draw_osnap(&mut frame, c, kind, OSNAP),
                     None => frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5)),
+                }
+            }
+        }
+        // the crop's frame: a dashed box, and a grip in the middle of each side
+        if let Some((lo, hi)) = self.crop.filter(|_| self.crop_frame) {
+            let corners: Option<Vec<Point>> = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].iter().map(|q| self.px(&screen, *q)).collect();
+            if let Some(c) = corners {
+                let boxed = Path::new(|b| {
+                    b.move_to(c[0]);
+                    for q in &c[1..] { b.line_to(*q); }
+                    b.close();
+                });
+                let mut line = Stroke::default().with_color(p.accent).with_width(1.5);
+                line.line_dash = canvas::LineDash { segments: &[8.0, 4.0], offset: 0 };
+                frame.stroke(&boxed, line);
+            }
+            for (_, q) in self.crop_grips().into_iter().flatten() {
+                if let Some(at) = self.px(&screen, q) {
+                    let grip = Path::rectangle(Point::new(at.x - 4.5, at.y - 4.5), Size::new(9.0, 9.0));
+                    frame.fill(&grip, Color::WHITE);
+                    frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(1.5));
                 }
             }
         }

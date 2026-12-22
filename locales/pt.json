@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Digite o número · Tab: até o segundo ou o último · Enter ou clique: criar · Esc: recomeçar",
     "to the last": "até o último",
     "to the second": "até o segundo",
-    "number": "número"
+    "number": "número",
+    "Crop view": "Recortar vista",
+    "Show crop region": "Mostrar região de recorte",
+    "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Recorta a vista à sua moldura: o que fica fora não é desenhado. Mais uma vez mostra tudo de novo.",
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Mostra a moldura do recorte na vista; arraste a pega de um lado para mover esse lado."
   }
 }

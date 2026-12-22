@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Saisissez le nombre · Tab : jusqu'au deuxième ou au dernier · Entrée ou clic : créer · Échap : recommencer",
     "to the last": "jusqu'au dernier",
     "to the second": "jusqu'au deuxième",
-    "number": "nombre"
+    "number": "nombre",
+    "Crop view": "Cadrer la vue",
+    "Show crop region": "Afficher la zone cadrée",
+    "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Cadre la vue sur son cadre : ce qui est en dehors n'est pas dessiné. Une fois de plus affiche tout à nouveau.",
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Affiche le cadre du cadrage dans la vue ; faites glisser la poignée d'un côté pour déplacer ce côté."
   }
 }

@@ -363,6 +363,47 @@ pub mod tests {
     }
 
     #[test]
+    fn a_view_is_cropped_in_its_tab_and_a_side_of_the_frame_is_dragged() {
+        use suite_app::app::drawings::paper::Side;
+        let (mut app, plan) = plan_shown();
+        assert!(app.shown_crop().is_none() && !app.crop_shown);
+        assert!(layer(&app).crop_grips().is_none(), "no frame without a crop");
+        // Crop view: a frame about all the view draws, and it stands to be seen
+        let _ = app.update(Message::ToggleCropView);
+        let (lo, hi) = app.shown_crop().expect("cropped");
+        assert!(lo[0] <= 0.0 && lo[1] <= 0.0 && hi[0] >= 8.0 && hi[1] >= 5.0, "{lo:?} {hi:?}");
+        assert!(app.crop_shown);
+        // the grip in the middle of its right side takes that side along
+        let marks = layer(&app);
+        let grips = marks.crop_grips().expect("the frame");
+        let (side, at) = grips[1];
+        assert_eq!(side, Side::Right);
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, at)).is_some());
+        assert_eq!(state.crop_drag, Some(Side::Right));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [5.0, 2.5])))).expect("a crop");
+        let Message::CropPlan(_, Some((_, to))) = &drag else { panic!("{drag:?}") };
+        assert!((to[0] - 5.0).abs() < 0.01, "{to:?}");
+        let _ = app.update(drag);
+        assert!((app.shown_crop().unwrap().1[0] - 5.0).abs() < 0.01);
+        assert!((app.section.unwrap().max.x - 5.0).abs() < 0.01, "the tab shows no more than the crop");
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let _ = canvas::Program::update(&layer(&app), &mut state, &up, bounds(), mouse::Cursor::Available(Point::ORIGIN));
+        assert!(state.crop_drag.is_none());
+        // the frame hidden: nothing to take hold of, and the view stays cropped
+        let _ = app.update(Message::ToggleCropShown);
+        assert!(layer(&app).crop_grips().is_none() && app.shown_crop().is_some());
+        // Crop view off shows all again; on again it has the crop it had
+        let _ = app.update(Message::ToggleCropView);
+        assert!(app.shown_crop().is_none());
+        assert_eq!(app.document.plan(&plan).unwrap().crop, None);
+        let _ = app.update(Message::ToggleCropView);
+        assert!((app.shown_crop().unwrap().1[0] - 5.0).abs() < 0.01);
+        assert!(app.crop_shown, "cropped anew, its frame stands");
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));
