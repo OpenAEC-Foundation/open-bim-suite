@@ -99,6 +99,7 @@ impl Document {
             if !p.labels.is_empty() { view["labels"] = p.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
             if p.pile_tag_marks { view["pile_tag_marks"] = true.into(); }
             if let Some(photo) = &p.orthophoto { photo.write(&mut view["presentation"]); }
+            if !p.images.is_empty() { view["images"] = p.images.iter().map(|i| json!({"image": i.encoded(), "bounds": i.bounds})).collect::<Vec<_>>().into(); }
             if p.pile_symbols { view["pile_symbols"] = true.into(); }
             if !p.pile_offsets.is_empty() { view["pile_offsets"] = json!(p.pile_offsets); }
             nodes.push(json!({"path": p.path, "attributes": {"o3v::view::plan": with_hidden(with_drawing(view, &p.drawing), &p.hidden)}}));
@@ -315,6 +316,7 @@ impl Document {
                 let (cut, depth) = self.plan_defaults(&level, kind);
                 let mut plan = PlanView {
                     orthophoto: p.get("presentation").and_then(crate::raster::OrthoPhoto::read),
+                    images: crate::raster::PlacedImage::read_all(p.get("images")),
                     path: path.clone(),
                     name: text(p, "name"),
                     level,

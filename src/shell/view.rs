@@ -315,7 +315,7 @@ impl Studio {
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
                 (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
-                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"])]),
+                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["selection.layer"])]),
@@ -328,7 +328,7 @@ impl Studio {
         // what is done with what is selected, at the right of a modelling tab: selecting, the
         // changes, the tools of two lines and the offset (on the plan shown), and grouping
         let modify = |grouping: bool| {
-            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"])];
+            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split"])];
             if grouping {
                 parts.push(smalls(&["model.group", "model.ungroup"]));
             }
@@ -360,7 +360,7 @@ impl Studio {
             // two selected elements, and changes. New, open and save are on the File page and in
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), smalls(&["model.ceiling", "model.ceiling-room", "model.ramp"])]),
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair"), smalls(&["studio.quick-frame", "studio.quick-stair"]), smalls(&["stair.place", "stair.detail", "stair.export"])]),
@@ -415,8 +415,8 @@ impl Studio {
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
                 (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"])]),
-                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.region", "draw.mask"])]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.edit", "model.delete"])]),
                 (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
             ],

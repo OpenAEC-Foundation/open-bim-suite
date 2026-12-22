@@ -41,6 +41,8 @@ pub impl ModelKey {
             ModelKey::Align => TransformKind::Align.label(l),
             ModelKey::Array => TransformKind::Array.label(l),
             ModelKey::ArrayRadial => TransformKind::ArrayRadial.label(l),
+            ModelKey::Scale => TransformKind::Scale.label(l),
+            ModelKey::Split => l.text("Splitsen", "Split"),
             ModelKey::Delete => l.text("Verwijderen", "Delete"),
             ModelKey::LevelUp => l.text("Niveau hoger", "Level up"),
             ModelKey::LevelDown => l.text("Niveau lager", "Level down"),
@@ -90,6 +92,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Align => "model.align",
         ModelKey::Array => "model.array",
         ModelKey::ArrayRadial => "model.array-radial",
+        ModelKey::Scale => "model.scale",
+        ModelKey::Split => "model.split",
         ModelKey::Delete => "model.delete",
         ModelKey::ZoomAll => "camera.fit",
         ModelKey::LevelMark => "annotate.level",
@@ -287,6 +291,8 @@ pub impl App {
                 }
             }
             ModelKey::Rotate => self.begin_transform(TransformKind::Rotate),
+            ModelKey::Scale => self.begin_transform(TransformKind::Scale),
+            ModelKey::Split => self.toggle_split(),
             ModelKey::Mirror => self.begin_transform(TransformKind::Mirror),
             ModelKey::Align => self.begin_transform(TransformKind::Align),
             // nothing to make an array of: AR draws an arc on the view, as it did before

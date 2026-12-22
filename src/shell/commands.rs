@@ -84,6 +84,16 @@ impl Studio {
                 .icon(small("measure.distance"), large("measure.distance"))
                 .toggle(app.grid_dims && has_grids)
                 .enabled(has_grids),
+            Command::new("view.crop", l.text("Uitsnede", "Crop view"), go(Message::ToggleCropView))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Snijdt het aanzicht bij tot zijn kader: wat erbuiten valt wordt niet getekend. Nog een keer toont alles weer.", "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again."))
+                .toggle(app.shown_crop().is_some())
+                .enabled(app.shown_view().is_some()),
+            Command::new("view.crop-region", l.text("Kader tonen", "Show crop region"), go(Message::ToggleCropShown))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Toont het kader van de uitsnede in het aanzicht; sleep een greep op een zijde om het kader te verzetten.", "Shows the frame of the crop in the view; drag the grip on a side to move that side."))
+                .toggle(app.crop_shown)
+                .enabled(app.shown_view().is_some()),
             Command::new("view.levels-3d", l.text("Peilen in 3D", "Levels in 3D"), go(Message::ToggleLevels3d))
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)
@@ -343,6 +353,28 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
+        list.push(
+            Command::new("model.ramp", l.text("Hellingbaan", "Ramp"), go(Message::RampTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik het onderste en het bovenste eind: de hellingbaan stijgt van dit niveau naar het volgende. De helling staat in de balk boven het aanzicht.", "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view."))
+                .toggle(app.modeller.ramp.is_some())
+                .enabled(loaded),
+        );
+        list.push(
+            Command::new("model.ceiling", l.text("Plafond", "Ceiling"), go(Message::CeilingTool(l.text("Plafond", "Ceiling"))))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Schetst een plafond zoals een vloer; het ligt op de plafondhoogte boven het niveau.", "Sketches a ceiling as a floor is sketched; it lies at the ceiling height above the level."))
+                .mode(ceiling)
+                .enabled(loaded),
+        );
+        list.push(
+            Command::new("model.ceiling-room", l.text("Automatisch plafond", "Automatic ceiling"), go(Message::CeilingRoomTool))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Klik in een ruimte: het plafond volgt de wanden eromheen.", "Click in a room: the ceiling follows the walls around it."))
+                .toggle(app.modeller.ceiling_room)
+                .enabled(loaded),
+        );
         // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
         // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
         let sketch_tool = app.modeller.sketch.as_ref().map(|s| s.tool);
@@ -422,6 +454,13 @@ impl Studio {
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
         }));
+        list.push(
+            Command::new("model.split", l.text("Splitsen", "Split"), go(Message::SplitTool))
+                .icon(small("edit.cut"), large("edit.cut"))
+                .detail(l.text("Knipt een wand, ligger, kolom of getekende lijn in tweeën waar je klikt; elk deel houdt wat het geheel had.", "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had."))
+                .toggle(app.modeller.split)
+                .enabled(loaded),
+        );
         // move, copy, turn and mirror what is selected
         list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
@@ -543,6 +582,12 @@ impl Studio {
             let drawable = app.shown_drawing().is_some();
             list.push(Command::new(kind.command(), kind.label(l), go(Message::DrawTool(Some(kind)))).icon(small(icon), large(icon)).toggle(on && drawable).enabled(drawable));
         }
+        list.push(
+            Command::new("annotate.image", l.text("Afbeelding invoegen", "Insert image"), go(Message::InsertImage))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Legt een PNG of JPEG op de plattegrond: sleep hem op zijn plek, een hoek maakt hem groter of kleiner. Een PDF, DWG of DXF komt als onderlegger op het niveau.", "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay."))
+                .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some())),
+        );
         list.push(
             Command::new("annotate.text", l.text("Tekst", "Text"), go(Message::NoteTool(!app.note_tool)))
                 .icon(small("draw.text"), large("draw.text"))

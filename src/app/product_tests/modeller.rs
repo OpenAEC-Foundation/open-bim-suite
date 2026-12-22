@@ -5739,6 +5739,47 @@ pub mod spaces {
     }
 
     #[test]
+    fn a_ceiling_is_sketched_from_its_button_or_made_by_a_click_in_a_room() {
+        use bim_core::element::PlanarForm;
+        use bim_core::{PlanarDef, Shape, SlabRole};
+        use crate::app::Message;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0), (0.0, 0.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        let walls = app.modeller.model.len();
+        // Automatic ceiling: a click outside every room makes nothing, one in the room its ceiling
+        let _ = app.update(Message::CeilingRoomTool);
+        assert!(app.modeller.ceiling_room && app.ceiling_room_hint(openaec_ui::Language::English).is_some());
+        click(&mut app, 9.0, 2.0);
+        assert_eq!(app.modeller.model.len(), walls);
+        click(&mut app, 3.0, 2.0);
+        assert_eq!(app.modeller.model.len(), walls + 1);
+        assert!(app.modeller.ceiling_room, "on for the next room");
+        let grid = app.modeller.model.grid;
+        let ceiling = app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, role: SlabRole::Ceiling, .. }, .. }) => Some((outline, top)),
+            _ => None,
+        }).expect("a ceiling");
+        // along the faces of the walls, at the ceiling height above the level
+        let (lo, hi) = ceiling.0.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+        assert!(((hi.x - lo.x) - 5.8).abs() < 1e-6 && ((hi.y - lo.y) - 3.8).abs() < 1e-6, "{lo} {hi}");
+        assert!((ceiling.1 - suite_modeller::sketch::CEILING_HEIGHT).abs() < 1e-9, "{}", ceiling.1);
+        // Esc ends it; one step takes the ceiling back
+        let _ = app.update(Message::Escape);
+        assert!(!app.modeller.ceiling_room);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), walls);
+        // the Ceiling button: the sketch of a new slab that is a ceiling
+        let _ = app.update(Message::CeilingTool("Ceiling"));
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()));
+        assert_eq!(app.modeller.placement.of(ModelTool::Slab).role, SlabRole::Ceiling);
+    }
+
+    #[test]
     fn the_walls_drawn_give_spaces_that_follow_them() {
         let mut app = modelling();
         app.modeller.in_modeller = true;
@@ -6985,6 +7026,170 @@ pub mod transform {
             let _ = app.update(Message::ToolDigit(c));
         }
         let _ = app.update(Message::MeasureFinish);
+    }
+
+    #[test]
+    fn scale_makes_a_wall_longer_about_its_base_point_by_clicks_or_a_typed_factor() {
+        let (mut app, id) = a_wall();
+        // three clicks: about the wall's start, a length of 2 m becomes 4 m: twice as long
+        let _ = app.update(Message::Transform(TransformKind::Scale));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 2.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        assert!(app.modeller.transform.is_none());
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [0.0, 0.0]) && near(b, [8.0, 0.0]), "{a} {b}");
+        assert_eq!(app.modeller.model.len(), 1, "scaled, not copied");
+        // a factor typed after the base point: half as long again, about its end
+        app.select_modelled(id);
+        let _ = app.update(Message::Transform(TransformKind::Scale));
+        click(&mut app, 8.0, 0.0);
+        for c in "0,5".chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.transform.is_none());
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [4.0, 0.0]) && near(b, [8.0, 0.0]), "{a} {b}");
+        // one step takes it back
+        let _ = app.update(Message::Undo);
+        assert!(near(ends(&app, id).1, [8.0, 0.0]) && near(ends(&app, id).0, [0.0, 0.0]));
+    }
+
+    #[test]
+    fn split_cuts_a_wall_in_two_where_it_is_clicked_and_a_drawn_line_too() {
+        let (mut app, id) = a_wall();
+        let _ = app.update(Message::SplitTool);
+        assert!(app.modeller.split);
+        // a click off every element cuts nothing; one on the wall cuts it there
+        click(&mut app, 2.0, 9.0);
+        assert_eq!(app.modeller.model.len(), 1);
+        // (the click snaps as every click does: seen from this far, to the wall's middle)
+        click(&mut app, 1.7, 0.0);
+        assert_eq!(app.modeller.model.len(), 2);
+        assert!(app.modeller.split, "on for the next cut");
+        let other = app.modeller.model.iter().map(|e| e.id).find(|e| *e != id).unwrap();
+        let ((a, b), (c, d)) = (ends(&app, id), ends(&app, other));
+        assert!(near(a, [0.0, 0.0]) && near(b, [2.0, 0.0]) && near(c, [2.0, 0.0]) && near(d, [4.0, 0.0]), "{a} {b} {c} {d}");
+        // unsnapped, the cut is where it is asked for
+        let third = app.split_element(id, DVec2::new(0.6, 0.3)).expect("a cut");
+        assert!(near(ends(&app, id).1, [0.6, 0.0]) && near(ends(&app, third).0, [0.6, 0.0]) && near(ends(&app, third).1, [2.0, 0.0]));
+        let _ = app.update(Message::Undo);
+        // a cut at an end makes nothing
+        assert!(app.split_element(id, DVec2::new(0.0, 0.0)).is_none());
+        assert_eq!(app.modeller.model.len(), 2);
+        // Esc ends it, and one step takes the cut back
+        let _ = app.update(Message::Escape);
+        assert!(!app.modeller.split);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), 1);
+        assert!(near(ends(&app, id).1, [4.0, 0.0]));
+    }
+
+    #[test]
+    fn a_ramp_is_drawn_with_two_clicks_and_rises_from_its_lower_end() {
+        use bim_core::{PlanarDef, SlabRole};
+        let (mut app, _) = a_wall();
+        let before = app.modeller.model.len();
+        let _ = app.update(Message::RampTool);
+        assert!(app.modeller.ramp == Some(None) && app.ramp_hint(openaec_ui::Language::English).is_some());
+        // its lower end, then its upper end six metres on
+        click(&mut app, 0.0, 5.0);
+        assert!(matches!(app.modeller.ramp, Some(Some(_))));
+        assert_eq!(app.modeller.model.len(), before, "one click makes nothing yet");
+        // the outline shows before the second click, and the bar says how steep
+        let (sx, sy) = app.on_screen(DVec3::new(6.0, 5.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        assert!(!app.placing_overlay(iced::Color::BLACK).expect("a preview").faces.is_empty());
+        assert!(app.ramp_hint(openaec_ui::Language::English).unwrap().contains("1:"), "{:?}", app.ramp_hint(openaec_ui::Language::English));
+        click(&mut app, 6.0, 5.0);
+        assert_eq!(app.modeller.model.len(), before + 1);
+        assert_eq!(app.modeller.ramp, Some(None), "on for the next ramp");
+        let grid = app.modeller.model.grid;
+        let rise = app.ramp_rise();
+        let (outline, slope, class) = app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, slope, role: SlabRole::Ramp, .. }, .. }) => Some((outline, slope, e.class())),
+            _ => None,
+        }).expect("a ramp");
+        assert_eq!(class, "IfcRamp");
+        // 1.2 m wide about the line clicked, rising from its last edge (the lower end) to the storey above
+        let (lo, hi) = outline.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+        assert!((lo.x - 0.0).abs() < 1e-6 && (hi.x - 6.0).abs() < 1e-6 && (lo.y - 4.4).abs() < 1e-6 && (hi.y - 5.6).abs() < 1e-6, "{lo} {hi}");
+        let slope = slope.expect("it rises");
+        assert_eq!(slope.edge, 3);
+        assert!((slope.angle.tan() - rise / 6.0).abs() < 1e-9 && rise > 0.0, "{} {rise}", slope.angle);
+        assert!(near(outline[3], [0.0, 5.6]) && near(outline[0], [0.0, 4.4]), "its last edge is the lower end: {outline:?}");
+        // Esc ends the tool; one step takes the ramp back
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.ramp.is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), before);
+    }
+
+    #[test]
+    fn a_move_follows_the_cursor_and_says_so_in_its_pointer() {
+        let (mut app, id) = a_wall();
+        let hover = |app: &mut App, x: f64, y: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        };
+        assert_eq!(TransformKind::Move.pointer(), iced::mouse::Interaction::Move);
+        assert_eq!(TransformKind::Copy.pointer(), iced::mouse::Interaction::Copy);
+        let _ = app.update(Message::Transform(TransformKind::Move));
+        // before the base point the cursor's point shows
+        hover(&mut app, 0.5, 3.3);
+        let before = app.placing_overlay(iced::Color::BLACK).expect("the cursor");
+        assert!(before.faces.is_empty() && before.points.is_empty());
+        // after it the wall hangs on the cursor, with the line it is moved along
+        click(&mut app, 0.0, 3.3);
+        hover(&mut app, 2.0, 6.3);
+        let shown = app.placing_overlay(iced::Color::BLACK).expect("the wall at the cursor");
+        let way = shown.faces.last().unwrap();
+        assert!((way[0][0] - Vec3::new(0.0, 3.3, 0.0)).length() < 1e-3 && (way[0][1] - Vec3::new(2.0, 6.3, 0.0)).length() < 1e-3, "{way:?}");
+        let ghost: Vec<Vec3> = shown.faces[..shown.faces.len() - 1].iter().flatten().flatten().copied().collect();
+        assert!(!ghost.is_empty());
+        let (lo, hi) = ghost.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        assert!((lo.x - 2.0).abs() < 0.3 && (hi.x - 6.0).abs() < 0.3 && lo.y > 2.5 && hi.y < 3.5, "{lo} {hi}");
+        // the wall itself has not moved yet; the second click moves it there
+        assert!(near(ends(&app, id).0, [0.0, 0.0]));
+        click(&mut app, 2.0, 6.3);
+        assert!(near(ends(&app, id).0, [2.0, 3.0]) && app.placing_overlay(iced::Color::BLACK).is_none());
+    }
+
+    #[test]
+    fn a_mirror_shows_its_axis_and_the_image_across_it_before_the_second_click() {
+        let (mut app, id) = a_wall();
+        let hover = |app: &mut App, x: f64, y: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        };
+        let _ = app.update(Message::Transform(TransformKind::Mirror));
+        // before the first click the cursor's point shows, and nothing else
+        hover(&mut app, -1.0, 3.3);
+        let before = app.placing_overlay(iced::Color::BLACK).expect("the cursor");
+        assert!(before.faces.is_empty() && before.points.is_empty());
+        // the axis from the first point to the cursor, and the wall's image across it
+        click(&mut app, -1.0, 3.3);
+        hover(&mut app, 5.3, 3.3);
+        let shown = app.placing_overlay(iced::Color::BLACK).expect("the axis");
+        assert_eq!(shown.points.len(), 1);
+        let axis = shown.faces.last().unwrap();
+        assert_eq!(axis.len(), 1);
+        assert!((axis[0][0] - Vec3::new(-1.0, 3.3, 0.0)).length() < 1e-3 && (axis[0][1] - Vec3::new(5.3, 3.3, 0.0)).length() < 1e-3, "{axis:?}");
+        let image: Vec<Vec3> = shown.faces[..shown.faces.len() - 1].iter().flatten().flatten().copied().collect();
+        assert!(!image.is_empty(), "the wall across the axis");
+        let (lo, hi) = image.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+        assert!(lo > 6.0 && hi < 7.2, "about y = 6.6: {lo} to {hi}");
+        // it turns with the cursor: an upright axis puts the image to the other side
+        hover(&mut app, -1.0, 8.0);
+        let turned = app.placing_overlay(iced::Color::BLACK).unwrap();
+        let xs: Vec<f32> = turned.faces[..turned.faces.len() - 1].iter().flatten().flatten().map(|p| p.x).collect();
+        assert!(xs.iter().all(|x| *x < -1.9 && *x > -6.1), "{xs:?}");
+        // the second click makes what was shown, and the preview is gone
+        click(&mut app, -1.0, 8.0);
+        assert!(app.modeller.transform.is_none() && app.placing_overlay(iced::Color::BLACK).is_none());
+        assert_eq!(app.modeller.model.len(), 2);
+        assert!(near(ends(&app, id).0, [0.0, 0.0]), "the wall itself stays");
     }
 
     #[test]

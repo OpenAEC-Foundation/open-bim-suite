@@ -363,6 +363,177 @@ pub mod tests {
     }
 
     #[test]
+    fn a_double_click_on_a_text_types_into_it_where_it_stands() {
+        let (mut app, plan) = plan_shown();
+        app.document.add_note(&plan, [2.0, 3.0], "Kitchen");
+        app.document.add_note(&plan, [6.0, 3.0], "Hall");
+        let on_it = on_screen(&app, [2.0, 3.0]) + iced::Vector::new(6.0, -5.0);
+        let mut state = MarksState::default();
+        let field = |app: &App| app.note_edit_field(app.theme.palette(), crate::app::standalone_language()).is_some();
+        // one click picks it and no more
+        let pick = message(press(&layer(&app), &mut state, on_it)).expect("a pick");
+        assert!(matches!(pick, Message::PickMark(Some(MarkPick::Note(0)))), "{pick:?}");
+        let _ = app.update(pick);
+        assert!(app.note_edit.is_none() && !field(&app));
+        // the second one soon after opens a field over it, with its wording
+        state.drag = None;
+        let edit = message(press(&layer(&app), &mut state, on_it)).expect("an edit");
+        assert!(matches!(edit, Message::EditNote(0)), "{edit:?}");
+        assert!(state.drag.is_none(), "a double click drags nothing");
+        let _ = app.update(edit);
+        assert_eq!((app.note_edit, app.note_text.as_str()), (Some(0), "Kitchen"));
+        assert!(field(&app));
+        // what is typed is the text at once; Enter closes the field and leaves it picked
+        let _ = app.update(Message::NoteText("Kitchen 12 m2".into()));
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Kitchen 12 m2");
+        let _ = app.update(Message::NoteEditDone);
+        assert!(app.note_edit.is_none() && app.mark_pick == Some(MarkPick::Note(0)));
+        // Esc closes it too, and so does picking another text
+        let _ = app.update(Message::EditNote(0));
+        let _ = app.update(Message::Escape);
+        assert!(app.note_edit.is_none());
+        let _ = app.update(Message::EditNote(0));
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(1))));
+        assert!(app.note_edit.is_none());
+        assert_eq!(app.document.view_notes(&plan).unwrap()[1].text, "Hall");
+    }
+
+    #[test]
+    fn a_view_is_cropped_in_its_tab_and_a_side_of_the_frame_is_dragged() {
+        use suite_app::app::drawings::paper::Side;
+        let (mut app, plan) = plan_shown();
+        assert!(app.shown_crop().is_none() && !app.crop_shown);
+        assert!(layer(&app).crop_grips().is_none(), "no frame without a crop");
+        // Crop view: a frame about all the view draws, and it stands to be seen
+        let _ = app.update(Message::ToggleCropView);
+        let (lo, hi) = app.shown_crop().expect("cropped");
+        assert!(lo[0] <= 0.0 && lo[1] <= 0.0 && hi[0] >= 8.0 && hi[1] >= 5.0, "{lo:?} {hi:?}");
+        assert!(app.crop_shown);
+        // the grip in the middle of its right side takes that side along
+        let marks = layer(&app);
+        let grips = marks.crop_grips().expect("the frame");
+        let (side, at) = grips[1];
+        assert_eq!(side, Side::Right);
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, at)).is_some());
+        assert_eq!(state.crop_drag, Some(Side::Right));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [5.0, 2.5])))).expect("a crop");
+        let Message::CropPlan(_, Some((_, to))) = &drag else { panic!("{drag:?}") };
+        assert!((to[0] - 5.0).abs() < 0.01, "{to:?}");
+        let _ = app.update(drag);
+        assert!((app.shown_crop().unwrap().1[0] - 5.0).abs() < 0.01);
+        assert!((app.section.unwrap().max.x - 5.0).abs() < 0.01, "the tab shows no more than the crop");
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let _ = canvas::Program::update(&layer(&app), &mut state, &up, bounds(), mouse::Cursor::Available(Point::ORIGIN));
+        assert!(state.crop_drag.is_none());
+        // the frame hidden: nothing to take hold of, and the view stays cropped
+        let _ = app.update(Message::ToggleCropShown);
+        assert!(layer(&app).crop_grips().is_none() && app.shown_crop().is_some());
+        // Crop view off shows all again; on again it has the crop it had
+        let _ = app.update(Message::ToggleCropView);
+        assert!(app.shown_crop().is_none());
+        assert_eq!(app.document.plan(&plan).unwrap().crop, None);
+        let _ = app.update(Message::ToggleCropView);
+        assert!((app.shown_crop().unwrap().1[0] - 5.0).abs() < 0.01);
+        assert!(app.crop_shown, "cropped anew, its frame stands");
+    }
+
+    #[test]
+    fn a_region_and_a_mask_are_closed_outlines_that_are_filled() {
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        let enter = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter), modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Enter), location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::default(), text: None, repeat: false,
+        });
+        // a region: its corners clicked, Enter closes it back to the first
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Region)));
+        let mut state = MarksState::default();
+        for q in [[1.0, 1.0], [3.0, 1.0]] {
+            let _ = press(&layer(&app), &mut state, on_screen(&app, q));
+        }
+        // two corners are no region
+        let none = message(canvas::Program::update(&layer(&app), &mut state, &enter, bounds(), mouse::Cursor::Available(Point::ORIGIN)));
+        assert!(none.is_none() && app.document.view_shapes(&plan).is_empty(), "{none:?}");
+        for q in [[1.0, 1.0], [3.0, 1.0], [3.0, 2.5]] {
+            let _ = press(&layer(&app), &mut state, on_screen(&app, q));
+        }
+        let made = message(canvas::Program::update(&layer(&app), &mut state, &enter, bounds(), mouse::Cursor::Available(Point::ORIGIN))).expect("a region");
+        let Message::AddShape(_, DrawKind::Region, lines) = &made else { panic!("{made:?}") };
+        assert_eq!(lines.len(), 3, "closed: {lines:?}");
+        assert!((lines[2][1][0] - lines[0][0][0]).abs() < 1e-9 && (lines[2][1][1] - lines[0][0][1]).abs() < 1e-9);
+        let _ = app.update(made);
+        // a mask: a click on its first point closes it
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Mask)));
+        let mut state = MarksState::default();
+        let mut made = None;
+        for q in [[5.0, 1.0], [7.0, 1.0], [7.0, 3.0], [5.0, 3.0], [5.0, 1.0]] {
+            made = message(press(&layer(&app), &mut state, on_screen(&app, q))).or(made);
+        }
+        let made = made.expect("a mask");
+        assert!(matches!(&made, Message::AddShape(_, DrawKind::Mask, lines) if lines.len() == 4), "{made:?}");
+        let _ = app.update(made);
+        let shapes = app.document.view_shapes(&plan);
+        assert_eq!(shapes.iter().map(|s| (s.kind, s.count)).collect::<Vec<_>>(), [(ShapeKind::Region, 3), (ShapeKind::Mask, 4)]);
+        assert!(shapes.iter().all(|s| s.kind.fills()));
+        // both are kept by name in a file
+        assert_eq!((ShapeKind::from_key("region"), ShapeKind::from_key("mask")), (Some(ShapeKind::Region), Some(ShapeKind::Mask)));
+        // a line of one picks the whole of it, and it is removed as one
+        let _ = app.update(Message::DrawTool(None));
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(0))));
+        let _ = app.update(Message::RemoveMark);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| s.kind).collect::<Vec<_>>(), [ShapeKind::Mask]);
+    }
+
+    #[test]
+    fn an_image_is_laid_on_a_floor_plan_picked_dragged_sized_and_removed() {
+        let (mut app, plan) = plan_shown();
+        // a PNG of 192 x 96 dots: at 96 dots an inch and the view's scale it is 2 x 1 inches of paper
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(192, 96, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let _ = app.update(Message::ImageRead(plan.clone(), png));
+        let scale = app.document.view_scale(&plan).unwrap();
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!(((hi[0] - lo[0]) - 2.0 * 0.0254 * scale).abs() < 1e-9 && ((hi[1] - lo[1]) - 0.0254 * scale).abs() < 1e-9, "{lo:?} {hi:?}");
+        assert_eq!(app.mark_pick, Some(MarkPick::Image(0)), "picked, to put it in its place");
+        // no image: a file that is none says so and lays nothing
+        let _ = app.update(Message::ImageRead(plan.clone(), b"not an image".to_vec()));
+        assert_eq!(app.document.view_images(&plan).len(), 1);
+        // a known place, to drag from
+        let _ = app.update(Message::PlaceImage(plan.clone(), 0, [[1.0, 1.0], [3.0, 2.0]]));
+        let marks = layer(&app);
+        assert_eq!(marks.mark_at(&marks.screen(bounds()), on_screen(&app, [2.0, 1.5])), Some(MarkPick::Image(0)));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        // a drag on it moves it: taken at its middle, let go a metre to the right and half up
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, [2.0, 1.5])).is_some());
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 2.0])))).expect("a move");
+        let _ = app.update(drag);
+        let _ = canvas::Program::update(&layer(&app), &mut state, &up, bounds(), mouse::Cursor::Available(Point::ORIGIN));
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!((lo[0] - 2.0).abs() < 0.01 && (lo[1] - 1.5).abs() < 0.01 && (hi[0] - 4.0).abs() < 0.01 && (hi[1] - 2.5).abs() < 0.01, "{lo:?} {hi:?}");
+        // its upper right corner dragged out: twice as large, its lower left where it was
+        let marks = layer(&app);
+        let (_, corners) = marks.image_corners().expect("its corners");
+        assert!(press(&marks, &mut state, on_screen(&app, corners[2])).is_some());
+        let size = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [6.0, 3.0])))).expect("a size");
+        let _ = app.update(size);
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!((lo[0] - 2.0).abs() < 0.01 && (lo[1] - 1.5).abs() < 0.01 && (hi[0] - 6.0).abs() < 0.02 && (hi[1] - 3.5).abs() < 0.02, "{lo:?} {hi:?}");
+        // a file keeps it, where it lies
+        let nodes = app.document.ifcx_drawing_nodes();
+        let node = nodes.iter().find(|n| n["path"].as_str() == Some(&*plan)).expect("the plan's node");
+        let kept = crate::raster::PlacedImage::read_all(node["attributes"]["o3v::view::plan"].get("images"));
+        assert!(kept.len() == 1 && kept[0].bounds == [lo, hi] && kept[0].pixels == [192, 96]);
+        // Delete takes it off
+        let _ = app.update(Message::RemoveMark);
+        assert!(app.document.view_images(&plan).is_empty() && app.mark_pick.is_none());
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));

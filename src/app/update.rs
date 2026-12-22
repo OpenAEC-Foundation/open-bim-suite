@@ -19,6 +19,10 @@ pub impl App {
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
+        // a text is typed into where it stands only while it is the one picked on the view shown
+        if self.note_edit.is_some_and(|k| self.mark_pick != Some(crate::app::marks::MarkPick::Note(k)) || self.shown_view().is_none()) {
+            self.note_edit = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -277,6 +281,15 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::RampTool => self.toggle_ramp(),
+            Message::CeilingTool(name) => self.start_ceiling_tool(name),
+            Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::SplitTool => self.toggle_split(),
+            Message::SplitLine(view, k, at) => {
+                if let Some(new) = self.document.split_view_line(&view, k, at) {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
+                }
+            }
             Message::ZoneTool => self.start_zone_tool(),
             Message::BodyTool(tool) => self.start_body_tool(tool),
             Message::PushPull => self.push_pull(),
@@ -1043,6 +1056,8 @@ pub impl App {
                 }
             }
             Message::NoteText(wording) => self.note_text_changed(wording),
+            Message::EditNote(k) => return self.edit_note(k),
+            Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => {
                 // the same tool again switches it off
                 self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
@@ -1107,6 +1122,11 @@ pub impl App {
                 self.standard_dimensions(&view);
             }
             Message::AddUnderlay(level) => return self.add_underlay(level),
+            Message::InsertImage => return self.insert_image(),
+            Message::ImageRead(view, bytes) => self.image_read(&view, bytes),
+            Message::PlaceImage(view, k, bounds) => {
+                self.document.place_view_image(&view, k, bounds);
+            }
             Message::UnderlayRead(level, name, read) => self.underlay_read(&level, &name, read),
             Message::ToggleUnderlay(i) => self.toggle_underlay(i),
             Message::RemoveUnderlay(i) => self.remove_underlay(i),
@@ -1160,6 +1180,8 @@ pub impl App {
             }
             Message::ToggleGridHeadsHidden => self.grid_heads_hidden = !self.grid_heads_hidden,
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
+            Message::ToggleCropView => self.toggle_crop_view(),
+            Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
             Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
@@ -1574,10 +1596,17 @@ pub impl App {
                 self.measure.hover = None;
                 self.measure.tool = None;
             }
+            Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
+            Message::Escape if self.modeller.split => self.modeller.split = false,
+            Message::Escape if self.modeller.ramp.is_some() => {
+                // the ramp begun is let go first, then the tool
+                self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };
+            }
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
+            Message::Escape if self.note_edit.is_some() => self.note_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }

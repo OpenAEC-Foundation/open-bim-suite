@@ -169,6 +169,12 @@ pub impl App {
         let editing = self.modeller.edit.as_ref().and_then(|e| Some((e, self.modeller.model.get(e.element)?)));
         let banner = if self.modeller.rebar_edit.is_some() {
             Some(l.text("Wapeningsgebied · sluit op het beginpunt · Tab: klaar · Esc: annuleren","Reinforcement area · close at first point · Tab: finish · Esc: cancel").to_string())
+        } else if let Some(hint) = self.ceiling_room_hint(l) {
+            Some(hint)
+        } else if let Some(hint) = self.split_hint(l) {
+            Some(hint)
+        } else if let Some(hint) = self.ramp_hint(l) {
+            Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {
@@ -354,6 +360,9 @@ pub impl App {
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
             // of a group, or of several elements picked: the arrows that move them
             .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill).into()));
+        // a move, copy, rotation or mirror under way shows in the cursor over the view
+        let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
+        let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
         let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
@@ -382,6 +391,7 @@ pub impl App {
             .push(cursor3d)
             .push(pivot)
             .push(crosshair)
+            .push(pointing)
             .push(placing)
             .push(joins)
             .push(temp_marks)
@@ -391,6 +401,7 @@ pub impl App {
             .push(editing)
             .push(temp_fields)
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
+            .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
             .push(boxed)
             .push(picking)

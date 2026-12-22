@@ -273,6 +273,10 @@ pub struct App {
     /// their marks.
     pub grid_heads_hidden: bool,
     pub grid_dims: bool,
+    /// The crop of the view shown stands as a frame in its tab, with a grip on each side to drag.
+    pub crop_shown: bool,
+    /// The crop a view had when cropping it was switched off: switched on again it has it back.
+    pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
     /// Which parts of the gizmo of a selection show.
     pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
@@ -332,6 +336,9 @@ pub struct App {
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// The text of the view shown that is typed into where it stands (its index): a double click
+    /// on it began that.
+    pub note_edit: Option<usize>,
     /// What is picked on the view shown in its tab: a dimension or a text.
     pub mark_pick: Option<marks::MarkPick>,
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
@@ -620,6 +627,8 @@ impl Default for App {
             cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
             grid_dims: true,
+            crop_shown: false,
+            crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
             gizmo_parts: Default::default(),
             front_cut: false,
@@ -648,6 +657,7 @@ impl Default for App {
             marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
+            note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
             open_layer_groups: HashSet::new(),

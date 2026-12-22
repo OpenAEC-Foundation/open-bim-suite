@@ -63,6 +63,15 @@ pub impl App {
             return self.register_click(x, y, width, height);
         }
         if self.rebar_point_click(x,y,width,height) { return; }
+        if self.ceiling_room_click(x, y, width, height) {
+            return;
+        }
+        if self.split_click(x, y, width, height) {
+            return;
+        }
+        if self.ramp_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height, add) {
             return;
         }

@@ -262,6 +262,10 @@ pub enum Message {
     LevelCopyCancel,
     /// The wording typed for the next text, or for the picked one.
     NoteText(String),
+    /// Type into a text of the view shown where it stands (its index): a double click on it.
+    EditNote(usize),
+    /// The text typed into where it stands is done: Enter.
+    NoteEditDone,
     /// Put a text on a view: the view, the point of its drawing, the wording.
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.
@@ -300,6 +304,12 @@ pub enum Message {
     StandardDimensions(Arc<str>),
     /// Lay a drawing on a level (its path): asks for the file.
     AddUnderlay(Arc<str>),
+    /// Insert: ask for an image to lay on the floor plan shown, or a drawing for under its level.
+    InsertImage,
+    /// The image picked was read: the floor plan it goes on and its bytes.
+    ImageRead(Arc<str>, Vec<u8>),
+    /// Image `k` of a floor plan lies in this rectangle now: dragged, or sized by a corner.
+    PlaceImage(Arc<str>, usize, [[f64; 2]; 2]),
     /// A drawing (its name) read to lay on a level (its path): its lines and how many entities it
     /// left out, or why not.
     UnderlayRead(Arc<str>, String, underlays::UnderlayRead),
@@ -330,6 +340,10 @@ pub enum Message {
     AnalysisScaleDone,
     ToggleGridHeadsHidden,
     ToggleGridDims,
+    /// Crop the view shown to its frame, or show all of it again.
+    ToggleCropView,
+    /// The frame of the view's crop stands in its tab, or not.
+    ToggleCropShown,
     ToggleLevels3d,
     /// The gizmo of a selection, or a part of it, shows or not.
     ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
@@ -581,6 +595,16 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The Ramp button: two clicks draw a ramp from the level worked on up to the next.
+    RampTool,
+    /// The Ceiling button: the sketch of a new ceiling, named this.
+    CeilingTool(&'static str),
+    /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.
+    CeilingRoomTool,
+    /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
+    SplitTool,
+    /// Cut line `k` drawn on a view in two at this point of its drawing.
+    SplitLine(Arc<str>, usize, [f64; 2]),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// Draws the face of a free body on the work plane with this tool, or stops it when it is on.
