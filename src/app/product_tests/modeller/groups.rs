@@ -126,7 +126,7 @@ fn the_drawing_of_a_group_measures_through_the_faces_of_its_concrete() {
     let walls = [ElementId(1), ElementId(2), ElementId(3)];
     for id in walls {
         let mut e = app.modeller.model.get(id).unwrap().clone();
-        e.nets = Some(bim_core::reinforcement::Nets { cover: 0.03, bottom: bim_core::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None });
+        e.nets = Some(bim_core::reinforcement::Nets { cover: 0.03, bottom: bim_core::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
         app.modeller.model.replace(e).unwrap();
     }
     app.show_modelled();

@@ -522,6 +522,8 @@ pub enum Message {
     /// Join the whole steel frame: the connection that fits wherever its steel members meet and
     /// none joins them yet (see `bim_core::frame_joints`).
     ConnectFrame,
+    /// The connectors of the catalogue: their list, and one picked from it.
+    Connector(crate::app::kinds::modeller::connectors::ConnectorMessage),
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.
     Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.
@@ -665,6 +667,10 @@ pub enum Message {
     Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
+    /// Give the selected wall cages round its openings instead of nets (true), or nets again.
+    Cages(bool),
+    /// Give every wall as the selected one the reinforcement it has.
+    ReinforceEqual,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.

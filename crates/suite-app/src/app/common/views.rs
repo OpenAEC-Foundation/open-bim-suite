@@ -246,7 +246,7 @@ impl App {
         let looks = section.looks().map(|v| v as f32);
         let middle = [(section.from[0] + section.to[0]) / 2.0, (section.from[1] + section.to[1]) / 2.0];
         let camera = crate::model::ViewCamera {
-            eye: [middle[0] as f32 - looks[0], middle[1] as f32 - looks[1], (world.min[2] + world.max[2]) / 2.0],
+            eye: [middle[0] as f32 - looks[0], middle[1] as f32 - looks[1], section.level().map_or((world.min[2] + world.max[2]) / 2.0, |z| z as f32 + 1.0)],
             forward: looks,
             perspective: false,
             fov_y: None,
@@ -260,13 +260,14 @@ impl App {
         // (an isometric view sees all of the model)
         let section = self.document.section(path).filter(|s| !s.is_isometric())?;
         let world = self.world_bounds()?;
-        let (d, n) = section.axes();
         let (u, v) = match section.crop {
             Some((lo, hi)) => ([lo[0] as f32, hi[0] as f32], [lo[1] as f32, hi[1] as f32]),
+            None if section.level().is_some() => ([-1.0e5, 1.0e5], [-1.0e5, 1.0e5]),
             None => ([-1.0e5, 1.0e5], [world.min[2] - 0.01, world.max[2] + 0.01]),
         };
-        let origin = glam::Vec3::new(section.from[0] as f32, section.from[1] as f32, 0.0);
-        let basis = [glam::Vec3::new(d[0] as f32, d[1] as f32, 0.0), glam::Vec3::new(n[0] as f32, n[1] as f32, 0.0), glam::Vec3::Z];
+        let model = |p: [f64; 3]| glam::Vec3::from(p.map(|x| x as f32));
+        let [origin, along, up] = section.frame().map(model);
+        let basis = [along, model(section.looks()), up];
         SectionBox::from_frame(origin, basis, glam::Vec3::new(u[0], 0.0, v[0]), glam::Vec3::new(u[1], section.depth as f32, v[1]))
     }
 

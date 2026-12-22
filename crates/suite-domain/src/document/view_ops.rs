@@ -99,6 +99,20 @@ impl Document {
         true
     }
 
+    /// Makes section `path` a level one, cut at height `z` (the model's) and looking down; false for
+    /// a height that is no number, no change, and what is no section.
+    pub fn set_section_level(&mut self, path: &str, z: f64) -> bool {
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path && s.kind == SectionKind::Section) else { return false };
+        if !z.is_finite() || s.level() == Some(z) {
+            return false;
+        }
+        if !s.presentation.is_object() {
+            s.presentation = serde_json::json!({});
+        }
+        s.presentation["cut_level"] = z.into();
+        true
+    }
+
     /// Gives section or elevation `path` the depth it looks beyond its line (metres, above zero).
     pub fn set_section_depth(&mut self, path: &str, depth: f64) -> bool {
         if !(depth.is_finite() && depth > 0.0) {

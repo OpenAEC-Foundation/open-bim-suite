@@ -161,6 +161,8 @@ impl Studio {
                     self.l().text("bijleg", "extra"),
                     self.l().text("haarspeld", "hairpin"),
                     self.l().text("stek", "starter"),
+                    self.l().text("liggend", "lying"),
+                    self.l().text("staand", "upright"),
                 ];
                 self.app.modeller.plank_words = [
                     self.l().text("Elementenstaat prefab", "Precast schedule"),

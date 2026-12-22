@@ -16,7 +16,7 @@ const TITLE: f64 = 0.0035;
 
 /// The rows of the bending schedule: per row its element, its cells and its weight (kg). They are
 /// marked 1, 2, 3 … through the project.
-pub fn bar_rows(model: &Model, words: &[&'static str; 20]) -> Vec<(ElementId, [String; 10], f64)> {
+pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
     use bim_core::reinforcement::{BarKind, BarShape};
     let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
     let mut rows = Vec::new();
@@ -32,6 +32,8 @@ pub fn bar_rows(model: &Model, words: &[&'static str; 20]) -> Vec<(ElementId, [S
                 BarKind::NetBottom => words[14],
                 BarKind::NetTop => words[15],
                 BarKind::Extra => words[17],
+                BarKind::Lying => words[20],
+                BarKind::Standing => words[21],
             };
             let (form, legs) = match bar.shape {
                 BarShape::Straight => (words[16], None),
@@ -79,7 +81,7 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
 
 /// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
 /// the table, from the upper left corner at the origin.
-pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 20]) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22]) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let (what, group) = (of["of"].as_str()?.to_string(), of["group"].as_u64()?);
     let l = crate::app::widgets::standalone_language();

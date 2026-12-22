@@ -18,6 +18,7 @@ use bim_core::element::PlanarForm;
 use bim_core::{Element, Shape};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::a11y::{self, Node, Role};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Color, Element as Widget, Fill};
 use openaec_ui::Language;
@@ -175,9 +176,9 @@ pub impl App {
         let mut fields = column![
             text(l.text("Niveau bewerken", "Edit level")).size(12).font(FONT_BOLD),
             label(l.text("Naam", "Name")),
-            text_input("", &form.name).on_input(move |s| send(LevelEditMessage::Name(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]),
+            a11y::node(text_input("", &form.name).on_input(move |s| send(LevelEditMessage::Name(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Naam bouwlaag", "Level name")).value(form.name.clone())),
             label(l.text("Hoogte (m)", "Elevation (m)")),
-            text_input("0.000", &form.elevation).on_input(move |s| send(LevelEditMessage::Elevation(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]),
+            a11y::node(text_input("0.000", &form.elevation).on_input(move |s| send(LevelEditMessage::Elevation(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Bouwlaaghoogte", "Level elevation")).value(form.elevation.clone())),
         ]
         .spacing(4);
         if let Some(error) = form.error {

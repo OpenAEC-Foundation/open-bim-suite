@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -33,6 +33,8 @@ pub mod placement;
 pub use placement::{PlacementExt, PlacementExt2};
 pub mod placing;
 pub use placing::PlacingExt;
+pub mod connectors;
+pub use connectors::ConnectorsExt;
 pub mod rebar;
 pub use rebar::RebarExt;
 pub mod reinforcement;
@@ -1272,7 +1274,7 @@ pub impl App {
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
             ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
-            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Joint(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {
@@ -1595,6 +1597,8 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
             } else {
                 profile()
             };
+            // what stands is placed turned about its axis, in degrees
+            let roll = if reference(kind) == Reference::Stands { s.sill.to_radians() } else { 0.0 };
             let (start, end) = match reference(kind) {
                 Reference::Stands => {
                     let base = z + s.offset;
@@ -1615,7 +1619,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                     (a + up, b + up + DVec3::Z * (s.offset - fall))
                 }
             };
-            Shape::Linear(LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() })
+            Shape::Linear(LinearDef { start, end, profile, roll, role: kind.service_role() })
         }
         ModelTool::Wall => {
             let base = z + s.offset;
@@ -1638,6 +1642,13 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         }
         ModelTool::Slab => {
             let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
+            // a floor of slabs, its top as high as a slab's; a ceiling of tiles hangs as high as its type says
+            if let Some(t) = s.kind.as_deref().and_then(|id| library.system_type(id)).filter(|t| t.lying.is_some()) {
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: slab_top(z, storey, s) + t.lying.filter(|_| s.role == bim_core::SlabRole::Ceiling).unwrap_or(0.0), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+                if let Some(laid) = rectangle.laid(t) {
+                    return Shape::System(laid);
+                }
+            }
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
             let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: slab_top(z, storey, s), bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
             Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
@@ -1899,6 +1910,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     if parts.is_empty() {
         return None;
     }
+    let planks = structure::floor_planks(model, library, element, &parts);
     // a framed system: its parts in the order of its prefab units, and where each unit ends
     let units = bim_core::system::assemblies(model, element, &parts).unwrap_or_default();
     let mut ends: Vec<usize> = Vec::with_capacity(units.len());
@@ -1910,7 +1922,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
     let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
@@ -1979,7 +1991,8 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     let level = element.level.as_deref().and_then(|path| levels.iter().find(|(p, _)| p == path)).map(|(_, name)| name.as_str());
     // the element's own layer first: its properties are told there
     pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
-    pieces.first_mut()?.props = properties(model, element, &parts, level, library);
+    let first = pieces.first_mut()?;
+    (first.planks, first.props) = (planks, properties(model, element, &parts, level, library));
     Some(pieces)
 }
 
@@ -2066,7 +2079,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
         Shape::Planar(p) => {
             put("Thickness", m(p.total_thickness()));
             if let Some(n) = &e.nets {
-                put("Reinforcement", crate::element_props::nets_text(n, "bottom", "top"));
+                put("Reinforcement", crate::element_props::nets_text(n, !model.openings_of(e.id).is_empty(), "bottom", "top"));
             }
             if let Some(b) = &p.build_up {
                 // property values are data, in English as an IFC file's
@@ -2120,6 +2133,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
                 ConnectionKind::FinPlate(_) => "Fin plate",
                 ConnectionKind::Splice(_) => "Splice",
                 ConnectionKind::BasePlate(_) => "Base plate",
+                ConnectionKind::Gusset(_) => "Gusset plate",
+                ConnectionKind::Joint(j) => j.form.names().1,
                 _ => "Apart",
             });
             put("Kind", kind.into());

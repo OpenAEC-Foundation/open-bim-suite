@@ -72,10 +72,9 @@ pub fn document_views(doc: &Document, cut: &dyn Fn(&str) -> Option<Arc<Cut>>, bo
     }
     // (an isometric view is a picture of the model, not a plane in it)
     for section in doc.sections().iter().filter(|s| !s.is_isometric()) {
-        let (along, _) = section.axes();
         let run = (section.to[0] - section.from[0]).hypot(section.to[1] - section.from[1]);
-        let at = |u: f64, v: f64| world([section.from[0] + along[0] * u, section.from[1] + along[1] * u, v]);
-        let (low, high) = model.map_or((0.0, 3.0), |(lo, hi)| (lo[2] - PAD, hi[2] + PAD));
+        let at = |u: f64, v: f64| world(section.place([u, v]));
+        let (low, high) = if section.level().is_some() { (-PAD, PAD) } else { model.map_or((0.0, 3.0), |(lo, hi)| (lo[2] - PAD, hi[2] + PAD)) };
         let ((u0, v0), (u1, v1)) = match section.crop {
             Some((lo, hi)) => ((lo[0], lo[1]), (hi[0], hi[1])),
             None => ((0.0, low), (run, high)),

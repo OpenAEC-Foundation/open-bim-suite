@@ -56,7 +56,7 @@ impl Document {
     }
 
     /// Renames the level at `path` and puts it at `elevation`; a path that is no level changes
-    /// nothing.
+    /// nothing. A plan with the level's name takes the new one.
     pub fn set_level(&mut self, path: &str, name: &str, elevation: f64) -> Result<(), LevelError> {
         let name = name.trim();
         if name.is_empty() {
@@ -69,8 +69,15 @@ impl Document {
         if !elevation.is_finite() {
             return Err(LevelError::BadElevation);
         }
+        let mut called = Vec::new();
         if let Some(level) = self.levels.iter_mut().find(|l| l.path == path) {
+            // a plan called after its level is so under the level's new name
+            // ("Ground (ceiling)" too)
+            called = self.plans.iter().filter(|p| p.level == path).filter_map(|p| Some((p.path.clone(), p.name.strip_prefix(level.name.as_str())?.to_string()))).filter(|(_, rest)| rest.is_empty() || rest.starts_with(" (")).collect();
             (level.name, level.elevation) = (name.to_string(), micrometres(elevation));
+        }
+        for (plan, rest) in called {
+            self.set_view_name(&plan, &format!("{name}{rest}"));
         }
         self.sort();
         Ok(())

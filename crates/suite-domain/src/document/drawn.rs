@@ -1,7 +1,33 @@
 use super::*;
 
-/// What is drawn by hand on the views: per view its path, its lines and the shapes among them.
-pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>)>;
+/// What is drawn by hand on the views, and how they show bars: per view its path, its lines, the
+/// shapes among them and its choices for the bars.
+pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>, BarChoices)>;
+
+/// What was picked for the bars of an element drawing, for each of [`BAR_CHOICES`].
+pub type BarChoices = [Option<String>; 2];
+
+/// The keys of a view's presentation that say how it shows bars: as lines or as thick as they
+/// are, and what they are coloured by.
+pub const BAR_CHOICES: [&str; 2] = ["bar_look", "bar_colours"];
+
+fn bar_choices(presentation: &Value) -> [Option<&str>; 2] {
+    BAR_CHOICES.map(|key| presentation[key].as_str())
+}
+
+fn kept_choices(presentation: &Value) -> BarChoices {
+    bar_choices(presentation).map(|c| c.map(str::to_string))
+}
+
+fn put_choices(presentation: &mut Value, choices: &BarChoices) {
+    let Some(all) = presentation.as_object_mut() else { return };
+    for (key, choice) in BAR_CHOICES.into_iter().zip(choices) {
+        match choice {
+            Some(choice) => all.insert(key.to_string(), choice.as_str().into()),
+            None => all.remove(key),
+        };
+    }
+}
 
 impl Document {
     /// The lines of a view that are no model: the shapes and leaders of its tags.
@@ -23,19 +49,19 @@ impl Document {
     /// What is drawn by hand on every view: its path, its lines and the shapes among them. For
     /// the history, which takes a line drawn or removed back as it takes back an element.
     pub fn drawn(&self) -> Drawn {
-        let plans = self.plans.iter().map(|p| (p.path.clone(), p.lines.clone(), p.shapes.clone()));
-        plans.chain(self.sections.iter().map(|s| (s.path.clone(), s.lines.clone(), s.shapes.clone()))).collect()
+        let plans = self.plans.iter().map(|p| (p.path.clone(), p.lines.clone(), p.shapes.clone(), kept_choices(&p.presentation)));
+        plans.chain(self.sections.iter().map(|s| (s.path.clone(), s.lines.clone(), s.shapes.clone(), kept_choices(&s.presentation)))).collect()
     }
 
     /// Whether what is drawn on the views is `drawn` (see [`Document::drawn`]), without copying.
     pub fn drawn_is(&self, drawn: &Drawn) -> bool {
-        let plans = self.plans.iter().map(|p| (&p.path, &p.lines, &p.shapes));
-        let mut now = plans.chain(self.sections.iter().map(|s| (&s.path, &s.lines, &s.shapes)));
+        let plans = self.plans.iter().map(|p| (&p.path, &p.lines, &p.shapes, &p.presentation));
+        let mut now = plans.chain(self.sections.iter().map(|s| (&s.path, &s.lines, &s.shapes, &s.presentation)));
         let mut then = drawn.iter();
         loop {
             match (now.next(), then.next()) {
                 (None, None) => return true,
-                (Some((path, lines, shapes)), Some((p, l, s))) if path == p && lines == l && shapes == s => {}
+                (Some((path, lines, shapes, shown)), Some((p, l, s, bars))) if path == p && lines == l && shapes == s && bar_choices(shown) == bars.each_ref().map(Option::as_deref) => {}
                 _ => return false,
             }
         }
@@ -44,12 +70,20 @@ impl Document {
     /// Puts back what was drawn on the views (see [`Document::drawn`]): a view that is still
     /// there gets its lines as they were then; one made since has none.
     pub fn set_drawn(&mut self, drawn: &Drawn) {
-        let then = |path: &str| drawn.iter().find(|(p, ..)| p == path).map(|(_, lines, shapes)| (lines.clone(), shapes.clone())).unwrap_or_default();
+        let then = |path: &str| drawn.iter().find(|(p, ..)| p == path).map(|(_, lines, shapes, _)| (lines.clone(), shapes.clone())).unwrap_or_default();
+        // (a view made since keeps how it shows bars)
+        let bars = |path: &str| drawn.iter().find(|(p, ..)| p == path).map(|(.., bars)| bars);
         for p in self.plans.iter_mut() {
             (p.lines, p.shapes) = then(&p.path);
+            if let Some(bars) = bars(&p.path) {
+                put_choices(&mut p.presentation, bars);
+            }
         }
         for s in self.sections.iter_mut() {
             (s.lines, s.shapes) = then(&s.path);
+            if let Some(bars) = bars(&s.path) {
+                put_choices(&mut s.presentation, bars);
+            }
         }
     }
 

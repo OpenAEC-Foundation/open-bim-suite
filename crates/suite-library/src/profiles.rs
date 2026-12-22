@@ -75,6 +75,8 @@ pub fn like(shape: &ProfileShape, definition: &str) -> Option<ProfileShape> {
         "IfcTShapeProfileDef" => ProfileShape::T { h, b, tw: t, tf, r: t },
         "IfcRectangleHollowProfileDef" => ProfileShape::Rhs { h, b, t, r_out: tf, r_in: t },
         "IfcCircleHollowProfileDef" => ProfileShape::Chs { d: b, t },
+        // an L beam: a second shoulder and a nib are typed
+        "IfcArbitraryClosedProfileDef" => ProfileShape::Ledge { h, b, web: tenths(0.6 * b), left: 0.0, left_seat: tenths(h / 2.0), right_seat: tenths(h / 2.0), nib: 0.0, nib_h: tenths(h / 6.0) },
         _ => return None,
     })
 }

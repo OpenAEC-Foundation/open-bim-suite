@@ -6,7 +6,6 @@
 use crate::profile::Profile;
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
-use std::collections::HashMap;
 
 /// A right-handed orthonormal frame: a profile drawn in its `x`–`y` plane is extruded along `z`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -111,7 +110,7 @@ impl Solid {
     /// Checks that the solid is closed and has volume: every directed edge of every ring has
     /// exactly one twin running the other way, and the volume is positive.
     pub fn check(&self) -> Result<(), Refusal> {
-        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        let mut edges: Vec<(u32, u32)> = Vec::with_capacity(self.faces.iter().flat_map(|f| &f.rings).map(Vec::len).sum());
         for face in &self.faces {
             for ring in &face.rings {
                 if ring.len() < 3 || ring.iter().any(|&i| i as usize >= self.positions.len()) {
@@ -122,11 +121,15 @@ impl Solid {
                     if a == b {
                         return Err(Refusal::NotClosed);
                     }
-                    *edges.entry((a, b)).or_default() += 1;
+                    edges.push((a, b));
                 }
             }
         }
-        let paired = edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1));
+        // each edge once, and once the other way
+        edges.sort_unstable();
+        let mut back: Vec<(u32, u32)> = edges.iter().map(|&(a, b)| (b, a)).collect();
+        back.sort_unstable();
+        let paired = edges == back && edges.windows(2).all(|w| w[0] != w[1]);
         if !paired || self.volume() <= 0.0 {
             return Err(Refusal::NotClosed);
         }

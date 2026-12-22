@@ -137,7 +137,7 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
     };
     let nets = |had: Option<Nets>| {
         let had = had.unwrap_or_default();
-        Nets { cover: a.get("cover").and_then(mm).unwrap_or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top) }
+        Nets { cover: a.get("cover").and_then(mm).unwrap_or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top), cages: had.cages }
     };
     // the bars that tie a wall to its slab: starters along its foot, hairpins over its head
     let size = |v: Option<&Value>, key: &str| v.and_then(|o| o.get(key)).and_then(mm);

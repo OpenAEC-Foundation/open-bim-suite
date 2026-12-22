@@ -368,7 +368,7 @@ impl App {
             }
         }
         let kind = if let Some(s) = self.document.section(path) {
-            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section { from: s.from, to: s.to, depth: s.depth } }
+            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section(s.plane()) }
         } else {
             let view = self.document.plan(path)?;
             let (low, high) = self.document.plan_range(view)?;
@@ -403,22 +403,24 @@ impl App {
                 _ => None,
             }).collect()
         };
+        // (the bars' layer switched off in the view: no signs of them)
+        let off = model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS));
+        let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
         let signs = match &kind {
-            // the bars' layer switched off in the view: no signs of them
-            _ if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Default::default(),
-            &CutKind::Section { from, to, depth } => self.rebar_signs_without(from, to, depth, &without(self)),
+            _ if off => Default::default(),
+            &CutKind::Section(plane) => self.rebar_signs_without(plane, &without(self)),
             // an isometric view shows every bar as a line, through the concrete
             CutKind::Isometric(view) => {
                 let without = without(self);
                 let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
                 let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
-                let lines = self.rebar_lines().into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, [a, b])| [seen(a), seen(b)])
+                let lines = self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
                     .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect();
                 crate::drawing::Signs { lines, rounds: Vec::new() }
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

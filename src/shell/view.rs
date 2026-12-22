@@ -379,7 +379,7 @@ impl Studio {
                 ),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
-                (l.text("Verbinding", "Connection"), vec![large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
+                (l.text("Verbinding", "Connection"), vec![large("model.connector"), large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
                 (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in"), large("model.void")]),
                 // what the building is set out on: its grid lines and its levels
@@ -613,7 +613,8 @@ impl Studio {
                             let c = command(id);
                             ch::MenuItem::Action {
                                 icon: c.icon,
-                                label: c.description(),
+                                // the tool's name, as on its own button: the explanation is cut off in a menu
+                                label: c.label,
                                 shortcut: c.shortcut_label(),
                                 checked: c.kind.is_on(),
                                 danger: c.danger,

@@ -1073,6 +1073,8 @@ pub struct ViewTemplateView {
     pub classes: Option<(String, String)>,
     /// The colour of a rule (its key) as it is being typed.
     pub colour: Option<(String, String)>,
+    /// The property of a rule (its key) as it is being typed.
+    pub property: Option<(String, String)>,
 }
 
 /// Which pen of a look: the one of what is cut, or of what is seen beyond.
@@ -1110,6 +1112,8 @@ pub enum ViewTemplateMessage {
     RuleAdd,
     /// Typed as the IFC classes a rule (its key) takes, between commas.
     Classes(String, String),
+    /// Typed as the property a rule (its key) asks of them: "Diameter = 16"; empty for none.
+    Property(String, String),
 }
 
 /// A field of the picked template that is typed.

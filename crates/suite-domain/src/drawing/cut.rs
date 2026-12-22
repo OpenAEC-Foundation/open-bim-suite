@@ -693,14 +693,12 @@ fn without_seams(edges: Vec<[[f32; 3]; 2]>, seams: &HashMap<LineKey, Vec<(f32, f
 /// the upright plane through the line meets what is shown, and the edges seen beyond it up to
 /// `depth`, left out where something nearer covers them.
 pub fn section_at(model: &Model, shown: Shown, from: [f64; 2], to: [f64; 2], depth: f64) -> Cut {
-    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-    let run = dx.hypot(dy).max(1e-9);
-    let (d, n) = ([dx / run, dy / run], [-dy / run, dx / run]);
-    let map = move |p: [f32; 3]| {
-        let (x, y) = (p[0] as f64 - from[0], p[1] as f64 - from[1]);
-        [(x * d[0] + y * d[1]) as f32, p[2], (x * n[0] + y * n[1]) as f32]
-    };
-    beyond_plane(model, shown, map, depth)
+    cut_along(model, shown, crate::document::CutPlane { from, to, depth, level: None })
+}
+
+/// A section's drawing along `plane`, upright or level (see [`crate::document::CutPlane`]).
+pub fn cut_along(model: &Model, shown: Shown, plane: crate::document::CutPlane) -> Cut {
+    beyond_plane(model, shown, move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32), plane.depth)
 }
 
 /// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for
@@ -934,18 +932,40 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
     }
     let pixel = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / DEPTH_PIXELS).max(1e-4);
     let (w, h) = (((hi[0] - lo[0]) / pixel) as usize + 2, ((hi[1] - lo[1]) / pixel) as usize + 2);
-    let mut depth = vec![f32::INFINITY; w * h];
-    for face in faces {
+    let mut depth = vec![(f32::INFINITY, 0.0); w * h];
+    // the nearest faces first, so that what lies wholly behind them (the cores of a floor under its
+    // top, most of a building under its roof) is passed over without drawing it
+    let near = |t: &[[f32; 3]; 3]| t[0][2].min(t[1][2]).min(t[2][2]);
+    let mut order: Vec<(f32, u32)> = faces.iter().enumerate().map(|(k, t)| (near(t), k as u32)).collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut behind = Behind::new(w, h);
+    let mut look = order.len() / 64;
+    for (n, &(nearest, k)) in order.iter().enumerate() {
+        if n == look && n > 0 {
+            behind.look(&depth, w);
+            look *= 2;
+        }
+        let face = &faces[k as usize];
+        if behind.hides(face, nearest, lo, pixel) {
+            continue;
+        }
         let polygon = in_front(face);
         for k in 1..polygon.len().saturating_sub(1) {
             draw_depth(&mut depth, (w, h), lo, pixel, [polygon[0], polygon[k], polygon[k + 1]]);
         }
     }
-    // an edge lies on its own faces: it shows unless something is clearly nearer
-    let slack = 0.02 + 4.0 * pixel;
-    let at = |p: [f32; 3]| {
+    // an edge lies on its own faces: it shows unless something is clearly nearer, which in a pixel
+    // of a face that slopes is as much as the face falls in it
+    let clear = |z: f32, x: usize, y: usize| {
+        let (nearest, falls) = depth[y.min(h - 1) * w + x.min(w - 1)];
+        z <= nearest + 0.02 + falls.min(4.0 * pixel)
+    };
+    // what is just nearer may lie beside the edge, in the same pixel (the pixels of a large building
+    // are wide): then the edge is in the open on one side at least
+    let shows = |p: [f32; 3]| {
         let (x, y) = (((p[0] - lo[0]) / pixel) as usize, ((p[1] - lo[1]) / pixel) as usize);
-        depth[y.min(h - 1) * w + x.min(w - 1)]
+        let nearest = depth[y.min(h - 1) * w + x.min(w - 1)].0;
+        clear(p[2], x, y) || (p[2] <= nearest + 0.02 + 4.0 * pixel && (clear(p[2], x + 1, y) || clear(p[2], x.saturating_sub(1), y) || clear(p[2], x, y + 1) || clear(p[2], x, y.saturating_sub(1))))
     };
     let (mut out, mut covered) = (Vec::new(), Vec::new());
     for &[a, b] in edges {
@@ -959,7 +979,7 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
         let mut last = a;
         for k in 0..=steps {
             let p = point(k);
-            let seen = p[2] <= at(p) + slack;
+            let seen = shows(p);
             match run {
                 None => run = Some((p, seen)),
                 Some((s, was)) if was != seen => {
@@ -993,8 +1013,50 @@ fn in_front(t: &[[f32; 3]; 3]) -> Vec<[f32; 3]> {
     out
 }
 
-/// Draws a triangle (u, v, depth) into the depth image, keeping the nearest depth per pixel.
-fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
+/// The farthest depth in each square of a depth image, to tell at a glance that a face lies behind
+/// all that is drawn there.
+struct Behind {
+    farthest: Vec<f32>,
+    across: usize,
+    down: usize,
+}
+
+impl Behind {
+    /// The side of a square (pixels).
+    const SIDE: usize = 16;
+
+    fn new(w: usize, h: usize) -> Self {
+        let (across, down) = (w.div_ceil(Self::SIDE), h.div_ceil(Self::SIDE));
+        Self { farthest: vec![f32::INFINITY; across * down], across, down }
+    }
+
+    /// Looks at the depth image, `w` wide, as it is now.
+    fn look(&mut self, depth: &[(f32, f32)], w: usize) {
+        self.farthest.fill(f32::NEG_INFINITY);
+        for (y, row) in depth.chunks_exact(w).enumerate() {
+            let squares = &mut self.farthest[y / Self::SIDE * self.across..][..self.across];
+            for (square, cells) in squares.iter_mut().zip(row.chunks(Self::SIDE)) {
+                *square = cells.iter().fold(*square, |far, c| far.max(c.0));
+            }
+        }
+    }
+
+    /// Whether a face, `nearest` its least depth, lies behind what is drawn wherever it is.
+    fn hides(&self, face: &[[f32; 3]; 3], nearest: f32, lo: [f32; 2], pixel: f32) -> bool {
+        let range = |axis: usize, most: usize| {
+            let (a, b) = face.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), c| (a.min(c[axis]), b.max(c[axis])));
+            let square = |v: f32| ((v - lo[axis]) / pixel / Self::SIDE as f32) as usize;
+            // (a pixel wider: a face is drawn in the pixels its edges run through)
+            square(a - pixel)..=square(b + pixel).min(most - 1)
+        };
+        let xs = range(0, self.across);
+        range(1, self.down).all(|y| self.farthest[y * self.across..][xs.clone()].iter().all(|far| nearest > *far))
+    }
+}
+
+/// Draws a triangle (u, v, depth) into the depth image, keeping per pixel the nearest depth and how
+/// much the face there falls over a pixel.
+fn draw_depth(depth: &mut [(f32, f32)], (w, h): (usize, usize), lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
     let px = t.map(|c| [(c[0] - lo[0]) / pixel, (c[1] - lo[1]) / pixel, c[2]]);
     let area = (px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]);
     if area.abs() < 1e-9 {
@@ -1004,9 +1066,31 @@ fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f3
     let x1 = (px.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(w - 1);
     let y0 = px.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
     let y1 = (px.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(h - 1);
+    let (p, q) = (sub(px[1], px[0]), sub(px[2], px[0]));
+    let falls = ((p[2] * q[1] - q[2] * p[1]) / area).abs() + ((q[2] * p[0] - p[2] * q[0]) / area).abs();
     let edge = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    // where the triangle is widest along x its rows are short: only the pixels between its sides in
+    // a row are looked at (one more at either end, for the rounding)
+    let span = |y: usize| {
+        let (lo, hi) = (y as f32, y as f32 + 1.0);
+        let (mut a, mut b) = (f32::INFINITY, f32::NEG_INFINITY);
+        for k in 0..3 {
+            let (p, q) = (px[k], px[(k + 1) % 3]);
+            let (p, q) = if p[1] <= q[1] { (p, q) } else { (q, p) };
+            if q[1] < lo || p[1] > hi {
+                continue;
+            }
+            let at = |v: f32| if q[1] - p[1] < 1e-6 { p[0] } else { p[0] + ((v - p[1]) / (q[1] - p[1])).clamp(0.0, 1.0) * (q[0] - p[0]) };
+            for x in [at(lo), at(hi)].into_iter().chain((q[1] - p[1] < 1e-6).then_some(q[0])) {
+                a = a.min(x);
+                b = b.max(x);
+            }
+        }
+        (((a - 1.0).max(0.0) as usize).max(x0), ((b + 1.0).max(0.0) as usize).min(x1))
+    };
     for y in y0..=y1 {
-        for x in x0..=x1 {
+        let (from, to) = span(y);
+        for x in from..=to {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
             let (w0, w1, w2) = (edge(px[1], px[2], cx, cy) / area, edge(px[2], px[0], cx, cy) / area, edge(px[0], px[1], cx, cy) / area);
             if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
@@ -1014,8 +1098,8 @@ fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f3
             }
             let z = w0 * px[0][2] + w1 * px[1][2] + w2 * px[2][2];
             let cell = &mut depth[y * w + x];
-            if z < *cell {
-                *cell = z;
+            if z < cell.0 {
+                *cell = (z, falls);
             }
         }
     }
@@ -1408,6 +1492,18 @@ mod tests {
         let ceiling = ceiling_at(&model, Shown::all(), 1.5, 3.0);
         assert!(ceiling.below.iter().filter(inside).count() == 0, "{:?}", ceiling.below);
         assert!(!ceiling.below.is_empty());
+    }
+
+    #[test]
+    fn a_plan_of_a_large_building_hides_what_lies_just_under_a_floors_top() {
+        // a duct cast in a floor 200 thick, 60 mm under its top, in a building 150 m long; and a kerb
+        // on the floor, whose foot shows
+        let layers = vec![block("Floor", [0.0, 0.0, 2.0], [150.0, 14.0, 2.2]), block("Duct", [10.0, 4.0, 2.04], [140.0, 4.1, 2.14]), block("Kerb", [10.0, 8.0, 2.2], [140.0, 8.4, 2.35])];
+        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let plan = plan_at(&model, Shown::all(), -0.5, 3.0);
+        let between = |lo: f32, hi: f32| plan.below.iter().filter(|[a, b]| (lo..=hi).contains(&a[1]) && (lo..=hi).contains(&b[1])).map(|[a, b]| (a[0] - b[0]).abs()).sum::<f32>();
+        assert!(between(3.9, 4.2) < 1.0, "the duct is seen through the floor: {}", between(3.9, 4.2));
+        assert!(between(7.9, 8.1) > 129.0 && between(8.3, 8.5) > 129.0);
     }
 
     /// A closed pillow, 0.8 x 0.5 m at `(x, y)`, its widest ring at height `z` and 0.1 m above and

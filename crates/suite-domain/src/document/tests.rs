@@ -129,6 +129,20 @@ fn makes_floor_plans_of_levels_named_after_them() {
     assert_eq!(document.plans().len(), 1);
 }
 
+#[test]
+fn a_plan_named_after_its_level_is_renamed_with_it() {
+    let mut document = Document::from_model(&model_with(&[("Level 0", 0.0), ("Level 01", 3.0)]));
+    let ground = document.levels()[0].path.clone();
+    let plan = document.add_plan(&ground).unwrap();
+    let ceiling = document.add_plan_of(&ground, PlanKind::Ceiling, "ceiling").unwrap();
+    let own = document.add_plan_of(&ground, PlanKind::Structural, "structure").unwrap();
+    assert!(document.set_view_name(&own, "Foundation plan"));
+    document.set_level(&ground, "Ground floor", 0.0).unwrap();
+    let name = |path: &str| document.plan(path).unwrap().name.clone();
+    assert_eq!((name(&plan), name(&ceiling)), ("Ground floor".to_string(), "Ground floor (ceiling)".to_string()));
+    assert_eq!(name(&own), "Foundation plan", "a name of its own stays");
+}
+
 /// A structural plan cuts as a floor plan and looks deeper; a ceiling plan looks up from its
 /// cut to the next level (or 1 m without one); IFCX keeps the kind.
 #[test]

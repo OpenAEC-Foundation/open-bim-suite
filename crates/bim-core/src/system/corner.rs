@@ -227,7 +227,7 @@ fn geometric<'a>(model: &'a Model, me: &Framed<'_>, end: usize, tile: TileKey) -
 /// The connection (not a cut) the model has between elements `a` and `b`, either way round.
 fn connected(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
     model.iter().find_map(|e| match &e.shape {
-        Shape::Connection(c) if c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
+        Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
         _ => None,
     })
 }

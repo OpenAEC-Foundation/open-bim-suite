@@ -120,6 +120,26 @@ pub const KEY_PAIRS: [(&str, SketchKey); 11] = [
 
 pub use crate::app::kinds::modeller::sketch::Segment;
 
+/// The openings of lying system `s` once `rings` were drawn in it: a rectangle along its line for
+/// each, framed as the one that was there; its drilled openings stay as they are.
+fn laid_openings(s: &bim_core::SystemDef, rings: &[Loop]) -> Result<Vec<bim_core::Opening>, SketchError> {
+    let Some(dir) = (s.end - s.start).try_normalize() else { return Ok(Vec::new()) };
+    let mut openings: Vec<bim_core::Opening> = s.openings.iter().filter(|o| o.framing.is_some_and(|f| f.round)).copied().collect();
+    for hole in rings {
+        let (hole, bows) = apart(hole);
+        let local: Vec<DVec2> = hole.iter().map(|p| DVec2::new((*p - s.start).dot(dir), (*p - s.start).dot(dir.perp()))).collect();
+        let (a, b) = local.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(a, b), p| (a.min(*p), b.max(*p)));
+        let tol = 10.0 * MEET;
+        let square = bows.iter().all(|b| *b == 0.0) && local.iter().all(|p| ((p.x - a.x).abs() < tol || (p.x - b.x).abs() < tol) && ((p.y - a.y).abs() < tol || (p.y - b.y).abs() < tol)) && (area2(&local).abs() / 2.0 - (b.x - a.x) * (b.y - a.y)).abs() < tol;
+        if !square {
+            return Err(SketchError::OpeningNotAlong);
+        }
+        let was = s.openings.iter().find(|o| (o.along - a.x).abs() < tol && (o.sill - a.y).abs() < tol && (o.width - (b.x - a.x)).abs() < tol && (o.height - (b.y - a.y)).abs() < tol);
+        openings.push(bim_core::Opening { along: a.x, sill: a.y, width: b.x - a.x, height: b.y - a.y, framing: was.and_then(|o| o.framing) });
+    }
+    Ok(openings)
+}
+
 #[easy_ext::ext(SegmentExt)]
 pub impl Segment {
     fn line(a: DVec2, b: DVec2) -> Self {
@@ -1674,6 +1694,7 @@ pub impl App {
             }
         };
         let (element, new, top, zone) = (sketch.element, sketch.new.clone(), sketch.top, sketch.zone);
+        let first = sketch.segments.first().map(|line| line.b - line.a);
         let grid = self.modeller.model.grid;
         // the largest loop is the outline, the others are openings in it
         let size = |ring: &Loop| {
@@ -1743,7 +1764,22 @@ pub impl App {
                 }
             }
             match &mut shape {
-                Shape::System(s) => s.outline = bowed(&corners, &bows),
+                // its slabs bear on the line drawn first
+                Shape::System(s) => {
+                    s.outline = bowed(&corners, &bows);
+                    if let Some(laid) = first.and_then(|way| bim_core::system::turned(s, way)) {
+                        *s = laid;
+                    }
+                    match laid_openings(s, &rings) {
+                        Ok(openings) => s.openings = openings,
+                        Err(error) => {
+                            if let Some(sketch) = self.modeller.sketch.as_mut() {
+                                sketch.error = Some(error);
+                            }
+                            return;
+                        }
+                    }
+                }
                 Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) => {
                     *outline = corners;
                     *bulges = if bows.iter().any(|b| *b != 0.0) { bows } else { Vec::new() };
@@ -1903,24 +1939,15 @@ pub impl App {
         // it, a rectangle along its line, cut and trimmed as its type says. Its drilled openings
         // stay as they are.
         if let Shape::System(s) = &mut shape {
-            let Some(dir) = (s.end - s.start).try_normalize() else { return };
-            let mut openings: Vec<bim_core::Opening> = s.openings.iter().filter(|o| o.framing.is_some_and(|f| f.round)).copied().collect();
-            for hole in &rings {
-                let (hole, bows) = apart(hole);
-                let local: Vec<DVec2> = hole.iter().map(|p| DVec2::new((*p - s.start).dot(dir), (*p - s.start).dot(dir.perp()))).collect();
-                let (a, b) = local.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(a, b), p| (a.min(*p), b.max(*p)));
-                let tol = 10.0 * MEET;
-                let square = bows.iter().all(|b| *b == 0.0) && local.iter().all(|p| ((p.x - a.x).abs() < tol || (p.x - b.x).abs() < tol) && ((p.y - a.y).abs() < tol || (p.y - b.y).abs() < tol)) && (area2(&local).abs() / 2.0 - (b.x - a.x) * (b.y - a.y)).abs() < tol;
-                if !square {
+            match laid_openings(s, &rings) {
+                Ok(openings) => s.openings = openings,
+                Err(error) => {
                     if let Some(sketch) = self.modeller.sketch.as_mut() {
-                        sketch.error = Some(SketchError::OpeningNotAlong);
+                        sketch.error = Some(error);
                     }
                     return;
                 }
-                let was = s.openings.iter().find(|o| (o.along - a.x).abs() < tol && (o.sill - a.y).abs() < tol && (o.width - (b.x - a.x)).abs() < tol && (o.height - (b.y - a.y)).abs() < tol);
-                openings.push(bim_core::Opening { along: a.x, sill: a.y, width: b.x - a.x, height: b.y - a.y, framing: was.and_then(|o| o.framing) });
             }
-            s.openings = openings;
             s.outline = bowed(&corners, &bows);
             match self.modeller.model.replace(old.reshaped(&grid, shape)) {
                 Ok(()) => {

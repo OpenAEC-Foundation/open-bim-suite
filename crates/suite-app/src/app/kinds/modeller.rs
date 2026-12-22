@@ -26,7 +26,8 @@ pub enum DimensionReference {
 
 #[derive(Debug, Default)]
 pub struct JoinGeometry {
-    pub unjoined: Vec<glam::Vec3>,
+    /// A corner of walls that could not be joined, and one of those walls.
+    pub unjoined: Vec<(ElementId, glam::Vec3)>,
     /// Connection, position, whether only visible on selection.
     pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
 }
@@ -75,6 +76,8 @@ pub struct Modeller {
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
+    /// The list of connectors in the right pane (see `connectors`).
+    pub connectors: crate::app::kinds::modeller::connectors::ConnectorPick,
     pub rebar_on: Option<ElementId>,
     /// Where the stretch or the line under way would end with a click where the cursor is
     /// (see `rebar::App::rebar_place`): the preview runs to it.
@@ -100,7 +103,7 @@ pub struct Modeller {
     pub pile_schedule: String,
     /// What the bar schedule, its columns and its kinds of bar are called, in the interface
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
-    pub bar_words: [&'static str; 20],
+    pub bar_words: [&'static str; 22],
     pub bar_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
@@ -583,8 +586,14 @@ pub struct Shown {
     pub symbol: Option<(u32, u32)>,
     /// Its assemblies: `layer` is not set, `first` counts from its own first index.
     pub assemblies: Vec<crate::model::Assembly>,
+    /// The planks of a precast floor.
+    pub planks: Vec<PlankBox>,
     pub props: String,
 }
+
+/// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
+/// millimetres, and whether it spans along the project's y axis.
+pub type PlankBox = (glam::DVec2, [i64; 3], bool);
 
 pub const SERVICE_HEIGHT: f64 = 2.6;
 
@@ -983,6 +992,8 @@ pub enum ElementField {
     Bolt,
     Hole,
     BoltRows,
+    /// A size of a connector of the catalogue, as its field shows it (millimetres).
+    Joint(bim_library::joint::Param),
     /// A concrete member's reinforcement: its cover, the number and diameter of its top and
     /// bottom bars, and its stirrups' diameter and spacing.
     Cover,
@@ -992,10 +1003,14 @@ pub enum ElementField {
     BottomBar,
     Stirrup,
     StirrupSpacing,
+    /// The diameter of the bars in the stirrups' corners of a stepped section.
+    CornerBar,
     /// The nets of a slab or a wall: how far apart the bars of the bottom one and of the top one
     /// lie (their diameters are `BottomBar` and `TopBar`; no top net where that is 0).
     BottomSpacing,
     TopSpacing,
+    /// A size of the cages round a wall's openings, as its field shows it (millimetres).
+    Cage(bim_core::reinforcement::CageSize),
     /// An extra of the element's reinforcement (stirrups or bars over a stretch of a member,
     /// bars along a line in a slab), by its place among them: where its stretch starts and
     /// ends, its diameter, how many bars or how far apart, and how long a bar along a line is.
@@ -1912,6 +1927,41 @@ pub enum LevelEditError {
     Level(LevelError),
     /// An element of the level cannot be made at the new elevation.
     Element(bim_core::Refusal),
+}
+}
+
+pub mod connectors {
+use bim_library::joint::Material;
+use openaec_ui::Language;
+
+/// The list of connectors of the catalogue: whether it is open and what it shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConnectorPick {
+    pub open: bool,
+    /// The words it is searched with.
+    pub typed: String,
+    /// For how many members it shows them, and of what: as chosen (none of them for all), or
+    /// as what is selected has it.
+    pub members: Option<Option<u8>>,
+    pub of: Option<Option<Material>>,
+    /// The connector picked (its key) that waits for its members to be selected.
+    pub wanted: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectorMessage {
+    /// Opens the list, or closes it.
+    Open(bool),
+    Typed(String),
+    /// Show those for so many members, or for any number.
+    Members(Option<u8>),
+    /// Show those of a material, or of all.
+    Of(Option<Material>),
+    /// The connector with this key: of the members selected, or kept until they are. Named in
+    /// the language of the interface.
+    Pick(String, Language),
+    /// The other of the two members of the connector selected runs through.
+    Turn,
 }
 }
 

@@ -2384,6 +2384,12 @@ pub mod view_templates {
         app.view_template_update(ViewTemplateMessage::Pen(rule.clone(), PenSlot::Cut, None));
         assert_eq!(look(&app).cut, None);
         // a colour typed as six hexadecimal digits: taken once it is one, and kept as typed until then; empty takes it away
+        // what it takes: elements with a property
+        let asked = |app: &App| of(app).rules[3].filter.property.clone();
+        for (typed, property) in [("Diameter = 16", Some(("Diameter", "16"))), ("Diameter", Some(("Diameter", ""))), (" ", None)] {
+            app.view_template_update(ViewTemplateMessage::Property(rule.clone(), typed.into()));
+            assert_eq!(asked(&app), property.map(|(k, v)| (k.to_string(), v.to_string())));
+        }
         app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "#b9".into()));
         assert_eq!((look(&app).colour, app.view_template_view.colour.clone()), (None, Some((rule.clone(), "#b9".to_string()))));
         app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "#b9b9b9".into()));

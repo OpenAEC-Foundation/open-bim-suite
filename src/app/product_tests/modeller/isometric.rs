@@ -22,7 +22,7 @@ fn walls_with_a_net() -> App {
     }
     app.select_tool();
     let mut e = app.modeller.model.get(ElementId(1)).unwrap().clone();
-    e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None });
+    e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
     app.modeller.model.replace(e).unwrap();
     app.show_modelled();
     app
@@ -62,7 +62,7 @@ fn the_bars_in_an_isometric_view_go_with_their_layer() {
     let _ = app.update(Message::NewIsometric("Isometric"));
     let view = app.document.sections()[0].path.clone();
     let with = lines(&mut app, &view);
-    let bars = app.rebar_lines().len();
+    let bars = app.rebar_lines(None).len();
     assert!(bars > 20 && with > bars, "{with} lines, {bars} bars");
     // the formwork template hides the bars
     assert!(app.set_view_template(&view, Some("fabrication-prefab-concrete-hull-formwork")));
@@ -88,7 +88,7 @@ fn a_hull_gets_a_formwork_and_a_reinforcement_drawing() {
     assert_eq!(ids.len(), 5);
     for id in &ids {
         let mut e = app.modeller.model.get(*id).unwrap().clone();
-        e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None });
+        e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
         app.modeller.model.replace(e).unwrap();
     }
     app.show_modelled();

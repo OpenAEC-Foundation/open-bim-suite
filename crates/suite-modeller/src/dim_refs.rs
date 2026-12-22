@@ -43,8 +43,9 @@ const ON_GRID: f64 = 0.002;
 pub enum Plane {
     /// A floor plan: x and y.
     Plan,
-    /// A section or an elevation: u along its line from its start, v up.
-    Section { from: DVec2, along: DVec2 },
+    /// A section or an elevation: u along its line from its start, v up (a level section's: to
+    /// the left of its line).
+    Section { from: DVec2, along: DVec2, up: DVec3 },
 }
 
 impl Plane {
@@ -52,7 +53,10 @@ impl Plane {
     fn project(self, p: DVec3) -> DVec2 {
         match self {
             Plane::Plan => p.truncate(),
-            Plane::Section { from, along } => DVec2::new((p.truncate() - from).dot(along), p.z),
+            Plane::Section { from, along, up } => {
+                let p = p - from.extend(0.0);
+                DVec2::new(p.truncate().dot(along), p.dot(up))
+            }
         }
     }
 
@@ -60,17 +64,26 @@ impl Plane {
     fn lift(self, step: DVec2) -> DVec3 {
         match self {
             Plane::Plan => step.extend(0.0),
-            Plane::Section { along, .. } => (along * step.x).extend(step.y),
+            Plane::Section { along, up, .. } => (along * step.x).extend(0.0) + up * step.y,
         }
     }
 }
 
 /// The points an end can hold on to besides the edit points, in a section: the top of a wall
-/// (so a wall's height is followed), and the underside of a slab's first corner.
+/// (so a wall's height is followed), the underside of a slab's first corner, and the corners of
+/// a beam's or a column's profile at both its ends.
 fn section_extras(shape: &Shape) -> Vec<DVec3> {
     match shape {
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => vec![start.extend(base + height), end.extend(base + height)],
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => outline.first().map(|c| c.extend(top - p.total_thickness())).into_iter().collect(),
+        // the corners of a beam's or a column's profile: its section's sizes follow them
+        Shape::Linear(l) => match (bim_core::element::linear_axes(l), l.profile.profile()) {
+            (Ok((axes, length)), Ok(profile)) => {
+                let y = axes.z.cross(axes.x);
+                [0.0, length].into_iter().flat_map(|at| profile.outer().iter().map(move |c| axes.origin + axes.x * c.x + y * c.y + axes.z * at)).collect()
+            }
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     }
 }
@@ -173,7 +186,7 @@ fn face_step(shape: &Shape, plane: Plane, side: i8) -> Option<DVec2> {
     let out = (*end - *start).try_normalize()?.perp() * half;
     (side != 0).then(|| match plane {
         Plane::Plan => out,
-        Plane::Section { along, .. } => DVec2::new(out.dot(along), 0.0),
+        Plane::Section { along, up, .. } => DVec2::new(out.dot(along), out.dot(up.truncate())),
     })
 }
 
@@ -187,7 +200,7 @@ pub impl App {
         }
         let s = self.document.section(view).filter(|s| !s.is_isometric())?;
         let (along, _) = s.axes();
-        Some(Plane::Section { from: DVec2::from_array(s.from), along: DVec2::from_array(along) })
+        Some(Plane::Section { from: DVec2::from_array(s.from), along: DVec2::from_array(along), up: DVec3::from_array(s.frame()[2]) })
     }
 
     /// What a dimension's end at `q` (the drawing's coordinates) would hold on to in `view`:

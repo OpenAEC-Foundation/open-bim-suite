@@ -340,18 +340,37 @@ impl SectionView {
         (along, [-along[1], along[0]])
     }
 
+    /// The height it is cut level at, looking down, when it is a level section: its drawing then has
+    /// `u` along its line and `v` to the left of it, so it turns with what it is a section of.
+    pub fn level(&self) -> Option<f64> {
+        self.presentation["cut_level"].as_f64().filter(|_| self.kind == SectionKind::Section)
+    }
+
+    /// Whether it stands upright on its line: no isometric view and no level section.
+    pub fn is_upright(&self) -> bool {
+        !self.is_isometric() && self.level().is_none()
+    }
+
+    /// The plane it is cut along, and how far it looks beyond that.
+    pub fn plane(&self) -> CutPlane {
+        CutPlane { from: self.from, to: self.to, depth: self.depth, level: self.level() }
+    }
+
     /// Whether it is an isometric view.
     pub fn is_isometric(&self) -> bool {
         self.kind == SectionKind::Isometric
     }
 
     /// Its drawing in the model: the model point of its origin, and the model directions of its
-    /// u and v. A section and an elevation stand upright on their line; an isometric view leans
-    /// back, square to the way it looks.
+    /// u and v. A section and an elevation stand upright on their line, a level section lies at its
+    /// height; an isometric view leans back, square to the way it looks.
     pub fn frame(&self) -> [[f64; 3]; 3] {
         let (along, n) = self.axes();
         let origin = [self.from[0], self.from[1], 0.0];
         let u = [along[0], along[1], 0.0];
+        if let Some(z) = self.level() {
+            return [[origin[0], origin[1], z], u, [n[0], n[1], 0.0]];
+        }
         if !self.is_isometric() {
             return [origin, u, [0.0, 0.0, 1.0]];
         }
@@ -375,11 +394,40 @@ impl SectionView {
     /// The way it looks (unit).
     pub fn looks(&self) -> [f64; 3] {
         let (_, n) = self.axes();
+        if self.level().is_some() {
+            return [0.0, 0.0, -1.0];
+        }
         if !self.is_isometric() {
             return [n[0], n[1], 0.0];
         }
         let (sin, cos) = ISOMETRIC_TILT.sin_cos();
         [n[0] * cos, n[1] * cos, -sin]
+    }
+}
+
+/// The plane a section is cut along: upright through the line `from` → `to` looking to its left,
+/// or, with a `level`, lying at that height along the line and looking down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CutPlane {
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// How far it looks beyond the plane (metres).
+    pub depth: f64,
+    pub level: Option<f64>,
+}
+
+impl CutPlane {
+    /// Where a model point lies in the section's drawing (u, v), and how far beyond the plane.
+    pub fn seen(&self, p: [f64; 3]) -> [f64; 3] {
+        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
+        let run = dx.hypot(dy).max(1e-9);
+        let (d, n) = ([dx / run, dy / run], [-dy / run, dx / run]);
+        let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
+        let (u, across) = (x * d[0] + y * d[1], x * n[0] + y * n[1]);
+        match self.level {
+            None => [u, p[2], across],
+            Some(z) => [u, across, z - p[2]],
+        }
     }
 }
 

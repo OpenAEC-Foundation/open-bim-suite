@@ -274,21 +274,31 @@ impl Node {
 /// the pieces of one face are one plane to the partitioning.
 fn polygons(solid: &Solid) -> Result<Vec<Polygon>, Refusal> {
     let mut out = Vec::new();
-    for face in &solid.faces {
-        let rings: Vec<Vec<DVec3>> = face.rings.iter().map(|r| r.iter().map(|&i| solid.positions[i as usize]).collect()).collect();
-        let Some(plane) = face_plane(&rings[0]) else { continue };
-        if rings.len() == 1 && convex(&rings[0], plane.normal) {
-            out.push(Polygon { points: rings[0].clone(), plane });
-            continue;
-        }
-        for [a, b, c] in crate::mesh::triangles(&rings, plane.normal)? {
-            let longest = (b - a).length().max((c - b).length()).max((a - c).length());
-            if (b - a).cross(c - a).length() > LINEAR_TOLERANCE * longest {
-                out.push(Polygon { points: vec![a, b, c], plane });
-            }
-        }
+    for face in pieces(solid) {
+        face_polygons(face, &mut out)?;
     }
     Ok(out)
+}
+
+/// Those of one face.
+fn face_polygons(Piece { mut rings, plane }: Piece, out: &mut Vec<Polygon>) -> Result<(), Refusal> {
+    if let Some(plane) = plane {
+        // split off a face: convex as it is
+        out.push(Polygon { points: rings.swap_remove(0), plane });
+        return Ok(());
+    }
+    let Some(plane) = face_plane(&rings[0]) else { return Ok(()) };
+    if rings.len() == 1 && convex(&rings[0], plane.normal) {
+        out.push(Polygon { points: rings.swap_remove(0), plane });
+        return Ok(());
+    }
+    for [a, b, c] in crate::mesh::triangles(&rings, plane.normal)? {
+        let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+        if (b - a).cross(c - a).length() > LINEAR_TOLERANCE * longest {
+            out.push(Polygon { points: vec![a, b, c], plane });
+        }
+    }
+    Ok(())
 }
 
 /// The plane of a face's outer ring, spanned by three of its corners far apart and facing the way
@@ -316,8 +326,22 @@ fn convex(ring: &[DVec3], normal: DVec3) -> bool {
 /// would be empty ([`Refusal::Empty`]) or could not be put back together closed
 /// ([`Refusal::BooleanFailed`]).
 pub fn boolean(a: &Solid, b: &Solid, op: BooleanOp) -> Result<Solid, Refusal> {
+    combine(a, b, op, false)
+}
+
+/// [`boolean`], with every face of the result whole again: not in the pieces it was cut into for
+/// the work. For what is cut once and then shown; of a body cut on and on with planes a hair
+/// apart the pieces, each in the plane it came from, close more surely.
+pub(crate) fn boolean_whole(a: &Solid, b: &Solid, op: BooleanOp) -> Result<Solid, Refusal> {
+    combine(a, b, op, true)
+}
+
+fn combine(a: &Solid, b: &Solid, op: BooleanOp, whole: bool) -> Result<Solid, Refusal> {
     a.check()?;
     b.check()?;
+    if op == BooleanOp::Difference {
+        return assemble(cut_near(pieces(a), b)?, whole);
+    }
     let mut na = Node::new(polygons(a)?)?;
     let mut nb = Node::new(polygons(b)?)?;
     let mut rest = Vec::new();
@@ -331,17 +355,8 @@ pub fn boolean(a: &Solid, b: &Solid, op: BooleanOp) -> Result<Solid, Refusal> {
             nb.all_polygons(&mut rest);
             na.build(rest, 0)?;
         }
-        BooleanOp::Difference => {
-            na.invert();
-            na.clip_to(&nb);
-            nb.clip_to(&na);
-            nb.invert();
-            nb.clip_to(&na);
-            nb.invert();
-            nb.all_polygons(&mut rest);
-            na.build(rest, 0)?;
-            na.invert();
-        }
+        // (made above)
+        BooleanOp::Difference => {}
         BooleanOp::Intersection => {
             na.invert();
             nb.clip_to(&na);
@@ -355,20 +370,130 @@ pub fn boolean(a: &Solid, b: &Solid, op: BooleanOp) -> Result<Solid, Refusal> {
     }
     let mut out = Vec::new();
     na.all_polygons(&mut out);
-    assemble(&out)
+    assemble(out.into_iter().map(Piece::from).collect(), whole)
 }
 
-/// The solid of `polygons`: their points welded within the linear tolerance, every edge split at the
-/// points lying on it, and the whole checked.
-fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
-    if polygons.is_empty() {
+/// `a` without `tools`, put together once instead of after every one of them, its faces whole.
+/// Refused as [`boolean`] refuses.
+pub fn difference(a: &Solid, tools: &[Solid]) -> Result<Solid, Refusal> {
+    if let [only] = tools {
+        return boolean_whole(a, only, BooleanOp::Difference);
+    }
+    a.check()?;
+    let mut rest = pieces(a);
+    for b in tools {
+        b.check()?;
+        rest = cut_near(rest, b)?;
+    }
+    assemble(rest, true)
+}
+
+/// A face, or a piece of one, while a solid is cut: its outer ring and its holes, and the plane
+/// it lies in where it was split off a face (its own corners may lie too close to tell).
+struct Piece {
+    rings: Vec<Vec<DVec3>>,
+    plane: Option<Plane3>,
+}
+
+impl From<Polygon> for Piece {
+    fn from(p: Polygon) -> Self {
+        Self { rings: vec![p.points], plane: Some(p.plane) }
+    }
+}
+
+/// The faces of `solid`.
+fn pieces(solid: &Solid) -> Vec<Piece> {
+    let ring = |r: &Vec<u32>| r.iter().map(|&i| solid.positions[i as usize]).collect();
+    solid.faces.iter().map(|f| Piece { rings: f.rings.iter().map(ring).collect(), plane: None }).collect()
+}
+
+/// How far around a cutter the solid it cuts is looked at (metres); no round number, so that no
+/// face of the solid lies in a side of that box.
+const NEAR: f64 = 0.001_371;
+
+/// The faces `a` of a solid with `b` taken out, worked out only where `b` is: a slab with many recesses
+/// is not gone through whole for each. The faces of `a` clear of `b`'s box stay as they are; what
+/// of `b` lies in `a` is told by a tree of only the pieces of `a`'s faces within that box. (Every
+/// piece the tree holds lies in the box, and so does every boundary of `a` there: the part in the
+/// box of a leaf of the tree is all in `a` or all outside it, as the face beside it says.)
+/// Where no face of `a` comes in the box the cutter misses it, or lies inside it and leaves a
+/// hollow.
+fn cut_near(a: Vec<Piece>, b: &Solid) -> Result<Vec<Piece>, Refusal> {
+    let (lo, hi) = b.bounds();
+    let (lo, hi) = (lo - DVec3::splat(NEAR), hi + DVec3::splat(NEAR));
+    let (mut rest, mut near) = (Vec::new(), Vec::new());
+    for piece in a {
+        let (from, to) = piece.rings[0].iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
+        if from.cmpgt(hi).any() || to.cmplt(lo).any() {
+            rest.push(piece);
+        } else {
+            face_polygons(piece, &mut near)?;
+        }
+    }
+    let mut within = near.clone();
+    // the box's sides, facing out
+    let (x, y, z) = (DVec3::X, DVec3::Y, DVec3::Z);
+    for (at, u, v) in [(hi, y, z), (hi, z, x), (hi, x, y), (lo, z, y), (lo, x, z), (lo, y, x)] {
+        let side = Plane3::new(at, at + u, at + v).ok_or(Refusal::BooleanFailed)?;
+        let mut inside = Vec::with_capacity(within.len());
+        for p in within {
+            split(&side, p, Sorted { coplanar_front: &mut Vec::new(), coplanar_back: &mut Vec::new(), front: &mut Vec::new(), back: &mut inside });
+        }
+        within = inside;
+    }
+    if within.is_empty() {
+        rest.extend(near.into_iter().map(Piece::from));
+        if winds_round(&rest, b.positions[0]) {
+            rest.extend(polygons(b)?.into_iter().map(|mut p| {
+                p.flip();
+                p.into()
+            }));
+        }
+        return Ok(rest);
+    }
+    let mut na = Node::new(within)?;
+    let mut nb = Node::new(polygons(b)?)?;
+    na.invert();
+    near.iter_mut().for_each(Polygon::flip);
+    let mut cut = nb.clip_polygons(near);
+    nb.clip_to(&na);
+    nb.invert();
+    nb.clip_to(&na);
+    nb.invert();
+    nb.all_polygons(&mut cut);
+    rest.extend(cut.into_iter().map(|mut p| {
+        p.flip();
+        p.into()
+    }));
+    Ok(rest)
+}
+
+/// Whether the closed `faces` lie round `p`, a point clear of them: the solid angles they are
+/// seen under from it make a whole turn, or cancel out.
+fn winds_round(faces: &[Piece], p: DVec3) -> bool {
+    let mut turned = 0.0;
+    for ring in faces.iter().flat_map(|f| &f.rings) {
+        for w in ring[1..].windows(2) {
+            let [a, b, c] = [ring[0] - p, w[0] - p, w[1] - p];
+            let (x, y, z) = (a.length(), b.length(), c.length());
+            turned += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
+        }
+    }
+    turned.abs() > std::f64::consts::TAU
+}
+
+/// The solid of `faces`: their points welded within the linear
+/// tolerance, every edge split at the points lying on it, and the whole checked. With `whole` the pieces of a face are one again.
+fn assemble(faces: Vec<Piece>, whole: bool) -> Result<Solid, Refusal> {
+    if faces.is_empty() {
         return Err(Refusal::Empty);
     }
     let mut welder = Welder::default();
-    let mut rings: Vec<Vec<u32>> = Vec::with_capacity(polygons.len());
-    for p in polygons {
-        let mut ring: Vec<u32> = Vec::with_capacity(p.points.len());
-        for point in &p.points {
+    // every ring with the face it is of
+    let mut rings: Vec<(usize, Vec<u32>)> = Vec::with_capacity(faces.len());
+    for (face, points) in faces.iter().enumerate().flat_map(|(k, f)| f.rings.iter().map(move |r| (k, r))) {
+        let mut ring: Vec<u32> = Vec::with_capacity(points.len());
+        for point in points {
             let i = welder.index(*point);
             if ring.last() != Some(&i) {
                 ring.push(i);
@@ -378,15 +503,21 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
             ring.pop();
         }
         if ring.len() >= 3 {
-            rings.push(ring);
+            rings.push((face, ring));
         }
     }
     let positions = welder.points;
     // T-junctions: a point on an edge of another polygon splits that edge, so every edge meets its
     // twin end to end
     let tol2 = LINEAR_TOLERANCE * LINEAR_TOLERANCE;
-    let mut fixed: Vec<Vec<u32>> = Vec::with_capacity(rings.len());
-    for ring in &rings {
+    let mut fixed: Vec<Face> = Vec::with_capacity(rings.len());
+    // the plane each is split off, where it is
+    let mut planes: Vec<Option<Plane3>> = Vec::with_capacity(rings.len());
+    let mut last = None;
+    // the points by x: an edge looks only at those beside it
+    let mut by_x: Vec<u32> = (0..positions.len() as u32).collect();
+    by_x.sort_by(|a, b| positions[*a as usize].x.total_cmp(&positions[*b as usize].x));
+    for (face, ring) in &rings {
         let mut out = Vec::with_capacity(ring.len());
         for k in 0..ring.len() {
             let (i, j) = (ring[k], ring[(k + 1) % ring.len()]);
@@ -398,28 +529,180 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
                 continue;
             }
             let (lo, hi) = (a.min(b) - DVec3::splat(LINEAR_TOLERANCE), a.max(b) + DVec3::splat(LINEAR_TOLERANCE));
-            let mut on: Vec<(f64, u32)> = positions
+            let from = by_x.partition_point(|m| positions[*m as usize].x < lo.x);
+            let mut on: Vec<(f64, u32)> = by_x[from..]
                 .iter()
-                .enumerate()
-                .filter(|&(m, p)| m as u32 != i && m as u32 != j && p.cmpge(lo).all() && p.cmple(hi).all())
+                .map(|m| (*m, &positions[*m as usize]))
+                .take_while(|(_, p)| p.x <= hi.x)
+                .filter(|&(m, p)| m != i && m != j && p.cmpge(lo).all() && p.cmple(hi).all())
                 .filter_map(|(m, p)| {
                     let t = (*p - a).dot(ab) / len2;
                     let off = a + ab * t - *p;
-                    (t > 0.0 && t < 1.0 && off.length_squared() <= tol2).then_some((t, m as u32))
+                    (t > 0.0 && t < 1.0 && off.length_squared() <= tol2).then_some((t, m))
                 })
                 .collect();
             on.sort_by(|x, y| x.0.total_cmp(&y.0));
             out.extend(on.into_iter().map(|(_, m)| m));
         }
-        fixed.push(out);
+        // a sliver whose points weld onto one line folds back on itself: out along an edge and
+        // back along the same. Such a fold bounds nothing and goes.
+        while let Some(k) = (0..out.len()).find(|&k| out.len() >= 3 && out[k] == out[(k + 2) % out.len()]) {
+            let n = out.len();
+            let mut gone = [(k + 1) % n, (k + 2) % n];
+            gone.sort_unstable();
+            out.remove(gone[1]);
+            out.remove(gone[0]);
+        }
+        if out.len() >= 3 {
+            match fixed.last_mut().filter(|_| last == Some(*face)) {
+                Some(f) => f.rings.push(out),
+                None => {
+                    fixed.push(Face { rings: vec![out] });
+                    planes.push(faces[*face].plane);
+                }
+            }
+            last = Some(*face);
+        }
     }
-    let solid = Solid { positions, faces: fixed.into_iter().map(|r| Face { rings: vec![r] }).collect() };
+    if whole {
+        if let Some(solid) = put_together(&positions, &fixed, &planes) {
+            return Ok(solid);
+        }
+    }
+    let solid = Solid { positions, faces: fixed };
     #[cfg(test)]
     if solid.check().is_err() {
         report_open_edges(&solid);
     }
     solid.check().map_err(|_| Refusal::BooleanFailed)?;
     Ok(solid)
+}
+
+/// The solid of `faces` with the pieces of one plane put together again: the pieces a face was cut
+/// into for the work are one face as before, with holes where it has them, and points left on a
+/// straight edge between two faces go. `None` where that does not come out closed.
+fn put_together(positions: &[DVec3], faces: &[Face], planes: &[Option<Plane3>]) -> Option<Solid> {
+    let key = |p: &Plane3| [p.a, p.b, p.c].map(|v| v.to_array().map(f64::to_bits));
+    let mut of_plane: HashMap<_, usize> = HashMap::new();
+    let mut groups: Vec<(DVec3, Vec<usize>)> = Vec::new();
+    let mut whole: Vec<Face> = Vec::new();
+    for (k, (face, plane)) in faces.iter().zip(planes).enumerate() {
+        match plane {
+            Some(p) => {
+                let at = *of_plane.entry(key(p)).or_insert_with(|| {
+                    groups.push((p.normal, Vec::new()));
+                    groups.len() - 1
+                });
+                groups[at].1.push(k);
+            }
+            None => whole.push(face.clone()),
+        }
+    }
+    for (normal, pieces) in &groups {
+        match outlines(positions, *normal, pieces.iter().map(|k| &faces[*k].rings[0])) {
+            Some(made) => whole.extend(made),
+            // pieces that touch in a point only: as they are
+            None => whole.extend(pieces.iter().map(|k| faces[*k].clone())),
+        }
+    }
+    drop_points_between(positions, &mut whole);
+    // the points still used, numbered anew
+    let mut number = vec![u32::MAX; positions.len()];
+    let mut used = Vec::new();
+    for i in whole.iter_mut().flat_map(|f| &mut f.rings).flatten() {
+        let n = &mut number[*i as usize];
+        if *n == u32::MAX {
+            *n = used.len() as u32;
+            used.push(positions[*i as usize]);
+        }
+        *i = *n;
+    }
+    let solid = Solid { positions: used, faces: whole };
+    solid.check().is_ok().then_some(solid)
+}
+
+/// The faces that `rings`, pieces in one plane beside each other, are together: an edge two of
+/// them share goes, and what is left runs round them and round their holes. `None` where three or
+/// more meet in a point of their outline.
+fn outlines<'a>(positions: &[DVec3], normal: DVec3, rings: impl Iterator<Item = &'a Vec<u32>>) -> Option<Vec<Face>> {
+    let mut edges: Vec<(u32, u32)> = rings.flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)).map(|(a, b)| (*a, *b))).collect();
+    edges.sort_unstable();
+    let next: Vec<(u32, u32)> = edges.iter().copied().filter(|&(a, b)| edges.binary_search(&(b, a)).is_err()).collect();
+    if next.windows(2).any(|w| w[0].0 == w[1].0) {
+        return None;
+    }
+    let mut seen = vec![false; next.len()];
+    let (mut outer, mut holes): (Vec<Vec<u32>>, Vec<Vec<u32>>) = Default::default();
+    for start in 0..next.len() {
+        let (mut ring, mut k) = (Vec::new(), start);
+        while !seen[k] {
+            seen[k] = true;
+            ring.push(next[k].0);
+            k = next.binary_search_by_key(&next[k].1, |e| e.0).ok()?;
+        }
+        if ring.is_empty() {
+            continue;
+        }
+        if k != start || ring.len() < 3 {
+            return None;
+        }
+        let first = positions[ring[0] as usize];
+        let area = ring.windows(2).map(|w| (positions[w[0] as usize] - first).cross(positions[w[1] as usize] - first)).sum::<DVec3>().dot(normal);
+        if area > 0.0 { outer.push(ring) } else { holes.push(ring) }
+    }
+    // flat along the axis the plane faces most, to tell in which of them a hole lies
+    let axis = normal.abs();
+    let flat = |i: u32| {
+        let p = positions[i as usize];
+        if axis.x >= axis.y && axis.x >= axis.z { (p.y, p.z) } else if axis.y >= axis.z { (p.x, p.z) } else { (p.x, p.y) }
+    };
+    let holds = |ring: &[u32], (x, y): (f64, f64)| {
+        ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(a, b)| {
+            let ((ax, ay), (bx, by)) = (flat(**a), flat(**b));
+            (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
+        }).count() % 2 == 1
+    };
+    let mut made: Vec<Face> = outer.into_iter().map(|r| Face { rings: vec![r] }).collect();
+    for hole in holes {
+        let ((ax, ay), (bx, by)) = (flat(hole[0]), flat(hole[1]));
+        let at = ((ax + bx) / 2.0, (ay + by) / 2.0);
+        let face = if let [only] = &mut made[..] { only } else { made.iter_mut().find(|f| holds(&f.rings[0], at) && !f.rings[1..].iter().any(|h| holds(h, at)))? };
+        face.rings.push(hole);
+    }
+    Some(made)
+}
+
+/// Takes the points out of `faces` that only lie on a straight edge between two of them.
+fn drop_points_between(positions: &[DVec3], faces: &mut [Face]) {
+    // where each point is used: at most two places tell
+    let mut places: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+    for (f, face) in faces.iter().enumerate() {
+        for (r, ring) in face.rings.iter().enumerate() {
+            for i in ring {
+                places.entry(*i).or_default().push((f, r));
+            }
+        }
+    }
+    let mut twice: Vec<(u32, [(usize, usize); 2])> = places.into_iter().filter_map(|(i, at)| Some((i, <[_; 2]>::try_from(at).ok()?))).collect();
+    twice.sort_unstable();
+    for (i, places) in twice {
+        let beside = |(f, r): (usize, usize)| {
+            let ring: &Vec<u32> = &faces[f].rings[r];
+            let k = ring.iter().position(|j| *j == i)?;
+            (ring.len() > 3).then(|| (k, ring[(k + ring.len() - 1) % ring.len()], ring[(k + 1) % ring.len()]))
+        };
+        let (Some((k, a, b)), Some((l, c, d))) = (beside(places[0]), beside(places[1])) else { continue };
+        if places[0] == places[1] || a != d || b != c || a == b {
+            continue;
+        }
+        let [p, q, at] = [a, b, i].map(|i| positions[i as usize]);
+        let run = q - p;
+        let t = (at - p).dot(run) / run.length_squared();
+        if t > 0.0 && t < 1.0 && (p + run * t).distance(at) < 0.01 * LINEAR_TOLERANCE {
+            faces[places[0].0].rings[places[0].1].remove(k);
+            faces[places[1].0].rings[places[1].1].remove(l);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -453,11 +736,13 @@ impl Welder {
     }
 
     fn index(&mut self, p: DVec3) -> u32 {
-        let c = Self::cell(p);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(found) = self.cells.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
+        // the cells a point that close may lie in: mostly its own only
+        let reach = DVec3::splat(1.01 * LINEAR_TOLERANCE);
+        let (lo, hi) = (Self::cell(p - reach), Self::cell(p + reach));
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    if let Some(found) = self.cells.get(&[x, y, z]) {
                         if let Some(&i) = found.iter().find(|&&i| self.points[i as usize].distance(p) <= LINEAR_TOLERANCE) {
                             return i;
                         }
@@ -467,7 +752,7 @@ impl Welder {
         }
         let i = self.points.len() as u32;
         self.points.push(p);
-        self.cells.entry(c).or_default().push(i);
+        self.cells.entry(Self::cell(p)).or_default().push(i);
         i
     }
 }
@@ -535,6 +820,26 @@ mod tests {
         // a box sharing only part of a face, offset in two directions
         let c = cuboid(v(1.0, 0.5, 0.25), v(2.0, 1.5, 0.75));
         assert!(close(boolean(&a, &c, BooleanOp::Union).unwrap().volume(), 1.5));
+    }
+
+    #[test]
+    fn several_cutters_at_once_give_what_one_after_another_does() {
+        let deck = cuboid(v(0.0, 0.0, 0.0), v(1.2, 6.0, 0.2));
+        let slots: Vec<Solid> = [0.2, 0.5, 0.55, 0.9].iter().flat_map(|x| [cuboid(v(*x, -0.1, 0.1), v(x + 0.1, 0.6, 0.3)), turned(v(*x, 5.8, 0.2), v(0.1, 1.0, 0.1), 0.2)]).collect();
+        let one_by_one = slots.iter().fold(deck.clone(), |s, t| boolean(&s, t, BooleanOp::Difference).unwrap());
+        let at_once = difference(&deck, &slots).unwrap();
+        assert!(close(at_once.volume(), one_by_one.volume()), "{} vs {}", at_once.volume(), one_by_one.volume());
+        // no more faces than there are to see: twelve recesses' worth, not the pieces of the work
+        assert!(at_once.faces.len() < 45, "{}", at_once.faces.len());
+        // the faces no cutter comes near stay whole
+        assert!(at_once.faces.iter().any(|f| f.rings[0].iter().all(|&p| at_once.positions[p as usize].x == 1.2)), "the side");
+        // one of them inside the deck, clear of its faces, or beside it
+        for odd in [cuboid(v(0.4, 3.0, 0.05), v(0.6, 3.2, 0.15)), cuboid(v(3.0, 0.0, 0.0), v(4.0, 1.0, 1.0))] {
+            let took = boolean(&deck, &odd, BooleanOp::Difference).unwrap().volume();
+            let all: Vec<Solid> = slots.iter().cloned().chain([odd]).collect();
+            assert!(close(difference(&deck, &all).unwrap().volume(), one_by_one.volume() - (deck.volume() - took)));
+        }
+        assert_eq!(difference(&deck, &[slots[0].clone(), cuboid(v(-1.0, -1.0, -1.0), v(9.0, 9.0, 9.0))]), Err(Refusal::Empty));
     }
 
     #[test]

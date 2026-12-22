@@ -266,6 +266,10 @@ impl Studio {
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),
+            Command::new("model.connector", l.text("Verbinder", "Connector"), go(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(!app.modeller.connectors.open))))
+                .icon(small("construction.library"), large("construction.library"))
+                .mode(app.modeller.connectors.open)
+                .enabled(app.modeller.shown.is_some()),
             Command::new("model.connect-frame", l.text("Verbind skelet", "Connect frame"), go(Message::ConnectFrame))
                 .icon(small("frame.combination"), large("frame.combination"))
                 .enabled(app.modeller.model.len() > 1),

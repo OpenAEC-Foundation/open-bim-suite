@@ -182,14 +182,10 @@ pub impl App {
                 let (axes, length) = bim_core::element::linear_axes(l).ok()?;
                 (from, to) = (axes.origin + axes.z * first.x, axes.origin + axes.z * second.x);
                 if let Ok(profile) = l.profile.profile() {
-                    let outer = profile.outer();
-                    let lo = outer.iter().fold(DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-                    let hi = outer.iter().fold(DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
-                    let (lo, hi) = (lo + DVec2::splat(r.cover), hi - DVec2::splat(r.cover));
                     let extras = [extra];
                     let stirrups: Vec<_> = r.stirrups_in(length, &extras).into_iter().filter(|s| s.2.is_some()).collect();
-                    for (s, _, _) in &stirrups {
-                        rings.push([lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].iter().map(|c| axes.point(*c) + axes.z * *s).collect());
+                    for (s, _, _, ring) in r.stirrup_rings(&profile, length, &extras).into_iter().filter(|s| s.2.is_some()) {
+                        rings.push(ring.iter().map(|c| axes.point(*c) + axes.z * s).collect());
                     }
                     let bars = r.extra_bars(&profile, length, &extras);
                     lines.extend(bars.iter().map(|(_, c, _, start, end)| [axes.point(*c) + axes.z * *start, axes.point(*c) + axes.z * *end]));
@@ -223,19 +219,20 @@ pub impl App {
         let faces = rings.into_iter().chain(lines.into_iter().map(|l| l.to_vec())).map(|ring| vec![ring.into_iter().map(|p| p.as_vec3()).collect()]).collect();
         Some(crate::placing::PlacingOverlay { faces, points: vec![from.as_vec3()], cursor: to.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: None, readout })
     }
-    /// The signs of the reinforcement the section along `from` → `to` cuts, in the section's
-    /// own coordinates (along the line, up): of every reinforced element the upright plane goes
+    /// The signs of the reinforcement the section along `plane` cuts, in the section's own
+    /// coordinates (along the line, up): of every reinforced element the plane goes
     /// through, a bar that crosses the plane a circle as thick as it is, and a bar or a side of a
     /// stirrup beyond the plane, no further than `depth`, a line. So a beam cut across shows
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64, without: &std::collections::HashSet<u64>) -> crate::drawing::Signs {
-        let (from, to) = (DVec2::from(from), DVec2::from(to));
-        let run = from.distance(to);
-        let Some(way) = (to - from).try_normalize() else { return Default::default() };
-        // along the line, up, and how far beyond the plane
-        let seen = |p: DVec3| DVec3::new((p.truncate() - from).dot(way), p.z, (p.truncate() - from).dot(way.perp()));
+    fn rebar_signs_impl(&self, plane: crate::document::CutPlane, without: &std::collections::HashSet<u64>) -> crate::drawing::Signs {
+        let (run, depth) = (DVec2::from(plane.from).distance(DVec2::from(plane.to)), plane.depth);
+        if run < 1e-9 {
+            return Default::default();
+        }
+        // along the line, up (or across, of a level one), and how far beyond the plane
+        let seen = |p: DVec3| DVec3::from(plane.seen(p.to_array()));
         let model = &self.modeller.model;
         let mut signs = crate::drawing::Signs::default();
         for e in model.iter().filter(|e| !without.contains(&e.id.0)) {
@@ -280,10 +277,14 @@ pub impl App {
         signs
     }
 
-    /// The centre lines of the bars in every reinforced element of the model, by the element.
-    fn rebar_lines_impl(&self) -> Vec<(u64, [DVec3; 2])> {
+    /// The bars in every reinforced element of the model by the element, or those of `of` alone.
+    fn rebar_lines_impl(&self, of: Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)> {
         let model = &self.modeller.model;
-        model.iter().flat_map(|e| bar_lines(model, e).into_iter().map(|l| (e.id.0, [l.a, l.b]))).collect()
+        let own = |e: &bim_core::Element| bar_lines(model, e).into_iter().map(|l| (e.id.0, l)).collect::<Vec<_>>();
+        match of {
+            Some(id) => model.get(bim_core::ElementId(id)).map_or_else(Vec::new, own),
+            None => model.iter().flat_map(own).collect(),
+        }
     }
 }
 
@@ -303,7 +304,7 @@ fn bar_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::re
 /// The centre lines before the tilt of `e`.
 fn upright_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::reinforcement::BarLine> {
     match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
-        (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras).unwrap_or_default(),
+        (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras, &model.tongues(e.id)).unwrap_or_default(),
         (Shape::Planar(p), _, Some(n)) => {
             let openings = model.openings_of(e.id);
             let mut lines = n.lines(&p, &openings, &e.extras).unwrap_or_default();

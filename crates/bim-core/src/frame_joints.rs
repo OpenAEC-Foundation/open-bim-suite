@@ -92,6 +92,7 @@ impl Section {
             ProfileShape::T { h, b, tw, tf, r } => Section { depth: h, width: b, web: tw, flange: tf, root: r, open: false },
             ProfileShape::L { h, b, t, .. } => Section { depth: h, width: b, web: t, flange: t, root: 0.0, open: false },
             ProfileShape::Rhs { h, b, t, .. } => Section { depth: h, width: b, web: t, flange: t, root: 0.0, open: false },
+            ProfileShape::Ledge { h, b, web, .. } => Section { depth: h, width: b, web, flange: h, root: 0.0, open: false },
             ProfileShape::Chs { d, t } => Section { depth: d, width: d, web: t, flange: t, root: 0.0, open: false },
             ProfileShape::Rectangle { width, depth } => Section { depth, width, web: width, flange: depth, root: 0.0, open: false },
             ProfileShape::Circle { diameter } => Section { depth: diameter, width: diameter, web: diameter, flange: diameter, root: 0.0, open: false },

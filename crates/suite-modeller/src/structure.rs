@@ -13,6 +13,7 @@
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
 use glam::DVec2;
+use suite_app::app::kinds::modeller::base::{PlankBox, Shown};
 
 /// Piles as near in y as this (metres) stand in one row.
 const ROW: f64 = 0.05;
@@ -44,11 +45,15 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
     })
 }
 
+/// A column under its level shorter than this (metres) is a post under a floor or a beam, not a
+/// pile, unless it was made one.
+const SHORTEST_PILE: f64 = 2.0;
+
 /// The piles of `level`, which lies at `elevation`: its columns whose head is not above it,
 /// numbered row by row from the top of the drawing down, each row from left to right.
 pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6)))
+        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE)))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -104,25 +109,55 @@ pub struct Plank {
 /// concrete floor type there (what its type's panels are made of; not its joints or its topping), by their boxes along the project's axes (a floor laid askew is measured too large).
 /// Marks go to the sizes in the order the planks lie, row by row from the top of the plan.
 pub fn planks(model: &Model, library: &bim_library::Library, level: &str) -> Vec<Plank> {
+    marked_planks(model, level, |e| made_planks(model, library, e))
+}
+
+/// The planks of `e` when its solids are `parts`: none for what is no precast floor.
+pub(crate) fn floor_planks(model: &Model, library: &bim_library::Library, e: &bim_core::Element, parts: &[bim_core::Part]) -> Vec<PlankBox> {
+    let Shape::System(system) = &e.shape else { return Vec::new() };
+    if !system.lies() {
+        return Vec::new();
+    }
+    let origin = model.grid.origin(e.tile);
+    // the planks are the panels of its type: what they are made of tells them from the rest
+    let Some(panel) = system.system_type.as_ref().and_then(|t| library.system_type(&t.id)).filter(|t| t.group == bim_library::SystemGroup::Floor).map(|t| t.panels.material.as_str()) else { return Vec::new() };
+    let boxed = |part: &bim_core::Part| {
+        let (lo, hi) = part.solid.bounds();
+        let size = hi - lo;
+        let turned = size.y > size.x;
+        let mm = |v: f64| (v * 1000.0).round() as i64;
+        let sizes = if turned { [mm(size.y), mm(size.x), mm(size.z)] } else { [mm(size.x), mm(size.y), mm(size.z)] };
+        (((lo + hi) / 2.0 + origin).truncate(), sizes, turned)
+    };
+    parts.iter().filter(|p| p.material.as_deref() == Some(panel)).map(boxed).collect()
+}
+
+/// What the elements of a model show, as it was last made.
+type ShownElements = std::collections::HashMap<ElementId, Option<std::sync::Arc<Vec<Shown>>>>;
+
+/// The planks of `e`: those it was last shown with, made only when it was not shown yet.
+pub(crate) fn kept_planks(shown: &ShownElements, model: &Model, library: &bim_library::Library, e: &bim_core::Element) -> Vec<PlankBox> {
+    match shown.get(&e.id) {
+        Some(shown) => shown.as_ref().and_then(|s| s.first()).map(|s| s.planks.clone()).unwrap_or_default(),
+        None => made_planks(model, library, e),
+    }
+}
+
+/// The planks of `e`, made now.
+fn made_planks(model: &Model, library: &bim_library::Library, e: &bim_core::Element) -> Vec<PlankBox> {
+    match &e.shape {
+        Shape::System(s) if s.lies() => model.evaluate(e.id).map(|parts| floor_planks(model, library, e, &parts)).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// The planks `of` gives for every floor of `level`, marked as [`planks`] tells.
+fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> Vec<PlankBox>) -> Vec<Plank> {
     let mut found = Vec::new();
     for e in model.iter().filter(|e| e.level.as_deref() == Some(level)) {
         let Shape::System(system) = &e.shape else { continue };
-        if !system.lies() {
-            continue;
-        }
-        let Ok(parts) = model.evaluate(e.id) else { continue };
-        let origin = model.grid.origin(e.tile);
-        // the planks are the panels of its type: what they are made of tells them from the rest
-        let Some(panel) = system.system_type.as_ref().and_then(|t| library.system_type(&t.id)).filter(|t| t.group == bim_library::SystemGroup::Floor).map(|t| t.panels.material.clone()) else { continue };
-        for part in parts.iter().filter(|p| p.material.as_deref() == Some(panel.as_str())) {
-            let (lo, hi) = part.solid.bounds();
-            let size = hi - lo;
-            let turned = size.y > size.x;
-            let mm = |v: f64| (v * 1000.0).round() as i64;
-            let sizes = if turned { [mm(size.y), mm(size.x), mm(size.z)] } else { [mm(size.x), mm(size.y), mm(size.z)] };
-            let type_id = system.system_type.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-            found.push((type_id, Plank { floor: e.id, mark: 0, at: ((lo + hi) / 2.0 + origin).truncate(), sizes, turned }));
-        }
+        let type_id = system.system_type.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+        found.extend(of(e).into_iter().map(|(at, sizes, turned)| (type_id.clone(), Plank { floor: e.id, mark: 0, at, sizes, turned })));
     }
     found.sort_by(|a, b| b.1.at.y.total_cmp(&a.1.at.y).then(a.1.at.x.total_cmp(&b.1.at.x)));
     let mut marks: Vec<(String, [i64; 3])> = Vec::new();
@@ -145,17 +180,18 @@ pub fn planks(model: &Model, library: &bim_library::Library, level: &str) -> Vec
 /// What a structural plan of `level` (at `elevation`, drawn at 1 : `scale`) says by itself;
 /// `top_word` is what the top of a beam is called (`b.k.`).
 pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str) -> Vec<Note> {
-    member_tags(model, library, level, elevation, scale, top_word, true, |_| true, |_, _| {})
+    member_tags(model, |e| made_planks(model, library, e), level, elevation, scale, top_word, true, |_| true, |_, _| {})
 }
 
-pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
     let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
     let piles = piles(model, level, elevation);
     let mut notes = Vec::new();
     // a precast floor's planks: each its mark and its length, along the way it spans
-    for plank in planks(model, library, level).into_iter().filter(|p| model.get(p.floor).is_some_and(&visible)) {
+    for plank in marked_planks(model, level, laid).into_iter().filter(|p| model.get(p.floor).is_some_and(&visible)) {
         let angle = if plank.turned { std::f64::consts::FRAC_PI_2 } else { 0.0 };
         notes.push(note(plank.at, format!("P{} {}", plank.mark, plank.sizes[0]), Align::Center, angle));
     }
@@ -198,7 +234,7 @@ pub mod tables;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
 /// said.
-pub const BAR_WORDS: [&str; 20] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin", "starter"];
+pub const BAR_WORDS: [&str; 22] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin", "starter", "lying", "upright"];
 
 /// What the precast schedule and its columns are called when the interface has not said.
 pub const PLANK_WORDS: [&str; 8] = ["Precast schedule", "Level", "Mark", "Type", "Length (mm)", "Width (mm)", "Thickness (mm)", "Number"];
@@ -317,7 +353,11 @@ pub impl crate::app::App {
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
         for level in self.document.levels() {
-            let planks = planks(&self.modeller.model, &self.library, &level.path);
+            let planks = marked_planks(&self.modeller.model, &level.path, |e| kept_planks(&self.modeller.kept.shown, &self.modeller.model, &self.library, e));
+            // what was kept is what making them now gives
+            if suite_app::testing::active() {
+                assert!(planks == self::planks(&self.modeller.model, &self.library, &level.path), "the planks listed are not those of the model");
+            }
             let marks = planks.iter().map(|p| p.mark).max().unwrap_or(0);
             for mark in 1..=marks {
                 let same: Vec<&Plank> = planks.iter().filter(|p| p.mark == mark).collect();
@@ -348,7 +388,7 @@ pub impl crate::app::App {
     }
 
     /// What the bar schedule and its columns are called.
-    fn bar_words(&self) -> [&'static str; 20] {
+    fn bar_words(&self) -> [&'static str; 22] {
         if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words }
     }
 
@@ -411,6 +451,11 @@ mod tests {
         assert_eq!((piles[0].head, piles[0].tip, piles[0].profile.as_str(), piles[0].grade.as_deref()), (-0.93, -18.93, "Ø300", Some("C35/45")));
         // of another level: none
         assert!(super::piles(&model(), "first", 3.0).is_empty());
+        // a short post between a floor and the beam under it is a column
+        let grid = TileGrid::default();
+        let mut posts = Model::new(grid);
+        posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.4), end: DVec3::new(0.0, 0.0, 2.98), profile: ProfileDef::steel("HEM 180").unwrap(), roll: 0.0, role: Default::default() }))).unwrap();
+        assert!(super::piles(&posts, "first", 3.0).is_empty());
     }
 
     #[test]

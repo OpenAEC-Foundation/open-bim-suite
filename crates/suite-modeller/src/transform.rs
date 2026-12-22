@@ -437,7 +437,7 @@ pub impl App {
                 let at = |s: f64| [n.at[0] + n.angle.cos() * long * s, n.at[1] + n.angle.sin() * long * s];
                 vec![line(at(start), at(start + 1.0))]
             }
-            MarkPick::Section(k) => self.document.sections().get(k).map(|s| vec![line(s.from, s.to)]).unwrap_or_default(),
+            MarkPick::Section(k) => crate::drawing2d::plan_section_marks(&self.document, view).into_iter().find(|m| m.0 == k).map(|(_, _, from, to)| vec![line(from, to)]).unwrap_or_default(),
             MarkPick::Line(_) | MarkPick::Image(_) => Vec::new(),
         }
     }
@@ -461,6 +461,8 @@ pub impl App {
             [d.dot(frame.u.as_dvec3()), d.dot(frame.v.as_dvec3())]
         };
         match (pick, map) {
+            // (on an elevation the mark only says where the section is)
+            (MarkPick::Section(_), _) if self.document.plan(view).is_none() => {}
             (MarkPick::Section(k), _) => {
                 let Some((from, to)) = self.document.sections().get(k).map(|s| (onto(s.from), onto(s.to))) else { return };
                 self.set_section_line_at(k, from, to);

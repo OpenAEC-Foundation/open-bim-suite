@@ -31,6 +31,7 @@ fn side(kind: ConnectionKind) -> bool {
             | ConnectionKind::EndPlate(_)
             | ConnectionKind::FinPlate(_)
             | ConnectionKind::Gusset(_)
+            | ConnectionKind::Joint(_)
             | ConnectionKind::Tee(_)
     )
 }
@@ -122,7 +123,16 @@ impl Model {
             let Shape::Connection(old) = &e.shape else {
                 continue;
             };
-            if old.kind == ConnectionKind::Cut || old.members().filter(|a| c.joins(*a)).count() < 2
+            // (what couples precast slabs and walls takes the place of its own kind only)
+            let coupling = |k: ConnectionKind| match k {
+                ConnectionKind::Joint(j) if crate::precast::joins_blocks(j.form) => Some(j.form),
+                _ => None,
+            };
+            if coupling(old.kind) != coupling(kind) {
+                continue;
+            }
+            // (a connector of one member names it twice: a cap or a base plate stays)
+            if old.kind == ConnectionKind::Cut || old.primary == old.secondary || old.members().filter(|a| c.joins(*a)).count() < 2
             {
                 continue;
             }
@@ -175,6 +185,15 @@ impl Model {
         };
         if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) {
             return None;
+        }
+        // a connector of one member, or one that joins a member beside its end (a beam that runs
+        // on over a column's head), has no point its members share
+        if matches!(c.kind, ConnectionKind::Joint(_)) {
+            let main = self.member(c.primary).ok()?;
+            let away = |id: ElementId| self.member(id).map_or(true, |l| join::to_segment(ends(&l)[branch_end(&main, &l)], main.start, main.end) > TOUCH);
+            if c.primary == c.secondary || c.members().skip(1).any(away) {
+                return None;
+            }
         }
         let main = self.member(c.primary).ok()?;
         let branch = self.member(c.secondary).ok()?;
