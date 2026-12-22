@@ -749,8 +749,8 @@ pub impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::Export(kind) => {
-                let (name, extension) = kind.destination();
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(format!("{name}.{extension}")), true, move |path| Message::Collab(Event::ExportTo(kind, path)));
+                let (name, extension) = (self.report_file_name(kind, l), kind.destination().1);
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(name.clone()), true, move |path| Message::Collab(Event::ExportTo(kind, path)));
             }
             Event::ExportTo(kind, Some(path)) => {
                 let body: Vec<u8> = match kind {
