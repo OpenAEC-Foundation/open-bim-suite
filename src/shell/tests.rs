@@ -1658,7 +1658,7 @@ fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
         letter(&mut studio, 't');
         letter(&mut studio, 'l');
         let _ = studio.view();
-        assert_eq!((studio.app.thin_lines, studio.prefs.thin_lines, crate::pen::is_thin()), (on, on, on));
+        assert_eq!((studio.app.thin_lines, studio.prefs.thin_lines, suite_app::pen::is_thin()), (on, on, on));
     }
     assert!(studio.command("view.thin-lines").description().contains("(TL)"));
 }

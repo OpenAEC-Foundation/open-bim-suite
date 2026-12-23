@@ -9,7 +9,7 @@ impl Studio {
 
     fn view_now(&self) -> Element<'_, Msg> {
         crate::app::set_ui_language(self.l());
-        crate::pen::set_thin(self.app.thin_lines);
+        suite_app::pen::set_thin(self.app.thin_lines);
         let look = self.look();
         let l = self.l();
         let c = look.color;
