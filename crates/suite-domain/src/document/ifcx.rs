@@ -132,6 +132,8 @@ impl Document {
             let views: Vec<Value> = s.views.iter().map(|v| {
                 let mut placement = json!({"view": v.plan, "at": v.at, "scale": v.scale});
                 if let Some(show) = v.show_title { placement["showTitle"] = show.into(); }
+                if let Some(ty) = &v.title_type { placement["titleType"] = ty.as_str().into(); }
+                if v.title_offset != [0.0; 2] { placement["titleOffset"] = json!(v.title_offset); }
                 placement
             }).collect();
             let mut sheet = json!({"number": s.number, "name": s.name, "fields": s.fields, "revisions": s.revisions, "paper": s.paper, "views": views});
@@ -328,7 +330,7 @@ impl Document {
                     pile_tag_marks: p.get("pile_tag_marks").and_then(Value::as_bool).unwrap_or(false),
                     pile_symbols: p.get("pile_symbols").and_then(Value::as_bool).unwrap_or(false),
                     pile_offsets: p.get("pile_offsets").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
-                    pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
+                    pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
                     symbols: Vec::new(),
                     dimensions: dims(p.get("dimensions")),
                     notes: notes(p.get("notes")),
@@ -405,7 +407,7 @@ impl Document {
             let views = s.get("views").and_then(Value::as_array).into_iter().flatten().filter_map(|v| {
                 let view = v.get("view")?.as_str()?.to_string();
                 (self.plan(&view).is_some() || self.section(&view).is_some()).then_some(())?;
-                Some(PlacedView { show_title: v.get("showTitle").or_else(|| v.get("show_title")).and_then(Value::as_bool), plan: view, at: pair(v.get("at")?)?, scale: v.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(SHEET_SCALE) })
+                Some(PlacedView { show_title: v.get("showTitle").or_else(|| v.get("show_title")).and_then(Value::as_bool), title_type: v.get("titleType").and_then(Value::as_str).map(str::to_string), title_offset: v.get("titleOffset").and_then(pair).unwrap_or_default(), plan: view, at: pair(v.get("at")?)?, scale: v.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(SHEET_SCALE) })
             });
             let views: Vec<PlacedView> = views.collect();
             let (number, name) = (text(s, "number"), text(s, "name"));

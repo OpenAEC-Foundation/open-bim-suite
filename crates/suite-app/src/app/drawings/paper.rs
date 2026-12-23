@@ -41,6 +41,8 @@ pub enum SheetPick {
     Dimension(usize, usize),
     /// A text: the placed view it shows on, its index in the view.
     Note(usize, usize),
+    /// The title of a placed view.
+    Title(usize),
 }
 
 /// The booklet: every sheet of the document in one tab, one under the other.
@@ -126,6 +128,8 @@ impl App {
     pub fn pick_on_sheet(&mut self, pick: Option<SheetPick>) {
         self.reference_target = None;
         self.sheet_pick = pick;
+        // (what is dragged from here is a step of its own)
+        self.last_typing = None;
         if pick.is_some() {
             self.mark_pick = None;
             self.sel.set(None);
@@ -164,6 +168,8 @@ impl App {
                     self.document.remove_note(&view, k);
                 }
             }
+            // (its view stays, without a title)
+            Some(SheetPick::Title(i)) => self.document.set_placed_title(&sheet, i, Some(false)),
             None | Some(SheetPick::Paper) => return,
         }
         self.pick_on_sheet(None);
@@ -574,6 +580,8 @@ impl App {
                     frame: self.document.view_has_sheet_caption(&v.plan),
                     caption: self.document.placed_view_has_title(v),
                     title: self.document.placed_caption(v),
+                    title_type: self.document.view_title_type_of(v).clone(),
+                    title_words: self.document.placed_title_words(v),
                     schedule: self.document.view_presentation(&v.plan)["schedule"].is_object(),
                     shapes: self.document.view_shapes(&v.plan).to_vec(),
                     is_plan: self.document.plan(&v.plan).is_some(),
@@ -723,6 +731,13 @@ impl App {
                     .on_press(Message::SetPlacedTitle(Arc::from(path.as_str()), i, setting)));
             }
             rows = rows.push(options.wrap());
+            // the type of its title: how it looks (picked itself, the title shows what the type holds)
+            let label = l.text("Type beeldtitel", "Type of the title");
+            let names: Vec<String> = self.document.view_title_types().iter().map(|t| t.name.clone()).collect();
+            let held = (self.document.placed_view_has_title(view) && self.document.placed_caption(view).is_none()).then(|| self.document.view_title_type_of(view).name.clone());
+            let sheet: Arc<str> = Arc::from(path.as_str());
+            let pick = iced::widget::pick_list(names, held, move |name| Message::SetTitleType(sheet.clone(), i, name)).placeholder(l.text("Geen type", "No type")).text_size(12).padding([2, 6]).width(Fill);
+            rows = rows.push(text(label).size(12).color(p.text_secondary)).push(openaec_ui::design::a11y::named(pick, openaec_ui::design::a11y::Role::ComboBox, label));
         }
         Some(container(rows).padding([2, 8]).into())
     }
@@ -795,6 +810,12 @@ impl App {
                 small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked),
             ]));
             }
+        } else if let Some(SheetPick::Title(i)) = self.sheet_pick {
+            rows = rows.push(text(l.text("De titel hoort bij zijn aanzicht en gaat mee als dat verschuift.", "The title belongs to its view and goes along when that moves.")).size(12).color(p.text_muted).wrapping(iced::widget::text::Wrapping::Word));
+            rows = rows.push(choices(vec![
+                small(l.text("Terug onder het aanzicht", "Back under the view").to_string(), false, Message::MoveTitle(key.clone(), i, [0.0; 2])),
+                small(l.text("Titel weglaten", "Leave out the title").to_string(), false, Message::RemovePicked),
+            ]));
         } else if let Some(SheetPick::Note(..)) = self.sheet_pick {
             rows = rows.push(iced::widget::text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
             rows = rows.push(small(l.text("Tekst verwijderen", "Remove text").to_string(), false, Message::RemovePicked));
@@ -885,6 +906,9 @@ pub struct Placed {
     pub frame: bool,
     pub caption: bool,
     pub title: Option<([f64; 2], crate::document::Note)>,
+    /// The type of its title, and what it says and where a custom caption has it.
+    pub title_type: crate::document::ViewTitleType,
+    pub title_words: (String, Option<[f64; 2]>),
     pub schedule: bool,
     pub shapes: Vec<crate::document::Shape>,
     pub sections: Vec<(String, [f64; 2], [f64; 2])>,
@@ -1132,16 +1156,34 @@ impl PaperDrawing {
             }).map(|k| (i, k)))
     }
 
+    /// The title of placed view `i` as its type draws it; none without a title, or with a custom
+    /// caption.
+    pub fn title(&self, i: usize) -> Option<crate::document::PlacedTitle> {
+        let placed = self.placed.get(i).filter(|p| p.caption && p.title.is_none())?;
+        let view = &self.sheet.views[i];
+        let at = placed.title_words.1.unwrap_or_else(|| view.title_place(self.frame(i).0));
+        Some(crate::document::PlacedTitle::of(&placed.title_type, &placed.title_words.0, view.scale, at))
+    }
+
+    /// What the title of placed view `i` takes up on the paper (lower left, upper right).
+    pub fn title_box(&self, i: usize) -> Option<([f64; 2], [f64; 2])> {
+        let placed = self.placed.get(i).filter(|p| p.caption)?;
+        if let Some((p, n)) = &placed.title {
+            return Some(([p[0], p[1] - 0.001], [p[0] + n.text.chars().count() as f64 * n.size * 0.53, p[1] + n.size * 1.25]));
+        }
+        self.title(i).map(|t| (t.lo, t.hi))
+    }
+
+    /// The placed view whose title is under a paper point, the topmost first.
+    pub fn title_at(&self, at: [f64; 2]) -> Option<usize> {
+        (0..self.sheet.views.len()).rev().find(|&i| self.title_box(i).is_some_and(|(lo, hi)| (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])))
+    }
+
     /// The placed view under a paper point, the topmost (last placed) first.
     pub fn view_at(&self, at: [f64; 2]) -> Option<usize> {
         (0..self.sheet.views.len()).rev().find(|&i| {
             let (lo, hi, _) = self.frame(i);
-            let placed = &self.placed[i];
-            if placed.caption {
-                let (p, width, height) = placed.title.as_ref().map_or(([lo[0],lo[1]-0.014], 0.045, 0.009),
-                    |(p,n)| (*p, n.text.chars().count() as f64 * n.size * 0.53, n.size * 1.25));
-                if (p[0]..=p[0]+width).contains(&at[0]) && (p[1]-0.001..=p[1]+height).contains(&at[1]) { return true; }
-            }
+            if self.title_box(i).is_some_and(|(lo, hi)| (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])) { return true; }
             (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])
         })
     }
@@ -1158,6 +1200,8 @@ pub struct PaperState {
     pub note_drag: Option<(usize, usize, [f64; 2])>,
     pub hover: Option<usize>,
     pub drag: Option<(usize, [f64; 2])>,
+    /// The title being dragged: its view, and its offset less the pointer.
+    pub title_drag: Option<(usize, [f64; 2])>,
     pub first: Option<(usize, [f64; 2])>,
     pub aim: Option<(usize, [f64; 2])>,
     /// A crop handle being dragged: the view and the side.
@@ -1356,6 +1400,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 SheetPick::View(i) => (i,0,0),
                 SheetPick::Note(i,k) => (i,k,1),
                 SheetPick::Dimension(i,k) => (i,k,2),
+                SheetPick::Title(i) => (i,0,3),
                 _ => return None,
             };
             self.sheet.views.get(i).map(|_| (self.key.clone(),i,k,kind))
@@ -1365,6 +1410,8 @@ impl canvas::Program<Message> for PaperDrawing {
             let v = &self.sheet.views[i];
             if kind == 0 {
                 Message::MoveOnSheet(self.key.clone(),i,[v.at[0]+d[0],v.at[1]+d[1]])
+            } else if kind == 3 {
+                Message::MoveTitle(self.key.clone(),i,[v.title_offset[0]+d[0],v.title_offset[1]+d[1]])
             } else {
                 use crate::app::marks::MarkPick;
                 let mark = if kind == 1 { MarkPick::Note(k) } else { MarkPick::Dimension(k) };
@@ -1418,6 +1465,9 @@ impl canvas::Program<Message> for PaperDrawing {
                 if let (Some((i, side)), Some(at)) = (state.crop, at) {
                     let plan = self.placed.get(i)?.plan.clone();
                     return Some(canvas::Action::publish(Message::CropPlan(plan, Some(self.crop_to(i, side, at)))).and_capture());
+                }
+                if let (Some((i, grip)), Some(at)) = (state.title_drag, at) {
+                    return Some(canvas::Action::publish(Message::MoveTitle(self.key.clone(), i, [at[0] + grip[0], at[1] + grip[1]])).and_capture());
                 }
                 if let (Some((i, grip)), Some(at)) = (state.drag, at) {
                     let to = [at[0] + grip[0], at[1] + grip[1]];
@@ -1504,10 +1554,17 @@ impl canvas::Program<Message> for PaperDrawing {
                     let click = iced::advanced::mouse::Click::new(cursor.position_in(bounds)?, mouse::Button::Left, last.map(|(_, _, click)| click));
                     if click.kind() == iced::advanced::mouse::click::Kind::Double {
                         state.drag = None;
+                        state.title_drag = None;
                         state.note_drag = None;
                         return Some(canvas::Action::publish(Message::OpenPlan(self.placed[i].plan.clone())).and_capture());
                     }
                     state.last_view_click = Some((self.key.clone(), i, click));
+                }
+                // a title: a drag moves it alone, along with its view it goes when that is dragged
+                if let Some(i) = self.title_at(at) {
+                    let offset = self.sheet.views[i].title_offset;
+                    state.title_drag = Some((i, [offset[0] - at[0], offset[1] - at[1]]));
+                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Title(i)))).and_capture());
                 }
                 if let Some((i, k)) = self.note_at(&fit, fit.point(at)).filter(|(i,_)| !self.placed[*i].schedule && self.view_at(at)==Some(*i)) {
                     let q = self.to_model(i, at);
@@ -1529,6 +1586,7 @@ impl canvas::Program<Message> for PaperDrawing {
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.note_drag = None;
+                state.title_drag = None;
                 let crop = state.crop.take();
                 state.drag.take().or(crop.map(|(i, _)| (i, [0.0; 2]))).map(|_| canvas::Action::request_redraw())
             }
@@ -1684,13 +1742,23 @@ impl canvas::Program<Message> for PaperDrawing {
                 draw_section_mark(&mut frame, &fit, self.to_paper(i, *from), self.to_paper(i, *to), label.clone(), &placed.rules.section, ink);
             }
             if !placed.caption { continue; }
+            let chosen = self.pick == Some(SheetPick::Title(i));
+            if let Some((lo, hi)) = self.title_box(i).filter(|_| chosen) {
+                let (at, size) = rect(lo, hi);
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.0));
+            }
+            let lit = if chosen || (hot && !self.busy()) { p.accent } else { ink };
             if let Some((pos, note)) = &placed.title {
-                crate::app::marks::draw_paper_note(&mut frame, fit.point(*pos), note, Self::note_size(&fit, note), if hot { p.accent } else { ink }, 0.);
+                crate::app::marks::draw_paper_note(&mut frame, fit.point(*pos), note, Self::note_size(&fit, note), lit, 0.);
                 continue;
             }
-            let under = fit.point([lo[0], lo[1] - 0.009]);
-            label(&mut frame, placed.name, under, (0.003 * fit.scale / 0.72) as f32, if hot && !self.busy() { p.accent } else { ink }, alignment::Horizontal::Left);
-            label(&mut frame, format!("1:{}", view.scale), fit.point([lo[0], lo[1] - 0.0135]), (0.0022 * fit.scale / 0.72) as f32, p.text_secondary, alignment::Horizontal::Left);
+            let Some(title) = self.title(i) else { continue };
+            for (k, (at, size, words)) in title.rows.into_iter().enumerate() {
+                label(&mut frame, words, fit.point(at), (size * fit.scale / 0.72) as f32, if k == 0 || chosen { lit } else { p.text_secondary }, alignment::Horizontal::Left);
+            }
+            if let Some((a, b, width)) = title.line {
+                frame.stroke(&Path::line(fit.point(a), fit.point(b)), Stroke::default().with_color(lit).with_width((width * fit.scale / 1000.0).max(0.5) as f32));
+            }
         }
 
         // the crop handles of the picked view

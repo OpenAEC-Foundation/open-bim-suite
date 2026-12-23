@@ -313,7 +313,7 @@ fn reports_overlaps_in_the_systems_showcase() {
 }
 
 /// Prints every pair of parts of `app`'s model that share volume.
-fn report_overlaps(app: &App) {
+pub fn report_overlaps(app: &App) {
     const CLEAR: f64 = 1e-4;
     const VOLUME: f64 = 1e-7;
     let model = &app.modeller.model;

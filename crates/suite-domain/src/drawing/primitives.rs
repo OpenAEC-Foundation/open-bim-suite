@@ -827,9 +827,13 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
             d.text(pos, note.size, note.text, Align::Left);
             continue;
         }
-        let name = doc.view_name(&v.plan).unwrap_or_default().to_string();
-        d.text([lo[0], lo[1] - 0.009], 0.003, name, Align::Left);
-        d.text([lo[0], lo[1] - 0.0135], 0.0022, format!("1:{}", v.scale), Align::Left);
+        let Some(title) = doc.placed_title(v, lo) else { continue };
+        for (at, size, words) in title.rows {
+            d.text(at, size, words, Align::Left);
+        }
+        if let Some((a, b, width)) = title.line {
+            d.lines.push(Line2d { width, ..Line2d::new(Pen::Frame, a, b) });
+        }
     }
     Some(d)
 }
@@ -1080,6 +1084,50 @@ mod tests {
         // the right wall is outside; the lower and upper walls are cut back to x = 4
         assert_eq!(count(&d, Pen::Cut), 3);
         assert!(d.lines.iter().all(|l| l.a[0] <= 4.0 + 1e-9 && l.b[0] <= 4.0 + 1e-9), "{:?}", d.lines);
+    }
+
+    #[test]
+    fn a_title_looks_as_its_type_has_it_and_goes_where_its_view_goes() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Blad");
+        doc.place_plan(&sheet, &plan).unwrap();
+        doc.put_placed(&sheet, 0, [0.09, 0.12]);
+        let render = |doc: &Document| sheet_drawing(doc, &sheet, &|_| None, &|_| vec![], &|_, _| Rules::default()).unwrap();
+        let name = doc.view_name(&plan).unwrap().to_owned();
+        let at = |d: &Drawing2d, words: &str| d.texts.iter().find(|t| t.text == words).map(|t| t.at);
+        let plain = render(&doc);
+        let first = at(&plain, &name).unwrap();
+        // moved, it keeps its distance to the view when that moves
+        assert!(doc.move_placed_title(&sheet, 0, [0.02, -0.01]));
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.02, first[1] - 0.01]));
+        doc.put_placed(&sheet, 0, [0.19, 0.17]);
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.12, first[1] + 0.04]));
+        // a type with a line under the name, and one without the scale
+        assert!(!doc.set_placed_title_type(&sheet, 0, "No such type"));
+        assert!(doc.set_placed_title_type(&sheet, 0, "With line"));
+        let lined = render(&doc);
+        assert_eq!(lined.lines.len(), plain.lines.len() + 1);
+        let scale = format!("1:{}", doc.sheet(&sheet).unwrap().views[0].scale);
+        assert!(at(&lined, &scale).is_some());
+        // kept in the file, with a type taken away there staying away
+        assert!(doc.remove_view_title_type("Name only"));
+        doc.set_view_title_type(crate::document::ViewTitleType { name: "Large".into(), size: 0.005, scale_size: 0.0, line: 0.5 });
+        doc.set_placed_title_type(&sheet, 0, "Large");
+        let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut reopened = Document::default();
+        reopened.add_level("Begane grond", 0.0).unwrap();
+        reopened.adopt_ifcx(&nodes);
+        assert_eq!(reopened.sheet(&sheet).unwrap().views, doc.sheet(&sheet).unwrap().views);
+        assert_eq!(reopened.view_title_types(), doc.view_title_types());
+        let large = render(&reopened);
+        assert!(at(&large, &scale).is_none());
+        assert_eq!(large.texts.iter().find(|t| t.text == name).unwrap().height, 0.005);
+        // named otherwise the title follows; removed, it is of the standard type
+        assert!(reopened.rename_view_title_type("Large", "Office"));
+        assert_eq!(reopened.sheet(&sheet).unwrap().views[0].title_type.as_deref(), Some("Office"));
+        assert!(reopened.remove_view_title_type("Office") && !reopened.remove_view_title_type("Standard"));
+        assert!(at(&render(&reopened), &scale).is_some());
     }
 
     #[test]

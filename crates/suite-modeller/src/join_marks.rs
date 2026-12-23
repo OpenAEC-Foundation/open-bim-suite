@@ -1,6 +1,7 @@
 //! The marks of joins: a small diamond where the members of a join of modelled linear elements
 //! meet. A click on one selects its join, so a mitre or a butt (which has no body of its own)
-//! can be picked as an end plate can by its plate. A fitting between service runs (a bend, a tee,
+//! can be picked as an end plate can by its plate. They show only with a member of the join
+//! selected, or the join itself: the model is not covered in marks. A fitting between service runs (a bend, a tee,
 //! a transition) is a body of its own and is picked by it: it gets a mark only while selected,
 //! so a network of pipes is not hidden under its marks. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
@@ -36,7 +37,7 @@ pub struct JoinMarks {
 
 #[easy_ext::ext(JoinMarksExt)]
 pub impl App {
-    /// The marks of the modelled joins; none while a tool or edit mode is on.
+    /// The marks of the joins of what is selected; none while a tool or edit mode is on.
     fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
         if self.models.iter().any(|entry| Some(entry.model.id) == self.modeller.shown && !entry.visible) {
             return None;
@@ -68,7 +69,8 @@ pub impl App {
         let picked = self.selected_modelled();
         let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
             let selected = picked.contains(&id);
-            (within(at) && (selected || !fitting)).then_some((id, at, selected))
+            let of_picked = || !fitting && matches!(self.modeller.model.get(id).map(|e| &e.shape), Some(Shape::Connection(c)) if c.members().any(|m| picked.contains(&m)));
+            (within(at) && (selected || of_picked())).then_some((id, at, selected))
         }).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
     }

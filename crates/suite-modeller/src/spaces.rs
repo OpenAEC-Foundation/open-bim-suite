@@ -51,7 +51,7 @@ pub struct Space {
 pub use crate::app::kinds::modeller::spaces::Room;
 
 /// Whether `p` lies inside `ring`.
-fn inside(ring: &[DVec2], p: DVec2) -> bool {
+pub fn inside(ring: &[DVec2], p: DVec2) -> bool {
     let n = ring.len();
     let mut within = false;
     for k in 0..n {
@@ -171,7 +171,7 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
                 let p = if end == 0 { ends[i].0 } else { ends[i].1 };
                 let t = (p - c).dot(r) / (length * length);
                 let foot = c + r * t;
-                if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].half + REACH {
+                if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
                     if end == 0 {
                         ends[i].0 = foot;
                     } else {
@@ -332,9 +332,14 @@ pub impl App {
         // the walls of each level (those on none together), with the height they stand at
         let mut by_level: Vec<(Option<String>, f64, Vec<Bound>)> = Vec::new();
         for e in self.modeller.model.iter() {
+            let mut reach = 0.0_f64;
             let (a, b, base, half) = match e.shape_in_project(&grid) {
                 Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => (start, end, base, p.total_thickness() / 2.0),
-                Shape::System(s) if !s.lies() => (s.start, s.end, s.base, s.member.max_element() / 2.0),
+                Shape::System(s) if !s.lies() => {
+                    let layers = s.system_type.iter().flat_map(|t| &t.layers);
+                    reach = layers.map(|l| l.offset.abs() + l.depth() / 2.0).fold(0.0, f64::max);
+                    (s.start, s.end, s.base, s.member.max_element() / 2.0)
+                }
                 // a door or a window closes the gap it stands in as a wall does: one placed
                 // between the ends of two walls (and not in a wall) does not leave the room open
                 Shape::Point(bim_core::PointDef { at, rotation, size, opening: Some(_), .. }) => {
@@ -343,7 +348,7 @@ pub impl App {
                 }
                 _ => continue,
             };
-            let bound = Bound { a, b, half };
+            let bound = Bound { a, b, half, reach: reach.max(half) };
             match by_level.iter_mut().find(|(level, ..)| *level == e.level) {
                 Some((_, _, walls)) => walls.push(bound),
                 None => by_level.push((e.level.clone(), base, vec![bound])),
@@ -479,9 +484,25 @@ pub impl App {
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         let bar_words = self.bar_words();
+        // the workshop's drawings of an element, made once for all the views that show one
+        let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::widgets::standalone_language());
+        let workshop: std::cell::RefCell<std::collections::HashMap<u64, Vec<crate::drawing2d::Drawing2d>>> = Default::default();
+        let named = |key: &str| library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
         self.document.set_plan_tags(|plan| {
             if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words) {
                 return table;
+            }
+            if plan.presentation["schedule"]["of"] == "element" {
+                let of = &plan.presentation["schedule"];
+                let (Some(id), Some(part)) = (of["element"].as_u64(), of["part"].as_str()) else { return Default::default() };
+                let Some(element) = model.get(bim_core::ElementId(id)) else { return Default::default() };
+                let mut made = workshop.borrow_mut();
+                let drawings = made.entry(id).or_insert_with(|| crate::element_drawing::element_drawings(model, element, &named));
+                let Some(drawing) = drawings.iter().find(|d| crate::element_drawing::part_of(d, element) == part) else { return Default::default() };
+                let marks = crate::element_drawing::marks(drawing, element);
+                plan.crop = Some((marks.lo, marks.hi));
+                plan.symbol_pens = marks.pens;
+                return (marks.notes, marks.lines);
             }
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
@@ -642,7 +663,7 @@ mod tests {
     use super::*;
 
     fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     fn areas(bounds: &[Bound]) -> Vec<f64> {
@@ -654,7 +675,7 @@ mod tests {
     #[test]
     fn a_cavity_is_no_space_and_a_thin_wall_going_on_as_a_thick_one_steps_the_outline() {
         let leaf = |x0: f64, y0: f64, x1: f64, y1: f64, half: f64| {
-            [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))].map(|(a, b)| Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half })
+            [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))].map(|(a, b)| Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half, reach: half })
         };
         // an outer leaf round an inner leaf, a cavity of 5 cm between them: one room, not a
         // second one around it
@@ -662,14 +683,14 @@ mod tests {
         house.extend(leaf(0.2, 0.2, 5.8, 3.8, 0.1));
         assert_eq!(areas(&house), vec![5.4 * 3.4]);
         // and with a tie across the cavity, which makes a closed strip of it
-        house.push(Bound { a: DVec2::new(0.0, 2.0), b: DVec2::new(0.2, 2.0), half: 0.05 });
-        house.push(Bound { a: DVec2::new(6.0, 2.0), b: DVec2::new(5.8, 2.0), half: 0.05 });
+        house.push(Bound { a: DVec2::new(0.0, 2.0), b: DVec2::new(0.2, 2.0), half: 0.05, reach: 0.05 });
+        house.push(Bound { a: DVec2::new(6.0, 2.0), b: DVec2::new(5.8, 2.0), half: 0.05, reach: 0.05 });
         assert_eq!(areas(&house), vec![5.4 * 3.4]);
         // a side of two walls in one line, 100 and 300 thick: the outline steps, it does not
         // shoot away to where the two faces would cross
         let mut room = vec![wall((6.0, 0.0), (6.0, 4.0)), wall((6.0, 4.0), (0.0, 4.0)), wall((0.0, 4.0), (0.0, 0.0))];
-        room.push(Bound { a: DVec2::new(0.0, 0.0), b: DVec2::new(3.0, 0.0), half: 0.05 });
-        room.push(Bound { a: DVec2::new(3.0, 0.0), b: DVec2::new(6.0, 0.0), half: 0.15 });
+        room.push(Bound { a: DVec2::new(0.0, 0.0), b: DVec2::new(3.0, 0.0), half: 0.05, reach: 0.05 });
+        room.push(Bound { a: DVec2::new(3.0, 0.0), b: DVec2::new(6.0, 0.0), half: 0.15, reach: 0.15 });
         let found = regions(&room);
         assert_eq!(found.len(), 1);
         assert!(found[0].iter().all(|p| p.x > 0.0 && p.x < 6.0 && p.y > 0.0 && p.y < 4.0), "{:?}", found[0]);

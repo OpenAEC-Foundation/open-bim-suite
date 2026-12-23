@@ -2617,6 +2617,19 @@
     "Floor system": "Système de plancher",
     "Ceiling system": "Système de faux plafond",
     "Roof system": "Système de toiture",
-    "Rafters and joists": "Chevrons et solives"
+    "Rafters and joists": "Chevrons et solives",
+    "View title": "Titre de vue",
+    "The title belongs to its view and goes along when that moves.": "Le titre appartient à sa vue et la suit quand elle est déplacée.",
+    "This element has no element drawing.": "Cet élément n'a pas de plan d'élément.",
+    "Element drawings on sheets": "Plans d'éléments sur feuilles",
+    "No type": "Aucun type",
+    "Height of the name [mm on paper]": "Hauteur du nom [mm sur papier]",
+    "Height of the scale [mm on paper; 0: none]": "Hauteur de l'échelle [mm sur papier ; 0 : aucune]",
+    "Laying plan on a sheet": "Plan de pose sur feuille",
+    "Line under the name [mm; 0: none]": "Ligne sous le nom [mm ; 0 : aucune]",
+    "Back under the view": "Remettre sous la vue",
+    "Leave out the title": "Omettre le titre",
+    "Type of the title": "Type du titre",
+    "sheets with element drawings": "feuilles de plans d'éléments"
   }
 }

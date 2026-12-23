@@ -2617,6 +2617,19 @@
     "Floor system": "Sistema de forjado",
     "Ceiling system": "Sistema de techo",
     "Roof system": "Sistema de cubierta",
-    "Rafters and joists": "Pares y vigas"
+    "Rafters and joists": "Pares y vigas",
+    "View title": "Título de vista",
+    "The title belongs to its view and goes along when that moves.": "El título pertenece a su vista y la sigue cuando esta se mueve.",
+    "This element has no element drawing.": "Este elemento no tiene plano de elemento.",
+    "Element drawings on sheets": "Planos de elementos en láminas",
+    "No type": "Sin tipo",
+    "Height of the name [mm on paper]": "Altura del nombre [mm en papel]",
+    "Height of the scale [mm on paper; 0: none]": "Altura de la escala [mm en papel; 0: ninguna]",
+    "Laying plan on a sheet": "Plano de colocación en lámina",
+    "Line under the name [mm; 0: none]": "Línea bajo el nombre [mm; 0: ninguna]",
+    "Back under the view": "Volver bajo la vista",
+    "Leave out the title": "Omitir el título",
+    "Type of the title": "Tipo del título",
+    "sheets with element drawings": "láminas con planos de elementos"
   }
 }

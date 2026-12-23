@@ -1602,6 +1602,7 @@ pub impl App {
             // the plan its slabs are laid from
             let label = l.text("Legplan…", "Laying plan…");
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, label));
+            rows = rows.push(sheets_button(p, l.text("Legplan op blad", "Laying plan on a sheet"), l));
         }
         if let (false, Some((openings, _))) = (lying, openings_of(&shape)) {
             for i in 0..openings.len() {
@@ -1660,7 +1661,7 @@ pub impl App {
                 rows = rows.push(add);
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
-                rows = rows.push(draw);
+                rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
             }
         }
         // a run, a fitting or an appliance of the building services: its connectors and its network
@@ -1675,6 +1676,11 @@ pub impl App {
         rows = rows.push(prop_row(p, l.text("Basiselement", "Base element").to_string(), base.to_string()));
         Some(rows.into())
     }
+}
+
+/// The button that puts the workshop's drawings of the selected system on sheets of the project.
+fn sheets_button(p: Palette, label: &'static str, l: Language) -> iced::Element<'static, Message> {
+    a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementSheets(l)), a11y::Role::Button, label).into()
 }
 
 /// A value to type in: its label, and a field that sends what is typed.

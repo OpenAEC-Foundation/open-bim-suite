@@ -141,7 +141,7 @@ pub impl App {
         body = body.push(self.view_group_header(p, "view-root", l.text("Weergaven", "Views")));
         if !self.collapsed_view_groups.contains("view-root") {
             for kind in PlanKind::ALL {
-                let mut plans: Vec<_> = document.plans().iter().filter(|plan| plan.kind == kind).collect();
+                let mut plans: Vec<_> = document.plans().iter().filter(|plan| plan.kind == kind && !self.is_workshop_view(&plan.path)).collect();
                 if plans.is_empty() && kind != PlanKind::Floor {
                     continue;
                 }

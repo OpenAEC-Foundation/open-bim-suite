@@ -5948,7 +5948,7 @@ pub mod spaces {
 
 
     pub fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     pub fn areas(bounds: &[Bound]) -> Vec<f64> {
@@ -8543,7 +8543,13 @@ pub mod modeller_lib {
         assert_eq!(joins.len(), 1, "the chained beams meet at a corner");
         let joint = joins[0].id;
         assert!(matches!(&joins[0].shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre));
-        // its mark at the corner, at the beams' height
+        // nothing selected: no mark over the model; a member selected: the mark of its join, at the
+        // corner and at the beams' height
+        app.sel.clear();
+        app.selection_changed();
+        assert!(app.join_marks(iced::Color::BLACK, iced::Color::WHITE).is_none());
+        let member = app.modeller.model.iter().find(|e| e.base() != bim_core::BaseKind::Connection).unwrap().id;
+        app.select_modelled(member);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert_eq!(marks.marks.len(), 1);
         assert!((marks.marks[0].1 - Vec3::new(4.0, 0.0, 2.8)).length() < 1e-4, "{}", marks.marks[0].1);
@@ -9953,7 +9959,7 @@ pub mod spaces_more3 {
 
 
     fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     fn areas(bounds: &[Bound]) -> Vec<f64> {

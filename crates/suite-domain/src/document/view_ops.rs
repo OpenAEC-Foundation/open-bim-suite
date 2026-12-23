@@ -31,7 +31,7 @@ impl Document {
             name = format!("{base} ({n})");
         }
         let path = self.new_path("plan", level);
-        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -379,6 +379,7 @@ impl Document {
             p.symbol_fills.clear();
             p.corner_labels = false;
             p.office_symbol_lines = 0;
+            p.symbol_pens.clear();
             (p.tags, p.symbols) = of(p);
             // what its colour scheme says stays
             let legend = p.scheme_notes.clone();
@@ -459,6 +460,12 @@ impl Document {
         let mut pens: Vec<_> = starts.iter().enumerate().map(|(i, &(at, rgb, width))| (at..starts.get(i+1).map_or(count, |p| p.0), rgb, width)).collect();
         if let Some(plan) = self.plan(path).filter(|p| p.office_symbol_lines > 0) {
             pens.push((count..count + plan.office_symbol_lines, [0,0,0], 0.18));
+        } else if let Some(plan) = self.plan(path) {
+            let mut from = count;
+            for &(lines, width) in &plan.symbol_pens {
+                pens.push((from..from + lines, [0,0,0], width));
+                from += lines;
+            }
         }
         pens
     }

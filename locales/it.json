@@ -2617,6 +2617,19 @@
     "Floor system": "Sistema di solaio",
     "Ceiling system": "Sistema di controsoffitto",
     "Roof system": "Sistema di copertura",
-    "Rafters and joists": "Travetti e travi"
+    "Rafters and joists": "Travetti e travi",
+    "View title": "Titolo della vista",
+    "The title belongs to its view and goes along when that moves.": "Il titolo appartiene alla sua vista e la segue quando viene spostata.",
+    "This element has no element drawing.": "Questo elemento non ha un disegno di elemento.",
+    "Element drawings on sheets": "Disegni di elementi su tavole",
+    "No type": "Nessun tipo",
+    "Height of the name [mm on paper]": "Altezza del nome [mm su carta]",
+    "Height of the scale [mm on paper; 0: none]": "Altezza della scala [mm su carta; 0: nessuna]",
+    "Laying plan on a sheet": "Schema di posa su tavola",
+    "Line under the name [mm; 0: none]": "Linea sotto il nome [mm; 0: nessuna]",
+    "Back under the view": "Di nuovo sotto la vista",
+    "Leave out the title": "Ometti il titolo",
+    "Type of the title": "Tipo del titolo",
+    "sheets with element drawings": "tavole con disegni di elementi"
   }
 }

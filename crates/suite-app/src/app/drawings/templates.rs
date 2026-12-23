@@ -191,6 +191,12 @@ impl App {
         groups.iter().find(|g| name.strip_prefix(&group_title(g)).is_some_and(|rest| rest.starts_with(" · "))).map(|g| g.id)
     }
 
+    /// Whether view `path` is a drawing the workshop makes an element from: it stands on its sheet
+    /// and not between the floor plans.
+    pub fn is_workshop_view(&self, path: &str) -> bool {
+        self.document.view_presentation(path)["schedule"]["of"] == "element"
+    }
+
     /// The group or assembly sheet `path` is a drawing of: the one all its views are of.
     pub fn assembly_of_sheet(&self, path: &str) -> Option<u64> {
         let sheet = self.document.sheet(path)?;

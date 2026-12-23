@@ -2633,6 +2633,19 @@
     "Floor system": "Deckensystem",
     "Ceiling system": "Unterdeckensystem",
     "Roof system": "Dachsystem",
-    "Rafters and joists": "Sparren und Balken"
+    "Rafters and joists": "Sparren und Balken",
+    "View title": "Ansichtstitel",
+    "The title belongs to its view and goes along when that moves.": "Der Titel gehört zu seiner Ansicht und geht mit, wenn diese verschoben wird.",
+    "This element has no element drawing.": "Dieses Element hat keine Elementzeichnung.",
+    "Element drawings on sheets": "Elementzeichnungen auf Blätter",
+    "No type": "Kein Typ",
+    "Height of the name [mm on paper]": "Höhe des Namens [mm auf Papier]",
+    "Height of the scale [mm on paper; 0: none]": "Höhe des Maßstabs [mm auf Papier; 0: keiner]",
+    "Laying plan on a sheet": "Verlegeplan auf Blatt",
+    "Line under the name [mm; 0: none]": "Linie unter dem Namen [mm; 0: keine]",
+    "Back under the view": "Zurück unter die Ansicht",
+    "Leave out the title": "Titel weglassen",
+    "Type of the title": "Typ des Titels",
+    "sheets with element drawings": "Blätter mit Elementzeichnungen"
   }
 }

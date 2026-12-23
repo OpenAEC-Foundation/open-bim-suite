@@ -2617,6 +2617,19 @@
     "Floor system": "Döşeme sistemi",
     "Ceiling system": "Asma tavan sistemi",
     "Roof system": "Çatı sistemi",
-    "Rafters and joists": "Mertekler ve kirişler"
+    "Rafters and joists": "Mertekler ve kirişler",
+    "View title": "Görünüş başlığı",
+    "The title belongs to its view and goes along when that moves.": "Başlık görünüşüne aittir ve görünüş taşınınca onunla birlikte gider.",
+    "This element has no element drawing.": "Bu elemanın eleman çizimi yok.",
+    "Element drawings on sheets": "Eleman çizimleri paftalarda",
+    "No type": "Tür yok",
+    "Height of the name [mm on paper]": "Adın yüksekliği [kâğıtta mm]",
+    "Height of the scale [mm on paper; 0: none]": "Ölçeğin yüksekliği [kâğıtta mm; 0: yok]",
+    "Laying plan on a sheet": "Döşeme planı paftada",
+    "Line under the name [mm; 0: none]": "Adın altındaki çizgi [mm; 0: yok]",
+    "Back under the view": "Görünüşün altına geri al",
+    "Leave out the title": "Başlığı kaldır",
+    "Type of the title": "Başlığın türü",
+    "sheets with element drawings": "eleman çizimli paftalar"
   }
 }

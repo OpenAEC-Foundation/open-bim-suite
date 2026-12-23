@@ -2436,7 +2436,9 @@ pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shap
     let mut start = 0;
     for (range, [r, g, b], width) in pens {
         draw(start..range.start, ink, base);
-        draw(range.clone(), Color::from_rgb8(*r, *g, *b), *width as f32 * px_per_mm);
+        // (black is the ink of the paper, which is light on a dark one)
+        let color = if [*r, *g, *b] == [0; 3] { ink } else { Color::from_rgb8(*r, *g, *b) };
+        draw(range.clone(), color, *width as f32 * px_per_mm);
         start = range.end;
     }
     draw(start..lines.len(), ink, base);

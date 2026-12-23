@@ -2617,6 +2617,19 @@
     "Floor system": "System stropowy",
     "Ceiling system": "System sufitowy",
     "Roof system": "System dachowy",
-    "Rafters and joists": "Krokwie i belki"
+    "Rafters and joists": "Krokwie i belki",
+    "View title": "Tytuł widoku",
+    "The title belongs to its view and goes along when that moves.": "Tytuł należy do swojego widoku i przesuwa się razem z nim.",
+    "This element has no element drawing.": "Ten element nie ma rysunku elementu.",
+    "Element drawings on sheets": "Rysunki elementów na arkuszach",
+    "No type": "Brak typu",
+    "Height of the name [mm on paper]": "Wysokość nazwy [mm na papierze]",
+    "Height of the scale [mm on paper; 0: none]": "Wysokość skali [mm na papierze; 0: brak]",
+    "Laying plan on a sheet": "Plan układania na arkuszu",
+    "Line under the name [mm; 0: none]": "Linia pod nazwą [mm; 0: brak]",
+    "Back under the view": "Z powrotem pod widok",
+    "Leave out the title": "Pomiń tytuł",
+    "Type of the title": "Typ tytułu",
+    "sheets with element drawings": "arkusze z rysunkami elementów"
   }
 }

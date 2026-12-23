@@ -194,6 +194,9 @@ pub struct PlanView {
     pub symbol_hits: Vec<SymbolHit>,
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
+    /// The widths of the lines it draws by itself, in their order: so many lines, so wide
+    /// (millimetres on paper). Lines past them have the usual width.
+    pub symbol_pens: Vec<(usize, f64)>,
     pub symbol_fills: Vec<Fill>,
     /// What its colour scheme (kept in its presentation) fills and says, made again from the model
     /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes

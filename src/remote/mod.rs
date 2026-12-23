@@ -617,6 +617,19 @@ pub impl App {
                 Ok(json!({ "lists": lists }))
             }
             #[cfg(not(target_arch = "wasm32"))]
+            "element_drawings" if a.get("sheets").and_then(|v| v.as_bool()).unwrap_or(false) => {
+                let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
+                let selection = a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false);
+                let only = if selection { self.selected_modelled() } else { Vec::new() };
+                if selection && only.is_empty() {
+                    return Err("nothing modelled is selected".into());
+                }
+                let sheets = self.element_sheets(&only, language);
+                if sheets.is_empty() {
+                    return Err("nothing to draw: element drawings are of framed systems, systems on a grid, floors, ceilings and roofs".into());
+                }
+                Ok(json!({ "sheets": sheets.iter().filter_map(|s| self.document.sheet(s)).map(|s| format!("{} {}", s.number, s.name)).collect::<Vec<_>>() }))
+            }
             "element_drawings" => {
                 let folder = a.get("folder").and_then(|v| v.as_str()).ok_or("folder is required")?;
                 let wanted = a.get("format").and_then(|v| v.as_str()).unwrap_or("pdf").to_ascii_lowercase();

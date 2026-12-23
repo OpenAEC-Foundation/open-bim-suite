@@ -8,6 +8,7 @@ pub mod docs;
 pub mod library;
 pub mod modeller;
 pub mod modeller_showcase;
+pub mod timber_house;
 pub mod piles;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub mod pointcloud;

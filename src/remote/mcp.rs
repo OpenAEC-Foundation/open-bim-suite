@@ -353,13 +353,14 @@ pub fn tools() -> Vec<Value> {
             }), &[], false),
         tool("hatch_standard", "The Modeller: the hatch standard the project's drawings hatch what is cut by: NEN 47 in colour (key openaec: the signs of NEN 47 on a colour, and more kinds of material; the one a project starts with) or NEN 47 (key nen47: the signs in black on the paper). Without a standard it lists them and says which is chosen; with one (its key or its name) it chooses that, as the list of the house style does, and the drawings follow.",
             json!({ "standard": { "type": "string", "description": "The standard to choose: nen47, openaec, or one of the project's own" } }), &[], false),
-        tool("element_drawings", "The Modeller: write the element drawings of the framed systems (timber frames, steel frames, metal stud walls) into a folder, as the Element drawings button of the properties panel does: for every prefab unit the drawing of its frame with its dimensions and the list of its members, then one of every layer with boards or battens. Of every framed system, or of the selected ones with selection: true. Returns the files written.",
+        tool("element_drawings", "The Modeller: write the element drawings of the framed systems (timber frames, steel frames, metal stud walls) into a folder, as the Element drawings button of the properties panel does: for every prefab unit the drawing of its frame with its dimensions and the list of its members, then one of every layer with boards or battens. Of every framed system, or of the selected ones with selection: true. Returns the files written. With sheets: true they are put on sheets of the project instead, one per prefab unit, and follow the model.",
             json!({
-                "folder": { "type": "string", "description": "The folder to write into (absolute); made when it is not there" },
+                "folder": { "type": "string", "description": "The folder to write into (absolute); made when it is not there. Needed unless sheets is true" },
+                "sheets": { "type": "boolean", "description": "Put the drawings on sheets of the project instead of writing files" },
                 "format": { "type": "string", "enum": ["pdf", "svg", "dxf", "dwg", "png", "ifccad"], "description": "pdf when left out" },
                 "selection": { "type": "boolean", "description": "Only the selected systems" },
                 "language": { "type": "string", "description": "The language of the material names: en, nl, de or fr" }
-            }), &["folder"], false),
+            }), &[], false),
         tool("open_drawing", "The project's own drawings: without a name, lists its floor plans, sections and elevations, and sheets; with one, opens that drawing in its tab (exact name, else the first that contains it).",
             json!({ "name": { "type": "string" } }), &[], false),
         tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them.",

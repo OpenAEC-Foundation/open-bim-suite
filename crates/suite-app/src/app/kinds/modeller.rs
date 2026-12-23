@@ -1981,6 +1981,8 @@ pub struct Bound {
     pub a: DVec2,
     pub b: DVec2,
     pub half: f64,
+    /// How far its layers reach from its axis: a wall that ends against its lining meets it.
+    pub reach: f64,
 }
 
 /// A name given to a space: it stands at a point, and the space around that point on its level

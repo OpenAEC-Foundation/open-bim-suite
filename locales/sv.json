@@ -2617,6 +2617,19 @@
     "Floor system": "Bjälklagssystem",
     "Ceiling system": "Undertakssystem",
     "Roof system": "Taksystem",
-    "Rafters and joists": "Takstolar och bjälkar"
+    "Rafters and joists": "Takstolar och bjälkar",
+    "View title": "Vytitel",
+    "The title belongs to its view and goes along when that moves.": "Titeln hör till sin vy och följer med när den flyttas.",
+    "This element has no element drawing.": "Detta element har ingen elementritning.",
+    "Element drawings on sheets": "Elementritningar på blad",
+    "No type": "Ingen typ",
+    "Height of the name [mm on paper]": "Namnets höjd [mm på papper]",
+    "Height of the scale [mm on paper; 0: none]": "Skalans höjd [mm på papper; 0: ingen]",
+    "Laying plan on a sheet": "Läggningsplan på blad",
+    "Line under the name [mm; 0: none]": "Linje under namnet [mm; 0: ingen]",
+    "Back under the view": "Tillbaka under vyn",
+    "Leave out the title": "Utelämna titeln",
+    "Type of the title": "Titelns typ",
+    "sheets with element drawings": "blad med elementritningar"
   }
 }

@@ -64,12 +64,17 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// A view being dragged over its sheet (the sheet, its index), or its title.
+    Placed(Arc<str>, usize),
+    PlacedTitle(Arc<str>, usize),
 }
 
 impl App {
     /// The field `message` types into, when it is one that takes every keystroke.
     pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
+            Message::MoveOnSheet(sheet, i, _) => Some(Typing::Placed(sheet.clone(), *i)),
+            Message::MoveTitle(sheet, i, _) => Some(Typing::PlacedTitle(sheet.clone(), *i)),
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
@@ -154,6 +159,10 @@ impl App {
             return;
         }
         let typing = self.step_typing.take();
+        self.look_at_setup();
+        if let Some(kept) = self.modeller.base.annotations.as_mut().filter(|kept| !self.document.sheets_are(kept)) {
+            self.document.note_sheets(Arc::make_mut(kept));
+        }
         let setup_changed = self.setup_changed();
         // a type that follows the general library is changed there, not here: a step that changed
         // one is taken back at once, with the elements that followed it, and the status says why
