@@ -159,6 +159,10 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
 pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let what = of["of"].as_str()?.to_string();
+    // a part of the drawing of a framed element, no table
+    if what == "element" && of["part"].is_string() {
+        return None;
+    }
     // of one element, or of those of a group
     let element = of["element"].as_u64().map(ElementId);
     let l = crate::app::widgets::standalone_language();
