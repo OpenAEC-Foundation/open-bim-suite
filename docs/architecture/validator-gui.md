@@ -72,6 +72,9 @@ Include the exact `name` with an `index` to reject a stale index if its label ch
 {"name":"Rule set","option":"NL BIM Basis ILS"}
 ```
 
+The Validator's rule set menu is in the pop-up that **Advanced** opens on the
+Clashes tab. Press that link first.
+
 The widget operation selects through the same callback that the open menu
 uses. The native popup itself is not opened. A dry run captures messages on
 a temporary widget tree and does not apply them to the live model.

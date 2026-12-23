@@ -3,11 +3,11 @@ use super::*;
 use iced::widget::column;
 
 /// The room between the rows of the panel, the same everywhere.
-const GAP: f32 = 8.0;
+pub(super) const GAP: f32 = 8.0;
 
 /// A button as wide as the widest of `sizes` while it says `label`: so a button that becomes
 /// another (Check into Stop) keeps its width, and buttons side by side can share one.
-fn sized_button<'a>(look: Look, label: &'a str, sizes: &[&'a str], kind: K, on_press: Option<Message>) -> Element<'a, Message> {
+pub(super) fn sized_button<'a>(look: Look, label: &'a str, sizes: &[&'a str], kind: K, on_press: Option<Message>) -> Element<'a, Message> {
     let size = look.text.body;
     // the widest words, unseen, give the width; the label lies centred over them
     let room = iced::widget::Column::with_children(sizes.iter().map(|s| text(*s).size(size).color(iced::Color::TRANSPARENT).into())).height(Length::Fixed((size * 1.3).ceil()));
@@ -21,7 +21,7 @@ fn sized_button<'a>(look: Look, label: &'a str, sizes: &[&'a str], kind: K, on_p
 
 /// A count in a soft pill: the tone's colour on a light wash of it, round at the ends. Warnings
 /// in a clear orange.
-fn pill<'a>(look: Look, label: impl ToString, tone: Option<Tone>) -> Element<'a, Message> {
+pub(super) fn pill<'a>(look: Look, label: impl ToString, tone: Option<Tone>) -> Element<'a, Message> {
     let color = match tone {
         Some(Tone::Warning) => iced::Color::from_rgb8(0xF9, 0x73, 0x16),
         Some(tone) => tone.color(look),
@@ -124,17 +124,38 @@ fn spec_tone(status: ValidationStatus, severity: Severity) -> Option<Tone> {
     })
 }
 
+/// The box a list lies in when it lies over the panel.
+pub(super) fn raised(look: Look) -> container::Style {
+    container::Style {
+        background: Some(iced::Background::Color(look.color.raised)),
+        border: iced::Border { color: look.color.border_strong, width: 1.0, radius: 4.0.into() },
+        shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
+        ..Default::default()
+    }
+}
+
+/// The way to the advanced settings, at the right of the buttons: a link, underlined.
+pub(super) fn advanced_link<'a>(look: Look, l: Language, event: Event) -> Element<'a, Message> {
+    let c = look.color;
+    let link = column![
+        text(l.text("Geavanceerd", "Advanced")).size(look.text.label).color(c.accent_text),
+        container(Space::new().width(Length::Fill).height(1)).style(move |_| container::Style { background: Some(iced::Background::Color(c.accent_text)), ..Default::default() }),
+    ]
+    .width(Length::Shrink);
+    let link = button(link).padding(0).style(|_, _| iced::widget::button::Style { background: None, ..Default::default() }).on_press(go(event));
+    named(link, Node::new(Role::Link, l.text("Geavanceerd", "Advanced")))
+}
+
 #[easy_ext::ext(ValidatorViewExt)]
 pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
     fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
         let state = &self.collab;
-        let count = |n: usize| if n == 0 { String::new() } else { format!(" {n}") };
         // what the panel does, on the bar that stands out: three to a bar
         // (the issues and work packages are the Collaborator's, the take-offs Take-off's)
         let tabs: Vec<(Tab, String)> = vec![
             (Tab::Checks, l.text("Controles", "Checks").to_string()),
-            (Tab::Clashes, format!("{}{}", l.text("Clashes", "Clashes"), count(state.clashes.iter().filter(|c| c.decision != Decision::Accepted).count()))),
+            (Tab::Clashes, l.text("Clashes", "Clashes").to_string()),
             (Tab::Compare, l.text("Vergelijken", "Compare").to_string()),
             (Tab::Colours, l.text("Kleuren", "Colours").to_string()),
             (Tab::Classes, l.text("Classificatie", "Classification").to_string()),
@@ -163,9 +184,12 @@ pub impl App {
             super::slide::slide_choice(look, super::slide::Weight::Setting, &choices, &tips, 4, state.on_click, |c| go(Event::OnClick(c))),
         ]
         .spacing(4);
-        // the check results enlarged: they take the panel, under what a click on them does
+        // the results enlarged: they take the panel, under what a click on them does
         if state.tab == Tab::Checks && state.results_full && !state.checked.is_empty() && !state.checking {
             return column![on_click, w::divider(look), self.collab_checks(look, l)].spacing(GAP).height(Length::Fill).into();
+        }
+        if state.tab == Tab::Clashes && self.clashes_full() {
+            return column![on_click, w::divider(look), self.collab_clashes(look, l)].spacing(GAP).height(Length::Fill).into();
         }
         // the app's own settings first, then what the panel does, then what it found
         let mut body = column![on_click, tabs, w::divider(look)].spacing(GAP);
@@ -173,13 +197,14 @@ pub impl App {
             body = body.push(row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center));
         }
         // with the advanced settings open, what they did is told there and not here
-        if !state.show_advanced {
+        let advanced = state.show_advanced || state.show_clash_advanced;
+        if !advanced {
             if let Some(notice) = self.collab_notice(look, l) {
                 body = body.push(notice);
             }
         }
-        // a check says it runs at its own buttons
-        if state.running && !state.show_advanced && !(state.tab == Tab::Checks && state.checking) {
+        // a check or a clash run says it runs at its own buttons
+        if state.running && !advanced && !(state.tab == Tab::Checks && state.checking) && !(state.tab == Tab::Clashes && state.clashing) {
             body = body.push(
                 row![w::secondary(look, if state.checking { l.text("Modelcontrole loopt…", "Checking models…") } else { l.text("Bezig…", "Working…") }).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Danger, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
             );
@@ -187,6 +212,9 @@ pub impl App {
         // the checks keep their buttons in place and scroll their results in a frame of their own
         if state.tab == Tab::Checks {
             return body.push(self.collab_checks(look, l)).height(Length::Fill).into();
+        }
+        if state.tab == Tab::Clashes {
+            return body.push(self.collab_clashes(look, l)).height(Length::Fill).into();
         }
         let content: Element<'_, Message> = match state.tab {
             Tab::Issues => self.collab_issues(look, l),
@@ -201,14 +229,15 @@ pub impl App {
         body.push(scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill)).height(Length::Fill).into()
     }
 
-    /// The rule set in use, to choose and to keep.
+    /// The rule set the clash settings change, to choose, to open one and to keep it.
     fn collab_rule_set<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
+        let shown = if state.show_clash_advanced { state.clash_edit } else { state.rule_set };
         let description = state.rules().map(|r| r.description.clone()).unwrap_or_default();
         column![
             w::mono_label(look, l.text("Regelset", "Rule set")),
             row![
-                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.iter().find(|c| c.0 == state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
+                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.iter().find(|c| c.0 == shown).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
                 w::button(look, l.text("Openen", "Open"), K::Quiet, D::Compact, None, Some(go(Event::Open(File::Rules)))),
                 w::button(look, l.text("Opslaan", "Save"), K::Quiet, D::Compact, None, Some(go(Event::SaveRules))),
             ]
@@ -543,16 +572,9 @@ pub impl App {
         if state.checking {
             buttons = buttons.push(w::secondary(look, l.text("Model wordt gecontroleerd…", "Checking model…")));
         }
-        // at the right of the buttons the way to one's own measures and rules: a link, underlined
-        let c = look.color;
-        let link = column![
-            text(l.text("Geavanceerd", "Advanced")).size(look.text.label).color(c.accent_text),
-            container(Space::new().width(Length::Fill).height(1)).style(move |_| container::Style { background: Some(iced::Background::Color(c.accent_text)), ..Default::default() }),
-        ]
-        .width(Length::Shrink);
-        let link = button(link).padding(0).style(|_, _| iced::widget::button::Style { background: None, ..Default::default() }).on_press(go(Event::ShowAdvanced(true)));
-        buttons = buttons.push(Space::new().width(Length::Fill)).push(named(link, Node::new(Role::Link, l.text("Geavanceerd", "Advanced"))));
-        list = list.push(self.check_models(look, l)).push(self.check_picker(look, l)).push(buttons);
+        // at the right of the buttons the way to one's own measures and rules
+        buttons = buttons.push(Space::new().width(Length::Fill)).push(advanced_link(look, l, Event::ShowAdvanced(true)));
+        list = list.push(self.model_ticks(look, l, !state.checking, |k| self.checks_model(k), Event::CheckModel)).push(self.check_picker(look, l)).push(buttons);
         if state.checking || state.checked.is_empty() {
             return list.into();
         }
@@ -568,18 +590,18 @@ pub impl App {
             || self.models.iter().enumerate().any(|(k, e)| self.checks_model(k) && ifc(e) && !state.checked.iter().any(|c| c.model == k))
     }
 
-    /// Which of the open models to check, each with a tick; none when there is but one, for
-    /// then there is nothing to choose. (Which models show is set on the ribbon's View tab.)
-    fn check_models<'a>(&'a self, look: Look, l: Language) -> Option<Element<'a, Message>> {
+    /// Which of the open models to check or to clash, each with a tick; none when there is but
+    /// one, for then there is nothing to choose. (Which models show is set on the ribbon's View
+    /// tab.) Not while a run goes (`free` is off): its results are for the models it began with.
+    fn model_ticks<'a>(&'a self, look: Look, l: Language, free: bool, ticked: impl Fn(usize) -> bool, event: fn(usize, bool) -> Event) -> Option<Element<'a, Message>> {
         if self.models.len() < 2 {
             return None;
         }
         let mut rows = column![].spacing(4);
         for (k, entry) in self.models.iter().enumerate() {
             let name = entry.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D");
-            // not while a check runs: its results are for the models it began with
-            let tick = (!self.collab.checking).then_some(move |on| go(Event::CheckModel(k, on)));
-            rows = rows.push(row![container(w::checkbox(look, name, self.checks_model(k), tick)).width(Length::Fill), w::secondary(look, entry.model.format.clone())].spacing(6).align_y(Alignment::Center));
+            let tick = free.then_some(move |on| go(event(k, on)));
+            rows = rows.push(row![container(w::checkbox(look, name, ticked(k), tick)).width(Length::Fill), w::secondary(look, entry.model.format.clone())].spacing(6).align_y(Alignment::Center));
         }
         // many models: their list scrolls in a few rows, so the results keep their room
         let rows: Element<'a, Message> = if self.models.len() > 6 { scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(140).into() } else { rows.into() };
@@ -592,23 +614,8 @@ pub impl App {
     /// Rule sets that only hold clash tests are the Clashes', not here.
     fn check_picker<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
-        let c = look.color;
         let ticked = state.check_set_places();
-        let names = ticked.iter().filter_map(|&k| state.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
         let open = state.check_sets_open;
-        let shown = row![
-            text(if names.is_empty() { l.text("Kies controles", "Choose checks").to_string() } else { names.clone() }).size(look.text.body).color(c.text).width(Length::Fill),
-            text(if open { "▴" } else { "▾" }).size(12).color(c.text_secondary),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-        let field = button(shown).width(Length::Fill).padding([5, 8]).on_press(go(Event::CheckSetsOpen(!open))).style(move |_, s| {
-            let mut style = p.row_button(s);
-            style.background = style.background.or(Some(iced::Background::Color(c.field)));
-            style.border = iced::Border { color: if open { c.accent } else { c.border_strong }, width: 1.0, radius: 4.0.into() };
-            style
-        });
         // in the order one thinks of them: the model checks, the standards (the IDS files and
         // the app's own ILS profile under them), the focus on rooms, one's own, and
         // last the IDS files loaded
@@ -619,31 +626,50 @@ pub impl App {
             _ if set.ils || !set.ids.is_empty() => 1,
             _ => 0,
         };
-        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|(_, set)| asks_checks(set)).collect();
+        // (a check of which everything was switched off stays, to switch it on again)
+        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|&(k, set)| asks_checks(set) || state.built_in_sets.get(k).is_some_and(asks_checks)).collect();
         shown.sort_by_key(|&(k, set)| (kind(k, set), k));
         let mut sets = column![].spacing(GAP);
         for (k, set) in shown {
-            // (a loaded file can be taken out again)
-            let out = state.loaded_ids.contains(&k).then(|| w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k)))));
+            // (a loaded file can be taken out again; another check, once ticked, changed)
+            let (asks, on) = (asks_checks(set), ticked.contains(&k));
+            let act = if state.loaded_ids.contains(&k) {
+                Some(w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k)))))
+            } else {
+                (on || !asks).then(|| w::button(look, l.text("Aanpassen", "Edit"), K::Quiet, D::Compact, None, (!state.running).then(|| go(Event::EditSet(k)))))
+            };
             sets = sets.push(column![
-                row![container(w::checkbox(look, &set.name, ticked.contains(&k), Some(move |on| go(Event::CheckSet(k, on))))).width(Length::Fill)].push(out).spacing(6).align_y(Alignment::Center),
+                row![container(w::checkbox(look, &set.name, asks && on, asks.then_some(move |on| go(Event::CheckSet(k, on))))).width(Length::Fill)].push(act).spacing(6).align_y(Alignment::Center),
                 container(w::secondary(look, set.description.clone())).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }),
             ].spacing(2));
         }
+        self.set_picker(look, l.text("Controles", "Checks"), l.text("Kies controles", "Choose checks"), &ticked, open, Event::CheckSetsOpen, sets)
+    }
+
+    /// A field that says which rule sets are ticked and opens into `sets`, the list to tick them
+    /// in, under its heading `label`; `hint` while none is ticked.
+    fn set_picker<'a>(&'a self, look: Look, label: &'a str, hint: &str, ticked: &[usize], open: bool, event: fn(bool) -> Event, sets: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+        let p = self.theme.palette();
+        let c = look.color;
+        let names = ticked.iter().filter_map(|&k| self.collab.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+        let shown = row![
+            text(if names.is_empty() { hint.to_string() } else { names.clone() }).size(look.text.body).color(c.text).width(Length::Fill),
+            text(if open { "▴" } else { "▾" }).size(12).color(c.text_secondary),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        let field = button(shown).width(Length::Fill).padding([5, 8]).on_press(go(event(!open))).style(move |_, s| {
+            let mut style = p.row_button(s);
+            style.background = style.background.or(Some(iced::Background::Color(c.field)));
+            style.border = iced::Border { color: if open { c.accent } else { c.border_strong }, width: 1.0, radius: 4.0.into() };
+            style
+        });
         // as high as the list is; it scrolls only when the window has no room for it
         let list = container(scrollable(container(sets).padding(iced::Padding { top: 8.0, bottom: 8.0, left: 8.0, right: 14.0 })).height(Length::Shrink))
             .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(c.raised)),
-                border: iced::Border { color: c.border_strong, width: 1.0, radius: 4.0.into() },
-                shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
-                ..Default::default()
-            });
-        let field = named(field, Node::new(Role::ComboBox, l.text("Controles", "Checks")).value(names).expanded(open));
-        column![
-            w::mono_label(look, l.text("Controles", "Checks")),
-            super::dropdown::dropdown(field, list.into(), open, go(Event::CheckSetsOpen(false))),
-        ]
+            .style(move |_| raised(look));
+        let field = named(field, Node::new(Role::ComboBox, label).value(names).expanded(open));
+        column![w::mono_label(look, label), super::dropdown::dropdown(field, list.into(), open, go(event(false)))]
         .spacing(4)
         .into()
     }
@@ -670,10 +696,15 @@ pub impl App {
     fn check_advanced<'a>(&'a self, look: Look, l: Language, close_icon: &'static str) -> Element<'a, Message> {
         let state = &self.collab;
         let rules = state.custom_rules();
-        let mut list = column![w::secondary(look, l.text(
-            "Wat je hier instelt komt in je eigen controle Aangepast. Die staat daarna in de lijst Controles. Elke aangevinkte controle toetst met haar eigen maten; bij elke bevinding staat bij welke controle hij hoort.",
-            "What you set here goes into your own check Custom. It is then in the Checks list. Each ticked check tests with its own measures; each finding says which check it belongs to.",
-        ))]
+        let edited = state.edit_set.and_then(|k| state.rule_sets.get(k)).map(|r| r.name.as_str());
+        let mut list = column![match edited {
+            // another rule set than one's own: the title says which
+            Some(_) => w::secondary(look, l.text("Je past deze controle zelf aan.", "You are changing this check itself.")),
+            None => w::secondary(look, l.text(
+                "Wat je hier instelt komt in je eigen controle Aangepast. Die staat daarna in de lijst Controles. Elke aangevinkte controle toetst met haar eigen maten; bij elke bevinding staat bij welke controle hij hoort.",
+                "What you set here goes into your own check Custom. It is then in the Checks list. Each ticked check tests with its own measures; each finding says which check it belongs to.",
+            )),
+        }]
         .spacing(GAP);
         // what the pop-up did (bSDD's properties added, an IDS saved) is told in it
         if let Some(notice) = self.collab_notice(look, l) {
@@ -682,6 +713,14 @@ pub impl App {
         if state.running {
             list = list.push(w::secondary(look, l.text("Bezig…", "Working…")));
         }
+        // the checks the app has built in, and the IDS files of the rule set
+        list = list.push(w::mono_label(look, l.text("Ingebouwde controles", "Built-in checks")));
+        list = list.push(w::checkbox(look, l.text("Modelcontroles", "Model checks"), rules.is_some_and(|r| r.model_checks), Some(|on| go(Event::ModelChecks(on)))));
+        list = list.push(w::checkbox(look, l.text("BIM basis ILS: profiel", "BIM basis ILS: profile"), rules.is_some_and(|r| r.ils), Some(|on| go(Event::Ils(on)))));
+        for (k, path) in rules.map(|r| r.ids.as_slice()).unwrap_or_default().iter().enumerate() {
+            list = list.push(row![w::body(look, format!("IDS · {}", crate::collab::rules::ids_name(path))).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::DropIds(k))))].spacing(6).align_y(Alignment::Center));
+        }
+        list = list.push(w::divider(look));
         // the measures of rooms, doors, escape routes and fire
         let rooms_on = rules.is_some_and(|r| r.rooms.on);
         list = list.push(w::mono_label(look, l.text("Ruimtes, deuren, vluchtwegen en brand", "Rooms, doors, escape routes and fire")));
@@ -745,7 +784,7 @@ pub impl App {
         let body = scrollable(container(list).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO })).height(Length::Shrink);
         // Done keeps it, the cross throws what was changed away
         let done = go(Event::ShowAdvanced(false));
-        w::dialog(look, l.text("Geavanceerde controles", "Advanced checks"), close_icon, Some(go(Event::DropAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
+        w::dialog(look, edited.unwrap_or(l.text("Geavanceerde controles", "Advanced checks")), close_icon, Some(go(Event::DropAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
     }
 
     /// The class of an own rule, picked: from the classes of the open model (with how many
@@ -1140,7 +1179,7 @@ pub impl App {
             let place = checked.model;
             let line = row![
                 text(if folded { "▸" } else { "▾" }).size(20).line_height(1.0).color(look.color.text).width(18),
-                w::heading(look, checked.name.clone(), 13.0).width(Length::Fill),
+                w::heading(look, checked.name.clone(), 13.0).wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill),
             ]
             .push((bad > 0).then(|| pill(look, bad, Some(worst))))
             .spacing(6)
@@ -1159,13 +1198,6 @@ pub impl App {
             };
             if !report.ids_title.is_empty() {
                 list = list.push(w::secondary(look, format!("IDS · {}", report.ids_title)));
-            }
-            if let Some(m) = &report.model {
-                // (what there is none of goes unsaid)
-                let mut facts = vec![format!("{} {}", m.element_count, l.text("elementen", "elements"))];
-                facts.extend((m.proxy_count > 0).then(|| format!("{} proxy", m.proxy_count)));
-                facts.extend((m.without_storey > 0).then(|| format!("{} {}", m.without_storey, l.text("zonder bouwlaag", "without storey"))));
-                list = list.push(w::secondary(look, facts.join(" · ")));
             }
             let mut any = false;
             for (s, spec) in report.specifications.iter().enumerate() {
@@ -1306,455 +1338,6 @@ pub impl App {
         // the head stays, the cards scroll under it, and nothing of the panel above
         let cards = scrollable(container(list).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill);
         column![head, cards].spacing(GAP).width(Length::Fill).height(Length::Fill).into()
-    }
-
-    fn collab_clashes<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
-        let state = &self.collab;
-        let p = self.theme.palette();
-        let everything = l.text("alles", "everything");
-        let mut list = column![self.collab_rule_set(look, l)].spacing(6);
-        // the tests and the matrix fold away, so the clashes found show
-        let open = state.show_tests;
-        let fold = row![text(if open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::heading(look, l.text("Clashtests en disciplinematrix", "Clash tests and discipline matrix"), 13.0)].spacing(6).align_y(Alignment::Center);
-        list = list.push(named(button(fold).width(Length::Fill).padding([3, 0]).style(move |_, s| p.row_button(s)).on_press(go(Event::ShowTests(!open))), Node::new(Role::Button, l.text("Clashtests en disciplinematrix", "Clash tests and discipline matrix")).value(if open { "open" } else { "closed" })));
-        if let Some(rules) = state.rules().filter(|_| open) {
-            for (k, rule) in rules.clashes.iter().enumerate() {
-                let amount = state.amounts.get(k).map(String::as_str).unwrap_or("");
-                let kind_choices: &'static [KindChoice] = if l == Language::Dutch { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
-                list = list.push(
-                    column![
-                        row![
-                            container(w::checkbox(look, &rule.name, rule.on, Some(move |on| go(Event::ClashOn(k, on))))).width(Length::Fill),
-                            w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveClashRule(k)))),
-                        ]
-                        .align_y(Alignment::Center),
-                        {
-                            // each side to choose; one a file set otherwise shows as it is
-                            let side = |first: bool| {
-                                let now = if first { &rule.a } else { &rule.b };
-                                let picked = state.sides.iter().find(|s| &s.selector == now).cloned();
-                                let known = picked.is_some();
-                                let list: Element<'a, Message> = w::select_named(look, if first { l.text("Eerste groep", "First group") } else { l.text("Tweede groep", "Second group") }, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
-                                let mut col = column![container(list).width(Length::Fill)].spacing(1).width(Length::FillPortion(1));
-                                if !known {
-                                    col = col.push(w::secondary(look, now.summary(everything)));
-                                }
-                                col
-                            };
-                            row![side(true), w::secondary(look, "×"), side(false)].spacing(4).align_y(Alignment::Start)
-                        },
-                        row![
-                            named(
-                                container(w::select(look, kind_choices, kind_choices.iter().find(|c| c.kind == rule.kind).copied(), move |c: KindChoice| go(Event::ClashKindOf(k, c.kind)), D::Compact)).width(Length::FillPortion(1)),
-                                Node::new(Role::ComboBox, format!("{} {}", rule.name, l.text("Soort regel", "Rule kind"))).value(kind_choices.iter().find(|c| c.kind == rule.kind).map_or("", |c| c.label)),
-                            ),
-                            Space::new().width(Length::Fill),
-                            container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64),
-                            w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" }),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        named(
-                            w::checkbox(look, l.text("Alleen tussen modellen", "Only between models"), rule.between_models, Some(move |on| go(Event::ClashBetween(k, on)))),
-                            Node::new(Role::CheckBox, format!("{} {}", rule.name, l.text("Alleen tussen modellen", "Only between models"))).checked(rule.between_models),
-                        ),
-                        row![
-                            w::secondary(look, l.text("Bouwlagen", "Storeys")).width(96),
-                            container(w::text_field(look, l.text("alle; bijv. 00*, 01*", "all; e.g. 00*, 01*"), &rule.storeys, Some(move |t| go(Event::ClashStoreys(k, t))), D::Compact, None)).width(Length::Fill),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        row![
-                            w::secondary(look, l.text("Eigenschap", "Property")).width(96),
-                            container(w::text_field(look, l.text("naam, bijv. LoadBearing", "name, e.g. LoadBearing"), &rule.property, Some(move |t| go(Event::ClashProperty(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
-                            container(w::text_field(look, l.text("waarde, * voor iets", "value, * for any"), &rule.value, Some(move |t| go(Event::ClashValue(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        row![
-                            w::secondary(look, l.text("Te zien", "To be seen")).width(96),
-                            container(w::text_field(look, "*exit*, *vlucht*", &rule.sight_names, (rule.kind == ClashKind::Sight).then_some(move |t| go(Event::ClashSightNames(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
-                            container(w::text_field(look, "%", state.sight_shares.get(k).map(String::as_str).unwrap_or(""), (rule.kind == ClashKind::Sight).then_some(move |t| go(Event::ClashSightShare(k, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                            w::secondary(look, l.text("% zonder zicht", "% out of sight")),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        row![
-                            w::secondary(look, l.text("Behalve", "Except")).width(96),
-                            container(w::text_field(look, "class:IfcWall* & !name:*buiten*; layer:Temp*", &rule.except, Some(move |t| go(Event::ClashExcept(k, t))), D::Compact, None)).width(Length::Fill),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        row![
-                            w::secondary(look, l.text("Uitkomst van", "Found by")).width(96),
-                            container(w::text_field(look, l.text("eerste zijde: eerdere test", "first side: earlier test"), &rule.a.found_by, Some(move |t| go(Event::ClashFoundBy(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                            container(w::text_field(look, l.text("tweede zijde: eerdere test", "second side: earlier test"), &rule.b.found_by, Some(move |t| go(Event::ClashFoundBy(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        {
-                            // a measure test: what is measured, and the bounds it keeps to
-                            let measuring = matches!(rule.kind, ClashKind::Measure | ClashKind::Must);
-                            let counting = rule.kind == ClashKind::Must;
-                            let measure = |label: &'static str, which: Measure| {
-                                let active = rule.measure == which;
-                                named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(measuring.then(|| go(Event::ClashMeasure(k, which)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, label)).selected(active))
-                            };
-                            let bound = |max: bool| state.bounds.get(k).map(|b| b[max as usize].as_str()).unwrap_or("");
-                            column![
-                                row![
-                                    w::secondary(look, l.text("Maat", "Measure")).width(96),
-                                    measure(l.text("Inhoud", "Volume"), Measure::Volume),
-                                    measure(l.text("Oppervlak", "Area"), Measure::Area),
-                                    measure(l.text("Hoogte", "Height"), Measure::Height),
-                                    named(button(text(l.text("Aantal", "Count")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Count, s)).on_press_maybe(counting.then(|| go(Event::ClashMeasure(k, Measure::Count)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Aantal", "Count"))).selected(rule.measure == Measure::Count)),
-                                ]
-                                .spacing(4)
-                                .align_y(Alignment::Center),
-                                row![
-                                    w::secondary(look, l.text("Grenzen", "Bounds")).width(96),
-                                    container(w::text_field(look, l.text("minstens", "at least"), bound(false), measuring.then_some(move |t| go(Event::ClashBound(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                                    container(w::text_field(look, l.text("hooguit", "at most"), bound(true), measuring.then_some(move |t| go(Event::ClashBound(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                                    w::secondary(look, rule.measure.unit()),
-                                ]
-                                .spacing(4)
-                                .align_y(Alignment::Center),
-                            ]
-                            .spacing(2)
-                        },
-                        row![
-                            w::secondary(look, l.text("In wanden", "In walls")).width(96),
-                            container(w::text_field(look, l.text("alle; bijv. *sandwich*", "all; e.g. *sandwich*"), &rule.frame_walls, (rule.kind == ClashKind::Frame).then_some(move |t| go(Event::ClashFrameWalls(k, t))), D::Compact, None)).width(Length::Fill),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                        row![
-                            w::secondary(look, l.text("Per typepaar", "Per pair of types")).width(96),
-                            container(w::text_field(look, "IfcPipe* x IfcWall* = 25; …", &rule.pair_tolerances, Some(move |t| go(Event::ClashPairs(k, t))), D::Compact, None)).width(Length::Fill),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                    ]
-                    .spacing(3),
-                );
-            }
-        }
-        if open {
-            list = list.push(w::divider(look)).push(self.collab_matrix(look, l)).push(w::divider(look));
-        }
-        list = list.push(
-            row![
-                w::button(look, l.text("Clashes zoeken", "Find clashes"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Clash))),
-                w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule))),
-                w::button(look, l.text("Selectie clashen", "Clash selection"), K::Secondary, D::Compact, None, (!state.running && self.sel.items().iter().any(|i| matches!(i, Pickable::Element(_)))).then(|| go(Event::ClashSelection))),
-            ]
-            .spacing(6)
-            .wrap(),
-        );
-        if state.clashes.is_empty() {
-            return list.push(w::secondary(look, l.text("Geen clashes gevonden, of nog niet gezocht.", "No clashes found, or not looked for yet."))).into();
-        }
-        let place = state.clash.map_or(String::new(), |k| format!("{} / ", k + 1));
-        list = list.push(w::divider(look)).push(
-            row![
-                w::icon_button(look, crate::b2::small("page.previous"), 16.0, false, l.text("Vorige clash", "Previous clash"), Some(go(Event::Step(-1)))),
-                w::icon_button(look, crate::b2::small("page.next"), 16.0, false, l.text("Volgende clash", "Next clash"), Some(go(Event::Step(1)))),
-                w::secondary(look, format!("{place}{} {}", state.clashes.len(), l.text("clashes", "clashes"))).width(Length::Fill),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        );
-        // the clash picked, seen here without looking for it in the list: what it looks like,
-        // its two elements in the colours the view draws them in, and what is thought of it
-        if let Some((k, clash)) = state.clash.and_then(|k| Some((k, state.clashes.get(k)?))) {
-            let dot = |c: [u8; 3]| {
-                container(Space::new().width(9).height(9)).style(move |_| container::Style {
-                    background: Some(iced::Color::from_rgb8(c[0], c[1], c[2]).into()),
-                    border: iced::Border { radius: 4.5.into(), ..iced::Border::default() },
-                    ..container::Style::default()
-                })
-            };
-            let mut card = column![].spacing(6);
-            if let Some(tile) = state.clash_tiles.get(&clash.key) {
-                card = card.push(iced::widget::image(tile.clone()).width(Length::Fill).height(150).content_fit(iced::ContentFit::Contain));
-            }
-            card = card
-                .push(row![dot([214, 40, 40]), w::body(look, clash.a_name.clone())].spacing(6).align_y(Alignment::Center))
-                .push(row![dot([30, 100, 220]), w::body(look, clash.b_name.clone())].spacing(6).align_y(Alignment::Center));
-            let decide = |label: &'static str, d: Decision| {
-                let active = clash.decision == d;
-                w::button(look, label, if active { K::Primary } else { K::Secondary }, D::Compact, None, Some(go(Event::Decide(k, if active { Decision::Open } else { d }))))
-            };
-            card = card.push(
-                row![
-                    decide(l.text("Akkoord", "Accept"), Decision::Accepted),
-                    decide(l.text("Afwijzen", "Reject"), Decision::Rejected),
-                    w::button(look, l.text("Issue maken", "Make issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromClash(k)))),
-                ]
-                .spacing(4)
-                .wrap(),
-            );
-            let whom = state.team.iter().find(|c| c.1 == clash.assigned).cloned();
-            card = card
-                .push(w::property_row(look, l.text("Voor", "For"), w::select_named(look, l.text("Voor", "For"), &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
-                .push(w::text_field(look, l.text("Opmerking", "Remark"), &clash.note, Some(move |t: String| go(Event::ClashNote(k, t))), D::Compact, None));
-            list = list.push(container(card).padding(8).width(Length::Fill).style(move |_| site::card_style(look, true)));
-        }
-        list = list.push(
-            row![
-                w::button(look, l.text("Issues maken", "Make issues"), K::Secondary, D::Compact, None, Some(go(Event::IssuesFromClashes))),
-                w::button(look, "PDF", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Pdf)))),
-                w::button(look, "Excel", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Xlsx)))),
-                w::button(look, "CSV", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::ClashesCsv)))),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        );
-        // against the run before: what is new, what stayed, what is solved; and the runs so far
-        if state.compared {
-            let new = state.clashes.iter().filter(|c| c.fresh).count();
-            list = list.push(
-                row![
-                    pill(look, &format!("{new} {}", l.text("nieuw", "new")), Some(if new > 0 { Tone::Error } else { Tone::Success })),
-                    pill(look, &format!("{} {}", state.clashes.len() - new, l.text("gebleven", "stayed")), None),
-                    pill(look, &format!("{} {}", state.resolved.len(), l.text("opgelost", "solved")), Some(Tone::Success)),
-                ]
-                .spacing(4)
-                .wrap(),
-            );
-        }
-        let runs = state.rules().map(|r| r.clash_runs.as_slice()).unwrap_or(&[]);
-        if let Some(run) = runs.last() {
-            let mut about = column![w::secondary(look, format!("{} {}", l.text("Run van", "Run of"), run.date))].spacing(1);
-            for (name, written) in run.models.iter().take(12) {
-                about = about.push(w::secondary(look, if written.is_empty() { name.clone() } else { format!("{name} · {written}") }));
-            }
-            if run.models.len() > 12 {
-                about = about.push(w::secondary(look, format!("+ {}", run.models.len() - 12)));
-            }
-            list = list.push(about);
-        }
-        if runs.len() > 1 {
-            // the last runs as bars of how many clashes are open, the latest at the right
-            let last: Vec<&crate::collab::rules::ClashRun> = runs.iter().rev().take(12).rev().collect();
-            let most = last.iter().map(|r| r.open).max().unwrap_or(1).max(1) as f32;
-            let mut bars = row![].spacing(3).align_y(Alignment::End).height(36);
-            for r in &last {
-                let h = (r.open as f32 / most * 30.0).max(2.0);
-                let fill = if std::ptr::eq(*r, *last.last().unwrap_or(r)) { p.accent } else { p.text_muted };
-                bars = bars.push(named(
-                    container(Space::new().width(10).height(h)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }),
-                    Node::new(Role::Label, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),
-                ));
-            }
-            let (first, latest) = (last[0], last[last.len() - 1]);
-            list = list.push(row![bars, w::secondary(look, format!("{} {} · {} → {} {}", last.len(), l.text("runs", "runs"), first.open, latest.open, l.text("open", "open")))].spacing(8).align_y(Alignment::End));
-            // per test: how many were open at the first of these runs that knew it, and now
-            for (name, now) in &latest.per_test {
-                let Some(then) = last.iter().find_map(|r| r.per_test.iter().find(|(n, _)| n == name).map(|(_, open)| *open)) else { continue };
-                let tone = match now.cmp(&then) {
-                    std::cmp::Ordering::Less => Some(Tone::Success),
-                    std::cmp::Ordering::Greater => Some(Tone::Error),
-                    std::cmp::Ordering::Equal => None,
-                };
-                list = list.push(row![w::secondary(look, name.clone()).width(Length::Fill), pill(look, &format!("{then} → {now}"), tone)].spacing(6).align_y(Alignment::Center));
-            }
-            for (name, then) in last.iter().flat_map(|r| r.per_test.iter()).filter(|(n, _)| !latest.per_test.iter().any(|(m, _)| m == n)).fold(Vec::<(&String, usize)>::new(), |mut seen, (n, open)| {
-                if !seen.iter().any(|(m, _)| *m == n) {
-                    seen.push((n, *open));
-                }
-                seen
-            }) {
-                list = list.push(row![w::secondary(look, name.clone()).width(Length::Fill), pill(look, &format!("{then} → 0"), Some(Tone::Success))].spacing(6).align_y(Alignment::Center));
-            }
-        }
-        if let Some(rules) = state.rules() {
-            list = list.push(w::checkbox(look, l.text("Opnieuw zoeken als een model verandert", "Find again when a model changes"), rules.auto_rerun, Some(|on| go(Event::AutoRerun(on)))));
-        }
-        let grouped = state.groupings.iter().find(|c| c.0 == state.grouping).cloned();
-        let accepted = state.clashes.iter().filter(|c| c.decision == Decision::Accepted).count();
-        let mut options = row![container(w::select_named(look, l.text("Clashes groeperen", "Group clashes"), &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
-        if state.grouping == Grouping::Property {
-            options = options.push(container(w::text_field(look, l.text("eigenschap, bijv. Systeem", "property, e.g. System"), &state.group_property, Some(|t| go(Event::GroupProperty(t))), D::Compact, None)).width(150));
-        }
-        if accepted > 0 {
-            options = options.push(w::checkbox(look, l.text("Geaccepteerde tonen", "Show accepted"), state.show_accepted, Some(|on| go(Event::ShowAccepted(on)))));
-        }
-        list = list.push(options);
-        // how a clash is said: how far, or that it lies inside, or that it is one element twice
-        let says = |clash: &ClashRow| -> (String, Tone) {
-            let mm = (clash.distance * 1000.0).round();
-            let (what, tone) = match clash.kind {
-                _ if clash.copy => (l.text("dubbel element", "double element").to_string(), Tone::Error),
-                Kind::Crossing => match clash.reach {
-                    Reach::Graze => (format!("{} · {mm} mm", l.text("schampt", "grazes")), Tone::Warning),
-                    Reach::Through => (format!("{} · {mm} mm", l.text("erdoorheen", "through")), Tone::Error),
-                    _ => (format!("{mm} mm"), Tone::Error),
-                },
-                Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
-                Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
-                Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
-                Kind::Measured(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
-                Kind::Counted(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
-                Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
-                Kind::Unframed => (format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(clash.distance as u8, l == Language::Dutch)), Tone::Error),
-            };
-            let what = if clash.fresh { format!("{} · {what}", l.text("nieuw", "new")) } else { what };
-            // a test that weighs more or less than most says so
-            let what = match clash.severity {
-                crate::collab::rules::Severity::Moderate => what,
-                severity => format!("{} · {what}", crate::classify::severity_word(severity, l)),
-            };
-            match clash.decision {
-                Decision::Accepted => (l.text("akkoord", "accepted").to_string(), Tone::Success),
-                Decision::Rejected => (format!("{what} · {}", l.text("afgewezen", "rejected")), tone),
-                Decision::Open => (what, tone),
-            }
-        };
-        let clash_row = |k: usize, indent: f32| -> Element<'a, Message> {
-            let clash = &state.clashes[k];
-            let picked = state.clash == Some(k);
-            let (what, tone) = says(clash);
-            let tile = state.clash_tiles.get(&clash.key);
-            let mut line = row![].spacing(6).align_y(Alignment::Center);
-            // what it looks like, small, once it was looked at
-            if let Some(tile) = tile.filter(|_| !picked) {
-                line = line.push(iced::widget::image(tile.clone()).width(56).height(42).content_fit(iced::ContentFit::Cover));
-            }
-            let line = line.push(column![w::body(look, clash.a_name.clone()), w::secondary(look, format!("× {}", clash.b_name))].spacing(1).width(Length::Fill)).push(pill(look, &what, Some(tone)));
-            let mut out = column![named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.ribbon_button(picked, st)).on_press(go(Event::PickClash(k))), Node::new(Role::Row, format!("{} {}: {} × {}", l.text("Clash", "Clash"), k + 1, clash.a_name, clash.b_name)).selected(picked).value(clash.decision.key()))].spacing(4);
-            if picked {
-                let decide = |label: &'static str, d: Decision| {
-                    let active = clash.decision == d;
-                    named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(go(Event::Decide(k, if active { Decision::Open } else { d }))), Node::new(Role::ToggleButton, label).selected(active))
-                };
-                out = out.push(
-                    container(
-                        row![
-                            w::button(look, l.text("Issue maken", "Make issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromClash(k)))),
-                            decide(l.text("Akkoord", "Accept"), Decision::Accepted),
-                            decide(l.text("Afwijzen", "Reject"), Decision::Rejected),
-                            w::button(look, l.text("Doorsnede", "Section"), K::Quiet, D::Compact, None, Some(go(Event::SectionAround))),
-                        ]
-                        .spacing(4)
-                        .wrap(),
-                    )
-                    .padding(iced::Padding { left: 8.0, ..iced::Padding::ZERO }),
-                );
-            }
-            container(out).padding(iced::Padding { left: indent, ..iced::Padding::ZERO }).into()
-        };
-        let hidden = |k: usize| !state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k);
-        let groups = self.collab_groups();
-        let (mut rule, mut shown, mut covered): (Option<&str>, usize, usize) = (None, 0, 0);
-        for group in &groups {
-            if shown >= SHOWN {
-                break;
-            }
-            covered += group.len();
-            let first = &state.clashes[group[0]];
-            // the clashes of one test under its name
-            if rule != Some(first.rule.as_str()) {
-                rule = Some(first.rule.as_str());
-                let of_rule = state.clashes.iter().filter(|c| c.rule == first.rule).count();
-                list = list.push(w::heading(look, format!("{} · {of_rule}", first.rule), 13.0));
-            }
-            let visible: Vec<usize> = group.iter().copied().filter(|&k| !hidden(k)).collect();
-            if visible.is_empty() {
-                continue;
-            }
-            if group.len() == 1 {
-                list = list.push(clash_row(group[0], 0.0));
-                shown += 1;
-                continue;
-            }
-            // a group: what it shares, how many, the worst of them; open, its clashes under it
-            let g = first.group;
-            let open = state.open_group == Some(g);
-            let rows: Vec<&ClashRow> = group.iter().map(|&k| &state.clashes[k]).collect();
-            let shared = group_title(&rows);
-            let (words, priority) = self.clash_words(&rows, l);
-            let title = words.unwrap_or_else(|| shared.clone());
-            let undecided = rows.iter().filter(|c| c.decision == Decision::Open).count();
-            let worst = rows.iter().filter(|c| c.decision != Decision::Accepted).max_by(|x, y| x.reach.cmp(&y.reach).then(x.distance.total_cmp(&y.distance))).copied().unwrap_or(first);
-            let (what, tone) = if undecided == 0 && rows.iter().all(|c| c.decision == Decision::Accepted) { (l.text("akkoord", "accepted").to_string(), Tone::Success) } else { says(worst) };
-            let count = format!(
-                "{}{} {}{} · {}",
-                // the element they share, cut short: its full name is in the clashes under it
-                if title == shared { String::new() } else { format!("{} · ", if shared.chars().count() > 34 { shared.chars().take(33).collect::<String>() + "…" } else { shared.clone() }) },
-                rows.len(),
-                l.text("clashes", "clashes"),
-                if undecided < rows.len() { format!(" · {undecided} {}", l.text("open", "open")) } else { String::new() },
-                priority.word(l)
-            );
-            let line = row![
-                text(if open { "▾" } else { "▸" }).size(12).color(p.text_secondary),
-                column![w::body(look, if title.chars().count() > 44 { title.chars().take(43).collect::<String>() + "…" } else { title.clone() }), w::secondary(look, count)].spacing(1).width(Length::Fill),
-                pill(look, &what, Some(tone)),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            let picked = open && state.clash.is_none();
-            list = list.push(named(
-                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.ribbon_button(picked, st)).on_press(go(Event::PickGroup(g))),
-                Node::new(Role::Row, format!("{} {title}: {} {}", l.text("Groep", "Group"), rows.len(), l.text("clashes", "clashes"))).selected(open),
-            ));
-            shown += 1;
-            if open {
-                let all = |d: Decision| rows.iter().all(|c| c.decision == d);
-                let decide = |label: &'static str, d: Decision| {
-                    let active = all(d);
-                    named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(go(Event::DecideGroup(g, if active { Decision::Open } else { d }))), Node::new(Role::ToggleButton, format!("{label} ({})", l.text("groep", "group"))).selected(active))
-                };
-                list = list.push(
-                    container(
-                        row![
-                            w::button(look, l.text("Eén issue", "One issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromGroup(g)))),
-                            decide(l.text("Alle akkoord", "Accept all"), Decision::Accepted),
-                            decide(l.text("Alle afwijzen", "Reject all"), Decision::Rejected),
-                            w::button(look, l.text("Doorsnede", "Section"), K::Quiet, D::Compact, None, Some(go(Event::SectionAround))),
-                        ]
-                        .spacing(4)
-                        .wrap(),
-                    )
-                    .padding(iced::Padding { left: 16.0, ..iced::Padding::ZERO }),
-                );
-                // whom the group is for and what is said of it, for all its clashes at once; with
-                // differing answers within it the fields stay empty until one is given
-                let assigned: &str = rows.first().map(|r| r.assigned.as_str()).filter(|v| rows.iter().all(|r| r.assigned == *v)).unwrap_or("");
-                let note: &str = rows.first().map(|r| r.note.as_str()).filter(|v| rows.iter().all(|r| r.note == *v)).unwrap_or("");
-                let whom = state.team.iter().find(|c| !assigned.is_empty() && c.1 == assigned).cloned();
-                list = list.push(
-                    container(
-                        column![
-                            w::property_row(look, l.text("Groep voor", "Group for"), w::select(look, &state.team, whom, move |c: Choice| go(Event::GroupFor(g, c)), D::Compact)),
-                            w::text_field(look, l.text("Opmerking bij de groep", "Remark on the group"), note, Some(move |t: String| go(Event::GroupNote(g, t))), D::Compact, None),
-                        ]
-                        .spacing(4),
-                    )
-                    .padding(iced::Padding { left: 16.0, ..iced::Padding::ZERO }),
-                );
-                for &k in &visible {
-                    list = list.push(clash_row(k, 16.0));
-                    shown += 1;
-                }
-            }
-        }
-        if covered < state.clashes.len() {
-            list = list.push(w::secondary(look, format!("+ {} {}", state.clashes.len() - covered, l.text("meer, zie het CSV-bestand", "more, see the CSV file"))));
-        }
-        // what the run before had and this one no longer finds
-        if !state.resolved.is_empty() {
-            let open = state.show_resolved;
-            let fold = row![text(if open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::heading(look, format!("{} · {}", l.text("Opgelost sinds de vorige run", "Solved since the run before"), state.resolved.len()), 13.0)].spacing(6).align_y(Alignment::Center);
-            list = list.push(w::divider(look)).push(named(button(fold).width(Length::Fill).padding([3, 0]).style(move |_, s| p.row_button(s)).on_press(go(Event::ShowResolved(!open))), Node::new(Role::Button, l.text("Opgelost sinds de vorige run", "Solved since the run before")).value(if open { "open" } else { "closed" })));
-            if open {
-                for memo in state.resolved.iter().take(SHOWN) {
-                    list = list.push(row![column![w::body(look, memo.a.clone()), w::secondary(look, format!("× {}", memo.b))].spacing(1).width(Length::Fill), pill(look, l.text("opgelost", "solved"), Some(Tone::Success))].spacing(6).align_y(Alignment::Center));
-                }
-            }
-        }
-        list.into()
     }
 
     /// The matrix of the rule set: its disciplines, each with what it takes, and which of them
@@ -1985,9 +1568,9 @@ pub impl App {
 
 /// A kind of clash rule as the pick list shows it.
 #[derive(Clone, Copy, PartialEq)]
-struct KindChoice {
-    kind: ClashKind,
-    label: &'static str,
+pub(super) struct KindChoice {
+    pub(super) kind: ClashKind,
+    pub(super) label: &'static str,
 }
 
 impl std::fmt::Display for KindChoice {
@@ -1996,7 +1579,7 @@ impl std::fmt::Display for KindChoice {
     }
 }
 
-const KIND_CHOICES_NL: [KindChoice; 7] = [
+pub(super) const KIND_CHOICES_NL: [KindChoice; 7] = [
     KindChoice { kind: ClashKind::Hard, label: "Doorsnijding" },
     KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
     KindChoice { kind: ClashKind::Sight, label: "Zichtlijn" },
@@ -2006,7 +1589,7 @@ const KIND_CHOICES_NL: [KindChoice; 7] = [
     KindChoice { kind: ClashKind::Must, label: "Moet" },
 ];
 
-const KIND_CHOICES_EN: [KindChoice; 7] = [
+pub(super) const KIND_CHOICES_EN: [KindChoice; 7] = [
     KindChoice { kind: ClashKind::Hard, label: "Crossing" },
     KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
     KindChoice { kind: ClashKind::Sight, label: "Sight line" },

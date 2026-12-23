@@ -496,11 +496,12 @@ pub mod panel {
         let _ = app.collab_update(Event::RemoveDiscipline(n - 1));
         assert_eq!(names(&app), before[..n - 1].to_vec());
         assert!(app.collab.matrix_column.is_none() && app.collab.rules().unwrap().matrix_columns.iter().all(|c| c.discipline != "Gevel"));
-        // the panel draws the matrix with the controls of the column picked, in the interface language
+        // the advanced clash settings draw the matrix with the controls of the column picked, in
+        // the interface language
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
-        let _ = app.collab_update(Event::ShowTests(true));
+        let _ = app.collab_update(Event::ShowClashAdvanced(true));
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
-        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok();
+        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.clash_advanced(look, l, "")).find(wording).is_ok();
         assert!(!drawn(&app, Language::English, "Move left"), "nothing picked");
         let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
         assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));

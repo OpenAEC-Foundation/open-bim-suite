@@ -11,6 +11,7 @@ pub mod tests {
         Project {
             version: 1,
             rules: None,
+            more_rules: None,
             bcf: String::new(),
             work_packages: Default::default(),
             fm: Default::default(),

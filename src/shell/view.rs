@@ -56,9 +56,9 @@ impl Studio {
             status,
         ]
         .height(Length::Fill);
-        // the Validator's advanced checks: a pop-up of the panel, over the whole window
+        // the Validator's advanced checks and clash tests: a pop-up of the panel, over the whole window
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        let advanced = self.dialog.is_none() && self.product().of_the_validator() && self.app.collab.show_advanced;
+        let advanced = self.dialog.is_none() && self.product().of_the_validator() && (self.app.collab.show_advanced || self.app.collab.show_clash_advanced);
         #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
         let advanced = false;
         let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some() || advanced)];
@@ -67,7 +67,8 @@ impl Studio {
         }
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         if advanced {
-            layers.push(mouse_area(w::overlay(look, self.app.check_advanced(look, l, small("window.close")).map(Msg::App))).into());
+            let card = if self.app.collab.show_clash_advanced { self.app.clash_advanced(look, l, small("window.close")) } else { self.app.check_advanced(look, l, small("window.close")) };
+            layers.push(mouse_area(w::overlay(look, card.map(Msg::App))).into());
         }
         // the window has no system frame (the shell draws the title bar), so its edges resize it here
         crate::resize_frame::resize_frame(iced::widget::Stack::with_children(layers), !self.maximized && cfg!(not(target_arch = "wasm32")), Msg::ResizeEdge)

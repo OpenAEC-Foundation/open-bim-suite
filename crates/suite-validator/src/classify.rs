@@ -114,6 +114,16 @@ pub impl App {
         Some(sorted)
     }
 
+    /// The clash tests of the matrix of classes of the rule set at place `k`: read with its own
+    /// classifications, also when another is in use.
+    fn class_clash_tests_of(&mut self, k: usize) -> Vec<ClashRule> {
+        let Some(rules) = self.collab.rule_sets.get(k).filter(|r| r.class_matrix.iter().any(|p| p.on)).cloned() else { return Vec::new() };
+        let (used, edited) = (std::mem::replace(&mut self.collab.rule_set, k), std::mem::replace(&mut self.collab.show_clash_advanced, false));
+        let tests = self.class_clash_tests(&rules);
+        (self.collab.rule_set, self.collab.show_clash_advanced) = (used, edited);
+        tests
+    }
+
     /// The clash tests of the matrix of classes, for the models open: each pair on whose two
     /// sides take elements, as a test of those elements against each other.
     fn class_clash_tests(&self, rules: &RuleSet) -> Vec<ClashRule> {

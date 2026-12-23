@@ -144,14 +144,17 @@ pub impl App {
             Some(what @ ("clash" | "clash-isolate")) => {
                 self.collab.isolate = what == "clash-isolate";
                 self.collab.on_click = if self.collab.isolate { OnClick::Isolate } else { OnClick::default() };
-                let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                let model = self.model.clone().ok_or("no model")?;
+                let models = self.clash_models();
                 let started = Instant::now();
                 self.collab_remember();
                 self.collab.partial_run = false;
-                let mut tests = rules.clash_rules();
-                tests.extend(self.class_clash_tests(&rules));
-                let mut rows = run_clashes(&model, &models, &tests, &AtomicBool::new(false));
+                let tests = self.clash_plan();
+                let mut told = HashMap::new();
+                let mut rows = run_clashes_among(&model, &models, &self.clash_left_models(), &tests, &AtomicBool::new(false), &mut told);
+                self.collab.clash_told = Arc::new(std::sync::Mutex::new(told));
+                self.collab.clashes_aside.clear();
+                self.collab.open_test = None;
                 self.collab_take_clashes(&mut rows);
                 // the clash picked in the run before is no longer there, nor its marker
                 self.collab.clash = None;
@@ -161,7 +164,6 @@ pub impl App {
                 let mut regrouped = std::mem::take(&mut self.collab.clashes);
                 self.group_rows(&mut regrouped, by);
                 self.collab.clashes = regrouped;
-                self.collab.show_tests = self.collab.clashes.is_empty();
                 eprintln!("{} clashes in {:.2} s", self.collab.clashes.len(), started.elapsed().as_secs_f32());
                 self.collab.tab = Tab::Clashes;
                 if !self.collab.clashes.is_empty() {
@@ -445,7 +447,7 @@ pub impl App {
                         *by_rule.entry(c.rule.as_str()).or_default() += 1;
                     }
                     // at the most kept, the tests after it did not run
-                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= MOST_CLASHES, "seconds": started.elapsed().as_secs_f32() }))
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.clash_history().len(), "by_rule": by_rule, "capped": self.collab.clashes.len() >= MOST_CLASHES, "seconds": started.elapsed().as_secs_f32() }))
                 }
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;

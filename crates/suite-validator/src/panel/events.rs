@@ -1,5 +1,8 @@
 use super::*;
 
+/// The most groups of a test, and clashes of a group, a page of the list of clashes has.
+pub(crate) const CLASH_PAGE: usize = 40;
+
 pub(crate) fn go(event: Event) -> Message {
     Message::Collab(event)
 }

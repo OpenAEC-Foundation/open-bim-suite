@@ -7,6 +7,8 @@
 //! writes its coordinates in metres in the model's own place, so they pass through the model's
 //! origin on the way in and out.
 
+mod clash_view;
+pub use clash_view::ClashViewExt;
 mod commands;
 pub use commands::CommandsExt;
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,7 +54,7 @@ use iced::widget::{button, container, row, scrollable, text, Space};
 use iced::{Alignment, Element, Length, Task};
 use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
 use openaec_ui::design::a11y::{node as named, Node, Role};
-use openaec_ui::design::{site, Look};
+use openaec_ui::design::Look;
 use openaec_ui::Language;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -71,11 +73,18 @@ const FINDING_ROOM_MIN: f32 = 0.5;
 const FINDING_ROOM_MAX: f32 = 3.0;
 
 pub use crate::app::kinds::validator::collab::State;
+use crate::app::kinds::validator::collab::ClashTold;
 
 /// Whether a rule set checks anything on a model (some only hold clash tests, and one's own set
 /// starts out empty).
 fn asks_checks(set: &RuleSet) -> bool {
     set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || set.info_rules.iter().any(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty())
+}
+
+/// Whether a rule set holds clash tests: its own, pairs of its matrix or pairs of classes (on or
+/// not: one that is off can be ticked).
+fn asks_clashes(set: &RuleSet) -> bool {
+    !set.clashes.is_empty() || !set.matrix.is_empty() || !set.class_matrix.is_empty()
 }
 
 #[easy_ext::ext(StateExt)]
@@ -85,13 +94,104 @@ pub impl State {
         self.report_job.is_some() || self.clash_shot_back.is_some()
     }
 
-    /// The rule set in use.
+    /// The rule set in use; while the advanced clash settings show, the one they change.
     fn rules(&self) -> Option<&RuleSet> {
-        self.rule_sets.get(self.rule_set)
+        self.rule_sets.get(if self.show_clash_advanced { self.clash_edit } else { self.rule_set })
     }
 
     fn rules_mut(&mut self) -> Option<&mut RuleSet> {
-        self.rule_sets.get_mut(self.rule_set)
+        self.rule_sets.get_mut(if self.show_clash_advanced { self.clash_edit } else { self.rule_set })
+    }
+
+    /// The rule sets ticked to clash, by place, as [`State::check_set_places`] for the checks.
+    fn clash_set_places(&self) -> Vec<usize> {
+        if !self.clash_sets_ticked {
+            return if self.rule_sets.get(self.rule_set).is_some_and(asks_clashes) { vec![self.rule_set] } else { Vec::new() };
+        }
+        self.clash_sets.iter().copied().filter(|&k| self.rule_sets.get(k).is_some_and(asks_clashes)).collect()
+    }
+
+    /// The rule sets the clashes shown are of; before the first run the one in use.
+    fn clash_memory_sets(&self) -> Vec<usize> {
+        if self.clashed_sets.is_empty() { vec![self.rule_set] } else { self.clashed_sets.clone() }
+    }
+
+    /// The rule set a test of the last run is of, by its name in the list, and its name there.
+    fn clash_test_of(&self, shown: &str) -> (usize, String) {
+        let set = || self.clash_memory_sets().first().copied().unwrap_or(0);
+        self.clash_tests.iter().find(|t| t.0 == shown).map_or_else(|| (set(), shown.to_string()), |t| (t.1, t.2.clone()))
+    }
+
+    /// The runs so far that compare with each other: those of the same rule sets together.
+    fn clash_history(&self) -> Vec<&crate::collab::rules::ClashRun> {
+        let sets = self.clash_memory_sets();
+        let names: Vec<&str> = if sets.len() > 1 { sets.iter().filter_map(|&k| self.rule_sets.get(k)).map(|r| r.name.as_str()).collect() } else { Vec::new() };
+        sets.first().and_then(|&k| self.rule_sets.get(k)).map(|r| r.clash_runs.iter().filter(|run| run.sets.iter().map(String::as_str).eq(names.iter().copied())).collect()).unwrap_or_default()
+    }
+
+    /// Everything ticked as one rule set, to write to a file: the checks as they run together,
+    /// the clash tests of all the sets ticked, and of the one in use what else it has (its
+    /// classifications, selection sets, takeoffs and views).
+    fn rules_together(&self) -> Option<RuleSet> {
+        let mut all = self.rule_sets.get(self.rule_set)?.clone();
+        let (checks, clashes) = (self.check_set_places(), self.clash_set_places());
+        let mut names: Vec<usize> = checks.clone();
+        names.extend(clashes.iter().filter(|k| !checks.contains(k)));
+        if checks != [self.rule_set] {
+            let asked = self.check_rules().unwrap_or_else(|| RuleSet { model_checks: false, ..RuleSet::default() });
+            (all.model_checks, all.ils, all.storey_pattern) = (asked.model_checks, asked.ils, asked.storey_pattern);
+            (all.ids, all.info_rules, all.rooms) = (asked.ids, asked.info_rules, asked.rooms);
+        }
+        if clashes != [self.rule_set] {
+            if !clashes.contains(&self.rule_set) {
+                (all.clashes, all.matrix) = (Vec::new(), Vec::new());
+                all.class_matrix.iter_mut().for_each(|p| p.on = false);
+                (all.clash_memory, all.clash_runs) = (Vec::new(), Vec::new());
+            }
+            for set in clashes.iter().filter(|&&k| k != self.rule_set).filter_map(|&k| self.rule_sets.get(k)) {
+                // the matrix of the first that has one stays a matrix; the pairs of another (its
+                // disciplines and its tolerance are its own) go along as tests
+                if all.matrix.is_empty() {
+                    all.clashes.extend(set.clashes.iter().cloned());
+                    (all.disciplines, all.matrix, all.matrix_columns) = (set.disciplines.clone(), set.matrix.clone(), set.matrix_columns.clone());
+                    (all.matrix_tolerance_mm, all.matrix_between_models) = (set.matrix_tolerance_mm, set.matrix_between_models);
+                } else {
+                    all.clashes.extend(set.clashes.iter().filter(|r| !r.on).cloned());
+                    all.clashes.extend(set.clash_rules());
+                }
+                all.auto_rerun |= set.auto_rerun;
+                for c in &set.classifications {
+                    if !all.classifications.iter().any(|own| own.name == c.name) {
+                        all.classifications.push(c.clone());
+                    }
+                }
+                all.class_matrix.extend(set.class_matrix.iter().cloned());
+                for memo in &set.clash_memory {
+                    if !all.clash_memory.iter().any(|m| m.key == memo.key) {
+                        all.clash_memory.push(memo.clone());
+                    }
+                }
+            }
+        }
+        if names != [self.rule_set] && !names.is_empty() {
+            all.name = names.iter().filter_map(|&k| self.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(" + ");
+            if names.len() > 1 {
+                all.description = all.name.clone();
+            }
+        }
+        Some(all)
+    }
+
+    /// The rule set Save writes: the one being changed while the advanced settings show, else
+    /// everything ticked.
+    fn rules_to_save(&self) -> Option<RuleSet> {
+        if self.show_clash_advanced {
+            self.rules().cloned()
+        } else if self.show_advanced && self.edit_set.is_some() {
+            self.custom_rules().cloned()
+        } else {
+            self.rules_together()
+        }
     }
 
     /// The rule sets ticked to check, by place: the one in use until one was ticked or unticked.
@@ -158,10 +258,10 @@ pub impl State {
         Some((base, rooms))
     }
 
-    /// One's own rule set (Custom): its place, made the first time it is asked for, with nothing
-    /// in it yet.
+    /// The rule set the advanced checks change: the one they were opened on, else one's own
+    /// (Custom): its place, made the first time it is asked for, with nothing in it yet.
     fn custom(&mut self) -> usize {
-        if let Some(k) = self.custom_set.filter(|&k| k < self.rule_sets.len()) {
+        if let Some(k) = self.edit_set.or(self.custom_set).filter(|&k| k < self.rule_sets.len()) {
             return k;
         }
         let dutch = self.language == Language::Dutch;
@@ -183,14 +283,14 @@ pub impl State {
         &mut self.rule_sets[k]
     }
 
-    /// One's own rule set, when it was made.
+    /// The rule set the advanced checks change, when it was made.
     fn custom_rules(&self) -> Option<&RuleSet> {
-        self.custom_set.and_then(|k| self.rule_sets.get(k))
+        self.edit_set.or(self.custom_set).and_then(|k| self.rule_sets.get(k))
     }
 
-    /// Ticks one's own set among the checks, when it asks anything.
+    /// Ticks the set the advanced checks changed among the checks, when it asks anything.
     fn tick_custom(&mut self) {
-        let Some(k) = self.custom_set else { return };
+        let Some(k) = self.edit_set.or(self.custom_set) else { return };
         if self.rule_sets.get(k).is_some_and(asks_checks) {
             let mut ticked = self.check_set_places();
             if !ticked.contains(&k) {
@@ -227,15 +327,21 @@ pub impl State {
         self.pictures = pictures;
     }
 
+    /// The rule sets the app comes with, when there are none yet.
+    fn bring_built_in(&mut self) {
+        if self.rule_sets.is_empty() {
+            self.rule_sets = RuleSet::built_in(self.language == Language::Dutch);
+            self.built_in_sets = self.rule_sets.clone();
+        }
+    }
+
     /// Brings what the panel chooses from up to date: the rule sets the app comes with, their
     /// names, the statuses and priorities in the language of the interface, the amounts of the
     /// clash tests.
     fn refresh(&mut self) {
         let l = self.language;
         self.refresh_pictures();
-        if self.rule_sets.is_empty() {
-            self.rule_sets = RuleSet::built_in(l == Language::Dutch);
-        }
+        self.bring_built_in();
         // the classifications of a project that was opened before the rule sets were there
         self.apply_pending_classes();
         if self.labelled != Some(l) {
@@ -266,8 +372,8 @@ pub impl State {
         if who != self.filter_people {
             self.filter_people = who;
         }
-        // (to choose for the clash tests: not one's own checks and IDS files, which hold none)
-        let names: Vec<Choice> = self.rule_sets.iter().enumerate().filter(|(k, _)| Some(*k) != self.custom_set && !self.loaded_ids.contains(k)).map(|(k, r)| Choice(k, r.name.clone())).collect();
+        // (to choose for the clash tests: not the IDS files, which hold none)
+        let names: Vec<Choice> = self.rule_sets.iter().enumerate().filter(|(k, _)| !self.loaded_ids.contains(k)).map(|(k, r)| Choice(k, r.name.clone())).collect();
         if names != self.rule_names {
             self.rule_names = names;
         }
@@ -325,7 +431,7 @@ pub impl State {
     fn model_changed_impl(&mut self) {
         self.clash_cut = None;
         self.discard_checks();
-        self.rerun = (self.clashing || !self.clashes.is_empty()) && self.rules().is_some_and(|r| r.auto_rerun);
+        self.rerun = (self.clashing || !self.clashes.is_empty() || !self.clashes_aside.is_empty()) && self.clash_set_places().iter().any(|&k| self.rule_sets[k].auto_rerun);
         if self.clashing {
             self.cancel.store(true, Ordering::Relaxed);
             self.run += 1;
@@ -333,12 +439,14 @@ pub impl State {
             self.clashing = false;
         }
         self.clashes.clear();
+        self.clashes_aside.clear();
+        self.clash_ran = None;
         self.clash = None;
         self.open_group = None;
+        self.open_test = None;
         self.clash_tiles.clear();
         self.clash_shown = None;
         self.clash_shot_back = None;
-        self.show_tests = true;
         self.resolved.clear();
         self.compared = false;
     }

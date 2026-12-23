@@ -147,7 +147,7 @@ pub mod ext {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         pub use suite_validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        pub use crate::app::collab::{CommandsExt, OptimizerExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
+        pub use crate::app::collab::{ClashViewExt, CommandsExt, OptimizerExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
     }
     pub mod modeller {
         pub use crate::app::modeller::sketch::SegmentExt;

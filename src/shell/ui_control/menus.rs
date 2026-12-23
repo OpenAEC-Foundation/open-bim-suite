@@ -178,7 +178,8 @@ mod tests {
         let mut studio = Studio::new(app);
         studio.products = vec![Product::Viewer, Product::Validator];
         studio.set_product(Product::Validator);
-        studio.app.collab.tab = crate::app::kinds::validator::state::Tab::Checks;
+        studio.app.collab.tab = crate::app::kinds::validator::state::Tab::Clashes;
+        let _ = studio.app.collab_update(crate::app::collab::Event::ShowClashAdvanced(true));
         let controls = studio.ui_controls();
         let index = controls
             .iter()

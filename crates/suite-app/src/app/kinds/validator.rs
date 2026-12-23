@@ -161,6 +161,35 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a clash test said of itself beside its clashes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClashTold {
+    /// Pairs it crossed that an earlier test had found: they stay with that one.
+    pub elsewhere: usize,
+    /// It looked at everything: it was not cut short by the most clashes a run keeps.
+    pub whole: bool,
+}
+
+/// What a clash run was asked: with other answers now, what is shown is of the time before.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClashAsked {
+    pub tests: Vec<crate::app::kinds::validator::rules::ClashRule>,
+    pub pairs: Vec<crate::app::kinds::validator::rules::ClassPair>,
+    pub models: Vec<PathBuf>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// The rule sets and what was ticked, as they were when the advanced clash settings opened.
+#[derive(Debug, Clone, Default)]
+pub struct ClashBefore {
+    pub rule_sets: Vec<RuleSet>,
+    pub rule_set: usize,
+    pub check_sets: (Vec<usize>, bool),
+    pub clash_sets: (Vec<usize>, bool),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// The Validator's state of a project.
 pub struct State {
     pub packages: crate::app::kinds::validator::packages::Panel,
@@ -182,6 +211,10 @@ pub struct State {
     /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
     pub rule_sets: Vec<RuleSet>,
     pub rule_set: usize,
+    /// The rule sets the app comes with, as they came: to tell which were changed since.
+    pub built_in_sets: Vec<RuleSet>,
+    /// The rule set the advanced checks change, when it is not one's own (Custom).
+    pub edit_set: Option<usize>,
     /// The rule sets whose checks run together, by place in `rule_sets`, and whether they were
     /// ticked by hand (until then: the one in use).
     pub check_sets: Vec<usize>,
@@ -220,8 +253,36 @@ pub struct State {
     /// The property of the first element of a clash that clashes are grouped by, when `grouping`
     /// is by property.
     pub group_property: String,
-    /// Whether the clash tests and the matrix show above the clashes.
-    pub show_tests: bool,
+    /// The rule sets whose clash tests run together, by place, and whether they were ticked by
+    /// hand (until then: the one in use); and whether the list to tick them in is open.
+    pub clash_sets: Vec<usize>,
+    pub clash_sets_ticked: bool,
+    pub clash_sets_open: bool,
+    /// The rule sets the clashes are of, by place, and the tests that ran: what each is called
+    /// in the list, the place of its rule set and its name there. No tests: not known.
+    pub clashed_sets: Vec<usize>,
+    pub clash_tests: Vec<(String, usize, String)>,
+    /// What each test of the last run said beside its clashes, by its name in the list.
+    pub clash_told: Arc<std::sync::Mutex<HashMap<String, ClashTold>>>,
+    /// What the clashes shown were asked with; none: not looked for yet.
+    pub clash_ran: Option<ClashAsked>,
+    /// The open models left out of the clash tests, by their file; the clashes that go with
+    /// them (they come back with the model); and the keys of their elements at the last run.
+    pub unclashed_models: std::collections::HashSet<std::path::PathBuf>,
+    pub clashes_aside: Vec<ClashRow>,
+    pub clash_left: std::collections::HashSet<String>,
+    /// Whether the advanced settings of the clash tests show, which rule set they change, and
+    /// how all was when they opened, to go back to when they are closed without keeping them.
+    pub show_clash_advanced: bool,
+    pub clash_edit: usize,
+    pub clash_before: Option<ClashBefore>,
+    /// In the list of clashes: the test opened, the rule sets folded away, the page of the
+    /// test's groups and of the open group's clashes, and whether the earlier runs show.
+    pub open_test: Option<String>,
+    pub folded_clash_sets: std::collections::HashSet<usize>,
+    pub clash_page: usize,
+    pub clash_group_page: usize,
+    pub show_runs: bool,
     /// Whether the advanced settings of the checks (own rules, IDS) show, or are folded away.
     pub show_advanced: bool,
     pub open_group: Option<usize>,
@@ -393,6 +454,8 @@ impl Default for State {
             author,
             rule_sets: Vec::new(),
             rule_set: 0,
+            built_in_sets: Vec::new(),
+            edit_set: None,
             check_sets: Vec::new(),
             check_sets_ticked: false,
             custom_before: None,
@@ -412,7 +475,24 @@ impl Default for State {
             clash: None,
             grouping: Grouping::default(),
             group_property: String::new(),
-            show_tests: true,
+            clash_sets: Vec::new(),
+            clash_sets_ticked: false,
+            clash_sets_open: false,
+            clashed_sets: Vec::new(),
+            clash_tests: Vec::new(),
+            clash_told: Default::default(),
+            clash_ran: None,
+            unclashed_models: Default::default(),
+            clashes_aside: Vec::new(),
+            clash_left: Default::default(),
+            show_clash_advanced: false,
+            clash_edit: 0,
+            clash_before: None,
+            open_test: None,
+            folded_clash_sets: Default::default(),
+            clash_page: 0,
+            clash_group_page: 0,
+            show_runs: false,
             show_advanced: false,
             open_group: None,
             matrix_amount: String::new(),
@@ -729,8 +809,31 @@ pub enum Event {
     /// The clash picked, or else the group open: decided on, or made an issue of.
     DecidePicked(Decision),
     IssueFromPicked,
-    /// The clash tests and the matrix shown (true) or folded away.
-    ShowTests(bool),
+    /// The advanced settings of the clash tests (the tests, the matrix) shown, or closed and kept.
+    ShowClashAdvanced(bool),
+    /// Those closed without keeping what was changed in them.
+    DropClashAdvanced,
+    /// A rule set ticked (true) or not among the clash tests that run together.
+    ClashSet(usize, bool),
+    /// The list of clash tests to tick opened (true) or closed.
+    ClashSetsOpen(bool),
+    /// Of the rule set at a place, one of its tests (its own, then its pairs of classes) on or off.
+    ClashTestOn(usize, usize, bool),
+    /// An open model ticked (true) or not to be clashed.
+    ClashModel(usize, bool),
+    /// A test opened in the list of clashes; none: closed.
+    OpenTest(Option<String>),
+    /// The clashes of a rule set unfolded (true) or folded away.
+    ResultsClashSet(usize, bool),
+    /// The page of the open test's groups, and of the open group's clashes.
+    ClashPage(usize),
+    ClashGroupPage(usize),
+    /// The earlier clash runs shown or folded away.
+    ShowRuns(bool),
+    /// The advanced settings of the checks opened on the rule set at a place, to change it.
+    EditSet(usize),
+    /// An IDS file (by its place) taken out of the rule set the advanced checks change.
+    DropIds(usize),
     /// The advanced settings of the checks shown (true) or folded away.
     ShowAdvanced(bool),
     /// The advanced settings closed without keeping what was changed in them.
@@ -1279,6 +1382,12 @@ pub struct ClashRun {
     pub per_test: Vec<(String, usize)>,
     /// The models it was run on: the name of each file and when it was last written.
     pub models: Vec<(String, String)>,
+    /// The tests of the rule set that ran (none: a run of before this was kept), and, when it
+    /// ran together with others, the names of all of them: only runs of the same ones compare.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<String>,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

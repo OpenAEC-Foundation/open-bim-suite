@@ -41,9 +41,7 @@ pub impl App {
 
     fn collab_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
-        if self.collab.rule_sets.is_empty() {
-            self.collab.rule_sets = RuleSet::built_in(l == Language::Dutch);
-        }
+        self.collab.bring_built_in();
         // a file dialog answered: its notice goes
         if matches!(event, Event::Opened(..) | Event::SaveSelectionTo(_) | Event::SaveIssuesTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..) | Event::OptimizeTo(_)) && self.collab.dialog_open {
             self.collab.dialog_open = false;
@@ -90,7 +88,7 @@ pub impl App {
         if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
             | Event::RoomAmount(..) | Event::AddInfoRule
             | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..)
-            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..))
+            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..) | Event::DropIds(_))
         {
             self.collab.discard_checks();
         }
@@ -112,7 +110,12 @@ pub impl App {
                     self.collab_note(Tone::Info, l.text("Controle gestopt.", "Check stopped."));
                     return Task::none();
                 }
-                self.collab.clashing = false;
+                if self.collab.clashing {
+                    // what was found before went when it began: nothing to show
+                    self.collab.clashing = false;
+                    self.collab.clash_ran = None;
+                    self.collab_note(Tone::Info, l.text("Zoeken gestopt.", "Search stopped."));
+                }
                 self.collab.cancel.store(true, Ordering::Relaxed);
                 self.collab.run += 1;
                 self.collab.running = false;
@@ -196,6 +199,16 @@ pub impl App {
                 }
             }
             Event::Opened(File::Rules, Some(path)) => match RuleSet::read(&path) {
+                Ok(set) if self.collab.show_clash_advanced => {
+                    // opened from the clash settings: there it is shown, to change, and ticked
+                    self.collab.rule_sets.push(set);
+                    let k = self.collab.rule_sets.len() - 1;
+                    (self.collab.clash_edit, self.collab.rule_set) = (k, k);
+                    self.collab.clash_sets.push(k);
+                    self.collab.matrix_column = None;
+                    self.collab.classify.picked = 0;
+                    self.classes_changed();
+                }
                 Ok(set) => {
                     self.collab.discard_checks();
                     self.collab.rule_sets.push(set);
@@ -204,6 +217,9 @@ pub impl App {
                     // among the checks ticked by hand it counts too
                     if self.collab.check_sets_ticked {
                         self.collab.check_sets.push(self.collab.rule_set);
+                    }
+                    if self.collab.clash_sets_ticked {
+                        self.collab.clash_sets.push(self.collab.rule_set);
                     }
                     self.collab.classify.picked = 0;
                     self.classes_changed();
@@ -269,13 +285,14 @@ pub impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::SaveRules => {
-                let name = self.collab.rules().map(|r| r.name.clone()).unwrap_or_default();
+                // (no signs a file name cannot have)
+                let name: String = self.collab.rules_to_save().map(|r| r.name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) { '-' } else { c }).collect()).unwrap_or_default();
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter("Rule set", &["json"]).set_file_name(format!("{name}.rules.json")), true, |path| Message::Collab(Event::SaveRulesTo(path)));
             }
             Event::SaveRulesTo(Some(path)) => {
                 // the decisions on the clashes as they are now go with the file
                 self.collab_remember();
-                if let Some(Err(e)) = self.collab.rules().map(|r| r.write(&path)) {
+                if let Some(Err(e)) = self.collab.rules_to_save().map(|r| r.write(&path)) {
                     self.collab_note(Tone::Error, e);
                 } else {
                     self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display()));
@@ -543,20 +560,43 @@ pub impl App {
             }
             Event::RuleSet(k) => {
                 if k < self.collab.rule_sets.len() {
-                    if k != self.collab.rule_set { self.collab.discard_checks(); }
+                    if self.collab.show_clash_advanced {
+                        // the one to change there; what is ticked stays as it is
+                        self.collab.clash_edit = k;
+                        self.collab.matrix_column = None;
+                    } else {
+                        if k != self.collab.rule_set { self.collab.discard_checks(); }
+                        self.collab.clash_sets_ticked = false;
+                    }
                     self.collab.rule_set = k;
                     self.collab.classify.picked = 0;
                     self.classes_changed();
                 }
             }
+            // (in the advanced checks: of the rule set they change)
             Event::ModelChecks(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
+                let set = if self.collab.show_advanced { Some(self.collab.custom_mut()) } else { self.collab.rules_mut() };
+                if let Some(rules) = set {
                     rules.model_checks = on;
                 }
             }
             Event::Ils(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
+                let set = if self.collab.show_advanced { Some(self.collab.custom_mut()) } else { self.collab.rules_mut() };
+                if let Some(rules) = set {
                     rules.ils = on;
+                }
+            }
+            Event::DropIds(k) => {
+                let set = self.collab.custom_mut();
+                if k < set.ids.len() {
+                    set.ids.remove(k);
+                }
+            }
+            Event::EditSet(k) => {
+                if k < self.collab.rule_sets.len() {
+                    // one's own is what they change anyway
+                    self.collab.edit_set = (Some(k) != self.collab.custom_set).then_some(k);
+                    return self.collab_handle(Event::ShowAdvanced(true));
                 }
             }
             Event::Rooms(on) => {
@@ -929,17 +969,18 @@ pub impl App {
                 }
             }
             Event::ClashSelection => {
-                if self.collab.checking { return Task::none(); }
-                let Some(model) = self.model.clone() else { return Task::none() };
+                if self.collab.checking || self.model.is_none() { return Task::none(); }
                 let ids: Vec<u64> = self.sel.items().iter().filter_map(|item| if let Pickable::Element(id) = item { Some(*id) } else { None }).collect();
                 if ids.is_empty() {
                     self.collab_note(Tone::Warning, l.text("Selecteer eerst de elementen die je wilt clashen.", "Select the elements to clash first."));
                     return Task::none();
                 }
-                // as the first test of the rule set asks, against everything else
+                // as the first test ticked asks, against everything else
                 let mut ids = ids;
                 ids.sort_unstable();
-                let like = self.collab.rules().and_then(|r| r.clashes.first().cloned()).unwrap_or_default();
+                let places = self.collab.clash_set_places();
+                let first = |on: bool| places.iter().find_map(|&k| self.collab.rule_sets[k].clashes.iter().find(|r| r.on || !on).map(|r| (k, r.clone())));
+                let (set, like) = first(true).or_else(|| first(false)).unwrap_or((self.collab.rule_set, ClashRule::default()));
                 let rule = ClashRule {
                     name: format!("{} ({})", l.text("Selectie tegen de rest", "Selection against the rest"), ids.len()),
                     a: Selector { only: ids.clone(), ..Selector::default() },
@@ -947,19 +988,16 @@ pub impl App {
                     on: true,
                     ..like
                 };
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
-                self.collab.tab = Tab::Clashes;
                 self.collab_remember();
                 self.collab.partial_run = true;
-                self.collab.cancel = Arc::new(AtomicBool::new(false));
-                self.collab.run += 1;
-                self.collab.running = true;
-                self.collab.clashing = true;
-                self.collab.clashes.clear();
-                self.collab.clash = None;
-                self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &[rule], &cancel)).unwrap_or_default()));
+                // (the clashes of a few elements compare with no run before)
+                self.collab.compared = false;
+                self.collab.resolved.clear();
+                self.collab.clashed_sets = if places.is_empty() { vec![set] } else { places };
+                self.collab.clash_tests = vec![(rule.name.clone(), set, rule.name.clone())];
+                self.collab.clash_ran = Some(self.clash_asked());
+                self.note_clash_left();
+                return self.clash_job(vec![rule]);
             }
             Event::AddClashRule => {
                 let name = l.text("Alle elementen onderling", "All elements with each other").to_string();
@@ -974,41 +1012,35 @@ pub impl App {
             }
             Event::Clash => {
                 if self.collab.checking { return Task::none(); }
-                let (Some(model), Some(rules)) = (self.model.clone(), self.collab.rules().cloned()) else {
+                if self.model.is_none() {
                     self.collab_note(Tone::Warning, l.text("Open eerst een model.", "Open a model first."));
                     return Task::none();
-                };
+                }
                 self.collab.tab = Tab::Clashes;
-                // the rule set's own tests, and those of its matrix of classes
-                let mut tests = rules.clash_rules();
-                tests.extend(self.class_clash_tests(&rules));
-                if tests.is_empty() {
-                    self.collab_note(Tone::Warning, l.text("De regelset heeft geen clashtest die aan staat.", "The rule set has no clash test switched on."));
+                let asked = self.clash_asked();
+                if asked.tests.is_empty() && asked.pairs.is_empty() {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één clashtest aan.", "Tick at least one clash test."));
                     return Task::none();
                 }
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                if asked.models.is_empty() {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één model aan.", "Tick at least one model."));
+                    return Task::none();
+                }
+                // the clashes as they are now are remembered as the tests they were found by
                 self.collab_remember();
                 self.collab.partial_run = false;
-                self.collab.cancel = Arc::new(AtomicBool::new(false));
-                self.collab.run += 1;
-                self.collab.running = true;
-                self.collab.clashing = true;
-                self.collab.clashes.clear();
-                self.collab.clash = None;
-                self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &tests, &cancel)).unwrap_or_default()));
+                let tests = self.clash_plan();
+                return self.clash_job(tests);
             }
             Event::Clashed(run, mut rows) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.clashing = false;
-                    if rows.len() >= MOST_CLASHES {
-                        self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger.", "clashes are kept: make the test narrower.")));
+                    if self.collab.clash_told.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.whole) {
+                        self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes per test zijn bewaard: maak de test strenger.", "clashes of a test are kept: make it narrower.")));
                     }
                     self.collab_take_clashes(&mut rows);
                     self.group_rows(&mut rows, self.collab.grouping);
-                    self.collab.show_tests = rows.is_empty();
                     self.collab.clashes = rows;
                     self.collab.open_group = None;
                     if !self.collab.clashes.is_empty() && !self.collab.cancel.load(Ordering::Relaxed) {
@@ -1022,9 +1054,11 @@ pub impl App {
                 let view = self.select_tab(0);
                 self.collab.clash = Some(k);
                 self.collab.open_group = Some(row.group);
+                self.clash_list_open(row.group, Some(k));
                 self.collab_go_to([row.a, row.b]);
                 self.collab_look_at_clash(&row);
                 self.refresh_overlay();
+                let view = Task::batch([view, super::clash_view::show_picked()]);
                 // once the view has turned to it: a picture for its tile in the list
                 if self.collab.clash_tiles.contains_key(&row.key) {
                     return view;
@@ -1110,7 +1144,122 @@ pub impl App {
                 }
                 return self.report_next();
             }
-            Event::ShowTests(on) => self.collab.show_tests = on,
+            Event::ShowClashAdvanced(true) => {
+                // what is ticked stays ticked while another rule set is looked into; one's own
+                // set is there to add tests to
+                let (checks, clashes) = (self.collab.check_set_places(), self.collab.clash_set_places());
+                self.collab.clash_before = Some(crate::app::kinds::validator::collab::ClashBefore {
+                    rule_sets: self.collab.rule_sets.clone(),
+                    rule_set: self.collab.rule_set,
+                    check_sets: (self.collab.check_sets.clone(), self.collab.check_sets_ticked),
+                    clash_sets: (self.collab.clash_sets.clone(), self.collab.clash_sets_ticked),
+                });
+                self.collab.clash_edit = if clashes.contains(&self.collab.rule_set) { self.collab.rule_set } else { clashes.first().copied().unwrap_or(self.collab.rule_set) };
+                (self.collab.check_sets, self.collab.check_sets_ticked) = (checks, true);
+                (self.collab.clash_sets, self.collab.clash_sets_ticked) = (clashes, true);
+                self.collab.custom();
+                self.collab.clash_sets_open = false;
+                self.collab.matrix_column = None;
+                self.collab.show_clash_advanced = true;
+            }
+            Event::ShowClashAdvanced(false) => {
+                self.collab.show_clash_advanced = false;
+                let Some(before) = self.collab.clash_before.take() else { return Task::none() };
+                // a rule set whose tests were changed is ticked, as one's own checks are
+                let tests = |r: &RuleSet| (r.clashes.clone(), r.disciplines.clone(), r.matrix.clone(), r.matrix_tolerance_mm, r.matrix_between_models);
+                for (k, set) in self.collab.rule_sets.iter().enumerate() {
+                    if asks_clashes(set) && !self.collab.clash_sets.contains(&k) && before.rule_sets.get(k).map(tests) != Some(tests(set)) {
+                        self.collab.clash_sets.push(k);
+                    }
+                }
+                self.collab.clash_sets.sort_unstable();
+                // nothing else ticked than before: it follows the rule set in use as it did
+                if self.collab.rule_set == before.rule_set {
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = before.check_sets;
+                    if !before.clash_sets.1 && self.collab.clash_sets == [before.rule_set] {
+                        (self.collab.clash_sets, self.collab.clash_sets_ticked) = before.clash_sets;
+                    }
+                }
+            }
+            Event::DropClashAdvanced => {
+                self.collab.show_clash_advanced = false;
+                let Some(before) = self.collab.clash_before.take() else { return Task::none() };
+                // (what a run found meanwhile is not a setting: it stays)
+                let now = std::mem::replace(&mut self.collab.rule_sets, before.rule_sets);
+                for (set, was) in self.collab.rule_sets.iter_mut().zip(now) {
+                    (set.clash_memory, set.clash_runs) = (was.clash_memory, was.clash_runs);
+                }
+                let count = self.collab.rule_sets.len();
+                self.collab.custom_set = self.collab.custom_set.filter(|&k| k < count);
+                self.collab.rule_set = before.rule_set;
+                (self.collab.check_sets, self.collab.check_sets_ticked) = before.check_sets;
+                (self.collab.clash_sets, self.collab.clash_sets_ticked) = before.clash_sets;
+                self.collab.matrix_column = None;
+                self.classes_changed();
+            }
+            Event::ClashSet(k, on) => {
+                let mut ticked = self.collab.clash_set_places();
+                ticked.retain(|&t| t != k);
+                if on {
+                    ticked.push(k);
+                    ticked.sort_unstable();
+                    // ticked with none of its tests on, it would look for nothing
+                    if let Some(set) = self.collab.rule_sets.get_mut(k) {
+                        if set.clash_rules().is_empty() && !set.class_matrix.iter().any(|p| p.on) {
+                            set.clashes.iter_mut().for_each(|r| r.on = true);
+                            set.class_matrix.iter_mut().for_each(|p| p.on = true);
+                        }
+                    }
+                }
+                self.collab.clash_sets = ticked;
+                self.collab.clash_sets_ticked = true;
+            }
+            Event::ClashSetsOpen(on) => self.collab.clash_sets_open = on,
+            Event::ClashTestOn(set, n, on) => {
+                if let Some(set) = self.collab.rule_sets.get_mut(set) {
+                    let own = set.clashes.len();
+                    if let Some(rule) = set.clashes.get_mut(n) {
+                        rule.on = on;
+                    } else if let Some(pair) = set.class_matrix.get_mut(n - own) {
+                        pair.on = on;
+                    }
+                }
+            }
+            Event::ClashModel(k, on) => {
+                let Some(path) = self.models.get(k).map(|e| e.model.path.clone()) else { return Task::none() };
+                if on {
+                    self.collab.unclashed_models.remove(&path);
+                } else {
+                    self.collab.unclashed_models.insert(path);
+                }
+                // its clashes go with it, out of the counts, the reports and the issues too, and
+                // come back with it
+                let mut all = std::mem::take(&mut self.collab.clashes);
+                all.append(&mut self.collab.clashes_aside);
+                let left = self.clash_left_ids();
+                let (aside, mut shown): (Vec<ClashRow>, Vec<ClashRow>) = all.into_iter().partition(|c| left.contains(&c.a) || left.contains(&c.b));
+                self.group_rows(&mut shown, self.collab.grouping);
+                (self.collab.clashes, self.collab.clashes_aside) = (shown, aside);
+                (self.collab.clash, self.collab.open_group) = (None, None);
+                (self.collab.clash_page, self.collab.clash_group_page) = (0, 0);
+                self.refresh_overlay();
+            }
+            Event::OpenTest(test) => {
+                self.collab.open_test = test;
+                (self.collab.clash, self.collab.open_group) = (None, None);
+                (self.collab.clash_page, self.collab.clash_group_page) = (0, 0);
+                self.refresh_overlay();
+            }
+            Event::ResultsClashSet(k, on) => {
+                if on {
+                    self.collab.folded_clash_sets.remove(&k);
+                } else {
+                    self.collab.folded_clash_sets.insert(k);
+                }
+            }
+            Event::ClashPage(k) => self.collab.clash_page = k,
+            Event::ClashGroupPage(k) => self.collab.clash_group_page = k,
+            Event::ShowRuns(on) => self.collab.show_runs = on,
             Event::ShowAdvanced(on) => {
                 // the pop-up changes one's own set; closed, that set counts among the checks
                 // when it asks anything
@@ -1121,8 +1270,12 @@ pub impl App {
                     self.collab.custom_before = Some((self.collab.custom_rules().cloned(), self.collab.check_sets.clone(), self.collab.check_sets_ticked));
                     self.collab.custom();
                 } else {
-                    self.collab.custom_before = None;
-                    self.collab.tick_custom();
+                    // (another rule set than one's own counts only when something was changed)
+                    let was = self.collab.custom_before.take().and_then(|b| b.0);
+                    if self.collab.edit_set.is_none() || was.as_ref() != self.collab.custom_rules() {
+                        self.collab.tick_custom();
+                    }
+                    self.collab.edit_set = None;
                 }
             }
             Event::DropAdvanced => {
@@ -1139,6 +1292,7 @@ pub impl App {
                     }
                     (self.collab.check_sets, self.collab.check_sets_ticked) = (sets, ticked);
                 }
+                self.collab.edit_set = None;
             }
             Event::CheckSet(k, on) => {
                 // the first tick starts from what was checked: the rule set in use
@@ -1336,6 +1490,10 @@ pub impl App {
                 if let Some(rules) = self.collab.rules_mut() {
                     rules.auto_rerun = on;
                 }
+                // the rule sets run together, so one answer for all that are ticked
+                for k in self.collab.clash_set_places() {
+                    self.collab.rule_sets[k].auto_rerun = on;
+                }
             }
             Event::House(..) | Event::HouseLogoIs(_) | Event::HouseLogoOff => {
                 self.collab.dialog_open = false;
@@ -1504,6 +1662,9 @@ pub impl App {
                 let opening = self.collab.open_group != Some(g);
                 self.collab.open_group = opening.then_some(g);
                 self.collab.clash = None;
+                if opening {
+                    self.clash_list_open(g, None);
+                }
                 if let Some(row) = self.collab.clashes.iter().find(|c| c.group == g).filter(|_| opening).cloned() {
                     self.collab_go_to([row.a, row.b]);
                     self.collab_look_at_clash(&row);

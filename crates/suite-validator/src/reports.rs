@@ -173,7 +173,16 @@ pub impl App {
         let subtitle = project.clone().unwrap_or_else(|| models.join(", "));
         let mut facts = vec![(l.text("Modellen", "Models").to_string(), models.join(", "))];
         if scope == Scope::All {
-            facts.push((l.text("Regelset", "Rule set").to_string(), self.collab.rules().map(|r| r.name.clone()).unwrap_or_default()));
+            // the rule sets the results are of, else the one in use
+            let state = &self.collab;
+            let mut sets: Vec<usize> = if state.checked.is_empty() { Vec::new() } else { state.checked_sets.clone() };
+            if !state.clashes.is_empty() {
+                sets.extend(state.clashed_sets.iter().filter(|k| !sets.contains(k)).copied().collect::<Vec<_>>());
+            }
+            if sets.is_empty() {
+                sets.push(state.rule_set);
+            }
+            facts.push((l.text("Regelset", "Rule set").to_string(), sets.iter().filter_map(|&k| state.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")));
             if self.collab.clashes.is_empty() {
                 if let Some(report) = self.collab.checked.iter().filter_map(|c| c.report.as_ref().ok()).find(|r| !r.ids_title.is_empty()) {
                     facts.push(("IDS".to_owned(), report.ids_title.clone()));
