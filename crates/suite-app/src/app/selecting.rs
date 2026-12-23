@@ -128,6 +128,10 @@ impl App {
         self.modeller.grid_edit = None;
         self.modeller.grid_drag = None;
         self.picked_grid = None;
+        // area reinforcement is picked only as long as its slab is what is selected
+        if self.modeller.area_on.is_some_and(|(id, _)| self.selected_modelled() != [id]) {
+            self.modeller.area_on = None;
+        }
         // the Modeller's explorer shows what is selected
         self.explorer_follow_selection();
         let model = self.model.clone();
@@ -298,6 +302,7 @@ impl App {
         }
         self.unit_looks = Arc::new(looks);
         self.units = Arc::new(unit_state(&self.explode_offsets, &flags));
+        self.crew_units(true);
     }
 
     /// Select layer: adds every element (and every layer without elements) of the layers the
@@ -385,15 +390,21 @@ impl App {
         self.sel.extend(items);
         self.selection_changed();
         self.set_picked_grids(grids);
-        // and the lines and shapes drawn on the view shown
-        let mut lines = if add { self.lines_picked() } else { Vec::new() };
-        for k in self.lines_in_box(rect, width, height) {
+        // and the lines, shapes, dimensions and texts drawn on the view shown
+        let (mut lines, mut marks) = if add { (self.lines_picked(), self.marks_picked()) } else { Default::default() };
+        let (more_lines, more_marks) = self.marks_in_box(rect, width, height);
+        for k in more_lines {
             if !lines.contains(&k) {
                 lines.push(k);
             }
         }
-        if !lines.is_empty() || !add {
-            self.set_lines_picked(lines);
+        for mark in more_marks {
+            if !marks.contains(&mark) {
+                marks.push(mark);
+            }
+        }
+        if !lines.is_empty() || !marks.is_empty() || !add {
+            self.set_marks_picked(lines, marks);
         }
     }
 

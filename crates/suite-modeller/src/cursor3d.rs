@@ -7,9 +7,9 @@
 //! - **How it shows.** The ring stays face-on at any zoom. The three arms follow the model axes.
 //! - **A snap point.** Once placed (not at home), a tool's click near it lands on it.
 //! - **Fresh.** A cursor moved since it was last used is the first point of the next wall, beam
-//!   or system drawn, and the base point of the next move; that spends it. One taken
-//!   home is not fresh.
-//! - **Rotate.** Enter while Rotate waits for its centre turns about the cursor, fresh or not.
+//!   or system drawn; that spends it. One taken home is not fresh.
+//! - **Move and Rotate.** Enter while Move waits for its base point or Rotate for its centre
+//!   takes the cursor, fresh or not.
 
 use crate::ext::modeller::*;
 use crate::transform::TransformKind;
@@ -91,23 +91,12 @@ pub impl App {
         }
     }
 
-    /// A move began: a fresh 3D cursor is its base point.
-    fn transform_from_cursor3d(&mut self) {
-        let moves = self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Move && t.points.is_empty());
-        if !moves {
-            return;
-        }
-        if let (Some(p), Some(t)) = (self.fresh_cursor3d(), self.modeller.transform.as_mut()) {
-            t.points.push(p);
-        }
-    }
-
-    /// Enter while Rotate waits for its centre: it turns about the 3D cursor. False when no
-    /// rotate waits for one.
+    /// Enter while Rotate waits for its centre, or Move for its base point: it is the 3D cursor.
+    /// False when neither waits for one.
     fn rotate_about_cursor3d(&mut self) -> bool {
         let at = self.modeller.cursor3d.at;
         let (z, ..) = self.work_plane();
-        let Some(t) = self.modeller.transform.as_mut().filter(|t| t.kind == TransformKind::Rotate && t.points.is_empty()) else { return false };
+        let Some(t) = self.modeller.transform.as_mut().filter(|t| matches!(t.kind, TransformKind::Rotate | TransformKind::Move) && t.points.is_empty()) else { return false };
         t.points.push(DVec3::new(at.x, at.y, z));
         self.modeller.cursor3d.fresh = false;
         true

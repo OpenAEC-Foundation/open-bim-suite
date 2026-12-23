@@ -50,6 +50,19 @@ impl Studio {
                 .enabled(loaded && cfg!(not(target_arch = "wasm32")))
                 .detail(l.text("Schrijft een film waarin het model wordt opgebouwd (Blender rendert hem)", "Writes a film in which the model is built up (Blender renders it)"))
                 .dialog(),
+            Command::new("agents.show", l.text("Agents tonen", "Show agents"), go(Message::Crew(crate::app::common::crew::CrewMessage::Toggle)))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Wat een AI via MCP maakt, zie je agents met naam en kleur in de 3D-weergave, de plattegronden en de tekenbladen neerzetten; Esc zet alles er in een keer", "What an AI makes over MCP is put in place by agents with a name and a colour, in the 3D view, the floor plans and the sheets; Esc puts it all there at once"))
+                .toggle(app.crew.on),
+            Command::new("agents.play", l.text("Agents laten bouwen", "Let agents build"), go(Message::Crew(crate::app::common::crew::CrewMessage::Play)))
+                .icon(small("view.saved"), large("view.saved"))
+                .enabled(loaded)
+                .detail(l.text("Tien agents bouwen het project nog eens voor je op: het model, de maatlijnen en de tekenbladen", "Ten agents build the project once more for you: the model, the dimensions and the sheets")),
+            Command::new("agents.film", l.text("Film van agents…", "Film of agents…"), go(Message::Crew(crate::app::common::crew::CrewMessage::FilmDialog)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded && cfg!(not(target_arch = "wasm32")))
+                .detail(l.text("Schrijft een video (MP4) waarin tien agents het project opbouwen; ffmpeg moet geïnstalleerd zijn", "Writes a video (MP4) in which ten agents build the project; ffmpeg has to be installed"))
+                .dialog(),
             Command::new("file.export-step", l.text("Exporteren als STEP…", "Export STEP…"), go(Message::ExportStep))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
@@ -98,6 +111,10 @@ impl Studio {
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)
                 .enabled(loaded),
+            Command::new("view.thin-lines", l.text("Dunne lijnen", "Thin lines"), go(Message::ToggleThinLines))
+                .icon(small("draw.line"), large("draw.line"))
+                .detail(l.text("Toont alle lijnen van tekeningen dun op het scherm, hoe ver je ook inzoomt. Op papier en in een PDF houden ze hun eigen dikte.", "Shows every line of a drawing thin on screen, however far you zoom in. On paper and in a PDF they keep their own width."))
+                .toggle(app.thin_lines),
             Command::new("view.gizmo", "Gizmo", go(Message::ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch::Shown)))
                 .icon(small("modeller.axis"), large("modeller.axis"))
                 .detail(l.text("De pijlen en ringen van een groep of een selectie tonen. De onderdelen gaan apart aan en uit in de instellingen en rechts bij een groep.", "Show the arrows and rings of a group or a selection. Its parts are switched in the settings and at the right with a group."))
@@ -303,6 +320,16 @@ impl Studio {
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // nets over a part of a slab, drawn on it
+            Command::new("model.rebar-area", l.text("Vlakwapening", "Area reinforcement"), go(Message::RebarTool(crate::app::rebar::RebarTool::Area)))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Area))
+                .enabled(app.modeller.shown.is_some()),
+            // the concrete cover of a face: a click on it gives it the cover chosen
+            Command::new("model.rebar-cover", l.text("Dekking", "Cover"), go(Message::RebarTool(crate::app::rebar::RebarTool::Cover)))
+                .icon(small("mesh.surface"), large("mesh.surface"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Cover))
+                .enabled(app.modeller.shown.is_some()),
             // a hairpin area drawn on the face of the wall selected (its areas are picked in the view)
             Command::new("model.rebar-hairpin-area", l.text("Haarspeldgebied", "Hairpin area"), go(Message::Reinforcement(crate::app::modeller::reinforcement::Action::Hairpins(app.hairpin_wall().unwrap_or(bim_core::ElementId(0))))))
                 .icon(small("draw.filled-area"), large("draw.filled-area"))
@@ -372,7 +399,7 @@ impl Studio {
                 .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
         ]);
         // a roof by its footprint: the Slab tool making a roof, in its sketch
-        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
+        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof && !app.roof_system_on();
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
         let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
         list.push(
@@ -660,7 +687,11 @@ impl Studio {
         // the building systems: the generator of the curtain wall with the types of one group
         list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
             use crate::app::modeller::ModelTool;
-            let on = app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == p.group;
+            let on = match p.group {
+                // (a roof is sketched, with the Slab tool)
+                bim_library::SystemGroup::Roof => app.roof_system_on(),
+                group => app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == group,
+            };
             Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
                 .icon(small(p.icon), large(p.icon))
                 .mode(on)
@@ -890,19 +921,7 @@ impl Studio {
             }
         }
         // in the Modeller the tooltip of a command names the letters that give it (WA, MV, ...)
-        if self.product() == Product::Modeller {
-            commands = commands
-                .into_iter()
-                .map(|c| match crate::app::modeller::key_actions::aliases_of(c.id) {
-                    Some(letters) => {
-                        let text = format!("{} ({letters})", c.description());
-                        c.detail(&text)
-                    }
-                    None => c,
-                })
-                .collect();
-        }
-        self.keymap.apply(&mut commands);
+        self.with_own_keys(&mut commands);
         commands
     }
 

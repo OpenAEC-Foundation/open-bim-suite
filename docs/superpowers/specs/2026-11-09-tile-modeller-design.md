@@ -64,7 +64,7 @@ the DynLex code is not ported.
 | Linear | start, end, profile, roll | `IfcBeam`, `IfcColumn` or `IfcMember` by direction | the profile swept between its end planes |
 | Planar, wall | axis start and end, base, height, thickness, openings | `IfcWall` | its elevation with holes, extruded through the thickness |
 | Planar, slab | outline, top, thickness | `IfcSlab` | the outline extruded downwards |
-| System | a vertical domain by its line, spacing, member profile, panel thickness | `IfcCurtainWall` | mullions and transoms (linear parts) and panels (planar parts) |
+| System | a vertical domain by its line, spacing, member profile, panel thickness | the class of its type's group: `IfcCurtainWall`, `IfcWall`, `IfcWindow`, `IfcCovering`, `IfcSlab` or `IfcRoof` | mullions and transoms (linear parts) and panels (planar parts) |
 | Connection | primary and secondary member, butt or mitre | `IfcRelConnectsElements` | no body of its own: it moves the end planes of its members |
 
 ### In the app

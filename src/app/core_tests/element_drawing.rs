@@ -22,6 +22,20 @@ pub mod tests {
         (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1])
     }
 
+    /// The rows of the table `of` ("element", "bars") on the drawings, each its cells in a line.
+    fn table(app: &App, of: &str) -> Vec<String> {
+        let plan = app.document.plans().iter().find(|p| p.presentation["schedule"]["of"] == of).expect("the table");
+        let mut rows: Vec<(i64, String)> = Vec::new();
+        for n in &plan.tags {
+            let y = (n.at[1] * 1e6).round() as i64;
+            match rows.iter_mut().find(|(at, _)| *at == y) {
+                Some((_, row)) => *row += &format!(" | {}", n.text),
+                None => rows.push((y, n.text.clone())),
+            }
+        }
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
     fn wall() -> Shape {
         Shape::Planar(PlanarDef {
             form: PlanarForm::Wall { start: DVec2::new(1.0, 2.0), end: DVec2::new(7.0, 2.0), base: 0.0, height: 3.0 },
@@ -105,7 +119,10 @@ pub mod tests {
         // on the sheet they are two, the section right of the beam at its height; the beam's
         // elevation shows the section's mark, up over all of it, and no floor plan does
         let sheet = app.document.sheets()[0].clone();
-        let [a, b] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        let [a, b, data, bars] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        // what it is and its bending schedule are views of their own, beside each other under it
+        assert!(data.at[1] < a.at[1] && (data.at[1] - bars.at[1]).abs() < 1e-9 && bars.at[0] > data.at[0], "{:?}", sheet.views);
+        assert_eq!(app.document.view_name(&bars.plan).as_deref(), Some("Reinforcement drawing Beam 1 · Bar schedule"));
         assert!(a.plan == own && b.plan == path && a.scale == b.scale && b.at[0] > a.at[0] && (b.at[1] - a.at[1]).abs() < 1e-9);
         let marks = crate::drawing2d::plan_sections(&app.document, &own);
         assert!(matches!(&marks[..], [(name, from, to)] if name == "A" && (from[0] - cut).abs() < 1e-9 && (to[0] - cut).abs() < 1e-9 && from[1] < 2.75 && to[1] > 3.25), "{marks:?}");
@@ -139,9 +156,11 @@ pub mod tests {
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "3".into());
         let view = app.document.section(&own).unwrap();
-        let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
-        assert!(text.contains(&"(3) 40 Ø8 L = 1488 stirrup 232 × 432") && view.name.starts_with("Reinforcement drawing"), "{text:?}");
-        assert!(text.contains(&"Reinforcement: 2Ø12 + 3Ø16, Ø8-150"), "{text:?}");
+        assert!(view.name.starts_with("Reinforcement drawing") && view.notes.is_empty(), "{:?}", view.notes);
+        let bars = table(&app, "bars");
+        assert!(bars.iter().any(|r| r.starts_with("3 | stirrup | 8 | 40 | stirrup | 232 | 432 | 1468 | ")), "{bars:?}");
+        let data = table(&app, "element");
+        assert!(data.contains(&"Reinforcement | 2Ø12 + 3Ø16, Ø8-150".to_string()) && data.contains(&"Element | Beam 1".to_string()), "{data:?}");
         // without reinforcement: no lines of its own
         app.select_modelled(id);
         let _ = app.update(Message::Reinforce(false));
@@ -357,6 +376,48 @@ pub mod tests {
     }
 
     #[test]
+    fn a_drawing_of_an_older_version_is_made_again_in_views_of_its_own_on_its_sheet() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        // as an older version left it: one view with everything in it, known by its name alone
+        let old = app.document.add_section_of(SectionKind::Elevation, "Reinforcement drawing Beam 1 (2)", [0.0, -0.2], [6.0, -0.2], 0.4).unwrap();
+        app.document.add_note(&old, [0.0, 2.0], "(1) 2Ø12");
+        let sheet = app.document.add_sheet("Reinforcement drawing Beam 1 (2)");
+        app.document.place_plan(&sheet, &old).unwrap();
+        // and another view someone put beside it
+        let other = app.document.add_section("Own section", [0.0, 5.0], [6.0, 5.0], 1.0).unwrap();
+        app.document.place_plan(&sheet, &other).unwrap();
+        let number = app.document.sheet(&sheet).unwrap().number.clone();
+        // (as a file opened with it)
+        app.settle_modelled();
+        assert_eq!(app.drawn_element(&sheet), Some((id, true)));
+        // the button of the element makes that drawing again: no second sheet
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let views = |app: &App| app.document.sheet(&sheet).unwrap().views.iter().map(|v| app.document.view_name(&v.plan).unwrap().to_string()).collect::<Vec<_>>();
+        let name = "Reinforcement drawing Beam 1";
+        let made = ["Own section".to_string(), name.to_string(), format!("{name} · Section A-A"), format!("{name} · Element data"), format!("{name} · Bar schedule")];
+        assert_eq!(views(&app), made);
+        assert!(app.document.sheets().len() == 1 && app.document.section(&old).is_none());
+        let now = app.document.sheet(&sheet).unwrap();
+        assert_eq!((now.number.as_str(), now.name.as_str()), (number.as_str(), name));
+        assert_eq!(app.drawn_element(&sheet), Some((id, false)));
+        // one step back: the old view stands there again
+        let _ = app.update(Message::Undo);
+        assert_eq!(views(&app), ["Reinforcement drawing Beam 1 (2)", "Own section"]);
+        let _ = app.update(Message::Redo);
+        assert_eq!(views(&app), made);
+        // made again from its sheet: as many views as before
+        let _ = app.update(Message::RemakeDrawing(std::sync::Arc::from(sheet.as_str()), Language::English));
+        assert_eq!(views(&app), made);
+        assert_eq!((app.document.sections().len(), app.document.sheets().len()), (3, 1));
+    }
+
+    #[test]
     fn a_panel_gets_cages_round_its_windows_its_equals_the_same_and_a_drawing_with_sections() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -402,7 +463,7 @@ pub mod tests {
         assert!((level.level().unwrap() - (0.955 + 1.259 / 2.0)).abs() < 1e-9 && across.level().is_none());
         // beside each other and over each other in line: three views to pick one by one
         let sheet = app.document.sheets()[0].clone();
-        let [a, b, c] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        let [a, b, c, _, _] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
         assert!((b.at[1] - a.at[1]).abs() < 1e-9 && b.at[0] > a.at[0] + 7.176 / 20.0 && (c.at[0] - a.at[0]).abs() < 1e-9 && c.at[1] > a.at[1] + 3.28 / 20.0);
         let marks: Vec<String> = crate::drawing2d::plan_sections(&app.document, &view.path).into_iter().map(|(m, ..)| m).collect();
         assert_eq!(marks, ["A", "B"]);
@@ -491,8 +552,9 @@ pub mod tests {
         let _ = app.update(Message::ElementDrawing(Language::English));
         let view = app.document.plans().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
         let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
-        assert_eq!(&text[..4], ["(1) Ø10-150 bottom net", "(2) Ø10-150 bottom net", "(3) Ø8-150 top net", "(4) Ø8-150 top net"]);
-        assert!(text.contains(&"Reinforcement: bottom Ø10-150 #, top Ø8-150 #") && text.contains(&"(2) 40 Ø10 L = 3940 straight"), "{text:?}");
+        assert_eq!(text, ["(1) Ø10-150 bottom net", "(2) Ø10-150 bottom net", "(3) Ø8-150 top net", "(4) Ø8-150 top net"]);
+        let (data, bars) = (table(&app, "element"), table(&app, "bars"));
+        assert!(data.contains(&"Reinforcement | bottom Ø10-150 #, top Ø8-150 #".to_string()) && bars.iter().any(|r| r.starts_with("2 | bottom net | 10 | 40 | straight | 3940 | ")), "{data:?} {bars:?}");
         // a dot per row; the bottom bars whole lines, as long as the slab less its cover
         assert!(view.shapes.is_empty() && view.lines.is_empty());
         let path = view.path.clone();

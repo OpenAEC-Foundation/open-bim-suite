@@ -267,7 +267,7 @@ fn the_opening_tool_clicks_through_a_floor() {
 #[test]
 fn a_framed_wall_in_front_of_a_floor_takes_the_opening_clicked_on_it() {
     let (mut app, floor) = with_floor();
-    let s = bim_core::SystemDef { start: glam::DVec2::new(0.0, 2.0), end: glam::DVec2::new(6.0, 2.0), base: 0.0, height: 2.7, spacing: glam::DVec2::splat(1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let s = bim_core::SystemDef { start: glam::DVec2::new(0.0, 2.0), end: glam::DVec2::new(6.0, 2.0), base: 0.0, height: 2.7, pitch: 0.0, spacing: glam::DVec2::splat(1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
     let frame = app.add_element("Frame", None, Shape::System(s)).unwrap();
     app.select_modelled(frame);
     assert_eq!(app.assign_system_type("system.timber-frame-140"), 1);

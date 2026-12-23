@@ -311,12 +311,10 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
-        // the numbering that is open
-        if let Some(rows) = self.numbering_panel(p, l) {
-            content = content.push(section(l.text("Nummering", "Numbering"))).push(rows).push(rule::horizontal(1));
-        }
         // the type of what is selected, or of what the tool on places: one selector for everything
-        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
+        // (area reinforcement picked has none: that of its slab would be taken for its own)
+        let own_type = self.picked_area().is_none();
+        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)).filter(|_| own_type) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
         // a tool on: its sizes and settings, right under its type and before those of the view
@@ -394,13 +392,17 @@ pub impl App {
         if let Some(rows) = self.connector_list(p, l) {
             content = content.push(section(l.text("Verbinding kiezen", "Pick a connector"))).push(rows).push(rule::horizontal(1));
         }
+        // the Cover tool on: the cover it gives the face that is clicked
+        if let Some(rows) = self.cover_bar(p, l) {
+            content = content.push(section(l.text("Dekking", "Cover"))).push(rows).push(rule::horizontal(1));
+        }
         // a sheet of the file: its export
         if self.active_sheet.is_some() && self.active_doc_sheet.is_none() {
             content = content.push(section(l.text("Tekening", "Drawing"))).push(container(self.export_control(p, l)).padding([2, 8])).push(rule::horizontal(1));
         }
         // a schedule's table shows: the export of the schedules
         if self.schedule_export_shown() {
-            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p)).push(rule::horizontal(1));
+            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p, l)).push(rule::horizontal(1));
         }
         // the view shown: how it shows, what a tool on waits for, or what is picked on it
         // a level picked in 3D
@@ -882,6 +884,8 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Grade" => "Sterkteklasse",
         "Layers" => "Lagen",
         "Reinforcement" => "Wapening",
+        "Cover" => "Dekking",
+        "Area reinforcement" => "Vlakwapening",
         "Service" => "Systeem",
         "Service type" => "Soort systeem",
         "System type" => "Systeemtype",

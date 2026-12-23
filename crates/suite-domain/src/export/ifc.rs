@@ -541,6 +541,13 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
             _ => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
         },
     };
+    // a building system says what kind of wall or covering it is
+    let predefined = match (class, get("PredefinedType")) {
+        ("IFCWALL", Some("STANDARD")) => "STANDARD",
+        ("IFCWALL", Some("ELEMENTEDWALL")) => "ELEMENTEDWALL",
+        ("IFCCOVERING", Some("CLADDING")) => "CLADDING",
+        _ => predefined,
+    };
     let name = match (get("family"), get("type")) {
         (Some(f), Some(t)) => format!("{f}:{t}"),
         (None, Some(t)) => t.to_string(),

@@ -1,0 +1,12 @@
+[package]
+name = "bim-nl"
+version = "0.1.0"
+description = "The extension for the Netherlands, headless: what the Dutch national annexes ask of reinforced concrete, to begin with the concrete cover"
+authors = ["Open BIM Suite Contributors"]
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+repository = "https://github.com/OpenAEC-Foundation/open-bim-suite"
+publish = false
+
+[dependencies]

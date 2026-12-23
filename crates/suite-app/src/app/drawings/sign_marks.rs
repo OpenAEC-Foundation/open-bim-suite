@@ -348,7 +348,7 @@ impl ViewMarks {
     pub(crate) fn hold(&self, screen: &Screen, p: Point, on: Option<MarkPick>) -> Option<MarkDrag> {
         let pick = self.pick.filter(|_| self.edits)?;
         let grip = match on {
-            Some(on) if on == pick && matches!(pick, MarkPick::Sign(_) | MarkPick::Fill(_) | MarkPick::Line(_) | MarkPick::Dimension(_)) => None,
+            Some(on) if on == pick && matches!(pick, MarkPick::Sign(_) | MarkPick::Fill(_) | MarkPick::Line(_)) => None,
             Some(_) => return None,
             None => Some(
                 self.hold_points().iter().enumerate()
@@ -454,14 +454,6 @@ impl ViewMarks {
             frame.fill(&grip, paper);
             frame.stroke(&grip, Stroke::default().with_color(accent).with_width(1.5));
         }
-    }
-
-    /// Dimension `k` where a drag has it now.
-    pub(crate) fn dragged_dimension(&self, k: usize, drag: Option<&MarkDrag>) -> Option<crate::document::Dimension> {
-        let by = drag.filter(|d| d.pick == MarkPick::Dimension(k))?.by?;
-        let mut out = self.dimensions.get(k)?.clone();
-        out.shift_baseline(by);
-        Some(out)
     }
 }
 

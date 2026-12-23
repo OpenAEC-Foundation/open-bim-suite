@@ -15,16 +15,19 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
 
 pub mod align_faces;
+pub mod commands;
+pub use commands::ModelCommandsExt;
 pub mod edit;
 pub use edit::EditExt;
 pub(crate) mod grips;
 pub use grips::GripsExt;
+pub use trim::TrimExt;
 pub mod openings;
 pub use openings::OpeningsExt;
 pub mod voids;
@@ -34,6 +37,8 @@ pub mod placement;
 pub use placement::{PlacementExt, PlacementExt2};
 pub mod placing;
 pub use placing::PlacingExt;
+pub mod bar_areas;
+pub use bar_areas::BarAreasExt;
 pub mod connectors;
 pub use connectors::ConnectorsExt;
 pub mod rebar;
@@ -50,7 +55,9 @@ pub mod type_glyph;
 pub mod type_marks;
 pub mod type_select;
 pub use type_select::TypeSelectExt;
+pub mod dutch_cover;
 pub mod element_props;
+pub use dutch_cover::DutchCoverExt;
 pub use element_props::ElementPropsExt;
 pub(crate) mod pile_props;
 pub use pile_props::{PilePropsExt, ZonePropsExt};
@@ -140,6 +147,8 @@ mod point_move;
 pub use point_move::PointMoveExt;
 pub mod tops;
 pub use tops::{TopsExt, TopsExt2};
+pub mod trim;
+
 pub mod typed_length;
 pub use typed_length::TypedLengthExt;
 pub mod typed_move;
@@ -1132,20 +1141,11 @@ pub impl App {
         }
         // a build-up the library lacks (a material and a thickness of the strip) is added to it,
         // and is the type the tool goes on with
-        if let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = &element.shape {
-            if self.library.buildup(&b.id).is_none() {
-                let role = match form {
-                    PlanarForm::Slab { role, .. } => crate::placement::slab_role(*role),
-                    _ => bim_library::Role::Wall,
-                };
-                let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
-                if self.library.add_buildup(bim_library::BuildUp::new(&b.id, role, layers)).is_ok() {
-                    if let Some((tool, _)) = self.modeller.tool.filter(|(tool, _)| matches!(tool, ModelTool::Wall | ModelTool::Slab)) {
-                        let mut s = self.modeller.placement.of(tool);
-                        s.kind = Some(b.id.clone());
-                        self.modeller.placement.set(tool, s);
-                    }
-                }
+        if let Some(own) = self.keep_build_up(&element.shape) {
+            if let Some((tool, _)) = self.modeller.tool.filter(|(tool, _)| matches!(tool, ModelTool::Wall | ModelTool::Slab)) {
+                let mut s = self.modeller.placement.of(tool);
+                s.kind = Some(own);
+                self.modeller.placement.set(tool, s);
             }
         }
         // numbered per IFC class: Wall 1, Wall 2, Slab 1
@@ -1159,6 +1159,20 @@ pub impl App {
         self.show_modelled();
         steps.done("shown");
         Ok(id)
+    }
+
+    /// Adds the build-up of `shape` to the library when it lacks it; the id of the one added.
+    fn keep_build_up(&mut self, shape: &Shape) -> Option<String> {
+        let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = shape else { return None };
+        if self.library.buildup(&b.id).is_some() {
+            return None;
+        }
+        let role = match form {
+            PlanarForm::Slab { role, .. } => crate::placement::slab_role(*role),
+            _ => bim_library::Role::Wall,
+        };
+        let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
+        self.library.add_buildup(bim_library::BuildUp::new(&b.id, role, layers)).ok().map(|()| b.id.clone())
     }
 
     /// The joins follow a change of elements `changed`: joins whose members parted go, and their
@@ -1419,7 +1433,8 @@ pub impl App {
         self.sel.clear();
         self.selected = None;
         self.selection.clear();
-        self.pick_index = None;
+        // (made at the first look, not again for every ray)
+        self.pick_index = Some((model.id, Arc::default()));
         self.hover_scene = None;
         self.measure.forget_edges();
         self.cuts.clear();
@@ -1515,7 +1530,7 @@ pub impl App {
         add(self, "Wall", wall(p(0.0, 0.0), p(10.0, 0.0), vec![door, window]));
         let side = add(self, "Wall", wall(p(10.0, 0.0), p(10.0, 6.0), Vec::new()));
         add(self, "Wall", wall(p(0.0, 6.0), p(0.0, 0.0), Vec::new()));
-        add(self, "Curtain wall", Shape::System(SystemDef { start: p(10.0, 6.0), end: p(0.0, 6.0), base: 0.0, height: 3.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }));
+        add(self, "Curtain wall", Shape::System(SystemDef { start: p(10.0, 6.0), end: p(0.0, 6.0), base: 0.0, height: 3.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }));
         // a pergola beside it: two columns and three beams in a U; the joins come by themselves
         // (butts at the columns, mitres at the far corners), and one butt becomes an end plate
         let column = |at: DVec2| Shape::Linear(LinearDef { start: at.extend(0.0), end: at.extend(3.0), profile: ProfileDef::Rectangle { width: COLUMN, height: COLUMN }, roll: 0.0, role: Default::default() });
@@ -1619,11 +1634,16 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 profile()
             };
             // what stands is placed turned about its axis, in degrees
-            let roll = if reference(kind) == Reference::Stands { s.sill.to_radians() } else { 0.0 };
+            let roll = if reference(kind).plumb() { s.sill.to_radians() } else { 0.0 };
             let (start, end) = match reference(kind) {
                 Reference::Stands => {
                     let base = z + s.offset;
                     (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
+                }
+                // (drawn from its tip up, as a column is)
+                Reference::Hangs => {
+                    let head = z + s.offset;
+                    (a.truncate().extend(head - s.height.unwrap_or(crate::app::kinds::modeller::base::PILE.1)), a.truncate().extend(head))
                 }
                 // its top lies at the top of the storey, or at the height typed above its level;
                 // its rise takes its end up from there (a rafter, a brace) or down
@@ -1665,12 +1685,19 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
             let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
             // a floor of slabs, its top as high as a slab's; a ceiling of tiles hangs as high as its type says
             if let Some(t) = s.kind.as_deref().and_then(|id| library.system_type(id)).filter(|t| t.lying.is_some()) {
-                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: slab_top(z, storey, s) + t.lying.filter(|_| s.role == bim_core::SlabRole::Ceiling).unwrap_or(0.0), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: slab_top(z, storey, s) + t.lying.filter(|_| s.role == bim_core::SlabRole::Ceiling).unwrap_or(0.0), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
                 if let Some(laid) = rectangle.laid(t) {
                     return Shape::System(laid);
                 }
             }
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+            // a roof of a building system: laid level here, its sketch gives its planes their pitch
+            if let Some(t) = crate::placement::roof_system(library, s) {
+                let level = SystemDef { start: lo, end: outline[1], base: slab_top(z, storey, s), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
+                if let Some(laid) = level.laid(t) {
+                    return Shape::System(laid);
+                }
+            }
             let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: slab_top(z, storey, s), bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
             Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
         }
@@ -1688,14 +1715,14 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 openings: Vec::new(),
                 breaks: Vec::new(),
                 outline: Vec::new(), grid: None,
-                division: None,
+                division: None, pitch: 0.0,
             };
             // a lying type (a floor, a ceiling) is laid in the rectangle between the two clicks, as a
             // slab is: its line along the rectangle's near side, its width to the far one, its top
             // at the height its type lies above the level
             if let Some((t, above)) = s.kind.as_deref().and_then(|id| library.system_type(id)).and_then(|t| Some((t, t.lying?))) {
                 let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
-                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: base + above, height: hi.y - lo.y, ..generic.clone() };
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: base + above, height: hi.y - lo.y, pitch: t.pitch.unwrap_or(0.0).to_radians(), ..generic.clone() };
                 if let Some(laid) = rectangle.laid(t) {
                     return Shape::System(laid);
                 }
@@ -2019,10 +2046,8 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     }
     let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
-    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
+    let system = matches!(&element.shape, Shape::System(s) if s.group() == bim_library::SystemGroup::CurtainWall && s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
-            // (nor has a wall of timber or concrete panels, whose joints are no mullions)
-            && !library.system_type(&t.id).is_some_and(|t| matches!(t.group, bim_library::SystemGroup::MassTimber | bim_library::SystemGroup::Precast))
     }));
     let mut pieces: Vec<Shown> = Vec::new();
     // of each piece, where the prefab unit under way begins in it
@@ -2183,8 +2208,13 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         }
         Shape::Planar(p) => {
             put("Thickness", m(p.total_thickness()));
+            for area in &e.bar_areas {
+                put("Area reinforcement", format!("{}: {}", area.name, crate::bar_areas::area_text(area, "bottom", "top")));
+            }
             if let Some(n) = &e.nets {
                 put("Reinforcement", crate::element_props::nets_text(n, !model.openings_of(e.id).is_empty(), "bottom", "top"));
+                let cover = n.covers(&e.covers());
+                put("Cover", crate::element_props::cover_text(&cover, ["top", "bottom", "sides"]));
             }
             if let Some(b) = &p.build_up {
                 // property values are data, in English as an IFC file's
@@ -2214,7 +2244,13 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         Shape::System(s) => {
             put("Length", m((s.end - s.start).length()));
             put("Height", m(s.height));
+            put("Thickness", m(s.thickness()));
             put("Parts", parts.len().to_string());
+            put("Building system", s.group().name(bim_library::Lang::En).into());
+            let predefined = s.group().ifc_type().1;
+            if predefined != "NOTDEFINED" {
+                put("PredefinedType", predefined.into());
+            }
             // the prefab units it is made of, by their marks
             let units = bim_core::system::assemblies(model, e, parts).unwrap_or_default();
             if !units.is_empty() {
@@ -2222,11 +2258,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
             }
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
-                // a system is a curtain wall by class, which carries nothing: its type's group
-                // says whether it does, and so whether a structural plan draws it
-                if let Some(group) = library.system_type(&t.id).map(|t| t.group) {
-                    put("LoadBearing", group.carries().to_string());
-                }
+                // its group says whether it carries, and so whether a structural plan draws it
+                put("LoadBearing", s.group().carries().to_string());
             }
         }
         Shape::Connection(c) => {

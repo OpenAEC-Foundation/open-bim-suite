@@ -111,6 +111,11 @@ pub impl App {
             }
             for e in of_kind.iter().take(MOST) {
                 rows.push(ExplorerRow { depth: depth + 1, key: String::new(), label: e.name.clone(), beside: String::new(), count: None, open: None, picked: picked.contains(&e.id), on_click: ExplorerMessage::Select(vec![e.id]) });
+                // its area reinforcement, each an object of its own
+                for (k, area) in e.bar_areas.iter().enumerate() {
+                    let on = self.modeller.area_on == Some((e.id, k)) && self.picked_area().is_some();
+                    rows.push(ExplorerRow { depth: depth + 2, key: String::new(), label: area.name.clone(), beside: crate::bar_areas::area_text(area, l.text("o", "b"), l.text("b", "t")), count: None, open: None, picked: on, on_click: ExplorerMessage::Area(e.id, k) });
+                }
             }
             if of_kind.len() > MOST {
                 let rest: Vec<ElementId> = of_kind.iter().skip(MOST).map(|e| e.id).collect();
@@ -297,7 +302,7 @@ pub impl App {
         let shown = |path: &str| self.active_plan.as_deref() == Some(path) && self.active_doc_sheet.is_none();
         let view = |depth: u8, path: &str, name: &str| ExplorerRow { depth, key: String::new(), label: name.to_string(), beside: String::new(), count: None, open: None, picked: shown(path), on_click: ExplorerMessage::View(Arc::from(path)) };
         let sheet = |depth: u8, path: &str, name: String| ExplorerRow { depth, key: String::new(), label: name, beside: String::new(), count: None, open: None, picked: self.active_doc_sheet.as_deref() == Some(path), on_click: ExplorerMessage::Sheet(Arc::from(path)) };
-        let of_model = |path: &str| self.assembly_of_view(path).is_none();
+        let of_model = |path: &str| self.assembly_of_view(path).is_none() && !self.is_workshop_view(path);
         let plans: Vec<_> = d.plans().iter().filter(|v| of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect();
         let sections = |kind: SectionKind| -> Vec<_> { d.sections().iter().filter(|v| v.kind == kind && of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect() };
         // the model in 3D is always there, before the 3D views that were kept
@@ -352,7 +357,11 @@ pub impl App {
                 self.selection_changed();
                 self.modeller.options_ui.shown = true;
             }
-            ExplorerMessage::Select(ids) => self.select_elements(&ids),
+            ExplorerMessage::Select(ids) => {
+                self.modeller.area_on = None;
+                self.select_elements(&ids);
+            }
+            ExplorerMessage::Area(id, k) => self.area_message(crate::app::kinds::modeller::rebar::AreaMessage::Pick(id, k), Language::Dutch),
             ExplorerMessage::SourceElements { scene, ids } => {
                 if self.model.as_ref().is_some_and(|m| m.id == scene) {
                     self.pick_grid(None);

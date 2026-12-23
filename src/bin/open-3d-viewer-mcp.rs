@@ -12,6 +12,8 @@
 //!   open-3d-viewer-mcp --prefixed       (tool names with the prefix viewer3d_, as in the SuperCloud;
 //!                                        also with OPENAEC_BEHEERD=1 or O3V_MCP_PREFIX=1)
 //!   open-3d-viewer-mcp --print-config   (the JSON to add it to an MCP client)
+//!   open-3d-viewer-mcp --all-tools      (every command as a tool of its own, and not only
+//!                                        command_list and command_run; also with O3V_MCP_ALL=1)
 //!   open-3d-viewer-mcp --list-tools     (the tool definitions as JSON, with the prefix)
 
 #[path = "../remote/link.rs"]
@@ -96,7 +98,8 @@ impl Viewer {
             let request = json!({ "token": token, "cmd": cmd, "args": args });
             let _ = writer.set_read_timeout(Some(timeout));
             let mut line = String::new();
-            let sent = writeln!(writer, "{request}").and_then(|_| writer.flush());
+            // (in one piece: written value by value, every value would be a packet of its own)
+            let sent = writer.write_all(format!("{request}\n").as_bytes());
             let read = sent.and_then(|_| reader.read_line(&mut line));
             match read {
                 Ok(n) if n > 0 => {
@@ -159,10 +162,16 @@ fn main() {
         return;
     }
     if std::env::args().any(|a| a == "--list-tools") {
-        println!("{}", serde_json::to_string_pretty(&json!({ "tools": mcp::tool_list(true) })).unwrap_or_default());
+        println!("{}", serde_json::to_string_pretty(&json!({ "tools": mcp::tool_list(mcp::Names::Prefixed) })).unwrap_or_default());
         return;
     }
-    let prefixed = prefixed();
+    let names = if prefixed() {
+        mcp::Names::Prefixed
+    } else if std::env::args().any(|a| a == "--all-tools") || std::env::var("O3V_MCP_ALL").is_ok_and(|v| v == "1") {
+        mcp::Names::Plain
+    } else {
+        mcp::Names::Commands
+    };
     let mut viewer = Viewer { conn: None };
     let mut call = |cmd: &str, args: &Value, timeout: Duration| viewer.call(cmd, args, timeout);
     let stdin = std::io::stdin();
@@ -172,8 +181,8 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(answer) = mcp::handle_text(&line, prefixed, &mut call) {
-            if writeln!(stdout, "{answer}").and_then(|_| stdout.flush()).is_err() {
+        if let Some(answer) = mcp::handle_text(&line, names, &mut call) {
+            if stdout.write_all(format!("{answer}\n").as_bytes()).and_then(|_| stdout.flush()).is_err() {
                 break;
             }
         }

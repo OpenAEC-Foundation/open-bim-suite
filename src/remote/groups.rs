@@ -137,7 +137,7 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
     };
     let nets = |had: Option<Nets>| {
         let had = had.unwrap_or_default();
-        Nets { cover: a.get("cover").and_then(mm).unwrap_or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top), cages: had.cages }
+        Nets { cover: a.get("cover").and_then(mm).or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top), cages: had.cages }
     };
     // the bars that tie a wall to its slab: starters along its foot, hairpins over its head
     let size = |v: Option<&Value>, key: &str| v.and_then(|o| o.get(key)).and_then(mm);
@@ -181,7 +181,7 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
                             e.extras.push(Extra::HeadHairpins { diameter, spacing, leg, sort: hairpin_sort });
                         }
                         if let (Some(n), Shape::Planar(def)) = (&e.nets, &e.shape) {
-                            n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, app.modeller.model.footing_of(&e).as_ref()).map_err(|r| format!("wall {}: {r}", e.id.0))?;
+                            n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, app.modeller.model.footing_of(&e).as_ref(), &e.covers()).map_err(|r| format!("wall {}: {r}", e.id.0))?;
                         }
                     }
                 }

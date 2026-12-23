@@ -208,7 +208,7 @@ impl App {
         // Build expensive picking data on the existing edge worker before
         // the first wheel event. An edited scene gets its own slot by id.
         let pick = (model.triangle_count() >= 250_000).then(|| Arc::new(std::sync::OnceLock::new()));
-        self.pick_index = pick.clone().map(|slot| (model.id, slot));
+        self.pick_index = Some((model.id, pick.clone().unwrap_or_default()));
         self.nav.wheel = None;
         self.nav.flat = None;
         crate::viewport::render::precompute_edges(&model, pick);

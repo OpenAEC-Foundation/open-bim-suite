@@ -1038,7 +1038,7 @@ fn clip(ring: &[DVec2], origin: DVec2, dir: DVec2, at: f64, keep_past: bool) -> 
 }
 
 /// The convex outline round `points`, anticlockwise.
-fn hull(points: &[DVec2]) -> Vec<DVec2> {
+pub(crate) fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
@@ -1330,6 +1330,15 @@ pub struct SystemDef {
     /// panel of its own (see [`OwnGrid`]); none: equal bays about `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<OwnGrid>,
+    /// A lying system that slopes (a roof's plane): how steeply it rises from its line, the
+    /// eave, to its left (radians). Its top is at its `base` there; its width, its outline and
+    /// its openings are measured in plan.
+    #[serde(default, skip_serializing_if = "is_level")]
+    pub pitch: f64,
+}
+
+fn is_level(pitch: &f64) -> bool {
+    *pitch == 0.0
 }
 
 /// The grid of a curtain wall that is its own, in place of equal bays: where its lines stand
@@ -1525,6 +1534,11 @@ pub enum EdgeFinish {
     /// The mitre with its outer corner cut off square to it, at the bevel distance from the
     /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
     Bevel,
+    /// A half lap of two walls: each keeps half its thickness where they meet. At a corner the
+    /// outer half of the primary runs on to the secondary's outer face and its inner half stops at
+    /// the inner one, the secondary filling what is left; two in line reach half a thickness past
+    /// each other. An end on another wall's side stops there, as a square one.
+    Lap,
 }
 
 /// The properties of a join where planar elements meet along a line (two walls, a wall and a
@@ -1540,6 +1554,17 @@ pub struct LineJoin {
     /// None: the thicker element's thickness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bevel: Option<f64>,
+    /// How far apart two walls are kept where they meet (metres, above zero): the joint of prefab
+    /// elements, filled unless `open`. None: they touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// With a gap: the end that stops is square to its own wall, and the filling takes the wedge
+    /// that leaves; else it runs parallel to the face it stops at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub square_end: bool,
+    /// The gap is left open: nothing fills it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl LineJoin {
@@ -1554,12 +1579,17 @@ impl LineJoin {
         self.bevel.unwrap_or(thicker)
     }
 
-    /// Whether what it sets can be: a bevel distance set is above zero.
+    /// Whether what it sets can be: a bevel distance and a gap set are above zero.
     pub fn check(&self) -> Result<(), crate::Refusal> {
-        match self.bevel {
-            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
-            _ => Ok(()),
+        if [self.bevel, self.gap].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
+            return Err(crate::Refusal::NotPositive);
         }
+        Ok(())
+    }
+
+    /// Whether its joint is a body of its own: a gap that is filled.
+    pub fn filled(&self) -> bool {
+        self.gap.is_some() && !self.open
     }
 }
 
@@ -1668,6 +1698,13 @@ pub struct Element {
     /// The nets in a slab or a wall, when they are given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nets: Option<crate::reinforcement::Nets>,
+    /// Nets over a part of a slab or a wall, besides those all over it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bar_areas: Vec<crate::reinforcement::BarArea>,
+    /// The concrete cover of a slab or a wall, when it was given one; else the usual one (see
+    /// [`Element::covers`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<crate::reinforcement::Cover>,
     /// Reinforcement drawn besides the usual one: stirrups or bars over a stretch of a
     /// reinforced member, bars along a line in a slab with nets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1729,12 +1766,51 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        // a side with a cover of its own keeps it when its outline gets or loses a corner
+        let outline = |shape: &Shape| match shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => outline.clone(),
+            _ => Vec::new(),
+        };
+        let cover = self.cover.clone().map(|c| if c.sides.is_empty() && c.classes.is_empty() { c } else { c.follow(&outline(&self.shape_in_project(grid)), &outline(&shape)) });
+        // what is drawn in a slab stays where it is when the outline itself changes; a slab that
+        // is moved or turned takes it along
+        let (mut bar_areas, mut extras) = (self.bar_areas.clone(), self.extras.clone());
+        if !bar_areas.is_empty() || !extras.is_empty() {
+            if let (Shape::Planar(was), Shape::Planar(now)) = (self.shape_in_project(grid), &shape) {
+                if !crate::reinforcement::same_outline(&was.form, &now.form) {
+                    crate::reinforcement::carried(&mut bar_areas, &mut extras, &was.form, &now.form, |p| p);
+                }
+            }
+        }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+    }
+
+    /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
+    /// `None` when it has none.
+    pub fn plate_bars(&self) -> Option<crate::reinforcement::PlateBars<'_>> {
+        (self.nets.is_some() || !self.bar_areas.is_empty()).then(|| crate::reinforcement::PlateBars { nets: self.nets, areas: &self.bar_areas, extras: &self.extras, cover: self.covers() })
+    }
+
+    /// The covers its reinforcement keeps, for a drawing to name: that of each face of a slab or a
+    /// wall, or that on the stirrups of a member. Empty without reinforcement.
+    pub fn bar_covers(&self) -> Vec<f64> {
+        match (self.plate_bars(), &self.reinforcement) {
+            (Some(bars), _) => {
+                let cover = bars.nets.map_or_else(|| bars.cover.clone(), |n| n.covers(&bars.cover));
+                [cover.top, cover.bottom, cover.side].into_iter().chain(cover.sides.iter().map(|s| s.1)).collect()
+            }
+            (None, r) => r.iter().map(|r| r.cover).collect(),
+        }
+    }
+
+    /// The concrete cover of its faces: its own, else the usual one.
+    pub fn covers(&self) -> crate::reinforcement::Cover {
+        self.cover.clone().unwrap_or_default()
     }
 
     /// Its definition in project coordinates.
@@ -1806,9 +1882,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ramp, .. }, .. }) => "IfcRamp",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => "IfcSlab",
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
-            // a system that lies is a floor or a ceiling, one that stands a wall of its members
-            Shape::System(s) if s.lies() => if s.system_type.as_ref().is_some_and(|t| t.ceiling) { "IfcCovering" } else { "IfcSlab" },
-            Shape::System(_) => "IfcCurtainWall",
+            Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
             // a connector is one too, but for a joint that is only the shape of its members
@@ -1817,6 +1891,8 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
+            // the filled joint between two walls
+            Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",
         }
     }
@@ -2761,7 +2837,7 @@ mod tests {
 
     #[test]
     fn a_system_fills_its_domain_with_members_and_panels() {
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let parts = system_parts(&s).unwrap();
         let members = parts.iter().filter(|p| p.class == "IfcMember").count();
         let panels = parts.iter().filter(|p| p.class == "IfcPlate").count();

@@ -1222,7 +1222,7 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
         let tab_dirty = tab.dirty;
         let title = shorten(full_title, TAB_TITLE_MAX);
         let shortened = title.len() != full_title.len();
-        inner = inner.push(text(title).size(look.text.body).font(if on { fonts::STRONG } else { fonts::BODY }).color(fg));
+        inner = inner.push(text(title).size(look.text.body).font(if on { fonts::STRONG } else { fonts::BODY }).color(fg).wrapping(iced::widget::text::Wrapping::None));
         // The 16 px close button is its own button inside the tab.
         let hover_bg = if on { mix(c.workspace_text, 0.12, c.workspace) } else { c.pressed };
         if !tab.pinned {

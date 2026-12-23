@@ -454,7 +454,7 @@ pub impl App {
             Vec::new()
         };
         Some(EditOverlay {
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             mesh: None,
             picked: vec![false; points.len()],
             points,

@@ -290,14 +290,10 @@ impl Face {
 /// there is no room for those of the panels.
 pub const LETTERS: f32 = 48.0;
 
-thread_local! {
-    static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// Writes a text of a drawing: in the letters of the screen, or as shapes when it is larger than
-/// [`LETTERS`] or within an [`outlined`] drawing.
+/// [`LETTERS`].
 pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
-    if OUTLINED.get() || text.size.0 > LETTERS {
+    if text.size.0 > LETTERS {
         text.draw_with(|letter, color| frame.fill(&letter, color));
     } else {
         frame.fill_text(text);
@@ -324,14 +320,6 @@ fn comes_near(size: iced::Size, at: Point, reach: f32) -> bool {
     near(at.x, size.width) && near(at.y, size.height)
 }
 
-/// Runs `draw`, its texts written as shapes when `on`: those are scaled with the rest of a
-/// drawing at no cost.
-pub fn outlined(on: bool, draw: impl FnOnce()) {
-    let was = OUTLINED.replace(on);
-    draw();
-    OUTLINED.set(was);
-}
-
 /// The family and PostScript names supplied by the installed Swiss condensed face.
 pub const SWISS_CONDENSED: &str = "Swis721 Cn BT";
 pub const SWISS_POSTSCRIPT: &str = "Swiss721BT-RomanCondensed";
@@ -344,9 +332,14 @@ pub fn swiss_condensed() -> Option<&'static [u8]> {
 
 pub const ARIAL_NARROW: &str = "Arial Narrow";
 
-pub fn arial_narrow() -> Option<&'static [u8]> {
+pub fn arial_narrow(bold: bool) -> Option<&'static [u8]> {
     static REGULAR: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    static BOLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    if bold {
+        BOLD.get_or_init(|| installed_ttf("arialnb.ttf", "ArialNarrow-Bold")).as_deref()
+    } else {
+        REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    }
 }
 
 pub fn calibri(bold: bool) -> Option<&'static [u8]> {
@@ -403,7 +396,9 @@ fn family(name: &str) -> Option<&'static str> {
             if let Some(bytes) = swiss_condensed() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
         }
         if name.eq_ignore_ascii_case(ARIAL_NARROW) {
-            if let Some(bytes) = arial_narrow() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            for bold in [false, true] {
+                if let Some(bytes) = arial_narrow(bold) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            }
         }
         if name.eq_ignore_ascii_case("Calibri") {
             for bold in [false, true] {

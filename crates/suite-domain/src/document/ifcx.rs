@@ -135,13 +135,15 @@ impl Document {
             let views: Vec<Value> = s.views.iter().map(|v| {
                 let mut placement = json!({"view": v.plan, "at": v.at, "scale": v.scale});
                 if let Some(show) = v.show_title { placement["showTitle"] = show.into(); }
+                if let Some(ty) = &v.title_type { placement["titleType"] = ty.as_str().into(); }
+                if v.title_offset != [0.0; 2] { placement["titleOffset"] = json!(v.title_offset); }
                 placement
             }).collect();
             let mut sheet = json!({"number": s.number, "name": s.name, "fields": s.fields, "revisions": s.revisions, "paper": s.paper, "views": views});
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.levels.iter().any(|l| l.area.is_some()) {
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.bar_rules != Default::default() || self.levels.iter().any(|l| l.area.is_some()) {
             let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
@@ -155,6 +157,20 @@ impl Document {
             }
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
+            }
+            if self.bar_rules != Default::default() {
+                let r = self.bar_rules;
+                root["bar_rules"] = json!({"fck": r.fck, "fyk": r.fyk, "stock": r.stock, "lapped": r.lapped});
+                // (what is as usual is not said)
+                if r.life != 50.0 {
+                    root["bar_rules"]["life"] = r.life.into();
+                }
+                if r.plate {
+                    root["bar_rules"]["plate"] = true.into();
+                }
+                if r.controlled {
+                    root["bar_rules"]["controlled"] = true.into();
+                }
             }
             nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": root}}));
         }
@@ -176,6 +192,14 @@ impl Document {
         }
         if let Some(basis) = nodes.iter().find_map(|(_, a)| bim_core::LevelBasis::from_key(a.get("o3v::drawings")?.get("level_basis")?.as_str()?)) {
             self.level_basis = basis;
+        }
+        if let Some(rules) = nodes.iter().find_map(|(_, a)| {
+            let r = a.get("o3v::drawings")?.get("bar_rules")?;
+            let of = |key: &str| r.get(key).and_then(Value::as_f64);
+            let is = |key: &str| r.get(key).and_then(Value::as_bool).unwrap_or(false);
+            Some(bim_core::reinforcement::detailing::Detailing { fck: of("fck")?, fyk: of("fyk")?, stock: of("stock")?, lapped: of("lapped")?, life: of("life").unwrap_or(50.0), plate: is("plate"), controlled: is("controlled") })
+        }) {
+            self.set_bar_rules(rules);
         }
         let corner = |v: &Value| -> Option<[f64; 2]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
         for (path, area) in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("level_areas")?.as_object()).flatten() {
@@ -332,7 +356,7 @@ impl Document {
                     pile_tag_marks: p.get("pile_tag_marks").and_then(Value::as_bool).unwrap_or(false),
                     pile_symbols: p.get("pile_symbols").and_then(Value::as_bool).unwrap_or(false),
                     pile_offsets: p.get("pile_offsets").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
-                    pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
+                    pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
                     symbols: Vec::new(),
                     dimensions: dims(p.get("dimensions")),
                     notes: notes(p.get("notes")),
@@ -378,6 +402,7 @@ impl Document {
                     layers: layers(s.get("layers")),
                     discipline: s.get("discipline").and_then(|d| serde_json::from_value(d.clone()).ok()),
                     hidden: hidden(s),
+                    own: Default::default(),
                 });
             } else if let Some(v) = attributes.get("o3v::view::3d") {
                 let c = v.get("camera");
@@ -409,7 +434,7 @@ impl Document {
             let views = s.get("views").and_then(Value::as_array).into_iter().flatten().filter_map(|v| {
                 let view = v.get("view")?.as_str()?.to_string();
                 (self.plan(&view).is_some() || self.section(&view).is_some()).then_some(())?;
-                Some(PlacedView { show_title: v.get("showTitle").or_else(|| v.get("show_title")).and_then(Value::as_bool), plan: view, at: pair(v.get("at")?)?, scale: v.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(SHEET_SCALE) })
+                Some(PlacedView { show_title: v.get("showTitle").or_else(|| v.get("show_title")).and_then(Value::as_bool), title_type: v.get("titleType").and_then(Value::as_str).map(str::to_string), title_offset: v.get("titleOffset").and_then(pair).unwrap_or_default(), plan: view, at: pair(v.get("at")?)?, scale: v.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(SHEET_SCALE) })
             });
             let views: Vec<PlacedView> = views.collect();
             let (number, name) = (text(s, "number"), text(s, "name"));

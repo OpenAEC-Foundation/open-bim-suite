@@ -41,6 +41,10 @@ use std::sync::Arc;
 #[path="headless.rs"]
 pub(crate) mod headless;
 
+#[cfg(feature = "modeller")]
+#[path = "server.rs"]
+pub mod server;
+
 #[derive(Default)]
 struct Args {
     headless: bool,

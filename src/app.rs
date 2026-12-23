@@ -112,6 +112,7 @@ mod core_tests;
 #[cfg(test)]
 pub(crate) mod product_tests;
 mod update;
+pub mod crew_play;
 mod dispatch;
 pub mod wiring;
 mod view;
@@ -152,7 +153,7 @@ pub mod ext {
     pub mod modeller {
         pub use crate::app::modeller::sketch::SegmentExt;
         pub use crate::app::modeller::sketch::SketchOfExt;
-        pub use crate::app::modeller::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, NumberingExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, SectionsExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub use crate::app::modeller::{ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, NumberingExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, SectionsExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         #[cfg(test)]
         pub use crate::app::modeller::ModellerExt2;
         pub use crate::app::modeller::DesignOptionsExt;
@@ -168,6 +169,7 @@ pub mod ext {
     }
     pub mod top {
         pub use crate::app::update::UpdateExt;
+        pub use crate::app::crew_play::CrewExt;
         pub use crate::app::dispatch::DispatchExt;
         pub use crate::app::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
         pub use crate::app::viewer::{MessageViewerExt, ViewerExt};

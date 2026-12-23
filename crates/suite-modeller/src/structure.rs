@@ -381,6 +381,31 @@ pub impl crate::app::App {
         }
     }
 
+    /// The bars of the whole model as a bending shop orders them: every bar as it is bent and
+    /// cut (see `bim_core::reinforcement::detailing`), equal bars of all elements under one
+    /// mark. Empty when nothing is reinforced.
+    fn bending_marks(&self) -> Vec<bim_core::reinforcement::detailing::Mark> {
+        let rules = self.document.bar_rules();
+        let model = &self.modeller.model;
+        let bars: Vec<_> = model
+            .iter()
+            .filter_map(|e| Some((rules.in_concrete(e.grade.as_deref()), crate::element_props::bars_of(model, e)?.ok()?)))
+            .flat_map(|(rules, rows)| rows.into_iter().flat_map(move |row| row.pieces(&rules)))
+            .collect();
+        bim_core::reinforcement::detailing::marks(&bars)
+    }
+
+    /// The bending schedule as a file a bending machine reads (the BVBS exchange format), named
+    /// after the project; none when nothing is reinforced.
+    fn bar_exchange_impl(&self) -> Option<String> {
+        let schedule = self.bending_marks();
+        if schedule.is_empty() {
+            return None;
+        }
+        let project = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "project".into());
+        Some(bim_core::reinforcement::detailing::bvbs(&project, "1", "", &self.document.bar_rules().steel(), &schedule))
+    }
+
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
     fn first_mark_impl(&self, id: bim_core::ElementId) -> usize {
         let model = &self.modeller.model;
@@ -423,7 +448,7 @@ pub impl crate::app::App {
     fn list_bars(&mut self) {
         let words = self.bar_words();
         let alone = self.models.len() <= 1;
-        let rows: Vec<_> = tables::bar_rows(&self.modeller.model, &words).into_iter()
+        let rows: Vec<_> = tables::bar_rows(&self.modeller.model, &self.document.bar_rules(), &words).into_iter()
             .map(|(id, cells, _)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { vec![id.0] } else { Vec::new() }, ..Default::default() })
             .collect();
         let named = std::mem::replace(&mut self.modeller.bar_schedule, words[0].to_string());

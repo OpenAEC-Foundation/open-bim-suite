@@ -283,7 +283,7 @@ mod tests {
         let library = bim_library::Library::starter();
         let t = library.system_types_of(bim_library::SystemGroup::Floor).find(|t| t.cores.is_some()).expect("a hollow-core floor").id.clone();
         let mut m = Model::new(TileGrid::default());
-        let def = crate::element::SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 3.0, height: 3.6, spacing: DVec2::new(1.2, 3.6), member: DVec2::new(0.02, 0.2), panel: 0.2, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        let def = crate::element::SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 3.0, height: 3.6, spacing: DVec2::new(1.2, 3.6), member: DVec2::new(0.02, 0.2), panel: 0.2, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None, pitch: 0.0 };
         let def = def.laid(library.system_type(&t).unwrap()).unwrap();
         let id = m.add(Element::in_project(&m.grid, "Floor", None, Shape::System(def))).unwrap();
         let whole = volume(&m, id);

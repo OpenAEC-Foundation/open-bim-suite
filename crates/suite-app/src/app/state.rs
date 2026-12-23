@@ -245,6 +245,8 @@ pub struct App {
     pub(in crate::app) kept_faces: caps::KeptCutFaces,
     /// The views stand in the 3D view on their planes; what they were drawn from, and their names.
     pub views_in_3d: bool,
+    /// The drawings show with thin lines, however wide they are on paper.
+    pub thin_lines: bool,
     /// The 3D view draws ambient shadows (in its shaded styles).
     pub ambient: bool,
     /// What a drag with each mouse button does in the viewport (kept between sessions).
@@ -347,6 +349,10 @@ pub struct App {
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
     /// count only while that one is a line (see `App::lines_picked`).
     pub more_marks: Vec<usize>,
+    /// The dimensions and texts a selection box took (see `App::marks_picked`).
+    pub boxed_marks: Vec<crate::app::marks::MarkPick>,
+    /// The outlines of what is selected on the view shown, kept until either changes.
+    pub outlines_seen: marks::OutlinesSeen,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
     pub collapsed_view_groups: HashSet<&'static str>,
@@ -390,6 +396,8 @@ pub struct App {
     /// The house style the project follows: how its sheets and documents look.
     pub house: bim_library::house::HouseStyle,
     pub house_view: crate::app::kinds::library::house::HouseView,
+    /// The house styles kept on this machine, to choose in any project.
+    pub house_styles: Vec<bim_library::house::HouseStyle>,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
     pub profile_view: crate::app::kinds::library::profiles::ProfileView,
@@ -424,6 +432,8 @@ pub struct App {
     pub viewport_origin: (f32, f32),
     /// Remote control (the MCP server): listening, and the calls waiting for an answer.
     pub remote: crate::app::kinds::remote::base::RemoteState,
+    /// The agents seen at work when something is made over remote control.
+    pub crew: crate::app::common::crew::Crew,
     /// The exploded view: on or off (the amounts are kept while off, as the section box), the
     /// mode asked for and the amount per axis (percent).
     pub explode_on: bool,
@@ -624,6 +634,7 @@ impl Default for App {
             cut_faces_running: false,
             kept_faces: Default::default(),
             views_in_3d: false,
+            thin_lines: false,
             ambient: false,
             mouse_buttons: Default::default(),
             key_navigation: Default::default(),
@@ -672,6 +683,8 @@ impl Default for App {
             note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
+            boxed_marks: Vec::new(),
+            outlines_seen: Default::default(),
             open_layer_groups: HashSet::new(),
             collapsed_view_groups: HashSet::new(),
             open_sheets: Vec::new(),
@@ -699,6 +712,7 @@ impl Default for App {
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
             house: bim_library::house::HouseStyle::starter(),
             house_view: crate::app::kinds::library::house::HouseView::default(),
+            house_styles: crate::app::kinds::library::house::kept_styles(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
             system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),
@@ -714,6 +728,7 @@ impl Default for App {
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),
             remote: Default::default(),
+            crew: Default::default(),
             explode_on: false,
             explode_mode: ExplodeMode::Storeys,
             explode: [0.0; 3],
@@ -773,6 +788,7 @@ impl App {
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
         app.gizmo_parts = self.gizmo_parts;
         app.front_cut = self.front_cut;
+        app.thin_lines = self.thin_lines;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;
         app.cloud_color = self.cloud_color;
@@ -792,6 +808,7 @@ impl App {
         self.viewport_origin = from.viewport_origin;
         self.fingers = from.fingers;
         self.remote.enabled = from.remote.enabled;
+        (self.crew.on, self.crew.agents, self.crew.seconds, self.crew.orbit) = (from.crew.on, from.crew.agents.clone(), from.crew.seconds, from.crew.orbit);
         self.mouse_buttons = from.mouse_buttons;
     }
 

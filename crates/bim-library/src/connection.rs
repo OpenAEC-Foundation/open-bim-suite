@@ -177,6 +177,8 @@ pub enum EdgeFinish {
     Mitre,
     /// The mitre with its outer corner cut off.
     Bevel,
+    /// Two walls that each keep half their thickness where they meet.
+    Lap,
 }
 
 impl EdgeFinish {
@@ -186,6 +188,7 @@ impl EdgeFinish {
             EdgeFinish::Square => ["stomp", "square", "stumpf", "droite"],
             EdgeFinish::Mitre => ["verstek", "mitred", "gehrt", "à onglet"],
             EdgeFinish::Bevel => ["afgeschuind", "bevelled", "gefast", "chanfreinée"],
+            EdgeFinish::Lap => ["halfhouts", "half-lapped", "überblattet", "à mi-bois"],
         };
         match lang {
             Lang::Nl => nl,

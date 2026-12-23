@@ -71,7 +71,7 @@ fn number(app: &mut App, message: NumberingMessage) {
 fn the_bars_are_a_layer_of_their_own_apart_from_the_concrete() {
     let mut app = two_walls();
     let mut wall = app.modeller.model.get(WALLS[0]).unwrap().clone();
-    wall.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+    wall.nets = Some(Nets { cover: None, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
     app.modeller.model.replace(wall).unwrap();
     app.show_modelled();
     let (bars, walls) = (layer(&app, "IfcReinforcingBar"), layer(&app, "IfcWall"));

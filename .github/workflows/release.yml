@@ -138,7 +138,7 @@ jobs:
       - name: System libraries and packaging tools
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig1-dev rpm file
       - name: Build the viewer and the MCP server
-        run: cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp
+        run: cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
       - name: Package
         run: |
           set -euo pipefail
@@ -160,6 +160,11 @@ jobs:
           [[ "$ARCH" == x64 ]] && vertex=(vendor/vertex/libvertex.so)
           cp "$viewer" "$mcp" "${vertex[@]}" LICENSE README.md "$dir/"
           tar -C "$stage" -czf "$out/open-3d-viewer_${NUMBER}_linux-${ARCH}.tar.gz" "open-3d-viewer_${NUMBER}_linux-${ARCH}"
+          # the suite without a window (docs/headless.md), a download of its own
+          dir="$stage/open-bim-headless_${NUMBER}_linux-${ARCH}"
+          mkdir -p "$dir"
+          cp target/release/open-bim-headless "${vertex[@]}" LICENSE docs/headless.md "$dir/"
+          tar -C "$stage" -czf "$out/open-bim-headless_${NUMBER}_linux-${ARCH}.tar.gz" "open-bim-headless_${NUMBER}_linux-${ARCH}"
           # .deb
           deb="$stage/deb"
           install -Dm755 "$viewer" "$deb/usr/bin/open-3d-viewer"
@@ -233,6 +238,10 @@ jobs:
           path: dist
       - name: labwc, grim and Mesa's software renderers
         run: sudo apt-get update && sudo apt-get install -y labwc grim mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri vulkan-tools
+      - name: A model and a drawing over HTTP, without a window
+        run: |
+          tar -xzf dist/open-bim-headless_*.tar.gz
+          packaging/linux/headless-api-test.sh open-bim-headless_*/open-bim-headless
       # the memory at rest goes to `publish` in this job's artifact (a matrix job has one output)
       - name: Start the extracted AppImage and take screenshots
         run: |
@@ -265,9 +274,9 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp
+          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
           mkdir -p sign
-          cp target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
+          cp target/release/open-bim-headless.exe target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
       - name: Sign the programs
         continue-on-error: true
         uses: azure/trusted-signing-action@v0.5.0
@@ -349,6 +358,7 @@ jobs:
           $files = [ordered]@{
             "open-3d-viewer.exe" = "sign\open-3d-viewer.exe"
             "open-3d-viewer-mcp.exe" = "sign\open-3d-viewer-mcp.exe"
+            "open-bim-headless.exe" = "sign\open-bim-headless.exe"
             "vertex.dll" = "sign\vertex.dll"
             (Split-Path $setup -Leaf) = $setup
             "installed open-3d-viewer.exe" = "$installed\open-3d-viewer.exe"
@@ -375,6 +385,11 @@ jobs:
           New-Item -ItemType Directory -Force $app | Out-Null
           Copy-Item sign\open-3d-viewer.exe, sign\open-3d-viewer-mcp.exe, sign\vertex.dll, LICENSE, README.md $app
           Compress-Archive -Path $app -DestinationPath "dist\open-3d-viewer_$($env:NUMBER)_windows-x64.zip"
+          # the suite without a window (docs/headless.md), a download of its own
+          $headless = "$env:RUNNER_TEMP\open-bim-headless_$($env:NUMBER)_windows-x64"
+          New-Item -ItemType Directory -Force $headless | Out-Null
+          Copy-Item sign\open-bim-headless.exe, sign\vertex.dll, LICENSE, docs\headless.md $headless
+          Compress-Archive -Path $headless -DestinationPath "dist\open-bim-headless_$($env:NUMBER)_windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -597,6 +612,7 @@ jobs:
           | macOS 11+ (Apple silicon en Intel) | \`open-3d-viewer_${NUMBER}_macos-universal.dmg\` |
           | Ubuntu, Linux Mint | \`open-3d-viewer_${NUMBER}_amd64.deb\` (ARM: \`_arm64.deb\`) |
           | Fedora | \`open-3d-viewer_${NUMBER}_x86_64.rpm\` (ARM: \`_aarch64.rpm\`) |
+          | Zonder venster, met een HTTP-API om te modelleren en tekeningen te maken | \`open-bim-headless_${NUMBER}_windows-x64.zip\`, \`_linux-x64.tar.gz\` of \`_linux-arm64.tar.gz\` ([uitleg](https://github.com/OpenAEC-Foundation/open-bim-suite/blob/main/docs/headless.md)) |
           | Elke Linux | \`open-3d-viewer_${NUMBER}_amd64.AppImage\` of \`_linux-x64.tar.gz\` (ARM: \`_arm64.AppImage\` of \`_linux-arm64.tar.gz\`) |
 
           IFC- en Revit-bestanden openen in de desktopapp; in de browser niet.

@@ -276,6 +276,44 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             let (_, path) = named(&sheets(app), word(a, "sheet").ok_or("sheet is required")?, "sheet")?;
             let _ = app.update(Message::ArrangeSheet(path.as_str().into()));
         }
+        // the dimensions a view usually has: over all, and between its grid lines or its levels
+        "dimensions" => {
+            let path = view_to_mark(app, a)?;
+            let before = marked(app, &path);
+            let _ = app.update(Message::StandardDimensions(path.as_str().into()));
+            let mut out = listed(app);
+            out["added"] = json!(marked(app, &path) - before);
+            return Ok(out);
+        }
+        // dimensions of the agent's own: a line through two or more points, or a list of those
+        "dimension" => {
+            let path = view_to_mark(app, a)?;
+            let given = a.get("points").and_then(|v| v.as_array()).filter(|p| !p.is_empty()).ok_or("points is [[x, y], [x, y], ...], or a list of those, in metres of the view")?;
+            let chains: Vec<Vec<[f64; 2]>> = if given[0].get(0).is_some_and(|p| p.is_array()) {
+                given.iter().map(|c| serde_json::from_value(c.clone())).collect::<Result<_, _>>()
+            } else {
+                serde_json::from_value(json!(given)).map(|c| vec![c])
+            }
+            .map_err(|_| "points is [[x, y], [x, y], ...], or a list of those, in metres of the view")?;
+            let kept = app.document.clone();
+            for (k, chain) in chains.iter().enumerate() {
+                if !app.document.add_dimension_chain(&path, chain) {
+                    app.document = kept;
+                    return Err(format!("dimension {}: two or more points, each further along than the one before. Nothing was added", k + 1));
+                }
+                app.anchor_last_dimension(&path);
+            }
+            let mut out = listed(app);
+            out["added"] = json!(chains.len());
+            return Ok(out);
+        }
+        "text" => {
+            let path = view_to_mark(app, a)?;
+            let at = point(a, "at")?;
+            if !app.document.add_note(&path, at, word(a, "text").ok_or("text is required")?) {
+                return Err("the text was not placed".into());
+            }
+        }
         "remove" => {
             let wanted = word(a, "name").ok_or("name is required: a view or a sheet")?;
             if let Some(p) = app.document.plans().iter().find(|p| p.name.eq_ignore_ascii_case(wanted) || p.path == wanted).map(|p| p.path.clone()) {
@@ -340,9 +378,21 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             out["says"] = json!(labels[before.min(labels.len())..].iter().take(20).map(|l| l.last.clone()).collect::<Vec<_>>());
             return Ok(out);
         }
-        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, format, place, arrange, remove, tool or tag")),
+        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, format, place, arrange, dimensions, dimension, text, remove, tool or tag")),
     }
     Ok(listed(app))
+}
+
+/// The view an action marks: the one named, else the one that shows.
+fn view_to_mark(app: &App, a: &Value) -> Result<String, String> {
+    match word(a, "view") {
+        Some(name) => named(&views(app), name, "view").map(|v| v.1),
+        None => app.shown_view().map(str::to_string).ok_or("view is required: no 2D view shows".into()),
+    }
+}
+
+fn marked(app: &App, view: &str) -> usize {
+    app.document.view_marks(view).map_or(0, |(d, _)| d.len())
 }
 
 fn flag(a: &Value, key: &str) -> Option<bool> {

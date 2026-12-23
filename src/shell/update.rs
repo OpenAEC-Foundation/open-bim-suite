@@ -9,6 +9,7 @@ impl Studio {
         let moving = matches!(&message, Msg::App(m) | Msg::Project(_, m) if matches!(m,
             Message::Tick | Message::NavigateSheet { .. } | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
         ));
+        self.tell_keys();
         let ortho = self.app.camera.ortho;
         // (a frame of a file that loads or is saved moves its progress, no camera)
         let still = matches!(self.app.status, Status::Loading { .. } | Status::Saving { .. });
@@ -30,6 +31,7 @@ impl Studio {
         }
         // the app knows whether the Modeller is shown: there an opened file's walls have grips
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
+        self.app.modeller.netherlands = self.country_on("nl");
         // a document picked at an element of the model opens in Docs, the product
         if matches!(message, Msg::App(Message::Docs(crate::app::DocsMessage::Show(_)))) {
             self.set_product(Product::Docs);
@@ -55,6 +57,14 @@ impl Studio {
             }
         }
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
+        self.app.modeller.netherlands = self.country_on("nl");
+        // the numbering is a window of its own, there as long as one is open
+        let numbering = self.app.modeller.in_modeller && self.app.modeller.numbering.is_some();
+        match self.dialog {
+            None if numbering => self.dialog = Some(Dialog::Numbering),
+            Some(Dialog::Numbering) if !numbering => self.dialog = None,
+            _ => {}
+        }
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
         self.follow_sketch_tab();
@@ -93,6 +103,11 @@ impl Studio {
                 // exporting the sheets picked closes their dialog; the save dialog follows
                 if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
                     self.dialog = None;
+                }
+                let thin = self.app.thin_lines ^ matches!(message, Message::ToggleThinLines);
+                if thin != self.prefs.thin_lines {
+                    self.prefs.thin_lines = thin;
+                    self.save_prefs();
                 }
                 // how the 3D view draws its grids and levels is kept between sessions
                 let kept = (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient, self.app.front_cut);
@@ -282,6 +297,9 @@ impl Studio {
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),
             Msg::Dialog(dialog) => {
                 let opening = dialog.is_some() && self.dialog.is_none();
+                if dialog.is_none() && self.dialog == Some(Dialog::Numbering) {
+                    self.app.modeller.numbering = None;
+                }
                 self.dialog = dialog;
                 // the card of a cloud reads what its file holds when it opens
                 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -292,7 +310,7 @@ impl Studio {
                 #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
                 let read: Task<Msg> = Task::none();
                 if dialog.is_none() {
-                    self.shortcuts = sc::Editor::default();
+                    self.shortcuts = Default::default();
                 } else {
                     self.backstage = false;
                 }
@@ -302,16 +320,7 @@ impl Studio {
                 return read;
             }
             Msg::SettingsPage(page) => self.settings_page = page,
-            Msg::Shortcuts(message) => {
-                let defaults = self.default_commands();
-                if self.shortcuts.update(message, &mut self.keymap, &defaults) {
-                    if let Some(path) = &self.keymap_path {
-                        if let Err(e) = self.keymap.save(path) {
-                            eprintln!("shortcuts: {e}");
-                        }
-                    }
-                }
-            }
+            Msg::Shortcuts(message) => return self.shortcuts_message(message),
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
                 self.save_prefs();
@@ -383,6 +392,14 @@ impl Studio {
                     off.clear();
                 }
                 self.show_ribbon_page(page);
+                self.save_prefs();
+            }
+            Msg::CountryExtension(country, on) => {
+                let key = format!("country.{country}");
+                self.prefs.extensions_off.retain(|k| *k != key);
+                if !on {
+                    self.prefs.extensions_off.push(key);
+                }
                 self.save_prefs();
             }
             Msg::Extension(product, on) => {
@@ -478,7 +495,8 @@ impl Studio {
             Msg::SelectTab(i) => return self.update(Msg::App(Message::SelectTab(i))),
             // the 3D view (tab 0) stays open
             Msg::CloseTab(i) => return self.update(Msg::App(Message::CloseTab(i))),
-            Msg::Key(press) if self.shortcuts.recording() => return self.update(Msg::Shortcuts(sc::Message::Key(press))),
+            Msg::Key(press) if self.shortcuts.recording() => return self.update(Msg::Shortcuts(ShortcutsMsg::Key(press))),
+            Msg::KeyDown(press) if self.shortcuts.recording() => return self.update(Msg::Shortcuts(ShortcutsMsg::Key(press))),
             Msg::KeyDown(press) => return self.physical_key(press, Instant::now()),
             Msg::KeyWindow => {
                 let now = Instant::now();
@@ -493,7 +511,7 @@ impl Studio {
                         // These commands have already started while their second
                         // letter is still possible. One Escape must cancel them.
                         let trim = first == 't' && self.app.modeller.sketch.is_some();
-                        let grab = first == 'g' && (self.app.modeller.grab.is_some() || self.app.edit_follows_cursor()
+                        let grab = self.keys.is_alone(first, crate::app::modeller::keys::ModelKey::Grab) && (self.app.modeller.grab.is_some() || self.app.edit_follows_cursor()
                             || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()));
                         if !trim && !grab { return Task::none(); }
                     }
@@ -506,18 +524,23 @@ impl Studio {
                     }
                     return self.update(Msg::App(Message::Escape));
                 }
-                // in the Modeller F3 switches the snaps of objects on and off, F8 Ortho and F10 Polar
-                // tracking; the space bar runs the last command again once none is running
+                // in the Modeller the functions that are no command of the ribbon and have a named key
+                // (F3 the snaps of objects, F8 Ortho, F10 Polar tracking, PageUp and PageDown the
+                // levels); the space bar runs the last command again once none is running
                 if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && !press.modifiers.control() && !press.modifiers.alt() {
                     match &press.key {
-                        Key::Named(Named::F8) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Ortho))),
-                        Key::Named(Named::F10) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Polar))),
-                        Key::Named(Named::F3) => return self.update(Msg::App(Message::SnapsMaster)),
                         Key::Named(Named::Space) if self.app.modeller.edit.is_none() && self.app.modeller.sketch.is_none() => {
                             self.keys.clear();
                             return self.update(Msg::App(Message::RepeatCommand));
                         }
                         _ => {}
+                    }
+                }
+                if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && matches!(press.key, Key::Named(_)) {
+                    let busy = self.app.modeller.edit.is_some() || self.app.modeller.sketch.is_some() || self.app.modeller.grab.is_some() || self.app.moving_imported();
+                    // (the level worked on stays while something is being edited)
+                    if let Some(id) = self.own_key(&press).filter(|id| !busy || !id.starts_with("key.level")) {
+                        return self.run_key(id);
                     }
                 }
                 // W, A, S and D walk through the model in the 3D view, Q and E go down and up,
@@ -537,12 +560,16 @@ impl Studio {
                 // while elements are grabbed (G), X, Y and Z hold the move and digits type its distance
                 let grabbing = self.app.modeller.grab.is_some() || self.app.moving_imported();
                 if self.dialog.is_none() && grabbing && !press.modifiers.control() && !press.modifiers.alt() {
-                    // R right after the G that grabbed: GR, the grid tool
-                    if self.keys.pending() == Some('g') && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("r")) {
-                        let steps = self.keys.steps('r', Instant::now());
-                        if steps.contains(&crate::app::modeller::keys::Step::Key(crate::app::modeller::keys::ModelKey::Grid)) {
-                            let l = self.l();
-                            return self.update(Msg::App(Message::ModelKey(crate::app::modeller::keys::ModelKey::Grid, l)));
+                    // the second letter of a pair right after the G that grabbed (GR, the grid tool): what
+                    // was grabbed goes back where it was
+                    if let Key::Character(c) = &press.key {
+                        if let Some(c) = c.chars().next().filter(|c| self.keys.completes(*c)) {
+                            if let [step] = self.keys.steps(c, Instant::now())[..] {
+                                if self.app.modeller.grab.is_some() {
+                                    self.app.drop_grab();
+                                }
+                                return self.key_step(step);
+                            }
                         }
                     }
                     if let Key::Character(c) = &press.key {
@@ -566,7 +593,7 @@ impl Studio {
                     self.keys.clear();
                     if let Key::Character(c) = &press.key {
                         let waiting = self.app.modeller.sketch.as_ref().is_some_and(|s| s.pending.is_some());
-                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || suite_modeller::sketch::KEY_PAIRS.iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h') || c.eq_ignore_ascii_case(&'g'))) {
+                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || self.app.sketch_pairs().iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h') || c.eq_ignore_ascii_case(&'g'))) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }
@@ -576,7 +603,7 @@ impl Studio {
                         // and while a point is grabbed, the digits of a typed distance
                         let grabbed = self.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some());
                         let mesh = self.app.editing_mesh();
-                        if mesh && !grabbed {
+                        if (mesh || self.app.points_picked()) && !grabbed {
                             use crate::app::modeller::keys::ModelKey;
                             if c.eq_ignore_ascii_case("m") {
                                 self.keys.clear();
@@ -585,7 +612,7 @@ impl Studio {
                             }
                             if c.eq_ignore_ascii_case("v") && self.keys.pending() == Some('m')
                                 && self.keys.press('v', Instant::now()).contains(&ModelKey::Move) {
-                                return self.update(Msg::App(Message::EditKey('g')));
+                                return self.update(Msg::App(Message::ModelKey(ModelKey::Move, self.l())));
                             }
                             self.keys.clear();
                         }
@@ -598,7 +625,7 @@ impl Studio {
                 // and PageUp / PageDown step through the levels
                 // (not in edit mode, whose own keys came before; its other letters stay the app's)
                 if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && self.app.modeller.edit.is_none() && !sketching && !grabbing && !press.modifiers.control() && !press.modifiers.alt() {
-                    use crate::app::modeller::keys::{ModelKey, Step};
+                    use crate::app::modeller::keys::Step;
                     // while a tool draws, digits type the length of what it draws
                     if let Key::Character(c) = &press.key {
                         if let Some(c) = c.chars().next().filter(|c| !c.is_ascii_alphabetic() && self.app.tool_drawing()) {
@@ -613,25 +640,18 @@ impl Studio {
                             return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
                         }
                     }
-                    // Shift+C takes the 3D cursor home
-                    if press.modifiers.shift() && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
-                        return self.update(Msg::App(Message::Cursor3dHome));
-                    }
-                    // Shift+H shows everything again and Shift+I isolates the selection (H hides it);
-                    // plain I is the grid tool of the Modeller
-                    if press.modifiers.shift() {
-                        if let Key::Character(c) = &press.key {
-                            match c.to_ascii_lowercase().as_str() {
-                                "h" => return self.update(Msg::App(Message::ShowAllElements)),
-                                "i" => return self.update(Msg::App(Message::IsolateSelection)),
-                                _ => {}
-                            }
+                    // a letter with Shift has functions of its own (Shift+C takes the 3D cursor home,
+                    // Shift+H shows everything again); without one it is the letter
+                    if press.modifiers.shift() && matches!(press.key, Key::Character(_)) {
+                        if let Some(id) = self.own_key(&press) {
+                            return self.run_key(id);
+                        }
+                        if let Some(message) = self.find_key(&press.key, press.modifiers) {
+                            return self.update(message);
                         }
                     }
                     let steps: Option<Vec<Step>> = match &press.key {
                         Key::Character(c) => c.chars().next().filter(|c| c.is_ascii_alphabetic()).map(|c| self.keys.steps(c, Instant::now())),
-                        Key::Named(Named::PageUp) => Some(vec![Step::Key(ModelKey::LevelUp)]),
-                        Key::Named(Named::PageDown) => Some(vec![Step::Key(ModelKey::LevelDown)]),
                         _ => None,
                     };
                     if let Some(steps) = steps {
@@ -639,8 +659,19 @@ impl Studio {
                         return Task::batch(tasks);
                     }
                 }
+                // outside the Modeller two letters count when the user made a pair
+                if self.dialog.is_none() && !self.backstage && self.product() != Product::Modeller && press.modifiers.is_empty() && self.has_app_pairs() {
+                    if let Some(c) = matches!(&press.key, Key::Character(_)).then(|| match &press.key { Key::Character(c) => c.chars().next(), _ => None }).flatten().filter(char::is_ascii_alphabetic) {
+                        let tasks: Vec<Task<Msg>> = self.keys.steps(c, Instant::now()).into_iter().map(|step| self.key_step(step)).collect();
+                        return Task::batch(tasks);
+                    }
+                }
                 if self.dialog.is_none() {
-                    if let Some(message) = cm::find(&self.commands(), &press.key, press.modifiers) {
+                    // the functions of the Modeller without a command, with Ctrl or Alt
+                    if let Some(id) = Some(self.product()).filter(|p| *p == Product::Modeller && !self.backstage).and_then(|_| self.own_key(&press)).filter(|id| !id.starts_with("key.level")) {
+                        return self.run_key(id);
+                    }
+                    if let Some(message) = self.find_key(&press.key, press.modifiers) {
                         return self.update(message);
                     }
                 }
@@ -922,7 +953,10 @@ impl Studio {
         if let Key::Character(c) = &press.key {
             if let Some(key) = c.chars().next().map(|c| c.to_ascii_lowercase()).filter(|c| "wasd".contains(*c)) {
                 if self.movement_available() && !press.modifiers.control() && !press.modifiers.alt() && !press.modifiers.logo() {
-                    if self.app.is_walking() || self.app.looking() {
+                    // (with Shift it is no letter of a shortcut: run at once, unless a function has that key)
+                    let runs = press.modifiers.shift() && self.own_key(&press).is_none() && self.find_key(&press.key, press.modifiers).is_none();
+                    if self.app.is_walking() || self.app.looking() || runs {
+                        self.movement_keys.clear();
                         self.keys.clear();
                         return self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
                     }
@@ -947,7 +981,7 @@ impl Studio {
         if now.duration_since(self.movement_keys[0].2) < Duration::from_millis(145) { return; }
         self.keys.clear();
         for (key, press, _) in std::mem::take(&mut self.movement_keys) {
-            let _ = self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
+            let _ = self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() || self.app.modifiers.shift() }));
         }
     }
 

@@ -205,6 +205,13 @@ pub enum Message {
     PlaceOnSheet(Arc<str>, Arc<str>),
     /// Move a placed view: sheet, its index on the sheet, its new middle (paper metres).
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
+    /// The same while it is dragged: one for every move of the pointer, one step together.
+    DragOnSheet(Arc<str>, usize, [f64; 2]),
+    /// Move the title of a placed view: sheet, the view's index on it, how far from its place
+    /// under the view (paper metres).
+    MoveTitle(Arc<str>, usize, [f64; 2]),
+    /// Give the title of a placed view a type, by name.
+    SetTitleType(Arc<str>, usize, String),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
     /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
@@ -324,6 +331,12 @@ pub enum Message {
     PairSize(String),
     /// Put the picked dimension on the other side of what it measures.
     FlipDimension,
+    /// The line of a dimension of a view moves by this; what it measures stays.
+    ShiftDimensionLine(Arc<str>, usize, [f64; 2]),
+    /// A point a dimension of a view measures (its place among them) goes there.
+    MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
+    /// A dimension of a view holds on to the model where its points lie, or lets go of it.
+    HoldDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
@@ -378,6 +391,8 @@ pub enum Message {
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
     ToggleLevels3d,
+    /// The drawings show with thin lines, or with the widths they have on paper.
+    ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.
     ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
     /// A parallel view cuts the model at the eye, or not.
@@ -442,6 +457,10 @@ pub enum Message {
     CloseSchedule(usize),
     /// Writes the schedules to an Excel workbook, asked where.
     ExportSchedules,
+    /// Writes the bending schedule as a file for the bending machine, asked where.
+    ExportBars,
+    /// Details the reinforcement of the project with these rules (concrete, stock length, laps).
+    BarRules(bim_core::reinforcement::detailing::Detailing),
     /// Select the elements of a schedule row: schedule, row.
     ScheduleRow(usize, usize),
     ScheduleScroll(scrollable::Viewport),
@@ -696,6 +715,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Makes the element's drawing on this sheet again from the model.
+    RemakeDrawing(Arc<str>, Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
     Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
@@ -719,6 +740,10 @@ pub enum Message {
     SetDivision(bim_core::Division),
     /// The element drawings of the selected system: ask for a folder, then write them there.
     ElementDrawings(openaec_ui::Language),
+    /// The same drawings on sheets of the project.
+    ElementSheets(openaec_ui::Language),
+    /// The whole drawing set of the project's framed building on sheets.
+    FramedSet(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
     Top(crate::app::kinds::modeller::tops::TopMessage),
@@ -732,6 +757,19 @@ pub enum Message {
     GridTool,
     /// Switches a reinforcement tool on or off.
     RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
+    /// Of area reinforcement.
+    Area(crate::app::kinds::modeller::rebar::AreaMessage, openaec_ui::Language),
+    /// The cover the Cover tool gives a face, typed in millimetres.
+    CoverDepth(String),
+    /// The exposure class the Cover tool gives a face; the same again: none.
+    CoverClass(String),
+    /// The faces of the selected slab or wall get the cover their exposure class asks.
+    CoverByClass,
+    /// This side of the selected slab or wall has the cover of its sides again.
+    CoverSideClear(usize),
+    /// The nets of the selected slab or wall get a cover of their own, or lie inside that of
+    /// their element again.
+    CoverOwn(bool),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
@@ -753,6 +791,12 @@ pub enum Message {
     SwapJoin,
     /// Give the selected join of planar elements (walls, slabs) another edge finish.
     JoinFinish(bim_core::EdgeFinish),
+    /// Give the selected join of walls a gap of this width, or none.
+    JoinGap(Option<f64>),
+    /// Whether the end that stops at a gap is square to its own wall.
+    JoinSquareEnd(bool),
+    /// Whether the gap of the selected join is filled.
+    JoinFilled(bool),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
     JoinPlanes(&'static str),
     /// Join the three or more walls selected where they meet: the first picked runs through, the
@@ -776,6 +820,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// The agents seen at work.
+    Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,
 }
 

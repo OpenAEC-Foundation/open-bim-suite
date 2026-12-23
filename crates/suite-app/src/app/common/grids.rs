@@ -425,6 +425,12 @@ impl App {
         }
     }
 
+    /// Whether a view's tab shows it as on its sheet. Turned into perspective it is no sheet any
+    /// more: the 3D view then draws its lines, which follow the camera without being made again.
+    pub fn on_paper(&self) -> bool {
+        self.drawing_on_paper && self.camera.ortho
+    }
+
     /// The grid under viewport point (x, y) of a viewport of width x height, unless a triangle
     /// lies clearly in front of its line there (`triangle`: the world point of the triangle the
     /// same click hits); `None` while the grid lines are not drawn.
@@ -437,7 +443,7 @@ impl App {
     /// [`Self::grid_under`], with how far from the line still counts (pixels).
     pub fn grid_within(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>, reach: f32) -> Option<usize> {
         // a view on paper draws its lines and bubbles at the size of the paper
-        if self.drawing_on_paper && self.shown_view().is_some() || self.own_look().is_some() {
+        if self.on_paper() && self.shown_view().is_some() || self.own_look().is_some() {
             let marks = self.marks_layer(self.theme.palette(), crate::app::standalone_language())?;
             let name = marks.grid_at(&marks.screen(iced::Rectangle::new(Point::ORIGIN, iced::Size::new(width, height))), Point::new(x, y), reach)?;
             return self.model.as_ref()?.project.grids.iter().position(|g| g.name == name);

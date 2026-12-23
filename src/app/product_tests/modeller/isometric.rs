@@ -22,7 +22,7 @@ fn walls_with_a_net() -> App {
     }
     app.select_tool();
     let mut e = app.modeller.model.get(ElementId(1)).unwrap().clone();
-    e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+    e.nets = Some(Nets { cover: None, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
     app.modeller.model.replace(e).unwrap();
     app.show_modelled();
     app
@@ -88,7 +88,7 @@ fn a_hull_gets_a_formwork_and_a_reinforcement_drawing() {
     assert_eq!(ids.len(), 5);
     for id in &ids {
         let mut e = app.modeller.model.get(*id).unwrap().clone();
-        e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+        e.nets = Some(Nets { cover: None, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
         app.modeller.model.replace(e).unwrap();
     }
     app.show_modelled();

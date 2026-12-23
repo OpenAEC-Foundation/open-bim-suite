@@ -9,6 +9,7 @@ impl Studio {
 
     fn view_now(&self) -> Element<'_, Msg> {
         crate::app::set_ui_language(self.l());
+        suite_app::pen::set_thin(self.app.thin_lines);
         let look = self.look();
         let l = self.l();
         let c = look.color;
@@ -303,6 +304,17 @@ impl Studio {
         // a group is its label and its parts: a large button, or a column of small ones
         let large = |id: &'static str| RibbonPart::Large(id);
         let smalls = |ids: &[&'static str]| RibbonPart::Smalls(ids.to_vec());
+        // what a group has besides its main tools: one button with a list
+        let other = |key: &'static str, ids: &[&'static str]| RibbonPart::Menu(RibbonMenu { key, label: l.text("Overig ▾", "Other ▾"), icon: "object.add", ids: ids.to_vec() });
+        // joining elements is one tool for every kind of element: steel, walls, ducts and pipes. A
+        // connection is one element, and what this lists are its kinds.
+        let connection = || {
+            let ids = vec![
+                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.walls-through",
+                "model.walls-mitre",
+            ];
+            (l.text("Verbinding", "Connection"), vec![RibbonPart::Menu(RibbonMenu { key: "connection", label: l.text("Verbinding ▾", "Connection ▾"), icon: "grid.end-couple", ids })])
+        };
         // One tab: the main command of a group large, the rest small in columns of three
         let tools: Vec<&str> = Tool::ALL.iter().map(|t| Self::tool_id(*t)).collect();
         let (first_tools, more_tools) = tools.split_at(3.min(tools.len()));
@@ -314,7 +326,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.thin-lines"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
@@ -351,7 +363,7 @@ impl Studio {
                     groups.push((l.text("Bladen", "Sheets"), vec![large("sheets.export")]));
                 }
                 groups.extend(view_groups());
-                groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"])]));
+                groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"]), smalls(&["agents.show", "agents.play", "agents.film"])]));
                 groups
             }
             RibbonPage::View => view_groups(),
@@ -360,30 +372,40 @@ impl Studio {
             // two selected elements, and changes. New, open and save are on the File page and in
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), smalls(&["model.ceiling", "model.ceiling-room", "model.ramp"])]),
-                (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
-                // a door and a window are one button, the Frame; the stair is an object too
-                (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair"), smalls(&["studio.quick-frame", "studio.quick-stair"]), smalls(&["stair.place", "stair.detail", "stair.export"])]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), other("planar.more", &["model.ceiling", "model.ceiling-room", "model.ramp"])]),
+                // every other linear element is the same tool with another kind
+                (l.text("Lijnvormig", "Linear"), vec![large("model.beam"), large("model.column"), other("linear.more", &["mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray"])]),
+                // a door and a window are one button, the Frame; the stair is an object too, and so
+                // is all that stands at a point
+                (
+                    l.text("Objecten", "Objects"),
+                    vec![
+                        large("model.frame"),
+                        large("model.stair"),
+                        other("objects.more", &["model.point", "mep.appliance", "model.void", "model.recess", "model.cast-in", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]),
+                    ],
+                ),
                 // the curtain wall and the building systems its generator makes too
                 (
-                    l.text("Bouwsystemen", "Building systems"),
+                    l.text("Bouwsysteem", "Building system"),
                     vec![
                         large("model.system"),
-                        smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"]),
                         large("system.timber-frame"),
-                        large("system.mass-timber"),
-                        smalls(&["system.steel-frame", "system.metal-stud", "system.masonry"]),
-                        smalls(&["system.precast", "system.sandwich-panel", "system.cladding"]),
-                        smalls(&["system.window-frame", "system.floor", "system.ceiling"]),
+                        other(
+                            "systems.more",
+                            &[
+                                "system.mass-timber", "system.steel-frame", "system.metal-stud", "system.masonry", "system.precast", "system.sandwich-panel", "system.cladding", "system.window-frame", "system.floor", "system.ceiling", "system.roof",
+                                "model.curtain-line", "model.curtain-panel", "model.curtain-member",
+                            ],
+                        ),
                     ],
                 ),
                 // piles are linear elements; the zone they are driven in sets their levels
-                (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
-                (l.text("Verbinding", "Connection"), vec![large("model.connector"), large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
-                (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
-                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in"), large("model.void"), large("model.recess")]),
+                (l.text("Fundering", "Foundation"), vec![large("model.pile"), other("foundation.more", &["model.zone", "model.assign-zone"])]),
+                connection(),
+                (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), large("model.rebar-area"), other("rebar.more", &["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area", "model.rebar-cover"])]),
                 // what the building is set out on: its grid lines and its levels
-                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), large("project.level"), other("datums.more", &["grid.select-all", "grid.lock", "project.trace"])]),
                 (l.text("Nummering", "Numbering"), vec![large("model.number")]),
                 modify(true),
             ],
@@ -406,7 +428,7 @@ impl Studio {
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
                 (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open"])]),
-                (l.text("Verbinding", "Connection"), vec![smalls(&["model.cut", "model.apart"])]),
+                connection(),
                 modify(true),
             ],
             // the project as its IFCX file has it: the ways to look at it, and saving it
@@ -549,6 +571,7 @@ impl Studio {
             RibbonPart::Large(id) => (letters(id) * 5.8).max(52.0),
             RibbonPart::Smalls(_) if icons => RIBBON_ICON + 4.0,
             RibbonPart::Smalls(ids) => ids.iter().map(|id| letters(id) * 6.4 + 21.0).fold(0.0, f32::max),
+            RibbonPart::Menu(menu) => (menu.label.chars().count() as f32 * 5.8).max(52.0),
         };
         let group_width = |(label, parts): &(&'static str, Vec<RibbonPart>), icons: bool| {
             let buttons: f32 = parts.iter().map(|p| part_width(p, icons)).sum::<f32>() + 2.0 * parts.len().saturating_sub(1) as f32;
@@ -583,7 +606,7 @@ impl Studio {
         // narrower still: the groups fold into one button each, from the last group back; the
         // button opens the group's tools as a menu
         // (what is built with most, the walls and floors and the columns and beams, folds last)
-        let core = |k: &usize| matches!(group_key(&groups[*k]), "model.wall" | "model.column");
+        let core = |k: &usize| matches!(group_key(&groups[*k]), "model.wall" | "model.beam");
         for &k in back.iter().filter(|k| !core(k)).chain(back.iter().filter(|k| core(k))).filter(|k| Some(**k) != changes) {
             if width(&icons, &folded) <= self.width {
                 break;
@@ -595,41 +618,45 @@ impl Studio {
         let fits = width(&icons, &folded) <= self.width;
         let count = groups.len();
         let scrolls = self.compact() || !fits;
-        let at_right = !scrolls && count > 1 && changes == Some(count - 1);
-        let mut groups: Vec<Element<'_, Msg>> = groups
+        // a button that opens the commands `ids` as a list under it
+        let list_button = |key: &'static str, label: &'static str, icon: &'static str, ids: &[&'static str]| -> Element<'static, Msg> {
+            let open = self.ribbon_open == Some(key);
+            let on = open || ids.iter().any(|id| command(id).kind.is_on());
+            let anchor = w::ribbon_large(look, icon, label, on, Some(Msg::RibbonFold((!open).then_some(key))));
+            let items = ids
+                .iter()
+                .map(|id| {
+                    let c = command(id);
+                    ch::MenuItem::Action {
+                        icon: c.icon,
+                        // the tool's name, as on its own button: the explanation is cut off in a menu
+                        label: c.label,
+                        shortcut: c.shortcut_label(),
+                        checked: c.kind.is_on(),
+                        danger: c.danger,
+                        on_press: c.on_press().map(|m| Msg::RibbonRun(Box::new(m))),
+                    }
+                })
+                .collect();
+            let menu = container(ch::menu(look, items, small("object.show"))).width(ch::MENU_WIDTH);
+            openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None))
+        };
+        let groups: Vec<Element<'_, Msg>> = groups
             .iter()
             .zip(icons.iter().zip(&folded))
             .map(|(group, (icons, folded))| {
                 let (label, parts) = group;
                 if *folded {
                     let key = group_key(group);
-                    let ids: Vec<&'static str> = parts.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+                    let ids: Vec<&'static str> = parts.iter().flat_map(RibbonPart::ids).collect();
                     let first = command(ids.first().copied().unwrap_or(key));
-                    let open = self.ribbon_open == Some(key);
-                    let toggle = Msg::RibbonFold((!open).then_some(key));
-                    let anchor = openaec_ui::design::a11y::named(w::ribbon_large(look, first.icon_large.or(first.icon).unwrap_or_default(), label, open, Some(toggle)), openaec_ui::design::a11y::Role::Button, *label);
-                    let items = ids
-                        .iter()
-                        .map(|id| {
-                            let c = command(id);
-                            ch::MenuItem::Action {
-                                icon: c.icon,
-                                // the tool's name, as on its own button: the explanation is cut off in a menu
-                                label: c.label,
-                                shortcut: c.shortcut_label(),
-                                checked: c.kind.is_on(),
-                                danger: c.danger,
-                                on_press: c.on_press().map(|m| Msg::RibbonRun(Box::new(m))),
-                            }
-                        })
-                        .collect();
-                    let menu = container(ch::menu(look, items, small("object.show"))).width(ch::MENU_WIDTH);
-                    return w::ribbon_group(look, label, vec![openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None))]);
+                    return w::ribbon_group(look, label, vec![list_button(key, label, first.icon_large.or(first.icon).unwrap_or_default(), &ids)]);
                 }
                 let parts = parts
                     .iter()
                     .map(|part| match part {
                         RibbonPart::Large(id) => cm::ribbon_large(look, command(id)),
+                        RibbonPart::Menu(menu) => list_button(menu.key, menu.label, large(menu.icon), &menu.ids),
                         RibbonPart::Smalls(ids) if *icons => column(ids.iter().map(|id| cm::icon_button(look, command(id), RIBBON_ICON))).spacing(1).into(),
                         RibbonPart::Smalls(ids) => column(ids.iter().map(|id| cm::ribbon_small(look, command(id)))).spacing(2).into(),
                     })
@@ -637,12 +664,6 @@ impl Studio {
                 w::ribbon_group(look, label, parts)
             })
             .collect();
-        // the changes stand at the right of the window
-        if at_right {
-            if let Some(changes) = groups.pop() {
-                groups.push(row![Space::new().width(Length::Fill), changes].height(Length::Fill).into());
-            }
-        }
         if scrolls {
             // narrower than the ribbon: it scrolls sideways (a finger drags it)
             use iced::widget::scrollable::{Direction, Scrollbar};
@@ -1084,14 +1105,6 @@ impl Studio {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
-                let groups = [
-                    ("file", l.text("Bestand", "File")),
-                    ("view", l.text("Weergave", "Display")),
-                    ("camera", l.text("Camera", "Camera")),
-                    ("section", l.text("Doorsnede", "Section")),
-                    ("measure", l.text("Meten", "Measure")),
-                    ("app", l.text("Programma", "Application")),
-                ];
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
                 let statusbars = options(&STATUSBARS, l, self.prefs.statusbar());
@@ -1177,15 +1190,17 @@ impl Studio {
                             entry = entry.push(container(tools).padding(iced::Padding { top: 2.0, right: 0.0, bottom: 4.0, left: 28.0 }));
                             list = list.push(entry);
                         }
+                        // the rules of a country, for every product
+                        list = list.push(
+                            column![
+                                w::checkbox(look, l.text("Nederland", "Netherlands"), self.country_on("nl"), Some(|on| Msg::CountryExtension("nl", on))),
+                                w::secondary(look, l.text("De nationale bijlagen voor gewapend beton: de betondekking van vloeren en wanden naar milieuklasse, levensduur en betonsterkte.", "The national annexes for reinforced concrete: the concrete cover of slabs and walls by exposure class, design life and strength.")),
+                            ]
+                            .spacing(2),
+                        );
                         iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
                     }
-                    // in the Modeller its own keys follow the commands' shortcuts
-                    SettingsPage::Shortcuts => settings_scrolled(
-                        column![sc::page(look, &self.shortcuts, &self.commands(), &self.keymap, &groups, Msg::Shortcuts)]
-                            .push((self.product() == Product::Modeller).then(|| crate::app::modeller::key_actions::key_list(look, l)))
-                            .spacing(14)
-                            .into(),
-                    ),
+                    SettingsPage::Shortcuts => self.shortcuts_page(look),
                 };
                 w::dialog(
                     look,
@@ -1268,6 +1283,19 @@ impl Studio {
                     true,
                 )
             }
+            Dialog::Numbering => w::dialog(
+                look,
+                l.text("Nummeren", "Number"),
+                close_icon,
+                Some(Msg::Dialog(None)),
+                {
+                    let height = (self.height / self.prefs.scale() as f32 - 230.0).clamp(200.0, 560.0);
+                    self.app.numbering_card(viewport_kind(look.theme).palette(), l, height).map_or_else(|| Space::new().into(), |card| card.map(Msg::App))
+                },
+                None,
+                Vec::new(),
+                true,
+            ),
             Dialog::SheetsExport => {
                 let can = !self.app.picked_sheets().is_empty() && !self.app.sheets_not_ready();
                 w::dialog(
@@ -1345,13 +1373,15 @@ impl Studio {
                     )),
                     w::body(look, names.join(", ")),
                     w::secondary(look, l.text("Herstellen zet het in je map Documenten en opent het.", "Recover puts it in your Documents folder and opens it.")),
+                    w::secondary(look, l.text("Sluit je dit venster, dan blijft de kopie bewaard tot de volgende keer.", "Close this window and the copy is kept until next time.")),
                 ]
                 .spacing(6);
                 w::dialog(
                     look,
                     l.text("Werk herstellen", "Recover work"),
                     close_icon,
-                    Some(Msg::Recover(false)),
+                    // (closed without an answer: the copies stay, and are offered again next time)
+                    Some(Msg::Dialog(None)),
                     body.into(),
                     None,
                     vec![

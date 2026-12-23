@@ -191,13 +191,17 @@ pub fn book(pages: &[Drawing2d], title: &str) -> Vec<u8> {
     // its content, its images and its typefaces
     let mut objects: Vec<Vec<u8>> = vec![Vec::new(); 5];
     let mut kids = Vec::new();
+    // a typeface or a picture that is on more than one page stands in the file once
+    let mut fonts_there: std::collections::HashMap<&str, usize> = Default::default();
+    let mut images_there: std::collections::HashMap<(&[u8], [u32; 2]), usize> = Default::default();
     for d in pages {
         let (lo, hi) = d.page();
         let k = d.paper_per_unit() * 1000.0 * POINTS;
         let (w, h) = (num_to((hi[0] - lo[0]) * k, 2), num_to((hi[1] - lo[1]) * k, 2));
-        let choices: [(&str, [bool; 2], &str, &str, fn() -> Option<&'static [u8]>); 7] = [
+        let choices: [(&str, [bool; 2], &str, &str, fn() -> Option<&'static [u8]>); 8] = [
             (crate::typeface::SWISS_CONDENSED, [false; 2], "F3", crate::typeface::SWISS_POSTSCRIPT, crate::typeface::swiss_condensed),
-            (crate::typeface::ARIAL_NARROW, [false; 2], "F6", "ArialNarrow", crate::typeface::arial_narrow),
+            (crate::typeface::ARIAL_NARROW, [false; 2], "F6", "ArialNarrow", || crate::typeface::arial_narrow(false)),
+            (crate::typeface::ARIAL_NARROW, [true, false], "F10", "ArialNarrow-Bold", || crate::typeface::arial_narrow(true)),
             ("Calibri", [false; 2], "F7", "Calibri", || crate::typeface::calibri(false)),
             ("Calibri", [true, false], "F8", "Calibri-Bold", || crate::typeface::calibri(true)),
             ("Segoe UI", [false; 2], "F4", "SegoeUI", || crate::typeface::segoe_ui(false)),
@@ -214,17 +218,15 @@ pub fn book(pages: &[Drawing2d], title: &str) -> Vec<u8> {
                 .then(|| DrawingFont { family, bold, italic, resource, name, font: super::pdf_font::font(bytes) })
         }).collect();
         let stream = content(d, &embedded);
-        let page = objects.len() + 1;
-        let first_image = page + 2;
-        let first_font = first_image + d.images.len();
-        let fonts = embedded.iter().enumerate().map(|(i,f)| format!("/{} {} 0 R", f.resource, first_font + 3*i)).collect::<Vec<_>>().join(" ");
-        let references = (0..d.images.len()).map(|i| format!("/Im{i} {} 0 R", first_image + i)).collect::<Vec<_>>().join(" ");
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R {fonts} >> /XObject << {references} >> >> >>", page + 1).into_bytes());
-        objects.push(format!("<< /Length {} >>
-stream
-{stream}endstream", stream.len()).into_bytes());
-        kids.push(format!("{page} 0 R"));
+        for f in &embedded {
+            if !fonts_there.contains_key(f.name) {
+                fonts_there.insert(f.name, objects.len() + 1);
+                super::pdf_font::push_font(&mut objects, &f.font, f.name, if f.bold {120} else {80});
+            }
+        }
         for image in &d.images {
+            let key = (&image.bytes[..], image.pixels);
+            if images_there.contains_key(&key) { continue; }
             use std::io::Write as _;
             let (filter, stream) = if image.format == image::ImageFormat::Jpeg {
                 ("DCTDecode", image.bytes.to_vec())
@@ -243,8 +245,16 @@ stream
             object.extend_from_slice(b"
 endstream");
             objects.push(object);
+            images_there.insert(key, objects.len());
         }
-        for f in &embedded { super::pdf_font::push_font(&mut objects, &f.font, f.name, if f.bold {120} else {80}); }
+        let page = objects.len() + 1;
+        let fonts = embedded.iter().map(|f| format!("/{} {} 0 R", f.resource, fonts_there[f.name])).collect::<Vec<_>>().join(" ");
+        let references = d.images.iter().enumerate().map(|(i, image)| format!("/Im{i} {} 0 R", images_there[&(&image.bytes[..], image.pixels)])).collect::<Vec<_>>().join(" ");
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R {fonts} >> /XObject << {references} >> >> >>", page + 1).into_bytes());
+        objects.push(format!("<< /Length {} >>
+stream
+{stream}endstream", stream.len()).into_bytes());
+        kids.push(format!("{page} 0 R"));
     }
     objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
     objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), kids.len()).into_bytes();
@@ -347,7 +357,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn office_dimension_embeds_arial_narrow_at_nominal_point_size() {
-        if crate::typeface::arial_narrow().is_none() { return; }
+        if crate::typeface::arial_narrow(false).is_none() { return; }
         let style = crate::document::DimensionStyle::from_ifcx(&serde_json::json!({"name":"3BM ronde stip","size":0.0025})).unwrap();
         let doc = &mut crate::document::Document::default();
         let level = doc.add_level("Ground", 0.0).unwrap();

@@ -238,6 +238,41 @@ impl Model {
         Ok(id)
     }
 
+    /// Adds `elements` in one go, each under a new id, if every one of them evaluates among the
+    /// others: what is looked up to evaluate them is found once for all. A refusal leaves the model
+    /// as it was and says which of them it was (its place in the list).
+    pub fn add_all(&mut self, elements: Vec<Element>) -> Result<Vec<ElementId>, (usize, Refusal)> {
+        let mut next = self.clone();
+        let mut ids = Vec::with_capacity(elements.len());
+        for mut element in elements {
+            let id = ElementId(next.next.max(1));
+            element.id = id;
+            element.kind_data.issued_afresh();
+            element.mark = None;
+            element.rehome(&next.grid);
+            next.insert(element);
+            ids.push(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            next.evaluate_element(&next.elements[id]).map_err(|refusal| (k, refusal))?;
+        }
+        *self = next;
+        Ok(ids)
+    }
+
+    /// Removes the elements `ids` as [`Model::remove`] does each, looking through the model once.
+    /// Returns what went.
+    pub fn remove_all(&mut self, ids: &[ElementId]) -> Vec<Element> {
+        let mut gone: std::collections::BTreeSet<ElementId> = ids.iter().copied().collect();
+        gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
+        let joined: Vec<ElementId> = self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.members().any(|m| gone.contains(&m)))).map(|e| e.id).collect();
+        gone.extend(joined);
+        let removed: Vec<Element> = gone.iter().filter_map(|id| self.elements.remove(id).map(held::Held::take)).collect();
+        self.index = Kept::default();
+        self.ungroup_removed(&removed);
+        removed
+    }
+
     /// Puts `element` back under its own id (reading a file): kept even when it does not evaluate,
     /// so nothing is lost; its evaluation reports the refusal.
     pub fn insert(&mut self, element: Element) {
@@ -764,15 +799,15 @@ impl Model {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
-        if let (Some(nets), Shape::Planar(p)) = (&element.nets, &element.shape) {
+        if let (Some(nets), Shape::Planar(p)) = (element.plate_bars(), &element.shape) {
             // (those of a floor stop at the openings in it)
             let holed = self.slab_with_voids(element);
-            let laid = holed.as_ref().and_then(|p| nets.solids(p, &[], &element.extras).ok());
-            if let Ok(bars) = laid.map_or_else(|| nets.solids(p, &self.openings_of(element.id), &element.extras), Ok) {
+            let laid = holed.as_ref().and_then(|p| nets.solids(p, &[]).ok());
+            if let Ok(bars) = laid.map_or_else(|| nets.solids(p, &self.openings_of(element.id)), Ok) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
             // the starters and head hairpins of a wall, on the slab it stands on
-            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), &element.extras, self.footing_of(element).as_ref()) {
+            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), self.footing_of(element).as_ref()) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
@@ -835,9 +870,8 @@ impl Model {
     /// is told where it lies on one side only. `None` for what is no wall, or stands on no slab.
     pub fn footing_of(&self, wall: &Element) -> Option<crate::reinforcement::Footing> {
         use crate::predicates::{point_in_ring, Inside};
-        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
+        let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
         let along = (*end - *start).try_normalize()?;
-        let mid = (*start + *end) / 2.0;
         for e in self.elements.values().filter(|e| e.id != wall.id) {
             let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
             if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
@@ -856,12 +890,17 @@ impl Model {
             if ![0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f)) {
                 continue;
             }
-            let (left, right) = (at(mid + along.perp() * 0.1), at(mid - along.perp() * 0.1));
+            // beside its faces, anywhere along it: within a thick wall at the edge there is slab on both sides
+            let beside = along.perp() * (def.total_thickness() / 2.0 + 0.1);
+            let slab_on = |side: DVec2| [0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f + side));
+            let (left, right) = (slab_on(beside), slab_on(-beside));
             let nets = e.nets;
+            let cover = nets.map_or_else(|| e.covers(), |n| n.covers(&e.covers()));
             return Some(crate::reinforcement::Footing {
                 top,
                 thickness,
-                cover: nets.map_or(0.03, |n| n.cover),
+                cover: cover.top,
+                under: cover.bottom,
                 top_net: nets.and_then(|n| n.top).map_or(0.0, |n| 2.0 * n.diameter),
                 inward_left: if left != right { Some(left) } else { None },
             });
@@ -922,6 +961,18 @@ impl Model {
     /// The underside of slab `above` (a floor or a roof, level or sloped), in the frame of
     /// `target`'s tile: a point on it, its normal (upwards) and its outline in plan.
     pub fn underside(&self, above: &Element, target: &Element) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        // a plane of a roof made as a system
+        if let Shape::System(s) = &above.shape {
+            if !s.slopes() {
+                return None;
+            }
+            let offset = self.grid.offset(above.tile, target.tile);
+            let d = (s.end - s.start).try_normalize()?.perp();
+            let (sin, cos) = s.pitch.sin_cos();
+            let normal = (-d * sin).extend(cos);
+            let outline = if s.outline.is_empty() { vec![s.start, s.end, s.end + d * s.height, s.start + d * s.height] } else { s.outline.clone() };
+            return Some((s.start.extend(s.base) - normal * s.thickness() + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
+        }
         let Shape::Planar(p) = &above.shape else { return None };
         let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
         let n = outline.len();
@@ -1287,7 +1338,7 @@ impl Model {
         // two walls: the connection says how their joint is made (see `crate::joins`)
         if crate::joins::both_walls(self, c) {
             crate::joins::connection(self, c)?;
-            return Ok((Vec::new(), JoinResult::default()));
+            return Ok((Vec::new(), JoinResult { parts: crate::joins::filling(self, c), ..JoinResult::default() }));
         }
         // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
         if crate::line_join::applies(self, c) {
@@ -1724,7 +1775,7 @@ mod tests {
         let point = add(&mut m, Shape::Point(PointDef { at: DVec3::new(1.0, 1.0, 0.0), rotation: 0.5, size: DVec3::new(0.6, 0.6, 0.9), opening: None, mirrored: false, role: Default::default() }));
         let system = add(
             &mut m,
-            Shape::System(SystemDef { start: DVec2::new(0.0, 5.0), end: DVec2::new(6.0, 5.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.2, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }),
+            Shape::System(SystemDef { start: DVec2::new(0.0, 5.0), end: DVec2::new(6.0, 5.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.2, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }),
         );
         assert!((m.evaluate(point).unwrap()[0].solid.volume() - 0.6 * 0.6 * 0.9).abs() < 1e-12);
         assert!(m.evaluate(system).unwrap().len() > 10);
@@ -1787,7 +1838,7 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let s = add(
             &mut m,
-            Shape::System(SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }),
+            Shape::System(SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }),
         );
         let parts = m.evaluate(s).unwrap().len();
         let b = add(&mut m, beam(DVec3::new(0.75, -1.0, 2.0), DVec3::new(0.75, 1.0, 2.0)));

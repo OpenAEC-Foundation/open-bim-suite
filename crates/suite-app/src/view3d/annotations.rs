@@ -55,6 +55,9 @@ fn a_grid_line_begins_and_ends_in_a_dash() {
 pub const BUBBLE: f32 = 0.4;
 /// The least a bubble is drawn (logical pixels), so a grid far away keeps a mark.
 pub const MIN_RADIUS: f32 = 2.0;
+/// The most a bubble is drawn in perspective (logical pixels): one near the eye would else fill
+/// the screen.
+pub const MAX_IN_PERSPECTIVE: f32 = 16.0;
 /// Below this radius (logical pixels) a bubble is too small for its name.
 const NAMED_FROM: f32 = 5.0;
 /// How far a grid line is drawn past each of its ends before its bubble (metres), as the 2D
@@ -282,7 +285,9 @@ pub fn bubble_centres(view_proj: &Mat4, size: (f32, f32), grid: &GridLine) -> Op
 pub fn bubble_radius(view_proj: &Mat4, size: (f32, f32), p: Vec3) -> Option<f32> {
     let c = project(view_proj, size, p)?;
     let shown = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().filter_map(|d| project(view_proj, size, p + d * BUBBLE)).map(|q| q.distance(c)).fold(0.0, f32::max);
-    Some(shown.max(MIN_RADIUS))
+    // (only in perspective does the depth of a point weigh in its place on screen)
+    let perspective = view_proj.row(3).truncate().length_squared() > 1e-12;
+    Some(shown.min(if perspective { MAX_IN_PERSPECTIVE } else { f32::INFINITY }).max(MIN_RADIUS))
 }
 
 /// Width in em of the same medium face used on the canvas. Measure once per
@@ -837,6 +842,19 @@ mod tests {
         let [(_, near), _] = bubbles(&cam.view_proj(1.0), (800.0, 800.0), &grid).expect("on screen");
         assert!((near / rs - 2.0).abs() < 0.05 && rs > MIN_RADIUS, "{rs} {near}");
         assert!(s.x < a.x && e.x > b.x, "outside the line: {s:?} {a:?} {b:?} {e:?}");
+    }
+
+    #[test]
+    fn a_bubble_near_the_eye_in_perspective_stays_readable() {
+        let mut cam = crate::viewport::camera::Camera::default();
+        cam.set_preset(crate::viewport::camera::ViewPreset::Top);
+        cam.target = Vec3::ZERO;
+        cam.distance = 5.0;
+        for ortho in [false, true] {
+            cam.ortho = ortho;
+            let r = bubble_radius(&cam.view_proj(1.0), (800.0, 800.0), Vec3::ZERO).unwrap();
+            assert_eq!(r <= MAX_IN_PERSPECTIVE, !ortho, "{ortho}: {r}");
+        }
     }
 
     /// Levels close together on screen: the higher one keeps its name, the next one only its mark,

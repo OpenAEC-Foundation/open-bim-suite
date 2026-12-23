@@ -8,6 +8,10 @@
 //!   two clicks on a slab draw a line in plan with straight bars square to it.
 //! - **Hairpins**: two clicks on a slab draw a line in plan with hairpins along it (a slab's
 //!   edge), their legs towards the slab's inside.
+//! - **Area reinforcement**: a click on a slab opens a sketch on it, the first corner of a
+//!   rectangle there; what is drawn gets nets of its own (see `bar_areas`).
+//! - **Cover**: a click on a face of a slab or a wall (its top, its underside, a side) gives
+//!   that face the concrete cover chosen in the right pane; its nets lie inside it.
 //!
 //! The first click picks the element (one without reinforcement gets its usual one first) and
 //! is where the stretch or the line starts; the second is where it ends. On a member the place
@@ -31,9 +35,12 @@ const ROUND: f64 = 0.01;
 const STIRRUPS: f64 = 0.1;
 const BARS: u32 = 2;
 const HAIRPIN: (f64, f64, f64) = (0.008, 0.15, 0.6);
+/// The cover the Cover tool gives until another is chosen, and those offered (millimetres).
+const COVER: f64 = 35.0;
+const COVERS: [u32; 8] = [20, 25, 30, 35, 40, 45, 50, 60];
 const STRAIGHT: (f64, f64, f64) = (0.012, 0.15, 2.0);
 
-pub use crate::app::kinds::modeller::rebar::RebarTool;
+pub use crate::app::kinds::modeller::rebar::{AreaField, AreaMessage, RebarTool};
 
 /// How far along the line from `start` to `end` its point nearest the ray from `a` along `d`
 /// lies (metres from `start`, within the line). `None` where the ray runs along the line.
@@ -66,6 +73,69 @@ pub impl App {
         self.modeller.points.clear();
     }
 
+    /// The cover the Cover tool gives (metres); `None` when what is typed is none.
+    fn cover_depth(&self) -> Option<f64> {
+        let mm = match &self.modeller.cover_typed {
+            Some(typed) => crate::element_props::number(typed.trim().trim_end_matches("mm"))?,
+            None => COVER,
+        };
+        (mm > 0.0 && mm <= 500.0).then_some(mm / 1000.0)
+    }
+
+    /// A click of the Cover tool selected an element: the face of the slab or the wall under
+    /// the cursor gets the cover chosen.
+    fn cover_clicked(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.modeller.refusal = None;
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Planar(def) = e.shape_in_project(&self.modeller.model.grid) else { return };
+        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+        let from = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+        let way = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3() - from;
+        let Some(face) = bim_core::reinforcement::face_on_ray(&def, from, way) else { return };
+        // an exposure class of the extension for the Netherlands: the cover it asks there
+        let class = self.modeller.cover_class.clone().filter(|_| self.modeller.netherlands);
+        let cover = match &class {
+            Some(class) => crate::dutch_cover::DutchCoverExt::dutch_cover(self, &e, face, class).map(|a| a.nominal / 1000.0),
+            None => self.cover_depth(),
+        };
+        let Some(cover) = cover else { return };
+        self.change_cover(&e, |c| {
+            c.set(face, cover);
+            c.set_class(face, class.as_deref());
+        });
+    }
+
+    /// The Cover tool's choice, for the right pane: the usual covers and one typed.
+    fn cover_bar(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
+        use crate::app::Message;
+        use iced::widget::{column, container, row, text, text_input};
+        use openaec_ui::design::a11y::{self, action::button};
+        if self.modeller.rebar_tool != Some(RebarTool::Cover) {
+            return None;
+        }
+        let chosen = self.cover_depth().filter(|_| self.modeller.cover_class.is_none() || !self.modeller.netherlands).map(|v| (v * 1000.0).round() as u32);
+        let choices = COVERS.chunks(4).fold(column![].spacing(4), |rows, four| {
+            rows.push(four.iter().fold(row![].spacing(4), |line, mm| {
+                let on = chosen == Some(*mm);
+                line.push(button(text(mm.to_string()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::CoverDepth(mm.to_string())))
+            }))
+        });
+        let label = l.text("Dekking (mm)", "Cover (mm)");
+        let typed = self.modeller.cover_typed.clone().unwrap_or_else(|| format!("{COVER:.0}"));
+        let input = a11y::named(text_input("35", &typed).on_input(Message::CoverDepth).size(12).padding([5, 8]), a11y::Role::TextField, label);
+        let mut rows = column![text(label).size(12).color(p.text_secondary), input, choices].spacing(6).push(crate::dutch_cover::DutchCoverExt::dutch_cover_bar(self, p, l));
+        // the slab or the wall clicked: the covers it has now
+        if let Some(e) = self.defined().filter(|e| matches!(e.shape, Shape::Planar(_))) {
+            let has = crate::element_props::cover_text(&crate::element_props::shown_cover(e), [l.text("boven", "top"), l.text("onder", "bottom"), l.text("zijkant", "sides")]);
+            rows = rows.push(text(format!("{}: {has}", e.name)).size(12));
+        }
+        if let Some(refusal) = &self.modeller.refusal {
+            rows = rows.push(text(l.translate(refusal.reason())).size(12));
+        }
+        Some(container(rows).padding([2, 8]).into())
+    }
+
     /// Where a click at (x, y) lies on the selected element for a stretch or a line: on a
     /// member, how far along its axis (in `x`); on a slab, the point of its top in plan.
     fn rebar_place(&self, x: f32, y: f32, width: f32, height: f32) -> Option<DVec3> {
@@ -96,6 +166,18 @@ pub impl App {
         self.modeller.rebar_at = None;
         if tool == RebarTool::Usual {
             return self.reinforce_clicked();
+        }
+        if tool == RebarTool::Cover {
+            return self.cover_clicked(x, y, width, height);
+        }
+        if tool == RebarTool::Area {
+            // its first corner lies where the slab is clicked
+            let slab = self.defined().filter(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }))).map(|e| e.id);
+            let first = self.rebar_place(x, y, width, height).map(|p| p.truncate());
+            if let Some(id) = slab {
+                self.open_area_sketch(id, None, first);
+            }
+            return;
         }
         self.modeller.refusal = None;
         let Some(e) = self.defined() else { return };
@@ -199,7 +281,7 @@ pub impl App {
             }
             (Shape::Planar(def @ PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), _, Some(nets), Some(extra)) => {
                 lines.push([first, second]);
-                if let Ok(bars) = nets.laid(def, &self.modeller.model.openings_of(id), &[extra]) {
+                if let Ok(bars) = nets.laid(def, &self.modeller.model.openings_of(id), &[extra], &e.covers()) {
                     let bars: Vec<_> = bars.into_iter().filter(|b| b.extra.is_some()).collect();
                     for b in &bars {
                         let at = |p: DVec2, depth: f64| p.extend(top - depth);
@@ -263,6 +345,7 @@ pub impl App {
                     if b.x - a.x < 1e-9 {
                         if a.x >= 0.0 && a.x <= run && a.distance(b) > 1e-6 {
                             signs.lines.push([flat(a), flat(b)]);
+                            signs.thick.push(diameter as f32);
                         }
                         continue;
                     }
@@ -270,6 +353,7 @@ pub impl App {
                     if hi > lo {
                         let on = |x: f64| a + (b - a) * ((x - a.x) / (b.x - a.x));
                         signs.lines.push([flat(on(lo)), flat(on(hi))]);
+                        signs.thick.push(diameter as f32);
                     }
                 }
             }
@@ -303,12 +387,12 @@ fn bar_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::re
 
 /// The centre lines before the tilt of `e`.
 fn upright_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::reinforcement::BarLine> {
-    match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
+    match (e.shape_in_project(&model.grid), e.reinforcement, e.plate_bars()) {
         (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras, &model.tongues(e.id)).unwrap_or_default(),
         (Shape::Planar(p), _, Some(n)) => {
             let openings = model.openings_of(e.id);
-            let mut lines = n.lines(&p, &openings, &e.extras).unwrap_or_default();
-            lines.extend(n.bent_lines(&p, &openings, &e.extras, model.footing_of(e).as_ref()).unwrap_or_default());
+            let mut lines = n.lines(&p, &openings).unwrap_or_default();
+            lines.extend(n.bent_lines(&p, &openings, model.footing_of(e).as_ref()).unwrap_or_default());
             lines
         }
         _ => Vec::new(),

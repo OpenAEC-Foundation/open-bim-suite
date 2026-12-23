@@ -5,7 +5,8 @@
 //! scene model. The library is written under a clean-room protocol, only from Intergraph's public
 //! "Intergraph Standard File Formats (Element Structure)", Microsoft's public [MS-CFB] and the
 //! specification of the DGN analysis; what that specification does not describe yet (most
-//! dimensions, multi-lines, tags, raster, Parasolid B-reps) is skipped and counted.
+//! dimensions, multi-lines, tags, raster) is skipped and counted. Smart solids show the faces of their
+//! Parasolid bodies, or their wireframe where a body cannot be read.
 //!
 //! The scene draws triangles only, so lines, arcs, curves and text boxes become thin ribbons: flat
 //! in 2D files, two crossed ribbons in 3D files, as wide as the line weight on a scale set by the
