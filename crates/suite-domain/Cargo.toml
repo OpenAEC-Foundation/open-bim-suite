@@ -112,7 +112,7 @@ splat-read = { git = "https://github.com/OpenAEC-Foundation/splat-dll", rev = "3
 # library; pure Rust on the bytes the DWG codec hands over, so also in the browser
 aec-read = { git = "https://github.com/OpenAEC-Foundation/autocad-dll", rev = "891c54f0856135cd70242764435aee91cb52d48d" }
 # Vectorworks (.vwx) through the private vwx-dll library; pure Rust on bytes, so also in the browser
-vwx-read = { git = "https://github.com/OpenAEC-Foundation/vwx-dll", rev = "ed873650283004c69e3cad4666a97494564d4cc6" }
+vwx-read = { git = "https://github.com/OpenAEC-Foundation/vwx-dll", rev = "f63a4cf5580c54987d1e5af4d93d9493d6b34f54" }
 # SolidWorks parts and assemblies (.sldprt, .sldasm) through the private solidworks-dll library; pure Rust on bytes
 sldw-read = { git = "https://github.com/OpenAEC-Foundation/solidworks-dll", rev = "708c3e62025b2d45bab2393da73712c46a78f7af" }
 # Solid Edge (.par, .psm, .asm) through the private solidedge-dll library; pure Rust on bytes, so also in the browser
@@ -122,8 +122,8 @@ threedm-read = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = 
 # Private standalone Inventor library (parts and assemblies, clean-room); reads in the browser too.
 inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "20cb692632755063b97dcfc25320e63a2d077cb9" }
 # Private standalone MicroStation DGN library (V7 and V8, clean-room); reads in the browser too.
-dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "b6be9789433efa566a0346d1e13fa12ec4e11985" }
-dgn-export = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "b6be9789433efa566a0346d1e13fa12ec4e11985" }
+dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f" }
+dgn-export = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f" }
 # QuickLZ 1.5 decompression for Archicad projects (MIT OR Apache-2.0)
 quicklz = "0.3.1"
 # ZIP containers: 3MF packages and zipped IFC (.ifczip) (MIT); deflate through the flate2 above
@@ -207,7 +207,7 @@ wry = { version = "0.57", default-features = false, optional = true }
 
 [dev-dependencies]
 # DGN files written in the tests from the specification
-dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "b6be9789433efa566a0346d1e13fa12ec4e11985", features = ["synth"] }
+dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f", features = ["synth"] }
 # Inventor files written in the tests from the specification
 inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "20cb692632755063b97dcfc25320e63a2d077cb9", features = ["synth"] }
 # The 3dm writer of the Rhino tests

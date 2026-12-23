@@ -1397,7 +1397,7 @@ dependencies = [
 [[package]]
 name = "dgn-export"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=b6be9789433efa566a0346d1e13fa12ec4e11985#b6be9789433efa566a0346d1e13fa12ec4e11985"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "dgn-model",
  "earcutr",
@@ -1409,7 +1409,7 @@ dependencies = [
 [[package]]
 name = "dgn-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=b6be9789433efa566a0346d1e13fa12ec4e11985#b6be9789433efa566a0346d1e13fa12ec4e11985"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "serde",
 ]
@@ -1417,11 +1417,12 @@ dependencies = [
 [[package]]
 name = "dgn-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=b6be9789433efa566a0346d1e13fa12ec4e11985#b6be9789433efa566a0346d1e13fa12ec4e11985"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "dgn-model",
  "flate2",
  "glam 0.30.10",
+ "vwx-xt",
 ]
 
 [[package]]
@@ -7758,7 +7759,7 @@ dependencies = [
 [[package]]
 name = "vwx-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=ed873650283004c69e3cad4666a97494564d4cc6#ed873650283004c69e3cad4666a97494564d4cc6"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "flate2",
  "serde",
@@ -7767,7 +7768,7 @@ dependencies = [
 [[package]]
 name = "vwx-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=ed873650283004c69e3cad4666a97494564d4cc6#ed873650283004c69e3cad4666a97494564d4cc6"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "serde",
 ]
@@ -7775,7 +7776,7 @@ dependencies = [
 [[package]]
 name = "vwx-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=ed873650283004c69e3cad4666a97494564d4cc6#ed873650283004c69e3cad4666a97494564d4cc6"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "jpeg-decoder",
  "png 0.17.16",
@@ -7788,7 +7789,7 @@ dependencies = [
 [[package]]
 name = "vwx-xt"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=ed873650283004c69e3cad4666a97494564d4cc6#ed873650283004c69e3cad4666a97494564d4cc6"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "earcutr",
  "spade",
