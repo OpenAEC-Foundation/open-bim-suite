@@ -149,11 +149,12 @@ pub impl App {
                     Some(bim_core::OpeningKind::Window) => ModelTool::Window,
                     Some(bim_core::OpeningKind::Void) => ModelTool::Void,
                     None if d.role.is_object() => ModelTool::Point,
+                    None if e.cast_in.as_ref().is_some_and(|c| c.kind.recess()) => ModelTool::Recess,
                     None if e.cast_in.is_some() => ModelTool::CastIn,
                     None => ModelTool::Appliance,
                 };
                 let mut s = Settings { kind:e.object_type.clone(), width: d.size.x, height: Some(d.size.z), ..of(tool) };
-                if matches!(tool, ModelTool::Point | ModelTool::Appliance) {
+                if matches!(tool, ModelTool::Point | ModelTool::Appliance | ModelTool::Recess) {
                     s.depth = d.size.y;
                 }
                 if let Some(form) = e.void_form() {
@@ -162,8 +163,8 @@ pub impl App {
                 if tool == ModelTool::Appliance {
                     (s.appliance, s.service) = (d.role, e.service);
                 }
-                if let Some(cast) = e.cast_in.as_ref().filter(|_| tool == ModelTool::CastIn) {
-                    s = Settings { cast_in: cast.kind, round: cast.kind.round(), ..s };
+                if let Some(cast) = e.cast_in.as_ref().filter(|_| tool.on_face()) {
+                    s = Settings { cast_in: cast.kind, round: cast.kind.round(), neck: cast.neck.unwrap_or_default(), ..s };
                 }
                 (tool, s)
             }
@@ -300,6 +301,13 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
             rows.extend([(F::Height, l.text("Lengte", "Length")), (F::Offset, l.text("Hoogte in wand (plattegrond)", "Height in wall (plan)"))]);
             rows
         }
+        ModelTool::Recess => vec![
+            (F::Width, l.text("Breedte (mm)", "Width (mm)")),
+            (F::Depth, l.text("Vanaf de rand (mm)", "In from the edge (mm)")),
+            (F::Height, l.text("Diepte (mm)", "Depth (mm)")),
+            (F::NeckWidth, l.text("Halsbreedte (mm)", "Neck width (mm)")),
+            (F::NeckLength, l.text("Halslengte (mm)", "Neck length (mm)")),
+        ],
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
         ModelTool::Void => vec![width, height, (F::Sill, l.text("Borstwering", "Sill")), (F::Depth, l.text("Lossing", "Draft"))],
@@ -308,8 +316,12 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
 
 /// A field's value in `s`, as the strip shows it.
 fn shown(s: &Settings, field: PlaceField) -> String {
-    let m = |v: f64| format!("{v:.3}");
+    // (a recess in millimetres)
+    let recess = s.cast_in.recess();
+    let m = |v: f64| if recess { crate::recesses::mm(v) } else { format!("{v:.3}") };
     match field {
+        PlaceField::NeckWidth => m(s.neck.width),
+        PlaceField::NeckLength => m(s.neck.length),
         PlaceField::Width => m(s.width),
         PlaceField::Depth => m(s.depth),
         PlaceField::Height => s.height.map(m).unwrap_or_default(),
@@ -368,7 +380,10 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
     // a pipe's fall is typed as 50 or as 1:50
     let typed = if tool.linear_kind().is_some_and(bim_core::LinearKind::takes_fall) && field == PlaceField::Sill { typed.strip_prefix("1:").unwrap_or(typed).trim() } else { typed };
     let v = parse_elevation(typed)?;
+    let v = if s.cast_in.recess() { v / 1000.0 } else { v };
     match field {
+        PlaceField::NeckWidth if v > 0.0 => s.neck.width = v,
+        PlaceField::NeckLength if v > 0.0 => s.neck.length = v,
         PlaceField::Width if v > 0.0 => s.width = v,
         PlaceField::Depth if v > 0.0 => s.depth = v,
         // a stair with no going runs from click to click
@@ -624,8 +639,8 @@ pub impl App {
             let kinds = bim_core::PointRole::APPLIANCES.into_iter().map(|r| (appliance_label(r, Language::English).to_string(), appliance_label(r, l).to_string())).collect();
             lists.push(("kind", kinds, appliance_label(s.appliance, Language::English).to_string()));
         }
-        if tool == ModelTool::CastIn {
-            let kinds = bim_core::CastInKind::ALL.into_iter().map(|k| (k.name(false).to_string(), cast_in_label(k, l).to_string())).collect();
+        if tool.on_face() {
+            let kinds = crate::recesses::kinds(tool).iter().copied().map(|k| (k.name(false).to_string(), cast_in_label(k, l).to_string())).collect();
             lists.push(("kind", kinds, s.cast_in.name(false).to_string()));
         }
         if tool.service().is_some() || tool == ModelTool::Appliance {
@@ -655,7 +670,7 @@ pub impl App {
         let message = match list {
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
-            "kind" if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) => bim_core::CastInKind::ALL.into_iter().find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
+            "kind" if self.modeller.tool.is_some_and(|t| t.0.on_face()) => bim_core::CastInKind::ALL.into_iter().chain(bim_core::CastInKind::RECESSES).find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -673,7 +688,8 @@ pub impl App {
     /// what goes with the tool (location line, chain).
     fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let (tool, s) = self.tool_settings()?;
-        let label = |t: &'static str| text(t).size(12).color(p.text_secondary).wrapping(iced::widget::text::Wrapping::None);
+        // (a long name goes on under itself, not over its value)
+        let label = |t: &'static str| text(t).size(12).color(p.text_secondary);
         // each value with its name, one under the other: the right pane is narrow
         fn pair<'a>(name: impl Into<Element<'a, Message>>, value: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
             Row::new().spacing(8).align_y(Center).push(container(name).width(iced::Length::FillPortion(2))).push(container(value).width(iced::Length::FillPortion(3))).into()
@@ -701,6 +717,9 @@ pub impl App {
         let typing = self.modeller.placement.typing.clone();
         let linked = matches!(self.modeller.placement.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
         let mut listed = fields(tool, s.round, l);
+        if s.cast_in == bim_core::CastInKind::Slot {
+            listed.retain(|(f, _)| !matches!(f, PlaceField::NeckWidth | PlaceField::NeckLength));
+        }
         if linked {
             listed.retain(|(f,_)| *f==PlaceField::Offset || (tool==ModelTool::Window && *f==PlaceField::Sill));
             bar=bar.push(text(l.text("Na plaatsing bewerken met Tab","Edit in Studio with Tab after placement")).size(12));
@@ -756,8 +775,8 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Appliance| Message::Place(PlaceMessage::Appliance(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
         }
-        if tool == ModelTool::CastIn {
-            let options: Vec<CastInChoice> = bim_core::CastInKind::ALL.into_iter().map(|k| CastInChoice(k, cast_in_label(k, l))).collect();
+        if tool.on_face() {
+            let options: Vec<CastInChoice> = crate::recesses::kinds(tool).iter().map(|&k| CastInChoice(k, cast_in_label(k, l))).collect();
             let picked = options.iter().find(|o| o.0 == s.cast_in).copied();
             let pick = pick_list(options, picked, |o: CastInChoice| Message::Place(PlaceMessage::CastIn(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
@@ -864,7 +883,7 @@ pub impl App {
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
     }

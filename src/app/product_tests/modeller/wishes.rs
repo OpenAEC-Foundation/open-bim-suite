@@ -40,7 +40,7 @@ fn grouped() -> App {
 }
 
 /// The project written to a file and read again.
-fn round_trip(app: &App) -> App {
+pub(super) fn round_trip(app: &App) -> App {
     let scene = app.model.clone().unwrap();
     let bytes = crate::export::to_bytes(&scene, &app.document, "walls.ifcx").expect("IFCX");
     let source = crate::loaders::Source::Bytes { name: "walls.ifcx".into(), data: std::sync::Arc::new(bytes) };

@@ -128,7 +128,7 @@ pub impl App {
     /// at the height typed in the strip above the level worked on; of a slab, its top.
     fn cast_in_plan_hit(&self, at: DVec2) -> Option<FaceHit> {
         let model = &self.modeller.model;
-        let top = model.face_hit(at.extend(1.0e4), -DVec3::Z)?;
+        let top = self.under_in_storey(at)?;
         let Shape::Planar(wall @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = model.get(top.host)?.shape_in_project(&model.grid) else { return Some(top) };
         let across = (end - start).try_normalize()?.perp();
         let out = if (at - start).dot(across) >= 0.0 { across } else { -across };
@@ -138,19 +138,68 @@ pub impl App {
         model.face_hit((at + out * wall.total_thickness()).extend(level), -out.extend(0.0))
     }
 
+    /// What lies under `at` in the storey worked on: a wall of it or its floor. The floor over it,
+    /// whose top may lie a little under the next level (a finish goes on it), is passed through.
+    fn under_in_storey(&self, at: DVec2) -> Option<FaceHit> {
+        let model = &self.modeller.model;
+        let (z, storey, _) = self.work_plane();
+        let (mut from, mut passed) = (z + storey - 1e-3, false);
+        // (a floor with cores is met more than once on the way through)
+        for _ in 0..16 {
+            let Some(hit) = model.face_hit(at.extend(from), -DVec3::Z) else { break };
+            let wall = matches!(model.get(hit.host).map(|e| &e.shape), Some(Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
+            if wall || hit.point.z <= z + storey / 2.0 {
+                return Some(hit);
+            }
+            (from, passed) = (hit.point.z - 1e-3, true);
+        }
+        // nothing in the storey: what stands higher, but not the floor over an opening
+        if passed { None } else { model.face_hit(at.extend(1.0e4), -DVec3::Z) }
+    }
+
     /// A click of the Cast-in tool: its item goes on the face the click lands on (see
     /// [`OpeningsExt::cast_in_hit`]), held by the element that has it.
     fn place_cast_in(&mut self, x: f32, y: f32, width: f32, height: f32) {
         match self.cast_in_hit(x, y, width, height) {
-            Some(hit) => self.place_cast_in_on(hit),
+            Some(hit) => self.place_on(hit),
             None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
+        }
+    }
+
+    /// What the tool on puts on the face `hit`: a cast-in item or a recess.
+    fn place_on(&mut self, hit: FaceHit) {
+        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::Recess) {
+            self.place_recess_on(hit);
+        } else {
+            self.place_cast_in_on(hit);
+        }
+    }
+
+    /// The recess a click on `hit` makes, in the kind and sizes of the right pane.
+    fn recess_on(&self, hit: &FaceHit) -> Result<bim_core::Element, bim_core::Refusal> {
+        let s = self.modeller.placement.of(ModelTool::Recess);
+        let size = DVec3::new(s.width, s.depth, s.height.unwrap_or(s.cast_in.usual().z));
+        let model = &self.modeller.model;
+        let level = model.get(hit.host).and_then(|h| h.level.clone());
+        let word = crate::placement::cast_in_label(s.cast_in, crate::app::generated_language());
+        let number = model.iter().filter(|e| e.cast_in.as_ref().is_some_and(|c| c.kind == s.cast_in)).count() + 1;
+        model.recess_at(&model.grid, s.cast_in, size, s.neck, hit, &format!("{word} {number}"), level)
+    }
+
+    fn place_recess_on(&mut self, hit: FaceHit) {
+        match self.recess_on(&hit).and_then(|e| self.modeller.model.add(e)) {
+            Ok(_) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }
 
     /// The Cast-in tool on the wall or slab under the point (x, y) of a plan.
     fn place_cast_in_plan(&mut self, at: DVec2) {
         match self.cast_in_plan_hit(at) {
-            Some(hit) => self.place_cast_in_on(hit),
+            Some(hit) => self.place_on(hit),
             None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
         }
     }

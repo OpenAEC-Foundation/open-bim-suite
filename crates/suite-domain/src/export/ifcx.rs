@@ -294,10 +294,10 @@ fn runs(colours: &[[u8; 4]]) -> Vec<[u32; 5]> {
 
 /// The mesh of a node, kept as it is until it is written: as a JSON value its numbers take ten
 /// times the memory, more than there is for a large model.
-struct MeshData {
-    points: Vec<[f32; 3]>,
-    indices: Vec<u32>,
-    colours: Vec<[u8; 4]>,
+pub(super) struct MeshData {
+    pub points: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+    pub colours: Vec<[u8; 4]>,
 }
 
 impl MeshData {
@@ -330,11 +330,15 @@ const MESH_AT: &str = "\0mesh";
 
 /// The meshes of a graph beside it.
 #[derive(Default)]
-struct Meshes(Vec<MeshData>);
+pub(super) struct Meshes(Vec<MeshData>);
 
 impl Meshes {
     fn keep(&mut self, points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
-        self.0.push(MeshData { points, indices, colours });
+        self.keep_mesh(MeshData { points, indices, colours })
+    }
+
+    pub(super) fn keep_mesh(&mut self, mesh: MeshData) -> Value {
+        self.0.push(mesh);
         json!({ MESH_AT: self.0.len() - 1 })
     }
 
@@ -343,7 +347,7 @@ impl Meshes {
     }
 
     /// Puts every mesh in its place in `value`.
-    fn fill(&mut self, value: &mut Value) {
+    pub(super) fn fill(&mut self, value: &mut Value) {
         if let Some(k) = Self::of(value) {
             let mesh = std::mem::replace(&mut self.0[k], MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() });
             *value = mesh.value();
@@ -420,6 +424,9 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
     let paths = element_paths(model);
     let levels = document.levels();
     let mut data: Vec<Value> = Vec::new();
+    // the meshes of modelled elements: equal ones are written once (not where the nodes of two
+    // files are compared or laid over each other, each element by itself)
+    let mut shapes = super::ifcx_shapes::Shapes::default();
     let mut layer_sets: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
     // children of the building (elements without a storey) and of every storey
     let mut building_children = Map::new();
@@ -524,6 +531,7 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
                 layer_sets.extend(layer_set);
                 attributes.insert(MODEL_ELEMENT.into(), definition);
             }
+            let share = !stable && attributes.contains_key(MODEL_ELEMENT);
             if let Some(derived) = prop(DERIVED) {
                 attributes.insert("openaec::derived".into(), derived.into());
             }
@@ -549,19 +557,28 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
                 }
                 let rgba = colour.unwrap_or(rgba);
                 let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{path}/assembly/{}", a.number)) };
-                data.push(json!({"path": unit, "attributes": {
+                let mut node = json!({"path": unit, "attributes": {
                     "bsi::ifc::class": {"code": "IfcElementAssembly"},
                     "bsi::ifc::prop::Name": a.mark,
                     "bsi::ifc::prop::Unit": format!("{} / {}", a.number, a.of),
                     "bsi::ifc::prop::Length": format!("{:.3} m", a.length),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
-                    "usd::usdgeom::mesh": meshes.keep(lifted(points), faces, colours),
-                }}));
+                }});
+                if share {
+                    shapes.keep(data.len(), lifted(points), faces, colours);
+                } else {
+                    node["attributes"]["usd::usdgeom::mesh"] = meshes.keep(lifted(points), faces, colours);
+                }
+                data.push(node);
                 units.insert(a.mark.clone(), unit.into());
             }
             if units.is_empty() {
-                attributes.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
+                if share {
+                    shapes.keep(data.len(), lifted(points), faces, colours);
+                } else {
+                    attributes.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
+                }
                 data.push(json!({"path": path, "attributes": attributes}));
             } else {
                 data.push(json!({"path": path, "children": units, "attributes": attributes}));
@@ -574,6 +591,7 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
         }
     }
 
+    shapes.write(&mut data, meshes);
     // the layer sets the walls and slabs use, each once
     data.extend(layer_sets.into_values());
     // the storeys, with their elements; the building and the project above them

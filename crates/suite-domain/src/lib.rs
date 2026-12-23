@@ -6,6 +6,7 @@ pub mod document;
 pub mod drawing;
 pub mod export;
 pub mod frame_log;
+pub mod parallel;
 pub mod loaders;
 pub mod memory;
 #[cfg(not(target_arch = "wasm32"))]

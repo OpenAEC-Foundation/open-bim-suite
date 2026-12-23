@@ -102,6 +102,38 @@ pub fn time<T>(phase: Phase, what: impl FnOnce() -> String, f: impl FnOnce() -> 
     out
 }
 
+/// How long the steps of one message took, said in one line when it is dropped: nothing when the
+/// log is off or it all took less than a frame.
+pub struct Steps {
+    what: &'static str,
+    since: Option<Instant>,
+    said: Vec<(&'static str, f64)>,
+}
+
+pub fn steps(what: &'static str) -> Steps {
+    Steps { what, since: on().then(Instant::now), said: Vec::new() }
+}
+
+impl Steps {
+    /// The step `name` is done.
+    pub fn done(&mut self, name: &'static str) {
+        if let Some(since) = &mut self.since {
+            self.said.push((name, since.elapsed().as_secs_f64() * 1000.0));
+            *since = Instant::now();
+        }
+    }
+}
+
+impl Drop for Steps {
+    fn drop(&mut self) {
+        let sum: f64 = self.said.iter().map(|s| s.1).sum();
+        if sum > 16.0 {
+            let steps: Vec<String> = self.said.iter().filter(|s| s.1 >= 0.5).map(|(name, ms)| format!("{name} {ms:.1}")).collect();
+            eprintln!("steps of {}: {sum:.0} ms = {}", self.what, steps.join(", "));
+        }
+    }
+}
+
 /// Times the drawing of the canvas `name` until it is dropped, when the log is on.
 pub struct Drawing(Option<(&'static str, Instant)>);
 

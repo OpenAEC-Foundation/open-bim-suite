@@ -14,6 +14,7 @@ pub mod drawing;
 pub mod ifc;
 mod ifc_modelled;
 pub mod ifcx;
+mod ifcx_shapes;
 pub mod pdf;
 mod pdf_font;
 pub mod report;

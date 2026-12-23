@@ -29,6 +29,7 @@ pub mod openings;
 pub use openings::OpeningsExt;
 pub mod voids;
 pub use voids::VoidsExt;
+pub mod recesses;
 pub mod placement;
 pub use placement::{PlacementExt, PlacementExt2};
 pub mod placing;
@@ -882,7 +883,7 @@ pub impl App {
             }));
         }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
-        if tool == ModelTool::CastIn {
+        if tool.on_face() {
             // on the face of the wall or slab under the point, in plan
             let before = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);
             self.place_cast_in_plan(DVec2::new(x, y));
@@ -921,7 +922,7 @@ pub impl App {
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
         }
-        if tool == ModelTool::CastIn {
+        if tool.on_face() {
             return self.place_cast_in(x, y, width, height);
         }
         let _ = self.click_work_plane(tool, x, y, width, height);
@@ -931,7 +932,9 @@ pub impl App {
         let (_, name) = self.modeller.tool?;
         let (z, _, level) = self.work_plane();
         let p = self.plane_point(x, y, width, height, z)?;
+        let mut steps = crate::frame_log::steps("a click of a tool");
         let (p, snap) = self.snapped_as(p, x, y, width, height);
+        steps.done("snap");
         // F3 switched every snap off for this click only
         self.modeller.snaps_off_once = false;
         // a point given in metres (see `place_model_point`) is taken as given where no snap
@@ -965,6 +968,7 @@ pub impl App {
             return Some((p, snap));
         }
         self.model_point(tool, name, level, p);
+        steps.done("point");
         Some((p, snap))
     }
 
@@ -1147,9 +1151,13 @@ pub impl App {
         // numbered per IFC class: Wall 1, Wall 2, Slab 1
         let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
         element.name = format!("{name} {number}");
+        let mut steps = crate::frame_log::steps("an element more");
         let id = self.modeller.model.add(element)?;
+        steps.done("add");
         self.joins_follow(&[id]);
+        steps.done("joins");
         self.show_modelled();
+        steps.done("shown");
         Ok(id)
     }
 
@@ -1318,22 +1326,27 @@ pub impl App {
     /// Shows the modelled elements again after a change: their viewer model takes the place of
     /// the one shown before, and the scene is put together again without moving the camera.
     fn show_modelled_impl(&mut self) {
+        let mut steps = crate::frame_log::steps("a change of the model");
         // an element added while an option is edited goes into it
         self.options_take_new();
         self.modeller.touched = true;
         self.issue_pile_numbers();
         // the openings made for a door or a window go with it
         self.modeller.model.fit_voids();
+        steps.done("before");
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
+        steps.done("layers");
         // what is kept of the unchanged elements is what making them all again gives
         if suite_app::testing::active() {
-            let (layers, parts, assemblies, bars, symbolised) = &made;
             let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
-            let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements && a.props == b.props;
-            assert!(whole.0.len() == layers.len() && whole.0.iter().zip(layers).all(|(a, b)| same(a, b)) && whole.1 == *parts && whole.2 == *assemblies && whole.3 == *bars && whole.4 == *symbolised, "the model shown after a change is not the model made anew");
+            let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
+            let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();
+            let (a, b) = (layers(&whole), layers(&made));
+            assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b)) && whole.props == made.props && whole.parts == made.parts && whole.assemblies == made.assemblies && whole.bars == made.bars && whole.symbolised == made.symbolised, "the model shown after a change is not the model made anew");
         }
         let built = self.built_project(made, &levels);
+        steps.done("project");
         let built = Arc::new(built);
         self.modeller.join_geometry = Default::default();
         let before = self.modeller.shown.replace(built.id);
@@ -1358,12 +1371,19 @@ pub impl App {
             None => self.models.push(ModelEntry::new(built, 0)),
         }
         self.recompose_modelled();
+        steps.done("scene");
         self.follow_dimensions();
+        steps.done("dimensions");
         self.tag_plans();
+        steps.done("tags");
         self.list_piles();
+        steps.done("piles");
         self.list_bars();
+        steps.done("bars");
         self.list_bolts();
+        steps.done("bolts");
         self.list_planks();
+        steps.done("planks");
     }
 
     /// Reuse authored meshes when only the geometry in an imported layer changed.
@@ -1417,10 +1437,10 @@ pub impl App {
     /// spaces, grid lines, library, drawing standard, house style, names of spaces and design
     /// options, as its file holds them.
     fn built_project(&mut self, made: ViewerLayers, levels: &[(String, String)]) -> Model {
-        let (mut layers, parts, assemblies, bars, symbolised) = made;
+        let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
         // the spaces its walls close in stand beside its elements, on a layer of their own
-        layers.extend(spaces::space_layer(&self.spaces(), levels));
-        let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+        layers.extend(spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut props)));
+        let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
         for &id in built.props.keys().filter(|&&id| self.modeller.model.get(ElementId(id)).is_some()) {
             let path = self.modeller.authored_paths.entry(id).or_insert_with(|| {
                 use std::hash::{BuildHasher, RandomState};
@@ -1584,7 +1604,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         // an opening tool places none of its own (see `openings`): an object stands for it
         ModelTool::Appliance => Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: s.appliance }),
         // (a cast-in item is placed on a face by its own tool, see `openings`; this is its size)
-        ModelTool::CastIn => Shape::Point(PointDef { at: a, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.cast_in.usual().z)), opening: None, mirrored: false, role: bim_core::PointRole::CastIn }),
+        ModelTool::CastIn | ModelTool::Recess => Shape::Point(PointDef { at: a, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.cast_in.usual().z)), opening: None, mirrored: false, role: bim_core::PointRole::CastIn }),
         ModelTool::Point | ModelTool::Door | ModelTool::Window | ModelTool::Void => {
             Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
         }
@@ -1790,8 +1810,8 @@ const SUB_LAYER: &str = crate::app::LAYER_GROUP;
 /// `levels` names the levels by path.
 /// A part of a layered element has the colour of its layer's material in `library`.
 pub fn viewer_model(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> Model {
-    let (layers, parts, assemblies, bars, symbolised) = viewer_layers(model, levels, library);
-    let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+    let ViewerLayers { layers, props, parts, assemblies, bars, symbolised } = viewer_layers(model, levels, library);
+    let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
     built.project.symbolised = symbolised;
     built.project.parts = parts;
     built.project.assemblies = assemblies;
@@ -1807,10 +1827,16 @@ pub fn viewer_model(model: &bim_core::Model, levels: &[(String, String)], librar
 /// And the assemblies of the framed systems (see `ProjectData::assemblies`): the parts of such
 /// a system are drawn assembly by assembly. And the runs of reinforcing bars (see
 /// `ProjectData::bars`).
-#[allow(clippy::type_complexity)]
-/// The layers of a modelled project as the view shows them, with the parts, assemblies, bars and
-/// symbols that go with them.
-pub type ViewerLayers = (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>);
+#[derive(Default)]
+pub struct ViewerLayers {
+    pub layers: Vec<crate::model::Ready>,
+    /// The properties of the elements.
+    pub props: std::collections::HashMap<u64, String>,
+    pub parts: Vec<(usize, u32, u32, u32)>,
+    pub assemblies: Vec<crate::model::Assembly>,
+    pub bars: Vec<(usize, u32, u32)>,
+    pub symbolised: Vec<(usize, u32, u32)>,
+}
 
 fn viewer_layers(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> ViewerLayers {
     viewer_layers_kept(model, levels, library, &mut Kept::default())
@@ -1820,10 +1846,44 @@ pub use crate::app::kinds::modeller::base::Shown;
 
 pub use crate::app::kinds::modeller::base::Kept;
 
+/// How many elements must be made again before they are divided over threads: a change of one or
+/// a few is made at once.
+const MANY: usize = 32;
+
+/// Makes what the elements of `model` show that `shown` does not have yet, on several threads
+/// where there are many. The browser has one thread: there they are made as they are asked for.
+fn make_missing(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, shown: &mut std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let missing: Vec<&Element> = model.iter().filter(|e| !shown.contains_key(&e.id)).collect();
+    // (a core is left for the window and one for the rest of the computer)
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 16);
+    if missing.len() < MANY || threads < 2 {
+        return;
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let made: Vec<Vec<(ElementId, Option<Arc<Vec<Shown>>>)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut made = Vec::new();
+                    while let Some(element) = missing.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        made.push((element.id, shown_element(model, element, levels, library).map(Arc::new)));
+                    }
+                    made
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    shown.extend(made.into_iter().flatten());
+}
+
 /// As `viewer_layers`, making again only what changed since `kept` was made, and keeping what
 /// is shown now in it.
 #[allow(clippy::type_complexity)]
-fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, kept: &mut Kept) -> (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>) {
+fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, kept: &mut Kept) -> ViewerLayers {
     let same = kept.levels == levels && kept.library.as_ref() == Some(library);
     let touched = kept.model.as_ref().filter(|_| same).and_then(|before| model.touched_since(before));
     match &touched {
@@ -1843,64 +1903,98 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         kept.of_library = None;
     }
     kept.model = Some(model.clone());
-    let mut layers: Vec<Layer> = Vec::new();
-    let mut of_parts: Vec<(usize, u32, u32, u32)> = Vec::new();
+    // those not kept are made on several threads at once; the order they come in below is that of
+    // the model whichever was ready first
+    make_missing(model, levels, library, &mut kept.shown);
     let has_rebar_areas = model.iter().any(|e| !e.reinforcement_areas.is_empty());
-    let mut of_assemblies: Vec<crate::model::Assembly> = Vec::new();
-    let mut bars: Vec<(usize, u32, u32)> = Vec::new();
-    let mut symbolised: Vec<(usize, u32, u32)> = Vec::new();
-    // every reinforcing bar, a loose one and those elements carry in their concrete, is on one
-    // layer, the last: so the bars go on and off apart from the concrete
-    let mut bar_layer: Option<Layer> = None;
+    // what goes on each layer, in the order of the model. Every reinforcing bar, a loose one and
+    // those elements carry in their concrete, is on one layer, the last: so the bars go on and off
+    // apart from the concrete
+    type Pieces = Vec<(ElementId, Arc<Vec<Shown>>, usize)>;
+    let mut plan: Vec<(&'static str, Option<&'static str>, Pieces)> = Vec::new();
+    let mut of_bars: Pieces = Vec::new();
+    let mut props: std::collections::HashMap<u64, String> = Default::default();
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
         let Some(pieces) = shown else { continue };
-        for shown in pieces.iter() {
-        let class = shown.part.unwrap_or(shown.class);
-        let made = |name: String| Layer { name, color: class_colour(class), ..Layer::default() };
-        let is_bars = shown.class == bim_core::reinforcement::BAR_CLASS;
-        let name = shown.part.map_or_else(|| shown.class.to_string(), |part| format!("{}{SUB_LAYER}{part}", shown.class));
-        let k = if is_bars {
-            usize::MAX
-        } else {
-            layers.iter().position(|l| l.name == name).unwrap_or_else(|| {
-                layers.push(made(name.clone()));
-                layers.len() - 1
-            })
-        };
-        let layer = if is_bars { bar_layer.get_or_insert_with(|| made(name)) } else { &mut layers[k] };
+        for (i, piece) in pieces.iter().enumerate() {
+            let on = if piece.class == bim_core::reinforcement::BAR_CLASS {
+                &mut of_bars
+            } else {
+                let k = plan.iter().position(|p| (p.0, p.1) == (piece.class, piece.part)).unwrap_or_else(|| {
+                    plan.push((piece.class, piece.part, Vec::new()));
+                    plan.len() - 1
+                });
+                &mut plan[k].2
+            };
+            on.push((element.id, pieces.clone(), i));
+            if !piece.props.is_empty() {
+                props.insert(element.id.0, piece.props.clone());
+            }
+        }
+    }
+    if !of_bars.is_empty() {
+        plan.push((bim_core::reinforcement::BAR_CLASS, None, of_bars));
+    }
+    let mut before = std::mem::take(&mut kept.layers);
+    kept.layers = plan
+        .into_iter()
+        .map(|(class, part, of)| {
+            let name = part.map_or_else(|| class.to_string(), |part| format!("{class}{SUB_LAYER}{part}"));
+            // loose bars alone start switched off, as before
+            let hidden = class == bim_core::reinforcement::BAR_CLASS && !has_rebar_areas && of.iter().all(|(_, pieces, i)| pieces[*i].bars.is_empty());
+            match before.iter().position(|l| l.is_of(&name, hidden, &of)) {
+                Some(same) => before.swap_remove(same),
+                None => layer_of(name, class_colour(part.unwrap_or(class)), hidden, of),
+            }
+        })
+        .collect();
+    let mut made = ViewerLayers { props, ..Default::default() };
+    for (k, l) in kept.layers.iter().enumerate() {
+        made.layers.push(l.ready.clone());
+        made.parts.extend(l.parts.iter().map(|&(first, count, material)| (k, first, count, material)));
+        made.assemblies.extend(l.assemblies.iter().map(|a| crate::model::Assembly { layer: k, ..a.clone() }));
+        made.bars.extend(l.bars.iter().map(|&(first, count)| (k, first, count)));
+        made.symbolised.extend(l.symbolised.iter().map(|&(first, count)| (k, first, count)));
+    }
+    made.parts.sort_unstable();
+    made.assemblies.sort_by_key(|a| (a.layer, a.first));
+    made.bars.sort_unstable();
+    made.symbolised.sort_unstable();
+    made
+}
+
+/// The pieces `of` put together in one layer.
+fn layer_of(name: String, color: [f32; 3], hidden: bool, of: Vec<(ElementId, Arc<Vec<Shown>>, usize)>) -> crate::app::kinds::modeller::base::KeptLayer {
+    let mut layer = Layer { name: name.clone(), color, hidden, ..Layer::default() };
+    let sum = |n: fn(&Shown) -> usize| of.iter().map(|(_, pieces, i)| n(&pieces[*i])).sum::<usize>();
+    layer.positions.reserve_exact(sum(|s| s.positions.len()));
+    layer.normals.reserve_exact(sum(|s| s.normals.len()));
+    layer.indices.reserve_exact(sum(|s| s.indices.len()));
+    let mut colours = Vec::with_capacity(sum(|s| s.colours.len()));
+    let (mut parts, mut assemblies, mut bars, mut symbolised) = (Vec::new(), Vec::new(), Vec::<(u32, u32)>::new(), Vec::new());
+    for (id, pieces, i) in &of {
+        let shown = &pieces[*i];
         let first = layer.indices.len() as u32;
         let base = (layer.positions.len() / 3) as u32;
         layer.positions.extend_from_slice(&shown.positions);
         layer.normals.extend_from_slice(&shown.normals);
-        layer.colors.get_or_insert_with(Vec::new).extend_from_slice(&shown.colours);
+        colours.extend_from_slice(&shown.colours);
         layer.indices.extend(shown.indices.iter().map(|i| i + base));
-        of_parts.extend(shown.parts.iter().map(|&(part_first, count, material)| (k, first + part_first, count, material)));
+        parts.extend(shown.parts.iter().map(|&(part_first, count, material)| (first + part_first, count, material)));
         for &(bar_first, count) in &shown.bars {
             match bars.last_mut() {
-                Some(run) if run.0 == k && run.1 + run.2 == base + bar_first => run.2 += count,
-                _ => bars.push((k, base + bar_first, count)),
+                Some(run) if run.0 + run.1 == base + bar_first => run.1 += count,
+                _ => bars.push((base + bar_first, count)),
             }
         }
-        symbolised.extend(shown.symbol.map(|(symbol_first, count)| (k, base + symbol_first, count)));
-        of_assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { layer: k, first: first + a.first, ..a.clone() }));
-        layer.elements.push((element.id.0, first, shown.indices.len() as u32));
-        if !shown.props.is_empty() {
-            layer.props.push((element.id.0, shown.props.clone()));
-        }
-        }
+        symbolised.extend(shown.symbol.map(|(symbol_first, count)| (base + symbol_first, count)));
+        assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { first: first + a.first, ..a.clone() }));
+        layer.elements.push((id.0, first, shown.indices.len() as u32));
     }
-    if let Some(mut layer) = bar_layer {
-        // loose bars alone start switched off, as before
-        layer.hidden = bars.is_empty() && !has_rebar_areas;
-        bars.iter_mut().for_each(|run| run.0 = layers.len());
-        layers.push(layer);
-    }
-    of_parts.sort_unstable();
-    of_assemblies.sort_by_key(|a| (a.layer, a.first));
-    bars.sort_unstable();
-    symbolised.sort_unstable();
-    (layers, of_parts, of_assemblies, bars, symbolised)
+    layer.colors = Some(colours);
+    let ready = Model::ready(layer, &mut Default::default());
+    crate::app::kinds::modeller::base::KeptLayer { name, hidden, of, ready, parts, assemblies, bars, symbolised }
 }
 
 /// What `element` shows; `None` for one without a body (a connection without parts, one that

@@ -65,10 +65,16 @@ impl CutJob {
 
     fn cut(self) -> Cut {
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs, bars } = self;
+        let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
         let inked = |l: usize, v: u32| index.as_ref().and_then(|ix| unit_ink.get(ix.unit(l, v)).copied().flatten());
+        // a plan passes over what lies on the other storeys
+        let near = match (&kind, &index) {
+            (&CutKind::Plan { low, high, .. }, Some(ix)) => Some(crate::drawing::between(&model, |id| ix.unit_bounds(ix.element_unit(id)? as u32), low as f32, high as f32)),
+            _ => None,
+        };
         let index = index.clone().filter(|_| units.iter().chain(&halftone).any(|u| *u));
         // reinforcing bars are left out as solids: a section draws signs for those it cuts, and a
         // reinforcement drawing has its own
@@ -78,12 +84,14 @@ impl CutJob {
         let hidden = |l: usize, v: u32| model.project.bar_at(l, v) || (plan && model.project.symbol_at(l, v)) || index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
         let faint = |l: usize, v: u32| index.as_ref().is_some_and(|ix| halftone.get(ix.unit(l, v)).copied().unwrap_or(false));
         // the pieces joined elements of one material make: the seams within one are not drawn
+        steps.done("storeys");
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
-        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &dyn Fn(usize, u32) -> bool), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &dyn Fn(usize, u32) -> Option<usize>, inks.as_slice())) };
+        steps.done("pieces");
+        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref() };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
         let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
         let shown = Shown { layers: &layers, ..shown };
-        let mut cut = match &kind {
+        let made = |shown: Shown| match &kind {
             &CutKind::Section(plane) => cut_along(&model, shown, plane),
             CutKind::Isometric(view) => isometric_at(&model, shown, view),
             &CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
@@ -91,8 +99,15 @@ impl CutJob {
             &CutKind::Plan { kind: PlanKind::Structural, low, high } => structural_at(&model, shown, low as f32, high as f32),
             &CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
         };
+        let mut cut = made(shown);
+        steps.done("lines");
+        // what a plan passes over would have given nothing
+        if near.is_some() && crate::testing::active() {
+            assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
+        }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
+        steps.done("hatches");
         // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
         if isometric { cut.below.extend(signs.lines) } else { cut.segments.extend(signs.lines) }
         cut.rounds = signs.rounds;

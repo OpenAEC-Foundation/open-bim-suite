@@ -25,6 +25,8 @@
 //!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the bevel distance
 //!   from the joint. A butt connection between the two walls finishes it (and any other
 //!   corner) instead with its primary running through and the other stopping at its face.
+//! - **Walls that run on.** Two walls nearly in line, one a little beside the other or of another
+//!   thickness, meet square halfway their ends: their faces cross too far off for a mitre.
 //!
 //! Every joint made is told with its finish ([`WallJoint`], [`Model::wall_joints`]), so a view
 //! can show it; a corner so sharp that not even the bevel fits on the walls is left as it is and
@@ -506,7 +508,9 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                     // a bevel asked for cuts the corner off where it reaches past the bevel
                     let asked = link(o.id).is_some_and(|c| c.finish() == EdgeFinish::Bevel);
                     let distance = link(o.id).map_or(bevel_distance(me, o), |c| c.line.bevel_distance(bevel_distance(me, o)));
-                    if sharp || (asked && bevel_cuts(j, out, left, right, distance)) {
+                    if let Some(chain) = seam(me, j, out, o, o_at_end, [left, right]).filter(|_| !asked) {
+                        (Some(chain), vec![o.id], WallFinish::Mitre)
+                    } else if sharp || (asked && bevel_cuts(j, out, left, right, distance)) {
                         (bevel(me, j, out, left, right, distance), vec![o.id], WallFinish::Bevel)
                     } else {
                         (Some(vec![left, right]), vec![o.id], WallFinish::Mitre)
@@ -534,6 +538,25 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
         Some(chain) => Some(EndCut { chain: Some(chain), others, finish }),
         None => Some(EndCut { chain: None, others, finish: WallFinish::Unjoined }),
     }
+}
+
+/// The seam between two walls that run on nearly in line, one a little beside the other or of
+/// another thickness: their faces cross far from the joint or, as good as parallel, metres away,
+/// and a mitre there would take a length off the one and give it to the other. They meet square
+/// halfway their two ends instead. None where the mitre through `corners` lies at the joint, as it
+/// does at every true corner.
+fn seam(me: &Wall, j: DVec2, out: DVec2, o: &Wall, o_at_end: bool, corners: [DVec2; 2]) -> Option<Vec<DVec2>> {
+    let (q, o_out) = if o_at_end { (o.end, o.dir()) } else { (o.start, -o.dir()) };
+    // a bend of less than 60 degrees
+    if out.dot(o_out) > -0.5 {
+        return None;
+    }
+    let (at, n) = ((j + q) / 2.0, (out - o_out).try_normalize()?);
+    if corners.iter().all(|c| (*c - at).dot(n).abs() <= me.half + o.half) {
+        return None;
+    }
+    let line = (at, n.perp());
+    Some(vec![crossing(me.face(1.0), line)?, crossing(me.face(-1.0), line)?])
 }
 
 /// Whether `me`'s end at `j` (`out` points past it) and an end of `o` lie in each other: each
@@ -989,6 +1012,26 @@ mod tests {
         assert!(close(volume(&m, b), 0.8 * 3.0), "{}", volume(&m, b));
         // together they cover the L exactly: 5.1 × 0.2 plus 0.2 × 3.9
         assert!(close(volume(&m, a) + volume(&m, b), (5.1 * 0.2 + 0.2 * 3.9) * 3.0));
+    }
+
+    #[test]
+    fn walls_that_run_on_nearly_in_line_meet_at_their_ends() {
+        // 20 mm beside each other and a quarter of a degree out of line: the faces cross metres
+        // away; and one of half the thickness running on with a slight bend
+        for (b, thickness) in [(((3.0, 0.02), (6.0, 0.033)), 0.2), (((3.0, 0.0), (6.0, 0.15)), 0.1)] {
+            let mut m = Model::new(TileGrid::default());
+            let a = add(&mut m, wall((0.0, 0.0), (3.0, 0.0), 0.2));
+            let b = add(&mut m, wall(b.0, b.1, thickness));
+            assert!((volume(&m, a) - 3.0 * 0.2 * 3.0).abs() < 0.01, "{}", volume(&m, a));
+            assert!((volume(&m, b) - 3.0 * thickness * 3.0).abs() < 0.01, "{}", volume(&m, b));
+            assert!(common(&m, a, b) < 1e-6, "they do not lie in each other");
+        }
+        // a slight bend of walls of one thickness is the mitre it was
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (3.0, 0.0), 0.2));
+        add(&mut m, wall((3.0, 0.0), (6.0, 0.3), 0.2));
+        assert_eq!(finishes(&m, a)[0].1, crate::WallFinish::Mitre);
+        assert!(close(volume(&m, a), 1.8));
     }
 
     #[test]

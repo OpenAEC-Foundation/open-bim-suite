@@ -200,7 +200,7 @@ pub struct ElementKey {
 
 #[path = "shared_layers.rs"]
 mod shared_layers;
-pub use shared_layers::Layers;
+pub use shared_layers::{Layers, Ready};
 
 /// Labelled property strings for the last edit of a federated project.
 /// The per-file cache is discarded on rename, relabelling or removal.
@@ -1263,15 +1263,28 @@ impl Model {
     }
 
     /// Builds a model from layers: drops empty layers and computes the bounds.
-    pub fn new(path: PathBuf, format: impl Into<String>, mut layers: Vec<Layer>) -> Self {
-        let props: HashMap<u64, String> = layers.iter_mut().flat_map(|l| std::mem::take(&mut l.props)).collect();
-        layers.retain(|l| (l.points || !l.indices.is_empty() || !l.lines.is_empty()) && !l.positions.is_empty());
-        layers.iter_mut().for_each(unshare_element_vertices);
-        let layers: Vec<Layer> = layers
-            .into_iter()
-            .flat_map(|l| if l.points { split_points(l, MAX_PART_POINTS) } else { split_layer(l, MAX_PART_VERTICES, MAX_PART_TRIANGLES) })
-            .collect();
-        Self::prepared(path, format.into(), Layers(layers.into_iter().map(Into::into).collect()), props)
+    pub fn new(path: PathBuf, format: impl Into<String>, layers: Vec<Layer>) -> Self {
+        let mut props = HashMap::new();
+        let layers = layers.into_iter().map(|l| Self::ready(l, &mut props)).collect();
+        Self::of_ready(path, format, layers, props)
+    }
+
+    /// `layer` as a scene takes it, its elements' properties added to `props`: none when it has
+    /// nothing to show.
+    pub fn ready(mut layer: Layer, props: &mut HashMap<u64, String>) -> Ready {
+        props.extend(std::mem::take(&mut layer.props));
+        if layer.positions.is_empty() || !(layer.points || !layer.indices.is_empty() || !layer.lines.is_empty()) {
+            return Ready::default();
+        }
+        unshare_element_vertices(&mut layer);
+        let parts = if layer.points { split_points(layer, MAX_PART_POINTS) } else { split_layer(layer, MAX_PART_VERTICES, MAX_PART_TRIANGLES) };
+        Ready(parts.into_iter().map(Into::into).collect())
+    }
+
+    /// A model of layers made ready before (see [`Model::ready`]), with the properties of their
+    /// elements.
+    pub fn of_ready(path: PathBuf, format: impl Into<String>, layers: Vec<Ready>, props: HashMap<u64, String>) -> Self {
+        Self::prepared(path, format.into(), Layers(layers.into_iter().flat_map(|l| l.0).collect()), props)
     }
 
     fn prepared(path: PathBuf, format: String, layers: Layers, props: HashMap<u64, String>) -> Self {

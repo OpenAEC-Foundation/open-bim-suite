@@ -3582,7 +3582,7 @@ pub mod placement {
     }
 
     /// The Slab tool with the hollow-core type on, and the lines drawn through `rings`, finished.
-    fn slab_floor(rings: &[&[(f64, f64)]]) -> crate::app::App {
+    pub(super) fn slab_floor(rings: &[&[(f64, f64)]]) -> crate::app::App {
         let mut app = modelling();
         app.start_model_tool(Some((ModelTool::Slab, "Vloer")));
         let choices = app.kinds(ModelTool::Slab, openaec_ui::Language::English).unwrap();
@@ -6567,7 +6567,9 @@ pub mod take_over {
             let cached = Model::combine_edited(&sources, m, t, &[], &mut cache);
             let reuse = ExplodeIndex::rebuild(&cached, Some((&b, &ib)));
             let full = ExplodeIndex::new(&fresh);
-            assert_eq!(reuse.vertex_units, full.vertex_units);
+            // the numbers may differ (what stays keeps its own), what they stand for does not
+            let owners = |i: &ExplodeIndex| i.vertex_units.iter().map(|l| l.iter().map(|&u| i.owner(u as usize)).collect::<Vec<_>>()).collect::<Vec<_>>();
+            assert_eq!(owners(&reuse), owners(&full));
             assert_eq!(cached.bounds.min, fresh.bounds.min);
             assert_eq!(cached.bounds.max, fresh.bounds.max);
             for (old, new) in fresh.layers.iter().zip(&cached.layers) {
@@ -6575,6 +6577,48 @@ pub mod take_over {
                 assert_eq!(old.positions, new.positions);
             }
         }
+    }
+
+    #[test]
+    fn a_change_leaves_the_layers_it_does_not_touch_as_they_were() {
+        use bim_core::{Element, LinearDef, ProfileDef, Shape};
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() });
+        let mut add = |app: &mut App, name: &str, x: f64, up: bool| {
+            let a = DVec3::new(x, 0.0, 0.0);
+            let e = Element::in_project(&app.modeller.model.grid, name, None, member(a, if up { a + DVec3::Z * 3.0 } else { a + DVec3::Y * 4.0 }));
+            let id = app.modeller.model.add(e).unwrap();
+            app.show_modelled();
+            id
+        };
+        let column = add(&mut app, "Column", 0.0, true);
+        let beam = add(&mut app, "Beam", 20.0, false);
+        let layer = |app: &App, id: bim_core::ElementId| app.model.as_ref().unwrap().layers.iter().position(|l| l.elements.iter().any(|e| e.0 == id.0)).unwrap();
+        assert_ne!(layer(&app, column), layer(&app, beam));
+        let (before, units) = (app.model.clone().unwrap(), app.explode_index.clone().unwrap());
+        // a column more: the layer of the beam is the same one, down to the numbers of its vertices
+        let second = add(&mut app, "Column", 5.0, true);
+        let (after, now) = (app.model.clone().unwrap(), app.explode_index.clone().unwrap());
+        let (c, b) = (layer(&app, column), layer(&app, beam));
+        assert!(after.layers.shared_with(b, &before.layers) && !after.layers.shared_with(c, &before.layers));
+        assert!(Arc::ptr_eq(&units.vertex_units[b], &now.vertex_units[b]));
+        assert_eq!(units.element_unit(beam.0), now.element_unit(beam.0));
+        assert_ne!(now.element_unit(second.0), now.element_unit(beam.0));
+        // the column goes: its number is given out again, to nobody else's harm
+        let free = now.element_unit(column.0);
+        app.modeller.model.remove(column);
+        app.show_modelled();
+        assert_eq!(app.explode_index.as_ref().unwrap().element_unit(column.0), None);
+        let third = add(&mut app, "Column", 9.0, true);
+        let last = app.explode_index.clone().unwrap();
+        assert_eq!(last.element_unit(third.0), free);
+        assert_eq!(last.len(), now.len());
+        let made_anew = crate::explode::ExplodeIndex::new(app.model.as_ref().unwrap());
+        for id in [beam, second, third] {
+            assert_eq!(last.unit_bounds(last.element_unit(id.0).unwrap() as u32), made_anew.unit_bounds(made_anew.element_unit(id.0).unwrap() as u32));
+        }
+        assert_eq!((last.rest(), last.storeys()), (made_anew.rest(), made_anew.storeys()));
     }
 
     #[test]
@@ -12436,3 +12480,4 @@ pub mod stair_studio {
 }
 
 mod cast_in;
+mod recesses;
