@@ -78,6 +78,8 @@ pub struct Source {
     pub(crate) kind: Option<String>,
     pub(crate) pile: bool,
     pub(crate) fitted: Option<bim_core::fitted::FittedForm>,
+    /// The grid lines of its file, where the scene shows them: name, start and end.
+    pub grids: Vec<(String, DVec2, DVec2)>,
 }
 
 #[easy_ext::ext(TakeOverExt)]
@@ -144,7 +146,7 @@ pub impl App {
         };
         let (slab,surface) = crate::file_floor::selected(scene, shown, floor.role)?;
         let current = floor.lookup(&self.library, slab.thickness);
-        Some((current, Source { entry, id, surface, shape: Shape::Planar(slab), level: floor.level, name: floor.name, layers: vec![], exterior_left: false, kind: None, pile: false, fitted: None }))
+        Some((current, Source { entry, id, surface, shape: Shape::Planar(slab), level: floor.level, name: floor.name, layers: vec![], exterior_left: false, kind: None, pile: false, fitted: None, grids: self.file_grids(entry) }))
     }
 
     /// A detached definition for a copy. Nothing in the reference changes when cancelled.
@@ -207,7 +209,7 @@ pub impl App {
                 member.profile = suite_app::app::type_follow::linear_profile(&self.library, &ty.id)?;
             }
             let name = said("type").unwrap_or_else(|| if upright { "Column".into() } else { "Beam".into() });
-            return Some(Source { entry, id, surface: None, shape: Shape::Linear(member), level: said("level"), name, layers: Vec::new(), exterior_left: false, kind, pile, fitted });
+            return Some(Source { entry, id, surface: None, shape: Shape::Linear(member), level: said("level"), name, layers: Vec::new(), exterior_left: false, kind, pile, fitted, grids: self.file_grids(entry) });
         };
         // the axis moves onto the middle of the wall's mesh when that lies beside it
         let (mut start, mut end) = (w.start, w.end);
@@ -222,7 +224,44 @@ pub impl App {
         }
         let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: w.base, height: w.height }, thickness: w.thickness, openings: w.openings.clone(), build_up: None });
         let name = scene.element_props(shown).into_iter().find(|(k, _)| k == "type").map(|(_, v)| v).filter(|v| !v.is_empty()).unwrap_or_else(|| "Wall".into());
-        Some(Source { entry, id, surface: None, shape: wall, level: w.level.clone(), name, layers: w.layers.clone(), exterior_left: w.exterior_left, kind, pile: false, fitted: None })
+        Some(Source { entry, id, surface: None, shape: wall, level: w.level.clone(), name, layers: w.layers.clone(), exterior_left: w.exterior_left, kind, pile: false, fitted: None, grids: self.file_grids(entry) })
+    }
+
+    /// The grid lines of opened file `entry` (of the scene, while it is that file alone), where
+    /// the scene shows them: a file laid on another by its grids, or moved or turned, has its
+    /// lines there too. The scene holds the lines of the models in their order, each model's
+    /// together; when it holds other than that, whose they are is unknown and none are given.
+    fn file_grids(&self, entry: Option<usize>) -> Vec<(String, DVec2, DVec2)> {
+        let Some(scene) = self.model.as_ref() else { return Vec::new() };
+        let all = &scene.project.grids;
+        let lines = match entry {
+            None => &all[..],
+            Some(k) => {
+                let counts: Vec<usize> = self.models.iter().map(|e| e.model.project.grids.len()).collect();
+                if counts.iter().sum::<usize>() != all.len() { return Vec::new(); }
+                let first: usize = counts[..k].iter().sum();
+                &all[first..first + counts[k]]
+            }
+        };
+        let plan = |p: [f32; 3]| DVec2::new(f64::from(p[0]), f64::from(p[1]));
+        lines.iter().map(|g| (g.name.clone(), plan(g.a), plan(g.b))).collect()
+    }
+
+    /// Takes the grid lines of a file over into the modelled project, with their names: what is
+    /// modelled stands on the same grid as the file, and a file added later is laid on it. A line
+    /// the project already has (by its name, or lying where one lies) is left as it is.
+    fn take_grids_over(&mut self, grids: &[(String, DVec2, DVec2)]) {
+        let mut added = false;
+        for (name, start, end) in grids {
+            let lies_there = |g: &bim_core::GridDef| (g.start.distance(*start) < 1e-3 && g.end.distance(*end) < 1e-3) || (g.start.distance(*end) < 1e-3 && g.end.distance(*start) < 1e-3);
+            if self.modeller.model.grids().iter().any(|g| g.name == *name || lies_there(g)) {
+                continue;
+            }
+            added |= self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start: *start, end: *end, z_offsets: [0.0; 2], locked: false }).is_ok();
+        }
+        if added {
+            self.show_modelled();
+        }
     }
 
     /// Shows every opened file a wall was taken over from without the walls `taken` names (the
@@ -330,6 +369,7 @@ pub impl App {
         });
         match self.add_typed_element(&source.name, level, None, None, shape, source.pile, source.fitted, identity, source.surface) {
             Ok(id) => {
+                self.take_grids_over(&source.grids);
                 self.select_modelled(id);
                 Some(id)
             }
