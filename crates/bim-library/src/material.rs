@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn the_common_kinds_of_material_are_in_the_general_library_each_once() {
         let common = common();
-        assert_eq!(common.len(), 56);
+        assert_eq!(common.len(), 57);
         let library = crate::Library::starter();
         assert_eq!(library.materials.len(), starter().len() + common.len());
         let mut keys: Vec<&str> = library.materials.iter().map(|m| m.key.as_str()).collect();
