@@ -73,6 +73,9 @@ impl App {
         let width = |key: &str, default| style[key].as_f64().filter(|mm| (0.01..=5.0).contains(mm)).unwrap_or(default);
         rules.cut.width = width("cut_mm", rules.cut.width);
         rules.beyond.width = width("beyond_mm", rules.beyond.width);
+        if let Ok(dashes) = serde_json::from_value::<Vec<f64>>(style["beyond_dashes"].clone()) {
+            rules.beyond.dashes = dashes.into_iter().filter(|d| (0.01..=100.0).contains(d)).collect();
+        }
         rules.hatched = style["hatched"].as_bool().unwrap_or(rules.hatched);
         rules
     }

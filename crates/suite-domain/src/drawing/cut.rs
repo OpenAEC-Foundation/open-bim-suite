@@ -71,8 +71,29 @@ pub struct Cut {
     pub inked: Vec<Inked>,
     /// The circles drawn with its cut lines: the bars it cuts across.
     pub rounds: Vec<Round>,
+    /// The faces it sees, in tone, under its lines (an isometric view that asks for it).
+    pub shade: Option<crate::raster::PlacedImage>,
+    /// The bars it cuts across are drawn filled.
+    pub dots: bool,
     /// Which cut this is (see [`Stamp`]).
     pub stamp: Stamp,
+}
+
+impl Cut {
+    /// Faces that are hatched alike and meet read as one: the lines between them go.
+    pub fn join_alike(&mut self) {
+        let looks: Vec<_> = self.fills.iter().map(|f| f.look).collect();
+        join(self, &|a, b| looks[a] == looks[b]);
+    }
+
+    /// Every face it cuts in one colour, whatever it is of, without a hatch.
+    pub fn plain_faces(&mut self, color: [u8; 3]) {
+        for fill in &mut self.fills {
+            fill.look = Some((color, color));
+            fill.rows.clear();
+            fill.apart = 0.0;
+        }
+    }
 }
 
 /// Which cut a cut is, new for each one made: a drawing of it is kept by this, not by where the
@@ -731,26 +752,46 @@ fn seams(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync)
     }
     let mut out: HashMap<LineKey, Vec<(f32, f32)>> = HashMap::new();
     for (line, edges) in on {
-        for (k, (piece, id, from, to, normals)) in edges.iter().enumerate() {
-            for (other_piece, other, other_from, other_to, other_normals) in &edges[k + 1..] {
-                let (start, end) = (from.max(*other_from), to.min(*other_to));
-                if piece != other_piece || id == other || end - start < 1e-3 {
-                    continue;
-                }
-                // the faces that lie against each other fall away; what is left must be one plane
-                let mut left: Vec<[f32; 3]> = normals.clone();
-                let mut theirs: Vec<[f32; 3]> = other_normals.clone();
-                left.retain(|n| match theirs.iter().position(|m| dot(*n, *m) <= -flat) {
-                    Some(at) => {
-                        theirs.swap_remove(at);
-                        false
-                    }
-                    None => true,
+        let mut ends: Vec<f32> = edges.iter().flat_map(|e| [e.2, e.3]).collect();
+        ends.sort_by(f32::total_cmp);
+        ends.dedup_by(|a, b| *a - *b < 1e-3);
+        for stretch in ends.windows(2) {
+            // the faces each element has round this stretch: a side cut in pieces (a wall with a
+            // slot) has its edge in other pieces than the side next to it
+            let middle = (stretch[0] + stretch[1]) / 2.0;
+            let mut round: Vec<(u32, u64, Vec<[f32; 3]>)> = Vec::new();
+            for (piece, id, _, _, normals) in edges.iter().filter(|e| e.2 < middle && middle < e.3) {
+                let at = round.iter().position(|r| r.1 == *id).unwrap_or_else(|| {
+                    round.push((*piece, *id, Vec::new()));
+                    round.len() - 1
                 });
-                left.extend(theirs);
-                if left.len() < normals.len() + other_normals.len() && left.iter().all(|n| dot(*n, left[0]) >= flat) {
-                    out.entry(line).or_default().push((start, end));
+                for n in normals {
+                    if !round[at].2.iter().any(|m| dot(*n, *m) >= flat) {
+                        round[at].2.push(*n);
+                    }
                 }
+            }
+            let joined = round.iter().enumerate().any(|(k, (piece, _, normals))| {
+                round[k + 1..].iter().any(|(other_piece, _, other_normals)| {
+                    if piece != other_piece {
+                        return false;
+                    }
+                    // the faces that lie against each other fall away; what is left must be one plane
+                    let mut left: Vec<[f32; 3]> = normals.clone();
+                    let mut theirs: Vec<[f32; 3]> = other_normals.clone();
+                    left.retain(|n| match theirs.iter().position(|m| dot(*n, *m) <= -flat) {
+                        Some(at) => {
+                            theirs.swap_remove(at);
+                            false
+                        }
+                        None => true,
+                    });
+                    left.extend(theirs);
+                    left.len() < normals.len() + other_normals.len() && left.iter().all(|n| dot(*n, left[0]) >= flat)
+                })
+            });
+            if joined {
+                out.entry(line).or_default().push((stretch[0], stretch[1]));
             }
         }
     }
@@ -1400,7 +1441,7 @@ pub fn faces_at(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3])
 
 /// The corners of each triangle that is shown, with its layer and the element it draws, and the
 /// material of the part of that element it is of (an element of several materials).
-fn keyed<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = ((usize, Option<u64>), Option<u32>, [[f32; 3]; 3])> + 'a {
+pub(super) fn keyed<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = ((usize, Option<u64>), Option<u32>, [[f32; 3]; 3])> + 'a {
     model.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
         let p = &layer.positions;
         shown.faces(i, layer).filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(k, t)| {
@@ -1694,6 +1735,51 @@ mod tests {
         // of two pieces nothing is left out
         let apart: HashMap<u64, u32> = HashMap::from([(1, 1), (2, 2)]);
         assert!(between(&plan_at(&level, Shown { pieces: Some(&apart), ..Shown::all() }, -1.0, 1.2)) > 2.9);
+    }
+
+    #[test]
+    fn a_corner_of_two_walls_is_no_seam_where_one_has_its_side_in_pieces() {
+        // two walls that meet at a corner cut on the bevel, standing on their outline; the
+        // sides of one that `pieces` names are in two pieces, one over the other
+        let wall = |name: &str, id: u64, foot: &[[f32; 2]; 4], pieces: &[usize]| {
+            let mut layer = block(name, [0.0; 3], [1.0; 3]);
+            layer.positions.clear();
+            for (k, (a, b)) in foot.iter().zip(foot.iter().cycle().skip(1)).enumerate() {
+                let heights: &[f32] = if pieces.contains(&k) { &[0.0, 0.5, 2.0] } else { &[0.0, 2.0] };
+                for h in heights.windows(2) {
+                    let at = |p: &[f32; 2], z: f32| [p[0], p[1], z];
+                    for q in [at(a, h[0]), at(b, h[0]), at(b, h[1]), at(a, h[0]), at(b, h[1]), at(a, h[1])] {
+                        layer.positions.extend(q);
+                    }
+                }
+            }
+            let n = layer.positions.len() as u32 / 3;
+            layer.indices = (0..n).collect();
+            layer.elements = vec![(id, 0, n)];
+            layer
+        };
+        let along = [[0.0, 0.0], [4.0, 0.0], [3.9, 0.1], [0.0, 0.1]];
+        let up = [[4.0, 0.0], [4.0, 3.0], [3.9, 3.0], [3.9, 0.1]];
+        let pieces: HashMap<u64, u32> = HashMap::from([(1, 1), (2, 1)]);
+        // the plumb ones: these walls have no top and no foot
+        let plumb = |model: &Model| {
+            let mut found = seams(model, Shown { pieces: Some(&pieces), ..Shown::all() }, |p| p);
+            found.retain(|line, _| line.0[2].abs() == 1000);
+            found
+        };
+        for split in [&[][..], &[3], &[0]] {
+            let model = Model::new(PathBuf::from("house.obj"), "OBJ", vec![wall("A", 1, &along, &[]), wall("B", 2, &up, split)]);
+            let found = plumb(&model);
+            assert!(found.is_empty(), "{split:?}: {found:?}");
+        }
+        // two in one line do have a seam, in pieces or not
+        let on = [[4.0, 0.0], [8.0, 0.0], [8.0, 0.1], [3.9, 0.1]];
+        for split in [&[][..], &[3], &[0]] {
+            let model = Model::new(PathBuf::from("house.obj"), "OBJ", vec![wall("A", 1, &along, &[]), wall("B", 2, &on, split)]);
+            let found = plumb(&model);
+            let long: f32 = found.values().flatten().map(|(a, b)| b - a).sum();
+            assert!((long - 4.0).abs() < 0.01, "both sides, 2 high: {split:?}: {long}");
+        }
     }
 
     #[test]

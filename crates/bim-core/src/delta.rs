@@ -84,6 +84,10 @@ impl Model {
                 touched.insert(e.id);
                 // a cast-in item changed: what holds it is made again (a sleeve cuts it)
                 touched.extend(e.cast_in.as_ref().map(|c| c.host));
+                // an opening in a floor changed: the floor is made again
+                if e.void_form().is_some_and(|f| f.lying) {
+                    touched.extend(model.iter().filter(|s| model.lies_in(s, e)).map(|s| s.id));
+                }
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
                     touched.extend(c.members());

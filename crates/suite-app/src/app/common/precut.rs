@@ -31,6 +31,11 @@ pub(crate) struct CutJob {
     pub kind: CutKind,
     pub axes: Vec<[glam::DVec3; 2]>,
     pub scale: f64,
+    /// One colour for all it cuts, and whether the bars cut across are filled (the view's style).
+    pub solid: Option<[u8; 3]>,
+    pub dots: bool,
+    /// What is hatched alike reads as one piece, joined in the model or not (cast in one).
+    pub one_piece: bool,
     /// How the view draws its elements otherwise than their materials say (its filters).
     pub looks: Option<Arc<std::collections::HashMap<u64, crate::hatching::Look>>>,
     /// The signs of the reinforcement a section cuts (see `App::rebar_signs`), in the cut's
@@ -45,7 +50,7 @@ impl CutJob {
     // A crop, title and annotations are applied after cutting. Compare the resolved
     // inputs within one sheet request only, where model and index are shared.
     fn same_cut(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.scale == other.scale
+        self.kind == other.kind && self.scale == other.scale && self.solid == other.solid && self.dots == other.dots && self.one_piece == other.one_piece
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.axes == other.axes
@@ -64,7 +69,7 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
-        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs, bars } = self;
+        let CutJob { axes, model, layers, units, halftone, index, kind, scale, solid, dots, one_piece, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -85,7 +90,7 @@ impl CutJob {
         let faint = |l: usize, v: u32| index.as_ref().is_some_and(|ix| halftone.get(ix.unit(l, v)).copied().unwrap_or(false));
         // the pieces joined elements of one material make: the seams within one are not drawn
         steps.done("storeys");
-        let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
+        let pieces = if one_piece { crate::hatching::pieces_alike(&model, bim_library::DrawingStandard::Nen47) } else { crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47) };
         steps.done("pieces");
         let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref() };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
@@ -100,6 +105,9 @@ impl CutJob {
             &CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
         };
         let mut cut = made(shown);
+        if let CutKind::Isometric(view) = &kind {
+            cut.shade = crate::drawing::shade::image(&model, shown, view, scale);
+        }
         steps.done("lines");
         // what a plan passes over would have given nothing
         if near.is_some() && crate::testing::active() {
@@ -107,6 +115,9 @@ impl CutJob {
         }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
+        if one_piece { cut.join_alike(); }
+        if let Some(color) = solid { cut.plain_faces(color); }
+        cut.dots = dots;
         steps.done("hatches");
         // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
         if isometric { cut.below.extend(signs.lines) } else { cut.segments.extend(signs.lines) }

@@ -115,7 +115,9 @@ pub impl App {
 
     /// The 3D cursor over the viewport.
     fn cursor3d_overlay(&self) -> Option<Cursor3dMark> {
-        self.has_cursor3d().then(|| Cursor3dMark {
+        // (a drawing with a look of its own, and an isometric view, show nothing but that drawing)
+        let isometric = self.shown_view().and_then(|v| self.document.section(v)).is_some_and(|s| s.is_isometric());
+        (self.has_cursor3d() && self.own_look().is_none() && !isometric).then(|| Cursor3dMark {
             at: self.modeller.cursor3d.at.as_vec3(),
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             spatial: !self.drawing_view_shown(),

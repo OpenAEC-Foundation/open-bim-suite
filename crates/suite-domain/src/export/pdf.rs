@@ -62,6 +62,7 @@ pub fn literal(text: &str) -> String {
 struct DrawingFont {
     family: &'static str,
     bold: bool,
+    italic: bool,
     resource: &'static str,
     name: &'static str,
     font: super::pdf_font::Font,
@@ -78,12 +79,19 @@ fn content(d: &Drawing2d, fonts: &[DrawingFont]) -> String {
         let _ = writeln!(s, "q {} {} {} re W n {} 0 0 {} {} cm /Im{} Do Q", at(c), num((e[0]-c[0])*k), num((e[1]-c[1])*k),
             num((b[0]-a[0])*k), num((b[1]-a[1])*k), at(a), i);
     }
-    for polygon in &d.polygons {
-        let Some((first, rest)) = polygon.points.split_first() else { continue };
-        let [r, g, b] = polygon.color.map(|c| num(f64::from(c) / 255.0));
-        let _ = writeln!(s, "{r} {g} {b} rg {} m", at(*first));
-        for &point in rest { let _ = writeln!(s, "{} l", at(point)); }
-        s.push_str("h f\n");
+    // a face comes in triangles: those of one colour after each other are filled in one go, all
+    // turned the same way, so no hairline shows where two of them meet
+    for faces in d.polygons.chunk_by(|a, b| a.color == b.color) {
+        let [r, g, b] = faces[0].color.map(|c| num(f64::from(c) / 255.0));
+        let _ = writeln!(s, "{r} {g} {b} rg");
+        for points in faces.iter().map(|f| &f.points).filter(|p| p.len() > 2) {
+            let twice: f64 = (0..points.len()).map(|i| (points[i], points[(i + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+            let mut turned = points.clone();
+            if twice < 0.0 { turned.reverse(); }
+            for (i, &point) in turned.iter().enumerate() { let _ = writeln!(s, "{} {}", at(point), if i == 0 { 'm' } else { 'l' }); }
+            s.push_str("h\n");
+        }
+        s.push_str("f\n");
     }
     for pen in Pen::ALL {
         // the lines of a pen a width at a time: a view's kind of drawing gives what is cut and
@@ -102,7 +110,7 @@ fn content(d: &Drawing2d, fonts: &[DrawingFont]) -> String {
         let [r, g, b] = t.color.unwrap_or_default().map(|c| num(f64::from(c) / 255.0));
         let _ = writeln!(s, "{r} {g} {b} rg");
         let size = t.height * k / if t.family.is_some() { 1.0 } else { CAPITALS };
-        let face = fonts.iter().find(|f| t.family.as_deref() == Some(f.family) && t.bold == f.bold);
+        let face = fonts.iter().find(|f| t.family.as_deref() == Some(f.family) && t.bold == f.bold && t.italic == f.italic);
         let (font, width) = match face {
             Some(f) => (f.resource, t.text.chars().map(|c| f64::from(f.font.widths[usize::from(win_ansi(c))])).sum::<f64>() * size / 1000.0),
             None => (if t.bold { "F2" } else { "F1" }, width(&t.text, size)),
@@ -187,22 +195,23 @@ pub fn book(pages: &[Drawing2d], title: &str) -> Vec<u8> {
         let (lo, hi) = d.page();
         let k = d.paper_per_unit() * 1000.0 * POINTS;
         let (w, h) = (num_to((hi[0] - lo[0]) * k, 2), num_to((hi[1] - lo[1]) * k, 2));
-        let choices: [(&str, bool, &str, &str, fn() -> Option<&'static [u8]>); 6] = [
-            (crate::typeface::SWISS_CONDENSED, false, "F3", crate::typeface::SWISS_POSTSCRIPT, crate::typeface::swiss_condensed),
-            (crate::typeface::ARIAL_NARROW, false, "F6", "ArialNarrow", crate::typeface::arial_narrow),
-            ("Calibri", false, "F7", "Calibri", || crate::typeface::calibri(false)),
-            ("Calibri", true, "F8", "Calibri-Bold", || crate::typeface::calibri(true)),
-            ("Segoe UI", false, "F4", "SegoeUI", || crate::typeface::segoe_ui(false)),
-            ("Segoe UI", true, "F5", "SegoeUI-Bold", || crate::typeface::segoe_ui(true)),
+        let choices: [(&str, [bool; 2], &str, &str, fn() -> Option<&'static [u8]>); 7] = [
+            (crate::typeface::SWISS_CONDENSED, [false; 2], "F3", crate::typeface::SWISS_POSTSCRIPT, crate::typeface::swiss_condensed),
+            (crate::typeface::ARIAL_NARROW, [false; 2], "F6", "ArialNarrow", crate::typeface::arial_narrow),
+            ("Calibri", [false; 2], "F7", "Calibri", || crate::typeface::calibri(false)),
+            ("Calibri", [true, false], "F8", "Calibri-Bold", || crate::typeface::calibri(true)),
+            ("Segoe UI", [false; 2], "F4", "SegoeUI", || crate::typeface::segoe_ui(false)),
+            ("Segoe UI", [true, false], "F5", "SegoeUI-Bold", || crate::typeface::segoe_ui(true)),
+            ("Segoe UI", [false, true], "F9", "SegoeUI-Italic", || crate::typeface::segoe_ui_of(false, true)),
         ];
-        let embedded: Vec<_> = choices.into_iter().filter_map(|(family, bold, resource, name, load)| {
-            if !d.texts.iter().any(|t| t.family.as_deref() == Some(family) && t.bold == bold)
-                && (bold || !d.dimensions.iter().any(|dim| dim.style.label_family().as_deref() == Some(family))) { return None; }
+        let embedded: Vec<_> = choices.into_iter().filter_map(|(family, [bold, italic], resource, name, load)| {
+            if !d.texts.iter().any(|t| t.family.as_deref() == Some(family) && t.bold == bold && t.italic == italic)
+                && (bold || italic || !d.dimensions.iter().any(|dim| dim.style.label_family().as_deref() == Some(family))) { return None; }
             let bytes = load()?;
             use ttf_parser::Permissions::{Editable, Installable, PreviewAndPrint};
             let face = ttf_parser::Face::parse(bytes, 0).ok()?;
             (face.is_outline_embedding_allowed() && matches!(face.permissions(), Some(Editable | Installable | PreviewAndPrint)))
-                .then(|| DrawingFont { family, bold, resource, name, font: super::pdf_font::font(bytes) })
+                .then(|| DrawingFont { family, bold, italic, resource, name, font: super::pdf_font::font(bytes) })
         }).collect();
         let stream = content(d, &embedded);
         let page = objects.len() + 1;
@@ -305,11 +314,30 @@ mod tests {
             paper: Some(A3_LANDSCAPE),
             lines: vec![Line2d::new(Pen::Cut, [0.05, 0.05], [0.30, 0.05]), Line2d::new(Pen::Beyond, [0.05, 0.10], [0.30, 0.10])],
             texts: vec![
-                Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.05, 0.2], height: 0.005, text: "A & <B> ë".into(), align: Align::Left, angle: 0.0 },
-                Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.40, 0.28], height: 0.004, text: "(1) \\ 2 €".into(), align: Align::Right, angle: 0.0 },
+                Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.05, 0.2], height: 0.005, text: "A & <B> ë".into(), align: Align::Left, angle: 0.0 },
+                Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.40, 0.28], height: 0.004, text: "(1) \\ 2 €".into(), align: Align::Right, angle: 0.0 },
             ],
             dimensions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_triangles_of_one_face_are_filled_in_one_go() {
+        use crate::drawing2d::Polygon2d;
+        let mut d = sheet();
+        let of = |points: [[f64; 2]; 3], color| Polygon2d { points: points.to_vec(), color };
+        // a square in two triangles, the second turned the other way, and one of another colour
+        d.polygons = vec![
+            of([[0.0, 0.0], [0.1, 0.0], [0.1, 0.1]], [192; 3]),
+            of([[0.0, 0.0], [0.0, 0.1], [0.1, 0.1]], [192; 3]),
+            of([[0.2, 0.0], [0.3, 0.0], [0.3, 0.1]], [0; 3]),
+        ];
+        let out = content(&d, &[]);
+        assert_eq!(out.lines().filter(|l| *l == "f").count(), 2, "one fill per colour");
+        assert_eq!(out.lines().filter(|l| *l == "h").count(), 3);
+        // both turned the same way
+        let starts: Vec<&str> = out.lines().filter(|l| l.ends_with(" m")).take(2).collect();
+        assert_eq!(starts, ["0 0 m", "283.465 283.465 m"]);
     }
 
     fn text(bytes: &[u8]) -> String {
@@ -380,7 +408,7 @@ mod tests {
     fn a_turned_text_is_written_with_its_matrix() {
         let mut d = sheet();
         // the same text level and from the left, and read from the right of the sheet, centred
-        let level = Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.1, 0.1], height: 0.005, text: "HEA 200".into(), align: Align::Left, angle: 0.0 };
+        let level = Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.1, 0.1], height: 0.005, text: "HEA 200".into(), align: Align::Left, angle: 0.0 };
         d.texts = vec![level.clone(), Text2d { align: Align::Center, angle: std::f64::consts::FRAC_PI_2, ..level }];
         let s = text(&pdf(&d));
         let lines: Vec<&str> = s.lines().filter(|l| l.contains("(HEA 200) Tj")).collect();

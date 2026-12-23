@@ -100,6 +100,10 @@ pub impl App {
                     |read| Message::House(HouseMessage::BrandRead(read)),
                 );
             }
+            HouseMessage::OpenLogo => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
+                return Task::perform(async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
+            }
             HouseMessage::SaveBrand => {
                 let text = self.house.brand();
                 let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").set_file_name("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
@@ -148,7 +152,14 @@ pub impl App {
             }
             HouseMessage::Terminator(terminator) => self.house.dimensions.terminator = terminator,
             // (the dialogs are opened in `house_update`)
-            HouseMessage::OpenBrand | HouseMessage::SaveBrand => {}
+            HouseMessage::OpenBrand | HouseMessage::SaveBrand | HouseMessage::OpenLogo => {}
+            HouseMessage::Stamp(on) => stamp(&mut self.house, on),
+            HouseMessage::LogoRead(None) => {}
+            HouseMessage::LogoRead(Some(bytes)) => match crate::raster::data_uri(&bytes) {
+                Ok(uri) => (self.house.logo, self.house_view.refused) = (Some(uri), None),
+                Err(why) => self.house_view.refused = Some(why),
+            },
+            HouseMessage::RemoveLogo => self.house.logo = None,
             HouseMessage::BrandRead(read) => {
                 let taken = match read {
                     None => return,
@@ -299,6 +310,14 @@ pub impl App {
         fields = fields.push(caption(l.text("Arceringen", "Hatches")));
         fields = fields.push(row![text(hatch_name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, hatch_name)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         fields = fields.push(caption(l.text("Titelblok", "Title block")));
+        let act = |label: &'static str, on: bool, message: HouseMessage| button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message);
+        let office = style.key.eq_ignore_ascii_case("3bm");
+        fields = fields.push(row![act(l.text("Standaard kader", "Standard frame"), !office, HouseMessage::Stamp(false)), act(l.text("3BM-kader", "3BM frame"), office, HouseMessage::Stamp(true)), Space::new().width(Fill)].spacing(4));
+        let mut logo = row![act(l.text("Logo kiezen…", "Choose logo…"), false, HouseMessage::OpenLogo)].spacing(4);
+        if style.logo.is_some() {
+            logo = logo.push(act(l.text("Logo weghalen", "Remove logo"), false, HouseMessage::RemoveLogo));
+        }
+        fields = fields.push(logo.push(Space::new().width(Fill)));
         fields = fields.push(typed(Typed::BlockWidth, mm(style.title_block.width), l.text("Breedte (mm)", "Width (mm)")));
         // the name, the colours and the typefaces to and from a brand.yaml of the OpenAEC Blueprint
         let act = |label: &'static str, message: HouseMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
@@ -317,6 +336,60 @@ pub impl App {
         };
         let pane = column![text(style.company.name.clone()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word), sample, Element::from(fields.push(refused)).map(Message::House)].spacing(8);
         container(pane).padding(8).into()
+    }
+}
+
+/// Gives the sheets of `house` the stamp of 3BM, with the colours and the letters that go with it,
+/// or the usual title block again. What the office typed of itself stays; a name, colours and
+/// letters that are still those the other starts with change along.
+fn stamp(house: &mut HouseStyle, on: bool) {
+    let starter = HouseStyle::starter();
+    let mut office = starter.clone();
+    office.key = "3bm".into();
+    office.company.name = "3BM".into();
+    (office.fonts.text, office.fonts.heading) = ("Segoe UI".into(), "Segoe UI".into());
+    for colour in &mut office.colours {
+        match colour.key.as_str() {
+            "primary" => colour.rgb = [53, 14, 53],
+            "accent" => colour.rgb = [69, 182, 168],
+            _ => {}
+        }
+    }
+    let (from, to) = if on { (&starter, &office) } else { (&office, &starter) };
+    house.key = to.key.clone();
+    for (now, was, new) in [
+        (&mut house.company.name, &from.company.name, &to.company.name),
+        (&mut house.fonts.text, &from.fonts.text, &to.fonts.text),
+        (&mut house.fonts.heading, &from.fonts.heading, &to.fonts.heading),
+    ] {
+        if now == was {
+            now.clone_from(new);
+        }
+    }
+    for colour in &mut house.colours {
+        let of = |style: &HouseStyle| style.colours.iter().find(|c| c.key == colour.key).map(|c| c.rgb);
+        if let (Some(was), Some(new)) = (of(from), of(to)) {
+            if colour.rgb == was {
+                colour.rgb = new;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    #[test]
+    fn the_stamp_of_the_office_brings_its_look_and_leaves_what_was_typed() {
+        let mut house = HouseStyle::starter();
+        house.fonts.heading = "Georgia".into();
+        stamp(&mut house, true);
+        assert_eq!((house.key.as_str(), house.company.name.as_str(), house.fonts.text.as_str(), house.fonts.heading.as_str()), ("3bm", "3BM", "Segoe UI", "Georgia"));
+        assert_eq!((house.colour("primary"), house.colour("accent")), (Some([53, 14, 53]), Some([69, 182, 168])));
+        stamp(&mut house, false);
+        house.fonts.heading = HouseStyle::starter().fonts.heading;
+        assert_eq!(house, HouseStyle::starter());
     }
 }
 

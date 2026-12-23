@@ -670,9 +670,10 @@ impl Model {
         crate::tilt::same(tilt(a), tilt(b))
     }
 
-    /// The doors and windows that stand in `target` (a wall or a standing system).
+    /// The doors, windows and openings that stand in `target` (a wall or a standing system), and the
+    /// openings that go down through it (a level slab).
     pub fn standing_in(&self, target: ElementId) -> Vec<ElementId> {
-        self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
+        self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).chain(self.floor_voids(e)).collect()).unwrap_or_default()
     }
 
     fn parts_of_join(&self, element: &Element, parts: Vec<crate::element::PartSolid>) -> Vec<Part> {
@@ -713,7 +714,10 @@ impl Model {
                 crate::recess::tool(&p, c, &parts).ok()
             }
             _ => None,
-        }).collect();
+        })
+        // (and the openings that go down through a floor)
+        .chain(self.floor_voids(element).into_iter().filter_map(|id| self.void_solid(id, element, 0.01)))
+        .collect();
         if !holes.is_empty() {
             match take_out(&parts, &holes) {
                 Ok(rest) => parts = rest,
@@ -761,7 +765,10 @@ impl Model {
             }
         }
         if let (Some(nets), Shape::Planar(p)) = (&element.nets, &element.shape) {
-            if let Ok(bars) = nets.solids(p, &self.openings_of(element.id), &element.extras) {
+            // (those of a floor stop at the openings in it)
+            let holed = self.slab_with_voids(element);
+            let laid = holed.as_ref().and_then(|p| nets.solids(p, &[], &element.extras).ok());
+            if let Ok(bars) = laid.map_or_else(|| nets.solids(p, &self.openings_of(element.id), &element.extras), Ok) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
             // the starters and head hairpins of a wall, on the slab it stands on
@@ -799,6 +806,8 @@ impl Model {
         let length = start.distance(end);
         let along = (end - start).try_normalize()?;
         let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { return None };
+        // (one that goes down through a floor stands in no wall)
+        if e.void_form().is_some_and(|f| f.lying) { return None }
         if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { return None }
         let at = p.at + self.grid.offset(e.tile, target.tile);
         let from_start = at.truncate() - start;
@@ -975,7 +984,7 @@ impl Model {
             let mut with = element.clone();
             for (id,opening) in &hosted {
                 let Some(e) = self.get(*id) else { continue };
-                if e.void_form().is_some_and(|f| f.draft > 0.0) {
+                if e.void_form().is_some_and(|f| f.draft > 0.0 || f.round) {
                     tools.extend(self.void_solid(*id, element, 0.01));
                     continue;
                 }

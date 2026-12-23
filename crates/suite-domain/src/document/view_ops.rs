@@ -75,6 +75,51 @@ impl Document {
         self.add_section_of(SectionKind::Section, name, from, to, depth)
     }
 
+    /// Makes a view of what view `path` shows within `crop`, called `name`, at 1 to `scale`: it
+    /// cuts and shows the model as that view does, and nothing is drawn on it yet. Its path; none
+    /// when `path` is no plan and no section, or the crop is empty.
+    pub fn add_detail(&mut self, path: &str, name: &str, crop: ([f64; 2], [f64; 2]), scale: f64) -> Option<String> {
+        let (lo, hi) = crop;
+        if !(lo[0] < hi[0] && lo[1] < hi[1] && scale > 0.0) {
+            return None;
+        }
+        let taken = |n: &str| self.plans.iter().map(|p| &p.name).chain(self.sections.iter().map(|s| &s.name)).any(|other| same_name(other, n));
+        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        let new = self.new_path("detail", &name);
+        // (its look stays; what was drawn for the other scale, and where that stood, does not)
+        let bare = |shown: &Value| {
+            let mut out = shown.clone();
+            if let Some(all) = out.as_object_mut() {
+                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_caption" | "template"));
+                if let Some(look) = all.get_mut("look").and_then(Value::as_object_mut) {
+                    look.remove("runs");
+                }
+            }
+            out
+        };
+        if let Some(from) = self.plans.iter().find(|p| p.path == path) {
+            let of = PlanView { path: new.clone(), name, scale, presentation: bare(&from.presentation), images: Vec::new(), orthophoto: None, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), office_symbol_lines: 0, fills: Vec::new(), crop: Some(crop), ..from.clone() };
+            self.plans.push(of);
+        } else {
+            let from = self.sections.iter().find(|s| s.path == path)?;
+            let of = SectionView { path: new.clone(), name, scale, presentation: bare(&from.presentation), dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: Some(crop), ..from.clone() };
+            self.sections.push(of);
+        }
+        Some(new)
+    }
+
+    /// Makes a view that shows nothing of the model, to draw a legend or a note on, at full size.
+    pub fn add_empty_view(&mut self, level: &str, name: &str) -> Option<String> {
+        let path = self.add_plan_of(level, PlanKind::Floor, "")?;
+        let plan = self.plans.iter_mut().find(|p| p.path == path)?;
+        plan.presentation = serde_json::json!({"legend": {}, "grids": false, "section_marks": false});
+        (plan.scale, plan.crop) = (1.0, Some(([0.0; 2], [0.2, 0.15])));
+        let taken = |n: &str| self.plans.iter().any(|p| p.path != path && same_name(&p.name, n));
+        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        self.set_view_name(&path, &name);
+        Some(path)
+    }
+
     /// Makes a section or elevation along `from` → `to` (at least 10 cm long), looking `depth`
     /// beyond it, and gives its path.
     pub fn add_section_of(&mut self, kind: SectionKind, name: &str, from: [f64; 2], to: [f64; 2], depth: f64) -> Option<String> {
@@ -438,6 +483,31 @@ impl Document {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
         authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+    }
+
+    /// The regions of a view filled by hand: the first of [`Document::view_fills`].
+    pub fn own_fills(&self, path: &str) -> &[Fill] {
+        self.plan(path).map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default()
+    }
+
+    /// Puts `fill` in place of region `k` filled by hand on a view, or takes that away (`None`):
+    /// whether that changed anything.
+    pub fn set_fill(&mut self, path: &str, k: usize, fill: Option<Fill>) -> bool {
+        if self.own_fills(path).get(k).is_none_or(|now| Some(now) == fill.as_ref()) {
+            return false;
+        }
+        let fills = match self.plans.iter_mut().find(|p| p.path == path) {
+            Some(plan) => &mut plan.fills,
+            None => match self.sections.iter_mut().find(|s| s.path == path) {
+                Some(section) => &mut section.fills,
+                None => return false,
+            },
+        };
+        match fill {
+            Some(fill) => fills[k] = fill,
+            None => drop(fills.remove(k)),
+        }
+        true
     }
 
     /// The colour scheme of a floor plan: what its rooms or areas are filled by.

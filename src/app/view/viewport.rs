@@ -45,7 +45,8 @@ pub impl App {
         };
         // the grid lines and levels where the view shown draws them
         let paper_view = self.drawing_on_paper && self.shown_view().is_some();
-        let datums = if clean || paper_view { Vec::new() } else { self.datums() };
+        // (a view that says itself how they look draws them with its marks)
+        let datums = if clean || paper_view || self.own_look().is_some() { Vec::new() } else { self.datums() };
         // a grid line runs on past its ends to its bubbles; a level as it is
         let segments = Arc::new(
             datums

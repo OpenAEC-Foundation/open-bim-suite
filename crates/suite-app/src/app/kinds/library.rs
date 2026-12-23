@@ -1174,6 +1174,13 @@ pub enum HouseMessage {
     Terminator(Terminator),
     /// The hatch standard the office hatches by (its key); none: the library's own choice.
     HatchStandard(Option<String>),
+    /// The stamp of 3BM on the sheets, with its colours and letters, or the usual title block.
+    Stamp(bool),
+    /// Pick a picture for the logo.
+    OpenLogo,
+    /// The bytes of the picture picked; none: nothing was picked.
+    LogoRead(Option<Vec<u8>>),
+    RemoveLogo,
     /// Pick a `brand.yaml` of the OpenAEC Blueprint to take the name, the colours and the
     /// typefaces from.
     OpenBrand,

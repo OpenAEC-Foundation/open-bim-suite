@@ -418,7 +418,7 @@ impl Studio {
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
                 (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
-                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"]), smalls(&["project.isometric"])]),
+                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"]), smalls(&["project.isometric", "project.empty-view", "project.lap-table"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
             ],
@@ -428,6 +428,7 @@ impl Studio {
             RibbonPage::Draw => vec![
                 (l.text("Selectie", "Selection"), vec![large("model.select")]),
                 (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.region", "draw.mask"])]),
+                (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.area"])]),
                 (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.edit", "model.delete"])]),
                 (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
@@ -606,7 +607,7 @@ impl Studio {
                     let first = command(ids.first().copied().unwrap_or(key));
                     let open = self.ribbon_open == Some(key);
                     let toggle = Msg::RibbonFold((!open).then_some(key));
-                    let anchor = w::ribbon_large(look, first.icon_large.or(first.icon).unwrap_or_default(), label, open, Some(toggle));
+                    let anchor = openaec_ui::design::a11y::named(w::ribbon_large(look, first.icon_large.or(first.icon).unwrap_or_default(), label, open, Some(toggle)), openaec_ui::design::a11y::Role::Button, *label);
                     let items = ids
                         .iter()
                         .map(|id| {

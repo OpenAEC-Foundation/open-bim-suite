@@ -224,7 +224,7 @@ pub fn element_drawings(model: &Model, element: &Element, named: &dyn Fn(&str) -
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     let outline = |d: &mut Drawing2d, pen: Pen, m: &Member, lo: f64| {
@@ -428,21 +428,21 @@ fn overview(element: &Element, units: &[f64], members: &[Member], openings: &[bi
     let mut lo = 0.0;
     let mut y = -(off * 5.0 + text);
     let title = format!("{} · {} × {} mm · 1:{}", element.name, mm(total), mm(height), PLAN_SCALE as i64);
-    d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
+    d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
     y -= text * 1.4 * 1.8;
     for (k, length) in units.iter().enumerate() {
         let mark = bim_core::system::mark(element, k + 1);
         rectangle(&mut d, Pen::Cut, (lo, lo + length), (0.0, height));
-        d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[lo, height], [lo + length, height]], from: [lo, height], to: [lo + length, height], value: *length, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
+        d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[lo, height], [lo + length, height]], from: [lo, height], to: [lo + length, height], value: *length, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
         // its number large under it, clear of its members and openings; its whole mark in the list
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [lo + length / 2.0, -text * 2.4], height: text * 2.0, text: (k + 1).to_string(), align: Align::Center, angle: 0.0 });
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{}  {mark} · {} × {} mm", k + 1, mm(*length), mm(height)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [lo + length / 2.0, -text * 2.4], height: text * 2.0, text: (k + 1).to_string(), align: Align::Center, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{}  {mark} · {} × {} mm", k + 1, mm(*length), mm(height)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
         lo += length;
     }
     // the whole length under the numbers
-    d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[total, 0.0], [0.0, 0.0]], from: [total, 0.0], to: [0.0, 0.0], value: total, offset: off * 2.5, text_height: text, style: crate::document::DimensionStyle::standard() });
-    d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[0.0, 0.0], [0.0, height]], from: [0.0, 0.0], to: [0.0, height], value: height, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
+    d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[total, 0.0], [0.0, 0.0]], from: [total, 0.0], to: [0.0, 0.0], value: total, offset: off * 2.5, text_height: text, style: crate::document::DimensionStyle::standard() });
+    d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[0.0, 0.0], [0.0, height]], from: [0.0, 0.0], to: [0.0, height], value: height, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
     d
 }
 
@@ -528,7 +528,7 @@ fn laying_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, named:
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     // over it the seams between its slabs, under it its length, to its left its width
@@ -556,7 +556,7 @@ fn laying_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, named:
             }
         }
         for (long, n) in list {
-            d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} L={long}", named("steel")), align: Align::Left, angle: 0.0 });
+            d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} L={long}", named("steel")), align: Align::Left, angle: 0.0 });
             y -= text * 1.8;
         }
     }
@@ -656,7 +656,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     let joint = leaf.member.map_or(0.0, |(_, size)| size.x);
@@ -729,7 +729,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     }
     list.sort_by(|a, b| b.0.cmp(&a.0));
     for (long, n) in list {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(made_of)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(made_of)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     // the lintels: as thick as the panels, alike ones counted together, the longest first
@@ -743,7 +743,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     }
     over.sort_by(|a, b| b.0 .1.cmp(&a.0 .1));
     for ((high, long, material), n) in over {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {thick}×{high} L={long}", named(material)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {thick}×{high} L={long}", named(material)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     Some(d)
@@ -799,7 +799,7 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     // over it the seams between its boards along it, to its right those across it; without
@@ -845,7 +845,7 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
         let counted: Vec<(i64, i64)> = boards.iter().flat_map(|b| std::iter::repeat_n(size(b), layers.max(1))).collect();
         write_list(&mut d, y, text, title, &counted, &|width, long| format!("{thick} × {width} × {long}"));
     } else {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
     }
     // the members under one another after the boards, alike ones counted together, the longest first
     let lines = d.texts[before..].iter().filter(|t| t.at[0] == 0.0).count();
@@ -860,7 +860,7 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     }
     list.sort_by(|a, b| b.0.cmp(&a.0));
     for (long, n) in list {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(&t.member_material)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(&t.member_material)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     Some(d)
@@ -885,7 +885,7 @@ fn write_list(d: &mut Drawing2d, mut y: f64, text: f64, title: String, parts: &[
     }
     list.sort_by(|a, b| b.0 .1.cmp(&a.0 .1).then(b.0 .0.cmp(&a.0 .0)));
     let mut write = |x: f64, size: f64, line: String, down: bool| {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [x, y], height: size, text: line, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [x, y], height: size, text: line, align: Align::Left, angle: 0.0 });
         if down {
             y -= size * 1.8;
         }
@@ -941,7 +941,7 @@ fn number(d: &mut Drawing2d, parts: &[Member], numbers: &[(i64, i64)], lo: f64, 
             at[1] += 1.6 * text;
         }
         taken.push([at[0], at[1], at[0] + wide, at[1] + text]);
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at, height: text, text: label, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at, height: text, text: label, align: Align::Left, angle: 0.0 });
     }
 }
 

@@ -69,6 +69,18 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// A field of the mark picked on a view.
+    Mark(String, crate::app::drawings::marks::MarkPick, crate::signs::edit::Field),
+    /// A field of how a view (its path) looks.
+    Look(String, crate::drawing::view_look::Field),
+    /// A size of the type of the dimension picked.
+    DimensionSize(crate::app::drawings::view_looks::DimensionSize),
+    /// Where a view of a sheet (its path, the view's place) stands: across, or up.
+    Placed(String, usize, bool),
+    /// The place of a figure of a dimension along its line: the view, the dimension, the figure.
+    Figure(String, usize, usize),
+    /// A mark of a view that follows the pointer in a drag.
+    Drag(String, crate::app::drawings::marks::MarkPick),
     /// A field of the modelled elements selected.
     Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
 }
@@ -110,6 +122,13 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::ViewLook(view, field, _) => Some(Typing::Look(view.to_string(), field.clone())),
+            Message::DimensionSize(size, _) => Some(Typing::DimensionSize(*size)),
+            Message::FigureShift(view, k, figure, _) => Some(Typing::Figure(view.to_string(), *k, *figure)),
+            Message::PlacedTyped(sheet, k, up, _) => Some(Typing::Placed(sheet.to_string(), *k, *up)),
+            Message::TypeMark(field, _) => Some(Typing::Mark(self.shown_view()?.to_string(), self.mark_pick?, *field)),
+            Message::MoveNote(view, k, _) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Note(*k))),
+            Message::CropPlan(view, Some(_)) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Crop)),
             Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
@@ -125,6 +144,11 @@ impl App {
                 self.last_typing = None;
             }
         }
+    }
+
+    /// What is typed or dragged next is a step of its own.
+    pub fn end_typing(&mut self) {
+        self.last_typing = None;
     }
 
     /// Before a message is handled: when the history has not looked at the library and the
@@ -409,7 +433,17 @@ impl App {
         }
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
+            let cropped: Vec<String> = then.views.iter().filter(|v| self.document.view_marks(&v.path).is_some_and(|(_, crop)| crop != v.crop)).map(|v| v.path.clone()).collect();
             self.document.set_annotations(then);
+            // a view cropped otherwise shows more or less of the model
+            if !cropped.is_empty() {
+                self.tag_plans();
+            }
+            for view in &cropped {
+                self.fit_plan_section(view);
+            }
+            self.mark_pick = self.mark_pick.filter(|m| self.mark_stands(*m));
+            self.modeller.mark_typed = None;
         }
         self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
         self.modeller.base = step;

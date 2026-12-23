@@ -325,7 +325,7 @@ pub impl App {
             content = content.push(section(name)).push(rows).push(rule::horizontal(1));
         }
         if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
-        if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
+        if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() && self.mark_pick.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
             }

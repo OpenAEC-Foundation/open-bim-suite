@@ -10,12 +10,14 @@ pub enum Tick {
     /// A filled dot.
     #[default]
     Dot,
+    /// An open ring.
+    Ring,
     /// Nothing.
     None,
 }
 
 impl Tick {
-    pub const ALL: [Tick; 4] = [Tick::Slash, Tick::Arrow, Tick::Dot, Tick::None];
+    pub const ALL: [Tick; 5] = [Tick::Slash, Tick::Arrow, Tick::Dot, Tick::Ring, Tick::None];
 
     /// Its name in IFCX (`tick` of a dimension style).
     pub fn key(self) -> &'static str {
@@ -23,6 +25,7 @@ impl Tick {
             Tick::Slash => "slash",
             Tick::Arrow => "arrow",
             Tick::Dot => "dot",
+            Tick::Ring => "ring",
             Tick::None => "none",
         }
     }
@@ -91,12 +94,21 @@ pub struct DimensionStyle {
     /// Give a chain intervals that add up to its rounded reference stations.
     pub round_stations: bool,
     pub tick: Tick,
-    /// Half the length of a slash, the length of an arrow, the diameter of a dot.
+    /// Half the length of a slash, the length of an arrow, the diameter of a dot or a ring.
     pub tick_size: f64,
     /// How far an extension line runs past the dimension line.
     pub extension: f64,
     /// How far an extension line starts from the point it measures.
     pub gap: f64,
+    /// Extension lines run from what is measured; without them each end has a short stroke of
+    /// `extension` to either side of the dimension line.
+    pub witness_lines: bool,
+    /// How far the dimension line runs on past its ends.
+    pub overshoot: f64,
+    /// How far the foot of an aligned figure stands off its line.
+    pub label_gap: f64,
+    /// Nothing of the drawing shows behind the figure.
+    pub opaque: bool,
     pub unit: DimensionUnit,
     /// The decimals of the figure, in its unit.
     pub decimals: u8,
@@ -108,7 +120,7 @@ impl DimensionStyle {
 
     /// The style of a dimension that names none.
     pub fn standard() -> Self {
-        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: true, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
+        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: true, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, witness_lines: true, overshoot: 0.0, label_gap: Self::ALIGNED_LABEL_GAP, opaque: false, unit: DimensionUnit::Millimetres, decimals: 0 }
     }
 
     pub fn paper_font_size(&self) -> f64 {
@@ -144,6 +156,11 @@ impl DimensionStyle {
         if let Some(pt) = self.font_size_pt { value["font_size_pt"] = pt.into(); }
         if self.round_stations || self.name == "3BM ronde stip" { value["round_stations"] = self.round_stations.into(); }
         value["aligned_text"] = self.aligned_text.into();
+        // (said only where they differ from what every style did before)
+        if !self.witness_lines { value["witness_lines"] = false.into(); }
+        if self.overshoot != 0.0 { value["overshoot"] = self.overshoot.into(); }
+        if self.label_gap != Self::ALIGNED_LABEL_GAP { value["label_gap"] = self.label_gap.into(); }
+        if self.opaque { value["opaque"] = true.into(); }
         value
     }
 
@@ -167,6 +184,10 @@ impl DimensionStyle {
             tick_size: size("tick_size", standard.tick_size),
             extension: size("extension", standard.extension),
             gap: size("gap", standard.gap),
+            witness_lines: v["witness_lines"].as_bool().unwrap_or(true),
+            overshoot: size("overshoot", 0.0),
+            label_gap: size("label_gap", standard.label_gap),
+            opaque: v["opaque"] == true,
             unit: v.get("unit").and_then(Value::as_str).and_then(DimensionUnit::from_key).unwrap_or_default(),
             decimals: v.get("decimals").and_then(Value::as_u64).map_or(0, |d| d.min(6) as u8),
         })
@@ -257,6 +278,9 @@ pub struct DimensionChain {
     pub(super) offset: f64,
     pub(super) axis: [f64; 2],
     pub(super) inner: Vec<([f64; 2], Option<Anchor>)>,
+    /// How far each figure was moved along the line from the middle of what it measures (metres
+    /// on paper, along the axis); one that is lacking was not.
+    pub(super) shifts: Vec<f64>,
 }
 
 /// What an end of a dimension holds on to: a point of a modelled element (a wall's start or end,
@@ -312,13 +336,31 @@ impl Dimension {
         (station(to)-station(from)).abs() / precision
     }
 
+    /// How far figure `index` was moved along its line (metres on paper).
+    pub fn figure_shift(&self, index: usize) -> f64 {
+        self.chain.as_ref().and_then(|c| c.shifts.get(index)).copied().unwrap_or(0.0)
+    }
+
+    /// Moves figure `index` to `shift` along its line from the middle of what it measures
+    /// (metres on paper); false where there is no such figure.
+    pub fn set_figure_shift(&mut self, index: usize, shift: f64) -> bool {
+        let figures = self.references().count() - 1;
+        if index >= figures || !shift.is_finite() || self.from == self.to { return false; }
+        let axis = self.axis();
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        chain.shifts.resize(figures, 0.0);
+        chain.shifts[index] = shift;
+        if chain.shifts.iter().all(|s| *s == 0.0) { chain.shifts.clear(); }
+        true
+    }
+
     pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
 
     /// Shift the line normal to its axis while retaining its witnesses and anchors.
     pub fn shift_baseline(&mut self, delta: [f64; 2]) {
         if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
     }
@@ -381,9 +423,11 @@ impl Dimension {
         (self.from, self.anchors[0]) = refs[0];
         (self.to, self.anchors[1]) = refs[refs.len() - 1];
         let offset = self.paper_offset();
+        // the figures stay where they were put as long as they measure the same stretches
+        let shifts = self.chain.as_mut().map(|c| std::mem::take(&mut c.shifts)).filter(|s| s.len() < refs.len()).unwrap_or_default();
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
-        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec() });
+        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts });
     }
 
     /// The dimension of a section as it is when the section looks the other way: its points
@@ -445,7 +489,7 @@ impl PlanView {
                 refs.push((q,anchor));
             }
             let mut d = segments[0].clone();
-            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new() });
+            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new(), shifts: Vec::new() });
             d.set_references(&refs,u);
             witnesses.extend(points.iter().map(|q| (axis,*q,offset)));
             replacements.insert(first,(end,d));
@@ -546,7 +590,7 @@ impl Document {
         let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
         // points that lie level or plumb already measure the same along their own line: such a
         // dimension is the plain one, as a file gives it back
-        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
         let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };
         dimensions.push(dimension);
@@ -593,7 +637,7 @@ impl Document {
             return false;
         }
         let total = Dimension { from: d.from, to: d.to, style: d.style, anchors: d.anchors,
-            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new() }) };
+            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new(), shifts: Vec::new() }) };
         dims.push(total);
         true
     }

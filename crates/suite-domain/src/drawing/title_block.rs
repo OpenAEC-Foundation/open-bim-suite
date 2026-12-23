@@ -57,6 +57,7 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
         out.texts.push(Text2d {
             family: None,
             bold: false,
+            italic: false,
             color: None,
             pen: Pen::Text,
             at: [x, y],
@@ -182,7 +183,7 @@ fn edited_office_fields(out: &mut TitleBlock, doc: &Document, sheet: &crate::doc
             let face = crate::typeface::Face { bold: banner, ..crate::typeface::Face::of("Segoe UI") };
             let measured = f64::from(face.measure(value,100.))/100.;
             out.texts.push(Text2d { pen: Pen::Text, text: value.into(), at: at(x,y),
-                height: height.min(width/measured.max(0.01))*unit, family: Some(face.family), bold: banner,
+                height: height.min(width/measured.max(0.01))*unit, family: Some(face.family), bold: banner, italic: false,
                 color: Some(if banner { white } else { purple }), align: Align::Left, angle: 0. });
         }
     }
@@ -257,6 +258,7 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         out.texts.push(Text2d {
             family: Some(family.as_str().into()),
             bold,
+            italic: false,
             pen: Pen::Text,
             color: Some(color),
             at: at(x, y),
@@ -294,8 +296,10 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
     } else {
         format!("Tel: {}", office.phone)
     };
+    // (the name alone is in the logo already)
+    let alone = [&office.address, &office.city, &office.phone, &office.email, &office.website].iter().all(|v| v.is_empty());
     for (value, y) in [
-        (&office.name, 90.31),
+        (if alone && style.logo.is_some() { &office.phone } else { &office.name }, 90.31),
         (&office.address, 86.40),
         (&address, 82.50),
         (&phone, 74.70),
@@ -304,8 +308,10 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
     ] {
         text(value, -40.08, y, 2.82, 39., purple, l);
     }
-    let format = paper_format(sheet, style);
-    let scale = scale_label(sheet);
+    // what the sheet says itself goes before what its paper and its views come to
+    let own = |field, made: String| Some(doc.title_value(sheet, field)).filter(|v| !v.is_empty()).map_or(made, str::to_owned);
+    let format = own(Field::Format, paper_format(sheet, style));
+    let scale = own(Field::Scale, scale_label(sheet));
     for (column, value_x, fields) in [
         (
             -190.75,
@@ -348,7 +354,9 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         let y = 92.24 - i as f64 * 15.;
         text(&format!("{}.", (b'A' + i as u8) as char), -206.22, y, 3.53, 5., purple, l);
         text(&revision.date, -208.5, y, 3.53, 64., purple, Align::Right);
-        text(&revision.description, -208.5, y - 4.70, 3.53, 64., purple, Align::Right);
+        for (row, line) in revision.description.lines().take(2).enumerate() {
+            text(line, -208.5, y - 4.70 * (row + 1) as f64, 3.53, 64., purple, Align::Right);
+        }
     }
     out.logo = fitted_logo(style.logo.as_deref(), [at(-192.08, 8.82), at(-152.58, 25.10)]);
 }

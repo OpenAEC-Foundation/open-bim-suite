@@ -12,7 +12,14 @@
 //! moves and grows with it ([`Model::fit_voids`]). A door or a window that stands within an opening
 //! cuts nothing of its own.
 
+//!
+//! An opening may lie ([`VoidForm::lying`]): it goes down through a level floor. Its size is then
+//! its width, its length in plan and, upright, the thickness of the floor, and it stands with the
+//! middle of its foot on the underside. It is square to its faces or round ([`VoidForm::round`]),
+//! in a wall as in a floor: its width is then its diameter.
+
 use crate::element::{Element, Opening, OpeningKind, PlanarDef, PlanarForm, PointDef, Shape};
+use crate::predicates::{point_in_ring, Inside};
 use crate::model::Model;
 use crate::solid::{Face, Solid};
 use crate::{ElementId, Refusal, LINEAR_TOLERANCE};
@@ -21,6 +28,8 @@ use serde::{Deserialize, Serialize};
 
 /// How thick the faces of an opening are shown (metres): it is nothing but its sides.
 const SHEET: f64 = 0.003;
+/// In how many sides a round opening is made.
+const ROUND: usize = 72;
 
 /// What an opening is besides its place and its size.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -30,7 +39,7 @@ pub struct VoidForm {
     #[serde(default)]
     pub draft: f64,
     /// Its wide face is the one to the left of the way its width runs; else the one to the right
-    /// (the exterior of the wall it was placed in).
+    /// (the exterior of the wall it was placed in). Of one in a floor: the underside, else the top.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left: bool,
     /// The space it keeps around the door or window it is made for (metres).
@@ -39,6 +48,12 @@ pub struct VoidForm {
     /// The door or window it is made for, and follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub around: Option<ElementId>,
+    /// It goes down through a floor, and not across a wall.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lying: bool,
+    /// It is round: its width is its diameter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub round: bool,
 }
 
 impl VoidForm {
@@ -46,17 +61,44 @@ impl VoidForm {
     pub fn angle(&self, thickness: f64) -> f64 {
         self.draft.atan2(thickness)
     }
+
+    /// Of an opening of `size`: how far it goes through what it is cut in.
+    pub fn through(&self, size: DVec3) -> f64 {
+        if self.lying { size.z } else { size.y }
+    }
 }
 
-/// A solid between two rings of four corners, `a` and `b`: seen from `b`, both run
+/// A solid between two rings of as many corners, `a` and `b`: seen from `b`, both run
 /// counter-clockwise.
-fn between(a: [DVec3; 4], b: [DVec3; 4]) -> Result<Solid, Refusal> {
+fn between(a: Vec<DVec3>, b: Vec<DVec3>) -> Result<Solid, Refusal> {
+    let count = a.len() as u32;
     let positions = a.into_iter().chain(b).collect();
-    let mut faces = vec![Face { rings: vec![vec![3, 2, 1, 0]] }, Face { rings: vec![vec![4, 5, 6, 7]] }];
-    faces.extend((0..4u32).map(|k| {
-        let n = (k + 1) % 4;
-        Face { rings: vec![vec![k, n, n + 4, k + 4]] }
+    let mut faces = vec![Face { rings: vec![(0..count).rev().collect()] }, Face { rings: vec![(count..2 * count).collect()] }];
+    faces.extend((0..count).map(|k| {
+        let n = (k + 1) % count;
+        Face { rings: vec![vec![k, n, n + count, k + count]] }
     }));
+    let solid = Solid { positions, faces };
+    solid.check()?;
+    Ok(solid)
+}
+
+/// The wall of a tube: outside the rings `outer` and inside the rings `inner`, each at its one end
+/// and at its other, which run as those of [`between`].
+fn tube(outer: [Vec<DVec3>; 2], inner: [Vec<DVec3>; 2]) -> Result<Solid, Refusal> {
+    let n = outer[0].len() as u32;
+    let [a, b] = outer;
+    let [c, d] = inner;
+    let positions = a.into_iter().chain(b).chain(c).chain(d).collect();
+    let mut faces = vec![
+        Face { rings: vec![(0..n).rev().collect(), (2 * n..3 * n).collect()] },
+        Face { rings: vec![(n..2 * n).collect(), (3 * n..4 * n).rev().collect()] },
+    ];
+    for k in 0..n {
+        let next = (k + 1) % n;
+        faces.push(Face { rings: vec![vec![k, next, next + n, k + n]] });
+        faces.push(Face { rings: vec![vec![k + 2 * n, k + 3 * n, next + 3 * n, next + 2 * n]] });
+    }
     let solid = Solid { positions, faces };
     solid.check()?;
     Ok(solid)
@@ -64,11 +106,14 @@ fn between(a: [DVec3; 4], b: [DVec3; 4]) -> Result<Solid, Refusal> {
 
 /// An opening in its place: the middle of its foot `at` on the middle of a wall `thickness` thick
 /// that runs `along`, its clear `width` and `height`, and how much each side lies further out at
-/// the right face (`right`) and at the left one (`left`), one of which is 0.
+/// the right face (`right`) and at the left one (`left`), one of which is 0. In a floor its height
+/// lies in plan (`up`), its left face is the underside and its right one the top.
 struct Frustum {
     at: DVec3,
     along: DVec3,
+    up: DVec3,
     across: DVec3,
+    round: bool,
     thickness: f64,
     width: f64,
     height: f64,
@@ -77,6 +122,36 @@ struct Frustum {
 }
 
 impl Frustum {
+    /// Opening `p` with `form` in a wall or a floor `thickness` thick: the middle of its foot at
+    /// `at` (on the middle of the wall, or on the underside of the floor), its width along `along`.
+    fn new(p: &PointDef, form: &VoidForm, at: DVec3, along: DVec2, thickness: f64) -> Self {
+        let (left, right) = if form.left { (form.draft, 0.0) } else { (0.0, form.draft) };
+        let (run, width) = (along.extend(0.0), p.size.x);
+        let (at, up, height) = if form.lying {
+            let up = along.perp().extend(0.0);
+            let length = if form.round { width } else { p.size.y };
+            (at + DVec3::Z * (thickness / 2.0) - up * (length / 2.0), up, length)
+        } else {
+            (at, DVec3::Z, if form.round { width } else { p.size.z })
+        };
+        Self { at, along: run, up, across: run.cross(up), round: form.round, thickness, width, height, left, right }
+    }
+
+    /// Its corners at `y` across the wall, made smaller by `less` on every side.
+    fn ring(&self, y: f64, less: f64) -> Vec<DVec3> {
+        let (lo, hi) = self.rectangle(y, less);
+        if !self.round {
+            return self.corners(y, lo, hi);
+        }
+        let (middle, radius) = ((lo + hi) / 2.0, (hi.x - lo.x) / 2.0);
+        (0..ROUND)
+            .map(|k| {
+                let q = middle + DVec2::from_angle(std::f64::consts::TAU * k as f64 / ROUND as f64) * radius;
+                self.at + self.along * q.x + self.up * q.y + self.across * y
+            })
+            .collect()
+    }
+
     /// Its rectangle at `y` across the wall (from the left face at −half its thickness to the
     /// right one), made smaller by `less` on every side: the lowest left corner and the highest
     /// right one, along the wall and up.
@@ -86,8 +161,8 @@ impl Frustum {
         (DVec2::new(-self.width / 2.0 - out, -out), DVec2::new(self.width / 2.0 + out, self.height + out))
     }
 
-    fn corners(&self, y: f64, lo: DVec2, hi: DVec2) -> [DVec3; 4] {
-        [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(|p| self.at + self.along * p.x + DVec3::Z * p.y + self.across * y)
+    fn corners(&self, y: f64, lo: DVec2, hi: DVec2) -> Vec<DVec3> {
+        [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(|p| self.at + self.along * p.x + self.up * p.y + self.across * y).to_vec()
     }
 
     /// What it takes out of its wall, going on `spare` past either face.
@@ -95,7 +170,7 @@ impl Frustum {
         let ends = [-self.thickness / 2.0 - spare, self.thickness / 2.0 + spare];
         let [a, b] = ends.map(|y| {
             let (lo, hi) = self.rectangle(y, 0.0);
-            (hi.cmpgt(lo + LINEAR_TOLERANCE).all()).then(|| self.corners(y, lo, hi)).ok_or(Refusal::NotPositive)
+            (hi.cmpgt(lo + LINEAR_TOLERANCE).all()).then(|| self.ring(y, 0.0)).ok_or(Refusal::NotPositive)
         });
         between(a?, b?)
     }
@@ -106,6 +181,9 @@ impl Frustum {
         let rectangles = ends.map(|y| (y, self.rectangle(y, 0.0), self.rectangle(y, SHEET)));
         if rectangles.iter().any(|(_, _, (lo, hi))| hi.cmple(*lo + LINEAR_TOLERANCE).any()) {
             return Err(Refusal::NotPositive);
+        }
+        if self.round {
+            return Ok(vec![tube(ends.map(|y| self.ring(y, 0.0)), ends.map(|y| self.ring(y, SHEET)))?]);
         }
         // the foot and the head over the whole width, the jambs between them
         (0..4)
@@ -128,13 +206,11 @@ impl Frustum {
 /// The sides of opening `p` with form `form`, as they are shown: the wall it stands in is
 /// `p.size.y` thick.
 pub(crate) fn sides(p: &PointDef, form: &VoidForm) -> Result<Vec<Solid>, Refusal> {
-    let along = DVec2::from_angle(p.rotation).extend(0.0);
-    let (left, right) = if form.left { (form.draft, 0.0) } else { (0.0, form.draft) };
     let positive = [p.size.x, p.size.y, p.size.z].iter().all(|v| crate::positive(*v)) && form.draft >= 0.0 && form.draft.is_finite();
     if !positive {
         return Err(Refusal::NotPositive);
     }
-    Frustum { at: p.at, along, across: along.cross(DVec3::Z), thickness: p.size.y, width: p.size.x, height: p.size.z, left, right }.sides()
+    Frustum::new(p, form, p.at, DVec2::from_angle(p.rotation), form.through(p.size)).sides()
 }
 
 impl Element {
@@ -153,23 +229,75 @@ fn wall_of(e: &Element) -> Option<(DVec2, DVec2, f64, f64)> {
     }
 }
 
+/// The top and the thickness of a level slab.
+fn slab_of(e: &Element) -> Option<(f64, f64)> {
+    match &e.shape {
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { top, slope: None, .. }, .. }) => Some((*top, p.total_thickness())),
+        _ => None,
+    }
+}
+
 impl Model {
-    /// What opening `void` takes out of `wall`, in the frame of the wall's tile, going on `spare`
-    /// past either face. `None` when it is no opening, or not to be made.
+    /// Whether opening `e` goes down through `slab`: a level floor, roof or ceiling, with the
+    /// middle of the opening within its outline and the opening at its height.
+    pub fn lies_in(&self, slab: &Element, e: &Element) -> bool {
+        let Some(form) = e.void_form().filter(|f| f.lying) else { return false };
+        let (Some((top, thickness)), Shape::Point(p)) = (slab_of(slab), &e.shape) else { return false };
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, bulges, .. }, .. }) = &slab.shape else { return false };
+        if !crate::tilt::same(e.tilt.as_ref(), slab.tilt.as_ref()) {
+            return false;
+        }
+        let at = p.at + self.grid.offset(e.tile, slab.tile);
+        at.z < top - LINEAR_TOLERANCE && at.z + form.through(p.size) > top - thickness + LINEAR_TOLERANCE && point_in_ring(at.truncate(), &crate::element::bowed(outline, bulges)) != Inside::Outside
+    }
+
+    /// The opening elements that go down through `slab`.
+    pub fn floor_voids(&self, slab: &Element) -> Vec<ElementId> {
+        if slab_of(slab).is_none() {
+            return Vec::new();
+        }
+        self.iter().filter(|e| self.lies_in(slab, e)).map(|e| e.id).collect()
+    }
+
+    /// The definition of slab `e` with the openings that go through it as holes of its own (as wide
+    /// as their wide face), for what is laid in it: its bars. `None` without openings.
+    pub fn slab_with_voids(&self, e: &Element) -> Option<PlanarDef> {
+        let voids = self.floor_voids(e);
+        let Shape::Planar(p) = &e.shape else { return None };
+        if voids.is_empty() {
+            return None;
+        }
+        let mut def = p.clone();
+        let PlanarForm::Slab { holes, .. } = &mut def.form else { return None };
+        for id in voids {
+            let Some(solid) = self.void_solid(id, e, 0.0) else { continue };
+            let n = solid.positions.len() / 2;
+            let span = |ring: &[DVec3]| ring.iter().map(|q| q.truncate().distance(ring[n / 2].truncate())).fold(0.0, f64::max);
+            let (low, high) = solid.positions.split_at(n);
+            holes.push(if span(low) > span(high) { low } else { high }.iter().map(|q| q.truncate()).collect());
+        }
+        Some(def)
+    }
+
+    /// What opening `void` takes out of `wall` (or of the level slab it lies in), in the frame of
+    /// that element's tile, going on `spare` past either face. `None` when it is no opening, or not
+    /// to be made.
     pub fn void_solid(&self, void: ElementId, wall: &Element, spare: f64) -> Option<Solid> {
         let e = self.get(void)?;
         let form = e.void_form()?;
         let Shape::Point(p) = &e.shape else { return None };
-        let (start, along, base, thickness) = wall_of(wall)?;
         let at = p.at + self.grid.offset(e.tile, wall.tile);
+        if form.lying {
+            let (top, thickness) = slab_of(wall)?;
+            return Frustum::new(p, &form, at.truncate().extend(top - thickness), DVec2::from_angle(p.rotation), thickness).solid(spare).ok();
+        }
+        let (start, along, base, thickness) = wall_of(wall)?;
         // on the middle of the wall, whichever way it was turned in it
         let foot = start + along * (at.truncate() - start).dot(along);
         let left = form.left ^ (DVec2::from_angle(p.rotation).dot(along) < 0.0);
-        let (left, right) = if left { (form.draft, 0.0) } else { (0.0, form.draft) };
-        let along = along.extend(0.0);
-        let mut cut = Frustum { at: foot.extend(at.z), along, across: along.cross(DVec3::Z), thickness, width: p.size.x, height: p.size.z, left, right };
+        let mut cut = Frustum::new(p, &VoidForm { left, ..form }, foot.extend(at.z), along, thickness);
         // one that stands on the wall's base goes on below it, so no skin is left there
-        if at.z - base < LINEAR_TOLERANCE {
+        if !form.round && at.z - base < LINEAR_TOLERANCE {
             cut.at.z -= spare;
             cut.height += spare;
         }
@@ -231,6 +359,26 @@ impl Model {
                     fitted.void = Some(form);
                 }
                 None => {}
+            }
+            // a round one is as high (in a floor: as long) as it is wide
+            if let (true, Shape::Point(p)) = (form.round, &mut fitted.shape) {
+                if form.lying { p.size.y = p.size.x } else { p.size.z = p.size.x }
+            }
+            // one in a floor goes from the underside to the top of what it lies in
+            if form.lying {
+                let spans = self.iter().filter(|s| self.lies_in(s, &fitted)).filter_map(|s| {
+                    let (top, thickness) = slab_of(s)?;
+                    let top = top + self.grid.offset(s.tile, fitted.tile).z;
+                    Some((top - thickness, top))
+                });
+                let span = spans.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+                if let (Some((low, high)), Shape::Point(p)) = (span, &mut fitted.shape) {
+                    (p.at.z, p.size.z) = (low, high - low);
+                }
+                if fitted != *now && self.replace(fitted).is_ok() {
+                    changed.push(id);
+                }
+                continue;
             }
             // as deep as the thinnest wall it stands in: what it is cut in shows its sides
             let deep = self.iter().filter(|w| self.stands_in(w, &fitted).is_some()).filter_map(|w| wall_of(w).map(|w| w.3)).min_by(f64::total_cmp);
@@ -297,6 +445,69 @@ mod tests {
         // as deep as its wall, and shown by its sides alone
         assert!(matches!(&m.get(v).unwrap().shape, Shape::Point(p) if (p.size.y - 0.2).abs() < 1e-12));
         assert!(m.evaluate(v).unwrap().len() == 4 && volume(&m, v) < 0.01);
+    }
+
+    #[test]
+    fn an_opening_goes_through_a_floor_square_or_round_and_as_deep_as_it() {
+        let mut m = Model::new(TileGrid::default());
+        let outline = vec![DVec2::ZERO, DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0), DVec2::new(0.0, 4.0)];
+        let slab = |thickness: f64| Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: outline.clone(), holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness, openings: Vec::new(), build_up: None });
+        let floor = add(&mut m, slab(0.2), None);
+        let above = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: outline.clone(), holes: Vec::new(), top: 6.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None }), None);
+        let whole = volume(&m, floor);
+        let before = m.clone();
+        let at = |x: f64, y: f64, w: f64, l: f64| Shape::Point(PointDef { at: DVec3::new(x, y, 2.9), rotation: 0.3, size: DVec3::new(w, l, 0.05), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() });
+        let lying = VoidForm { lying: true, ..Default::default() };
+        let v = add(&mut m, at(2.0, 2.0, 0.8, 0.5), Some(lying));
+        assert_eq!(m.fit_voids(), [v]);
+        assert!(m.fit_voids().is_empty(), "nothing more to do");
+        assert!(matches!(&m.get(v).unwrap().shape, Shape::Point(p) if (p.at.z - 2.8).abs() < 1e-9 && (p.size - DVec3::new(0.8, 0.5, 0.2)).length() < 1e-9));
+        assert!((whole - volume(&m, floor) - 0.8 * 0.5 * 0.2).abs() < 1e-9);
+        assert!((volume(&m, above) - whole).abs() < 1e-9, "the floor over it stays whole");
+        assert_eq!((m.floor_voids(m.get(floor).unwrap()), m.floor_voids(m.get(above).unwrap())), (vec![v], vec![]));
+        let touched = m.touched_since(&before).unwrap();
+        assert!(touched.contains(&floor) && !touched.contains(&above), "{touched:?}");
+        // wider at the underside or at the top
+        for left in [false, true] {
+            let mut e = m.get(v).unwrap().clone();
+            e.void = Some(VoidForm { draft: 0.03, left, ..lying });
+            m.replace(e).unwrap();
+            assert!((whole - volume(&m, floor) - frustum(0.8, 0.5, 0.03, 0.2)).abs() < 1e-9);
+            let solid = m.void_solid(v, m.get(floor).unwrap(), 0.0).unwrap();
+            let reach = |z: f64| solid.positions.iter().filter(|p| (p.z - z).abs() < 1e-9).map(|p| p.x).fold(f64::MIN, f64::max);
+            assert_eq!(reach(2.8) > reach(3.0), left);
+        }
+        // round: its width is its diameter
+        let mut e = m.get(v).unwrap().clone();
+        e.void = Some(VoidForm { round: true, ..lying });
+        m.replace(e).unwrap();
+        m.fit_voids();
+        let circle = std::f64::consts::PI * 0.4 * 0.4 * 0.2;
+        assert!((whole - volume(&m, floor) - circle).abs() < circle * 0.002);
+        assert_eq!(m.evaluate(v).unwrap().len(), 1, "a sleeve of its side");
+        // the floor made thicker
+        let mut e = m.get(floor).unwrap().clone();
+        e.shape = slab(0.3);
+        m.replace(e).unwrap();
+        assert_eq!(m.fit_voids(), [v]);
+        assert!(matches!(&m.get(v).unwrap().shape, Shape::Point(p) if (p.at.z - 2.7).abs() < 1e-9 && (p.size.z - 0.3).abs() < 1e-9));
+        // gone, the floor closes
+        let before = m.clone();
+        m.remove(v);
+        assert!(m.touched_since(&before).unwrap().contains(&floor));
+        assert!((volume(&m, floor) - whole * 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_round_opening_in_a_wall_is_as_high_as_it_is_wide() {
+        let mut m = Model::new(TileGrid::default());
+        let w = add(&mut m, wall(), None);
+        let whole = volume(&m, w);
+        let v = add(&mut m, point(OpeningKind::Void, 2.0, 1.0, 0.3, 1.4), Some(VoidForm { round: true, ..Default::default() }));
+        m.fit_voids();
+        assert!(matches!(&m.get(v).unwrap().shape, Shape::Point(p) if (p.size - DVec3::new(0.3, 0.2, 0.3)).length() < 1e-9));
+        let circle = std::f64::consts::PI * 0.15 * 0.15 * 0.2;
+        assert!((whole - volume(&m, w) - circle).abs() < circle * 0.002);
     }
 
     #[test]

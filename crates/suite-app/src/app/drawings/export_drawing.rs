@@ -3,7 +3,7 @@
 //! where the dialog says (desktop) or downloaded (browser).
 
 use crate::app::{App, Message};
-use crate::drawing2d::{sheet_drawing_with_style, view_drawing, Datum2, Drawing2d};
+use crate::drawing2d::{sheet_drawing_with_style, Datum2, Drawing2d};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use crate::theme::Palette;
 use openaec_ui::design::a11y::action::button;
@@ -47,9 +47,7 @@ impl App {
         let view = self.shown_view()?.to_string();
         self.cut_view(&view);
         let rules = self.view_rules(&view);
-        let mut drawing = view_drawing(&self.document, &view, self.cuts.get(&view)?, &rules)?;
-        drawing.datums(&self.view_datums(&view), &rules.grid, &|z| self.document.level_label(z));
-        Some(drawing)
+        crate::drawing2d::view_drawing_with(&self.document, &view, self.cuts.get(&view)?, &rules, &self.view_datums(&view))
     }
 
     /// Writes the drawing of the sheet or view shown to `path`, in the format its extension names

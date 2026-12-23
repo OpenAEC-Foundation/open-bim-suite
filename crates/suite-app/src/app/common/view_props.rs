@@ -20,6 +20,8 @@ pub enum ViewField {
     Cut,
     /// How far a floor plan looks below its level, a section or elevation beyond its line.
     Depth,
+    /// The scale it is drawn at, 1 : this.
+    Scale,
     /// A floor plan's colour scheme: what is typed is the parameter picked (empty: none).
     ColourScheme,
     /// What the scheme colours: `areas` or anything else for the rooms.
@@ -53,6 +55,7 @@ impl App {
                 let cut = self.document.plan(path).map(|p| p.cut).or_else(|| self.document.section(path)?.level());
                 cut.map_or(String::new(), |c| format!("{c:.3}"))
             }
+            ViewField::Scale => self.document.view_scale(path).map_or(String::new(), |s| s.to_string()),
             ViewField::ColourScheme => self.document.colour_scheme(path).map_or(String::new(), |s| s.by),
             ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
             ViewField::BarLook => if self.bars_as_lines(path) { "lines" } else { "thick" }.to_string(),
@@ -88,6 +91,12 @@ impl App {
                 }
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
+            ViewField::Scale => {
+                if let Some(scale) = typed.trim().trim_start_matches("1:").trim().replace(',', ".").parse::<f64>().ok().filter(|s| (1.0..=100_000.0).contains(s)) {
+                    self.document.set_view_scale(&path, scale);
+                }
+                false
+            }
             ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours => false,
         };
         if drawn_again {
@@ -127,16 +136,22 @@ pub fn pick_row<'a>(p: Palette, label: &str, pick: Element<'a, Message>) -> Elem
     row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), pick].spacing(8).align_y(Center).into()
 }
 
+/// A field to type in, known by `label` to what reads the screen or drives the app.
+pub fn said_field<'a>(input: iced::widget::TextInput<'a, Message>, label: &str, value: &str) -> Element<'a, Message> {
+    use openaec_ui::design::a11y::{node, Node, Role};
+    node(input, Node::new(Role::TextField, label).value(value.to_string()))
+}
+
 /// A property to type in: its label, and a field that sends what is typed.
 pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> Element<'static, Message> {
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-        text_input("", &value)
-            .on_input(move |typed| Message::ViewField(field, typed))
-            .on_submit(Message::ViewFieldDone)
-            .size(12)
-            .padding([2, 6])
-            .width(Length::FillPortion(3)),
+        iced::widget::container(said_field(
+            text_input("", &value).on_input(move |typed| Message::ViewField(field, typed)).on_submit(Message::ViewFieldDone).size(12).padding([2, 6]),
+            label,
+            &value,
+        ))
+        .width(Length::FillPortion(3)),
     ]
     .spacing(8)
     .align_y(Center)

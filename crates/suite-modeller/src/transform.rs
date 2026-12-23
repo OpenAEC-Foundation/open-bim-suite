@@ -440,7 +440,13 @@ pub impl App {
                 vec![line(at(start), at(start + 1.0))]
             }
             MarkPick::Section(k) => crate::drawing2d::plan_section_marks(&self.document, view).into_iter().find(|m| m.0 == k).map(|(_, _, from, to)| vec![line(from, to)]).unwrap_or_default(),
-            MarkPick::Line(_) | MarkPick::Image(_) => Vec::new(),
+            MarkPick::Sign(k) => {
+                let scale = self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+                let ops = self.document.view_signs(view).get(k).map(|s| crate::signs::edit::one(&self.document, s, scale)).unwrap_or_default();
+                ops.iter().filter_map(|op| if let crate::signs::Op::Line(a, b, ..) = op { Some(line(*a, *b)) } else { None }).collect()
+            }
+            MarkPick::Fill(k) => self.document.own_fills(view).get(k).map(|f| f.loops.iter().flat_map(|l| l.iter().zip(l.iter().cycle().skip(1))).map(|(a, b)| line(*a, *b)).collect()).unwrap_or_default(),
+            MarkPick::Line(_) | MarkPick::Image(_) | MarkPick::Crop => Vec::new(),
         }
     }
 
@@ -476,6 +482,17 @@ pub impl App {
             (MarkPick::Dimension(k), Map::Turn { angle, .. } | Map::Spin { angle, .. }) => self.document.turn_dimension(view, k, *angle, &onto),
             (MarkPick::Note(k), Map::Turn { angle, .. } | Map::Spin { angle, .. }) => {
                 self.document.turn_note(view, k, *angle, &onto);
+            }
+            (MarkPick::Sign(k), Map::Turn { .. } | Map::Spin { .. }) => {
+                if let Some(sign) = self.document.view_signs(view).get(k).map(|s| crate::signs::edit::mapped(s, &onto)) {
+                    self.document.set_sign(view, k, sign);
+                }
+            }
+            (MarkPick::Fill(k), Map::Turn { .. } | Map::Spin { .. }) => {
+                if let Some(mut fill) = self.document.own_fills(view).get(k).cloned() {
+                    fill.loops.iter_mut().flatten().for_each(|q| *q = onto(*q));
+                    self.document.set_fill(view, k, Some(fill));
+                }
             }
             _ => {}
         }

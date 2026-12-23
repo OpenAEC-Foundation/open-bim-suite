@@ -295,13 +295,22 @@ pub struct ViewMarks {
     pub line_types: Vec<Option<String>>,
     /// A section's type, kind, depth and scale.
     pub section: Option<(Option<String>, SectionKind, f64, f64)>,
+    /// What the view says itself of how it looks, for each of [`OWN_MARKS`].
+    pub own: [Value; OWN_MARKS.len()],
+    /// The regions filled in one colour that are no model.
+    pub fills: Vec<Fill>,
+    pub crop: Option<([f64; 2], [f64; 2])>,
 }
+
+/// The keys of a view's presentation that are marks on it: its signs, and how it looks
+/// ([`crate::drawing::view_look::KEYS`]).
+const OWN_MARKS: [&str; 8] = ["signs", "drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
 
 impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
-        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), section: None });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)) });
+        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
         Annotations { dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
     }
 
@@ -310,15 +319,15 @@ impl Document {
         if self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
             return false;
         }
-        let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None));
-        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale))));
-        plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section), v)| {
+        let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None, &p.presentation, (&p.fills, p.crop)));
+        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
+        plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section, shown, (fills, crop)), v)| {
             let section_same = match (&v.section, section) {
                 (None, None) => true,
                 (Some((ty, kind, depth, scale)), Some((t, k, d, s))) => ty == t && *kind == k && *depth == d && *scale == s,
                 _ => false,
             };
-            *path == v.path && *dims == v.dimensions && *notes == v.notes && *labels == v.labels && *line_types == v.line_types && section_same
+            *path == v.path && *dims == v.dimensions && *notes == v.notes && *labels == v.labels && *line_types == v.line_types && OWN_MARKS.iter().zip(&v.own).all(|(key, then)| shown[*key] == *then) && *fills == v.fills && crop == v.crop && section_same
         })
     }
 
@@ -329,10 +338,24 @@ impl Document {
         self.label_types = then.label_types.clone();
         self.annotation_types = then.types.clone();
         for v in &then.views {
+            for (key, own) in OWN_MARKS.into_iter().zip(&v.own) {
+                if self.view_presentation(&v.path)[key] == *own {
+                    continue;
+                }
+                let mut all = self.view_presentation(&v.path).clone();
+                if own.is_null() {
+                    all.as_object_mut().map(|all| all.remove(key));
+                } else {
+                    all[key] = own.clone();
+                }
+                self.set_view_presentation(&v.path, all);
+            }
             if let Some(p) = self.plans.iter_mut().find(|p| p.path == v.path) {
                 (p.dimensions, p.notes, p.labels, p.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
+                (p.fills, p.crop) = (v.fills.clone(), v.crop);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
                 (s.dimensions, s.notes, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.line_types.clone());
+                (s.fills, s.crop) = (v.fills.clone(), v.crop);
                 if let Some((ty, kind, depth, scale)) = &v.section {
                     (s.ty, s.kind, s.depth, s.scale) = (ty.clone(), *kind, *depth, *scale);
                 }

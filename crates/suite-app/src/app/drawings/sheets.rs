@@ -471,7 +471,7 @@ impl canvas::Program<Message> for SheetDrawing {
         let p = self.palette;
         let mut frame = Frame::new(renderer, bounds.size());
         let label = |frame: &mut Frame, content: String, position: Point, size: f32, color: Color, align: alignment::Horizontal, vertical: alignment::Vertical| {
-            frame.fill_text(canvas::Text {
+            crate::typeface::fill_text(frame, canvas::Text {
                 content,
                 position,
                 align_x: align.into(),
@@ -683,7 +683,7 @@ impl canvas::Program<Message> for SheetDrawing {
                         frame.stroke(&lines, Stroke::default().with_color(ink).with_width(0.6));
                         for (q, inward) in [(a, 1.0), (b, -1.0)] {
                             match m.style.tick {
-                                Tick::Dot => frame.fill(&Path::circle(q, (tick / 2.0).max(1.0)), ink),
+                                Tick::Dot | Tick::Ring => frame.fill(&Path::circle(q, (tick / 2.0).max(1.0)), ink),
                                 Tick::Arrow => {
                                     let back = q + iced::Vector::new(ux, uy) * (tick * inward);
                                     let wing = iced::Vector::new(-uy, ux) * (tick * 0.27);
@@ -816,7 +816,7 @@ impl canvas::Program<Message> for SheetDrawing {
                                 for (i, (actual, [from,to])) in d.intervals().enumerate() {
                                     let (a,b) = (on(from), on(to));
                                     if !here([(from[0]+to[0])/2., (from[1]+to[1])/2.]) || !seen(a,b) { continue; }
-                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, style };
+                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, shift: paper * d.figure_shift(i) as f32, behind: None, style };
                                     crate::app::marks::draw_interval_px(&mut frame, a, b, actual.map(on), i == 0, d.interval_value(from,to,style), ink, look);
                                 }
                             }

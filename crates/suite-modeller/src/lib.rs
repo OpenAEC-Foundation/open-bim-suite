@@ -1119,7 +1119,7 @@ pub impl App {
         }
         if element.void_form().is_some() {
             let s = self.modeller.placement.of(ModelTool::Void);
-            element.void = Some(bim_core::VoidForm { draft: s.depth, left: s.mirrored, ..Default::default() });
+            element.void = Some(bim_core::VoidForm { draft: s.depth, left: s.mirrored, round: s.round, ..Default::default() });
         }
         element.fitted = fitted;
         if pile { element.kind_data.pile_mut(); }
