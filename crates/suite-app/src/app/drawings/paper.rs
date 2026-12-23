@@ -424,7 +424,8 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs, bars })
+        let joints = self.document.view_presentation(path)["floor_names"] != "span";
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -825,13 +826,16 @@ impl App {
                 for &field in fields {
                     let (nl, en) = field.label()?;
                     let path = key.clone();
-                    let input = iced::widget::text_input("", self.document.title_value(sheet, field))
-                        .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]);
+                    use openaec_ui::design::a11y::{node, Node, Role};
+                    let value = self.document.title_value(sheet, field);
+                    let input = node(iced::widget::text_input("", value)
+                        .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]), Node::new(Role::TextField, l.text(nl, en)).value(value));
                     rows = rows.push(row![container(label(l.text(nl, en))).width(92), input].align_y(Center).spacing(4));
                 }
             }
             rows = rows.push(row![container(label(l.text("Projectadres", "Project address"))).width(92),
-                    iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6])].align_y(Center).spacing(4));
+                    openaec_ui::design::a11y::node(iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6]),
+                        openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, l.text("Projectadres", "Project address")).value(self.document.project_address.clone()))].align_y(Center).spacing(4));
                 rows = rows.push(label(l.text("Revisies", "Revisions")));
                 for (i, revision) in sheet.revisions.iter().enumerate() {
                     let (a,b) = (key.clone(),key.clone());

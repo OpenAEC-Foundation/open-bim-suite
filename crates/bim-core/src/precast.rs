@@ -33,6 +33,10 @@ const REACH: f64 = 0.1;
 /// How far a tool is taken past the face it opens.
 const PAST: f64 = 0.004;
 
+/// How far apart two walls may stand that are coupled with starter bars, without a floor between
+/// them: the joint filled on site between floors that end beside it.
+pub(crate) const DUCT_JOINT: f64 = 0.4;
+
 /// What a connector of this module joins: an outline in plan (against the clock) from `bottom`
 /// to `top`.
 #[derive(Debug, Clone, PartialEq)]
@@ -606,13 +610,17 @@ impl Make<'_> {
     }
 
     /// Starter bars out of the block below in grouted ducts in the block above it, on a bed of
-    /// mortar; through the floor that lies between them where there is one.
+    /// mortar; through the floor that lies between them where there is one. Without a floor in
+    /// the joint the bed is as thick as a floor at most: the floors end beside the walls and the
+    /// joint between those is filled on site.
     fn ducts(&mut self, blocks: &[Block]) -> Result<(), Refusal> {
         let (below, above) = (&blocks[0], &blocks[1]);
         let floor = blocks.get(2);
-        let foot = floor.map_or(below.top, |f| f.top);
+        // a floor may be drawn a centimetre or two into the wall on it
+        let foot = floor.map_or(below.top, |f| if f.top - above.bottom < 0.02 { f.top.min(above.bottom) } else { f.top });
         let gap = above.bottom - foot;
-        if !(-0.005..=0.1).contains(&gap) || floor.is_some_and(|f| !(-0.005..=0.06).contains(&(f.bottom - below.top))) {
+        let most = if floor.is_some() { 0.1 } else { DUCT_JOINT };
+        if !(-0.005..=most).contains(&gap) || floor.is_some_and(|f| !(-0.005..=0.06).contains(&(f.bottom - below.top))) {
             return Err(Refusal::NotTouching);
         }
         let (t, n) = above.axis().ok_or(Refusal::NotTouching)?;

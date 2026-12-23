@@ -223,6 +223,69 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
     notes
 }
 
+/// Where a line through `at` along `way` leaves the ring round it, back and on (metres from `at`).
+fn across(ring: &[DVec2], at: DVec2, way: DVec2) -> Option<(f64, f64)> {
+    let (mut back, mut on) = (f64::NEG_INFINITY, f64::INFINITY);
+    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let side = |p: DVec2| way.perp_dot(p - at);
+        let (sa, sb) = (side(a), side(b));
+        if (sa > 0.0) == (sb > 0.0) {
+            continue;
+        }
+        let t = (a.lerp(b, sa / (sa - sb)) - at).dot(way);
+        if t > 0.0 { on = on.min(t) } else { back = back.max(t) }
+    }
+    (back.is_finite() && on.is_finite()).then_some((back, on))
+}
+
+/// What a structural plan of `level` at 1 : `scale` shows of its floors laid of planks, field by
+/// field: its outline and its openings, an arrow the way it spans and, along that, what it is
+/// (`name` of its type). `bind` gets the place of each text with its floor.
+pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: &str, scale: f64, name: impl Fn(&str) -> String, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
+    // of the length across the field; on paper (metres): a barb, and the text over the arrow
+    const SHARE: f64 = 0.7;
+    const BARB: DVec2 = DVec2::new(0.004, 0.0015);
+    const OVER: f64 = 0.001;
+    let (mut notes, mut lines) = (Vec::new(), Vec::new());
+    for e in model.iter().filter(|e| e.level.as_deref() == Some(level) && visible(e)) {
+        let Shape::System(s) = e.shape_in_project(&model.grid) else { continue };
+        let Some(t) = s.system_type.as_ref().filter(|_| s.lies()) else { continue };
+        if library.system_type(&t.id).is_none_or(|t| t.group != bim_library::SystemGroup::Floor) {
+            continue;
+        }
+        // its planks are laid beside each other along its line and span square to that
+        let along = (s.end - s.start).normalize_or_zero();
+        let way = along.perp();
+        let box_of = |x: f64, y: f64, w: f64, h: f64| [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(x, y)| s.start + along * x + way * y).to_vec();
+        let ring = if s.outline.len() > 2 { s.outline.clone() } else { box_of(0.0, 0.0, s.start.distance(s.end), s.height) };
+        for ring in std::iter::once(ring.clone()).chain(s.openings.iter().map(|o| box_of(o.along, o.sill, o.width, o.height))) {
+            lines.extend(ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| [a.to_array(), b.to_array()]));
+        }
+        // the middle of its face
+        let (area, sum) = ring.iter().zip(ring.iter().cycle().skip(1)).fold((0.0, DVec2::ZERO), |(area, sum), (&a, &b)| {
+            let c = (a - ring[0]).perp_dot(b - ring[0]);
+            (area + c, sum + (a + b + ring[0]) / 3.0 * c)
+        });
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let at = sum / area;
+        let Some((back, on)) = across(&ring, at, way) else { continue };
+        let (middle, half) = (at + way * (back + on) / 2.0, (on - back) * SHARE / 2.0);
+        // read from the foot or from the right of the sheet
+        let way = if way.x < -1e-9 || (way.x.abs() <= 1e-9 && way.y < 0.0) { -way } else { way };
+        let (from, to) = (middle - way * half, middle + way * half);
+        lines.push([from.to_array(), to.to_array()]);
+        // half an arrow head at each end, on either side
+        for (end, turn) in [(from, 1.0), (to, -1.0)] {
+            lines.push([end.to_array(), (end + (way * BARB.x + way.perp() * BARB.y) * scale * turn).to_array()]);
+        }
+        bind(notes.len(), e.id);
+        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: name(&t.id), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None });
+    }
+    (notes, lines)
+}
+
 mod legend;
 pub mod tables;
 pub use legend::{is_pile_legend, schedule_table};
@@ -421,7 +484,17 @@ pub impl crate::app::App {
     fn list_bars(&mut self) {
         let words = self.bar_words();
         let alone = self.models.len() <= 1;
-        let rows: Vec<_> = tables::bar_rows(&self.modeller.model, &words).into_iter()
+        // the bars of what stayed as it was are counted already
+        let (model, kept) = (&self.modeller.model, &self.modeller.kept.shown);
+        let of = model.iter().filter_map(|e| Some((e, match kept.get(&e.id) {
+            Some(Some(pieces)) => std::borrow::Cow::Borrowed(pieces.first()?.rows.as_slice()),
+            _ => std::borrow::Cow::Owned(crate::element_props::bars_of(model, e)?.ok()?),
+        })));
+        let rows = tables::bar_rows_of(of, &words);
+        if suite_app::testing::active() {
+            assert!(rows == tables::bar_rows(model, &words), "the bars kept are those of the model");
+        }
+        let rows: Vec<_> = rows.into_iter()
             .map(|(id, cells, _)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { vec![id.0] } else { Vec::new() }, ..Default::default() })
             .collect();
         let named = std::mem::replace(&mut self.modeller.bar_schedule, words[0].to_string());

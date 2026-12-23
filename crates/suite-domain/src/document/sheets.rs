@@ -2,9 +2,10 @@ use super::*;
 
 /// A3 landscape, the paper of a new sheet (metres).
 pub const A3_LANDSCAPE: [f64; 2] = [0.420, 0.297];
-/// The ISO papers a sheet can have, landscape: name, width and height (metres).
-pub const PAPERS: [(&str, [f64; 2]); 5] =
-    [("A4", [0.297, 0.210]), ("A3", A3_LANDSCAPE), ("A2", [0.594, 0.420]), ("A1", [0.841, 0.594]), ("A0", [1.189, 0.841])];
+/// The papers a sheet can have, landscape: name, width and height (metres). The ISO ones, and
+/// the length off a roll of A0 width that a long building is drawn on at 1:100.
+pub const PAPERS: [(&str, [f64; 2]); 6] =
+    [("A4", [0.297, 0.210]), ("A3", A3_LANDSCAPE), ("A2", [0.594, 0.420]), ("A1", [0.841, 0.594]), ("A0", [1.189, 0.841]), ("A0+", [1.800, 0.841])];
 
 /// The scales a placed view can have (1 : this).
 pub const SCALES: [f64; 6] = [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];

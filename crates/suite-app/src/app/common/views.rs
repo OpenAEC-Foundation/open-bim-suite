@@ -690,6 +690,17 @@ impl App {
         let levels = self.document.levels();
         let hint = if levels.is_empty() { l.text("Dit model heeft geen niveaus. Voeg er een toe in het tabblad Niveaus.", "This model has no levels. Add one in the Levels tab.") } else { l.text("Van niveau", "Of level") };
         body = body.push(container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));
+        if let Some(first) = levels.first().filter(|_| kind == PlanKind::StructuralUp) {
+            let name = l.text("Paallegenda", "Pile legend");
+            let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
+            body = body.push(
+                button(row![plus, text(name).size(12).color(p.text).width(Fill), text(l.text("hele project", "whole project")).size(11).color(p.text_secondary)].spacing(6).align_y(Center))
+                    .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 16.0 })
+                    .width(Fill)
+                    .style(move |_, s| p.row_button(s))
+                    .on_press(Message::NewPileSchedule(Arc::from(first.path.as_str()), name)),
+            );
+        }
         for level in levels.iter().rev() {
             let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
             let label = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)].width(Fill);
@@ -705,10 +716,6 @@ impl App {
                     .style(move |_, s| p.row_button(s))
                     .on_press(make),
             );
-            if kind == PlanKind::StructuralUp {
-                let name = l.text("Paallegenda", "Pile legend");
-                body = body.push(button(text(name).size(12)).on_press(Message::NewPileSchedule(Arc::from(level.path.as_str()), name)));
-            }
         }
         body
     }

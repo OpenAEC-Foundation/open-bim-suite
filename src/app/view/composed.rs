@@ -311,13 +311,25 @@ pub impl App {
                 let legend = &plan.presentation["legend"];
                 let edit = |name: String, value: &str, field: PileLegendField| -> Element<'static, Message> {
                     let key: std::sync::Arc<str> = path.as_str().into();
+                    let node = Node::new(Role::TextField, name.clone()).value(value);
                     iced::widget::row![
                         text(name).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                        text_input("", value).size(12).padding([2,6]).width(Length::FillPortion(3))
-                            .on_input(move |s| Message::PileLegendField(key.clone(), field.clone(), s))
+                        named(text_input("", value).size(12).padding([2,6]).width(Length::FillPortion(3))
+                            .on_input(move |s| Message::PileLegendField(key.clone(), field.clone(), s)), node)
                     ].align_y(Center).spacing(8).into()
                 };
                 let office = self.house.key.eq_ignore_ascii_case("3bm") || legend["layout"] == "pile-renvooi";
+                if !office {
+                    let choices = vec![
+                        Choice { key: String::new(), label: l.text("Per paalpunt", "Per pile tip").to_string() },
+                        Choice { key: "lengths".into(), label: l.text("Per lengte", "By length").to_string() },
+                    ];
+                    let now = choices.iter().find(|c| c.key == legend["layout"].as_str().unwrap_or("")).cloned();
+                    let at: Arc<str> = path.as_str().into();
+                    let label = l.text("Indeling", "Layout");
+                    let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, move |c: Choice| Message::PileLegendField(at.clone(), PileLegendField::Layout, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                    rows = rows.push(pick_row(p, label, picked.into()));
+                }
                 if office {
                     rows = rows.push(edit(l.text("Uitvoering", "Execution").into(), legend["execution"].as_str().unwrap_or(""), PileLegendField::Execution))
                         .push(edit(l.text("Funderingsadvies", "Foundation advice").into(), legend["advice"].as_str().unwrap_or(""), PileLegendField::Advice));
@@ -354,6 +366,30 @@ pub impl App {
                 .push(row(l.text("Niveau", "Level"), level))
                 .push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut))
                 .push(field(l.text("Kijkdiepte (m)", "View depth (m)"), ViewField::Depth));
+            // a plan of the piles: the numbers of the piles alone, or the caps and beams named too
+            if plan.kind.looks_up() {
+                let choices = vec![
+                    Choice { key: String::new(), label: l.text("Palen, poeren en balken", "Piles, caps and beams").to_string() },
+                    Choice { key: "piles".into(), label: l.text("Alleen palen", "Piles only").to_string() },
+                ];
+                let now = self.view_field_text(&path, ViewField::MemberNames);
+                let now = choices.iter().find(|c| c.key == now).cloned();
+                let label = l.text("Teksten bij", "Labels on");
+                let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::MemberNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, label, picked.into()));
+            }
+            // a plan of a floor: each plank with its mark, or each field with the way it spans
+            if plan.kind == crate::document::PlanKind::Structural {
+                let choices = vec![
+                    Choice { key: String::new(), label: l.text("Platen met merk", "Planks with marks").to_string() },
+                    Choice { key: "span".into(), label: l.text("Overspanning per veld", "Span of each field").to_string() },
+                ];
+                let now = self.view_field_text(&path, ViewField::FloorNames);
+                let now = choices.iter().find(|c| c.key == now).cloned();
+                let label = l.text("Vloeren", "Floors");
+                let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::FloorNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, label, picked.into()));
+            }
             // its rooms or areas filled by a parameter, with a legend
             let scheme = self.document.colour_scheme(&path);
             let of = scheme.as_ref().map_or(crate::drawing::colour_fill::Of::Rooms, |s| s.of);

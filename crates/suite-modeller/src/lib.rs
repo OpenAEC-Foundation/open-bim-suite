@@ -2117,7 +2117,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), rows: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
     let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
@@ -2190,6 +2190,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     let bolts = model.bolts(element.id);
     (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, library));
     first.bolts = bolts;
+    first.rows = crate::element_props::bars_of(model, element).and_then(Result::ok).unwrap_or_default();
     Some(pieces)
 }
 

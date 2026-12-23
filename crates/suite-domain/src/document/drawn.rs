@@ -1,27 +1,51 @@
 use super::*;
 
-/// What is drawn by hand on the views, and how they show bars: per view its path, its lines, the
-/// shapes among them and its choices for the bars.
-pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>, BarChoices)>;
+/// What is drawn by hand on the views, and what was chosen for them: per view its path, its
+/// lines, the shapes among them and its choices.
+pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>, ViewChoices)>;
 
-/// What was picked for the bars of an element drawing, for each of [`BAR_CHOICES`].
-pub type BarChoices = [Option<String>; 2];
+/// What was picked or typed for a view that is part of its history: how it shows bars, and what
+/// a pile legend says that no pile does.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ViewChoices {
+    bars: BarChoices,
+    legend: [Option<Value>; LEGEND_CHOICES.len()],
+}
+
+/// The keys of a pile legend that are typed or picked; the others are made from the piles.
+const LEGEND_CHOICES: [&str; 8] = ["layout", "report", "advice", "execution", "datum", "cutoffs", "foot", "uncut"];
+
+/// What was picked for how a view shows its members, for each of [`BAR_CHOICES`].
+pub type BarChoices = [Option<String>; BAR_CHOICES.len()];
 
 /// The keys of a view's presentation that say how it shows bars: as lines or as thick as they
-/// are, and what they are coloured by.
-pub const BAR_CHOICES: [&str; 2] = ["bar_look", "bar_colours"];
+/// are, and what they are coloured by; which members a plan seen from below names; and what a
+/// structural plan says of its floors.
+pub const BAR_CHOICES: [&str; 4] = ["bar_look", "bar_colours", "member_names", "floor_names"];
 
-fn bar_choices(presentation: &Value) -> [Option<&str>; 2] {
+fn bar_choices(presentation: &Value) -> [Option<&str>; BAR_CHOICES.len()] {
     BAR_CHOICES.map(|key| presentation[key].as_str())
 }
 
-fn kept_choices(presentation: &Value) -> BarChoices {
-    bar_choices(presentation).map(|c| c.map(str::to_string))
+fn legend_choices(presentation: &Value) -> [Option<&Value>; LEGEND_CHOICES.len()] {
+    LEGEND_CHOICES.map(|key| presentation.get("legend")?.get(key))
 }
 
-fn put_choices(presentation: &mut Value, choices: &BarChoices) {
+fn kept_choices(presentation: &Value) -> ViewChoices {
+    ViewChoices { bars: bar_choices(presentation).map(|c| c.map(str::to_string)), legend: legend_choices(presentation).map(|c| c.cloned()) }
+}
+
+fn put_choices(presentation: &mut Value, choices: &ViewChoices) {
     let Some(all) = presentation.as_object_mut() else { return };
-    for (key, choice) in BAR_CHOICES.into_iter().zip(choices) {
+    if let Some(legend) = all.get_mut("legend").and_then(Value::as_object_mut) {
+        for (key, choice) in LEGEND_CHOICES.into_iter().zip(&choices.legend) {
+            match choice {
+                Some(choice) => legend.insert(key.to_string(), choice.clone()),
+                None => legend.remove(key),
+            };
+        }
+    }
+    for (key, choice) in BAR_CHOICES.into_iter().zip(&choices.bars) {
         match choice {
             Some(choice) => all.insert(key.to_string(), choice.as_str().into()),
             None => all.remove(key),
@@ -61,7 +85,8 @@ impl Document {
         loop {
             match (now.next(), then.next()) {
                 (None, None) => return true,
-                (Some((path, lines, shapes, shown)), Some((p, l, s, bars))) if path == p && lines == l && shapes == s && bar_choices(shown) == bars.each_ref().map(Option::as_deref) => {}
+                (Some((path, lines, shapes, shown)), Some((p, l, s, kept)))
+                    if path == p && lines == l && shapes == s && bar_choices(shown) == kept.bars.each_ref().map(Option::as_deref) && legend_choices(shown) == kept.legend.each_ref().map(Option::as_ref) => {}
                 _ => return false,
             }
         }

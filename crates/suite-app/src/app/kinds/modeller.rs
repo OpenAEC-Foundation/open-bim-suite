@@ -629,6 +629,8 @@ pub struct Shown {
     pub planks: Vec<PlankBox>,
     /// The bolts and anchors of a connection.
     pub bolts: Vec<bim_library::bolt::Bolt>,
+    /// The rows of its bars in the bar schedule.
+    pub rows: Vec<bim_core::reinforcement::BarRow>,
     pub props: String,
 }
 

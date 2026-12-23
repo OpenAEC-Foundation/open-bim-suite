@@ -499,7 +499,7 @@ pub impl App {
                 };
             }
             Message::TakeShot => {
-                return window::latest().and_then(window::screenshot).map(Message::Shot);
+                return crate::app::window_picture().map(Message::Shot);
             }
             Message::Shot(shot) => {
                 if let Some(path) = self.window_shot.take() {

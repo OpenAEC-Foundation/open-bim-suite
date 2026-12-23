@@ -181,7 +181,7 @@ pub impl App {
         let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(60)) }, |_| ());
         #[cfg(target_arch = "wasm32")]
         let wait = Task::done(());
-        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(move |shot| Message::Collab(Event::ReportShot(started, Arc::new(shot))))
+        wait.then(|_| suite_app::app::window_picture()).map(move |shot| Message::Collab(Event::ReportShot(started, Arc::new(shot))))
     }
 
     /// The viewport out of a picture of the window, as PNG.
@@ -257,7 +257,7 @@ pub impl App {
         let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(60)) }, |_| ());
         #[cfg(target_arch = "wasm32")]
         let wait = Task::done(());
-        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(|shot| Message::Collab(Event::ClashShot(Arc::new(shot))))
+        wait.then(|_| suite_app::app::window_picture()).map(|shot| Message::Collab(Event::ClashShot(Arc::new(shot))))
     }
 
     /// Restore the scene on completion, cancellation or model replacement.

@@ -69,6 +69,8 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// A field of a pile legend (its path).
+    PileLegend(Arc<str>, crate::document::PileLegendField),
     /// A field of the modelled elements selected.
     Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
 }
@@ -110,6 +112,7 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
             Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,

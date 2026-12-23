@@ -245,14 +245,37 @@ impl Model {
     /// The groups of `ids` the connector `j` can be tried on: each element for one of a single
     /// element; for one of precast slabs and walls every two or three of them that touch in a row;
     /// for one of two members in a line every two that meet end to end, first the one that runs
-    /// up to the joint, so that along a row of beams drawn one way each carries the next.
-    /// None for a connector of more members: which of them it joins has to be picked.
+    /// up to the joint, so that along a row of beams drawn one way each carries the next; for one
+    /// of beams on a column head every column with as many beams on it as the connector takes.
+    /// None for another connector of more members: which of them it joins has to be picked.
     pub fn connector_groups(&self, ids: &[ElementId], j: &Joint) -> Vec<Vec<ElementId>> {
         if j.members == 1 {
             return ids.iter().map(|id| vec![*id]).collect();
         }
+        let members = || -> Vec<(ElementId, Member)> {
+            ids.iter().filter(|id| self.kind_of(**id).is_some_and(LinearKind::is_member)).filter_map(|id| Some((*id, Member::of(&self.member(*id).ok()?).ok()?))).collect()
+        };
+        if j.form == Form::Head {
+            let members = members();
+            let flat = |p: DVec3| p.with_z(0.0);
+            return members
+                .iter()
+                .filter(|(_, c)| c.axes.z.z.abs() > 0.99)
+                .filter_map(|(id, c)| {
+                    let top = if c.start().z > c.end().z { c.start() } else { c.end() };
+                    // its axis over the column, and the column up into it or as far under it as a
+                    // pad, a plate or a screed is thick
+                    let on = members.iter().filter(|(_, b)| b.axes.z.z.abs() < 0.1).filter(|(_, b)| {
+                        let (low, high) = b.profile.outer().iter().map(|p| (b.start() + b.axes.x * p.x + b.axes.y * p.y).z).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+                        crate::join::to_segment(flat(top), flat(b.start()), flat(b.end())) < c.radius() + 0.05 && top.z > low - 0.2 && top.z < high
+                    });
+                    let group: Vec<ElementId> = std::iter::once(*id).chain(on.map(|(b, _)| *b)).collect();
+                    (group.len() == usize::from(j.members)).then_some(group)
+                })
+                .collect();
+        }
         if j.members == 2 && j.place == bim_library::joint::Place::Line {
-            let members: Vec<(ElementId, Member)> = ids.iter().filter(|id| self.kind_of(**id).is_some_and(LinearKind::is_member)).filter_map(|id| Some((*id, Member::of(&self.member(*id).ok()?).ok()?))).collect();
+            let members = members();
             let mut groups = Vec::new();
             for (k, (a, first)) in members.iter().enumerate() {
                 for (b, second) in &members[k + 1..] {
@@ -276,7 +299,9 @@ impl Model {
                 Some((*id, lo.extend(b.bottom), hi.extend(b.top)))
             })
             .collect();
-        let touch = |a: usize, b: usize| a != b && boxes[a].1.cmple(boxes[b].2 + 0.11).all() && boxes[b].1.cmple(boxes[a].2 + 0.11).all();
+        // walls coupled over the joint between the floors stand that much apart
+        let apart = if j.form == Form::Ducts && j.members == 2 { DVec3::new(0.11, 0.11, precast::DUCT_JOINT) } else { DVec3::splat(0.11) };
+        let touch = |a: usize, b: usize| a != b && boxes[a].1.cmple(boxes[b].2 + apart).all() && boxes[b].1.cmple(boxes[a].2 + apart).all();
         let n = boxes.len();
         let beside: Vec<Vec<usize>> = (0..n).map(|a| (0..n).filter(|b| touch(a, *b)).collect()).collect();
         let mut groups = Vec::new();
@@ -478,6 +503,40 @@ mod tests {
     }
 
     #[test]
+    fn beams_on_columns_are_joined_on_every_head_that_carries_as_many_as_the_connector_takes() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let mut add = |start: DVec3, end: DVec3, size: [f64; 2]| {
+            let shape = Shape::Linear(crate::LinearDef { start, end, profile: crate::ProfileDef::Rectangle { width: size[0], height: size[1] }, roll: 0.0, role: Default::default() });
+            m.add(Element::in_project(&grid, "member", None, shape)).unwrap()
+        };
+        // four columns under a row of three beams, one more storey on the second of them
+        let columns: Vec<ElementId> = (0..4).map(|k| add(DVec3::new(f64::from(k) * 5.0, 0.0, 0.0), DVec3::new(f64::from(k) * 5.0, 0.0, 3.0), [0.4, 0.4])).collect();
+        let beams: Vec<ElementId> = (0..3).map(|k| add(DVec3::new(f64::from(k) * 5.0, 0.0, 3.27), DVec3::new(f64::from(k + 1) * 5.0, 0.0, 3.27), [0.4, 0.5])).collect();
+        let above = add(DVec3::new(5.0, 0.0, 3.52), DVec3::new(5.0, 0.0, 6.0), [0.4, 0.4]);
+        let ids: Vec<ElementId> = [&beams[..], &columns[..], &[above][..]].concat();
+        let head = entry("precast.head.two").unwrap().joint;
+        let groups = m.connector_groups(&ids, &head);
+        assert_eq!(groups, [vec![columns[1], beams[0], beams[1]], vec![columns[2], beams[1], beams[2]]], "not at the ends, and not on the column above");
+        for g in &groups {
+            let (id, made) = m.connect_with(g, &head, "Head").unwrap();
+            assert!(m.evaluate(id).is_ok());
+            assert_eq!(made.members, 3);
+        }
+        // a column drawn 150 mm short comes up to the pad under the beams
+        let tops = |m: &Model| m.evaluate(columns[1]).unwrap()[0].solid.bounds().1.z;
+        let whole = tops(&m);
+        let mut short = m.get(columns[1]).unwrap().clone();
+        let Shape::Linear(l) = &mut short.shape else { panic!() };
+        l.end.z -= 0.15;
+        m.edit_connected(vec![short], &[]).unwrap();
+        assert!((tops(&m) - whole).abs() < 1e-6, "{} {whole}", tops(&m));
+        // a beam over a column has one of its own: at the ends of the row
+        let over = m.connector_groups(&ids, &entry("steel.head.one").unwrap().joint);
+        assert_eq!(over, [vec![columns[0], beams[0]], vec![columns[3], beams[2]]]);
+    }
+
+    #[test]
     fn a_wall_a_floor_and_a_wall_are_coupled_and_keep_a_slot_and_ducts_side_by_side() {
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
@@ -524,6 +583,33 @@ mod tests {
         // 300 from both ends of the wall above and 1100 apart: one over the one, four over the other
         let wanted = [0.3, 1.4, 2.5, 3.6, 4.7];
         assert!(at.len() == 5 && at.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{at:?}");
+    }
+
+    #[test]
+    fn walls_are_coupled_over_the_joint_between_the_floors_and_through_one_drawn_into_them() {
+        let grid = TileGrid::default();
+        let wall = |base: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let two = entry("precast.ducts.wall").unwrap().joint;
+        // 280 between the walls: a bed of concrete over the whole of it, with the bars through it
+        let mut m = Model::new(grid);
+        let walls = [0.0, 3.08].map(|base| m.add(Element::in_project(&grid, "wall", None, wall(base))).unwrap());
+        assert_eq!(m.connector_groups(&walls, &two).len(), 1);
+        let (id, _) = m.connect_with(&walls, &two, "Ducts").unwrap();
+        let bed = m.evaluate(id).unwrap().into_iter().map(|p| p.solid.volume()).fold(0.0, f64::max);
+        assert!((bed - 3.6 * 0.2 * 0.28).abs() < 1e-6, "{bed}");
+        // half a metre is no joint
+        let mut m = Model::new(grid);
+        let walls = [0.0, 3.3].map(|base| m.add(Element::in_project(&grid, "wall", None, wall(base))).unwrap());
+        assert!(m.connector_groups(&walls, &two).is_empty() && m.connect_with(&walls, &two, "Ducts").is_err());
+        // a floor whose top is drawn 10 into the wall on it still lies between them, 100 does not
+        for (into, goes) in [(0.01, true), (0.1, false)] {
+            let mut m = Model::new(grid);
+            let ids = [wall(0.0), wall(3.0 - into)].map(|s| m.add(Element::in_project(&grid, "wall", None, s)).unwrap());
+            let corners = [(0.0, -0.1), (3.6, -0.1), (3.6, 6.0), (0.0, 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+            let slab = PlanarForm::Slab { outline: corners, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None };
+            let floor = m.add(Element::in_project(&grid, "floor", None, Shape::Planar(PlanarDef { form: slab, thickness: 0.2, openings: Vec::new(), build_up: None }))).unwrap();
+            assert_eq!(m.connect_with(&[ids[0], ids[1], floor], &entry("precast.ducts.floor").unwrap().joint, "Ducts").is_ok(), goes, "{into}");
+        }
     }
 
     #[test]

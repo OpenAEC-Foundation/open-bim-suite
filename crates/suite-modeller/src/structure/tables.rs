@@ -18,12 +18,16 @@ const TITLE: f64 = 0.0035;
 /// The rows of the bending schedule: per row its element, its cells and its weight (kg). They are
 /// marked 1, 2, 3 … through the project.
 pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+    bar_rows_of(model.iter().filter_map(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))), words)
+}
+
+/// As `bar_rows`, of elements whose bars are counted already.
+pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
     use bim_core::reinforcement::{BarKind, BarShape};
     let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
     let mut rows = Vec::new();
-    for e in model.iter() {
-        let Some(Ok(bars)) = crate::element_props::bars_of(model, e) else { continue };
-        for bar in bars {
+    for (e, bars) in of {
+        for bar in bars.as_ref() {
             // (an extra by what it is for: additional bars, a starter net)
             let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
             let kind = match bar.kind {

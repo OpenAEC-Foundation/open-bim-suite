@@ -403,7 +403,7 @@ pub impl App {
                 }
                 // give the window a few frames to show the last changes, then capture it
                 return Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(200)) }, |_| ())
-                    .then(|_| window::latest().and_then(window::screenshot))
+                    .then(|_| crate::app::window_picture())
                     .map(Message::RemoteShot);
             }
             _ => {}
@@ -566,13 +566,34 @@ pub impl App {
                 let (sheet, sheet_path) = named(self.document.sheets().iter().map(|s| (s.title.clone(), s.path.clone())).collect(), "sheet", "sheet")?;
                 let views = self.document.plans().iter().map(|p| (p.name.clone(), p.path.clone())).chain(self.document.sections().iter().map(|s| (s.name.clone(), s.path.clone()))).collect();
                 let (view, view_path) = named(views, "view", "view")?;
-                let before = self.document.sheet(&sheet_path).map_or(0, |s| s.views.len());
-                let _ = self.update(Message::PlaceOnSheet(sheet_path.as_str().into(), view_path.as_str().into()));
-                let now = self.document.sheet(&sheet_path).map_or(0, |s| s.views.len());
-                if now <= before {
-                    return Err(format!("'{view}' was not placed on '{sheet}'"));
+                let at = match a.get("at") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(at) => Some([0, 1].map(|i| at[i].as_f64().filter(|v| v.is_finite()).map(|v| v / 1000.0))).and_then(|[x, y]| Some([x?, y?])).ok_or("at is [x, y] in millimetres from the lower left corner of the paper").map(Some)?,
+                };
+                let scale = a.get("scale").and_then(|v| v.as_f64());
+                if scale.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+                    return Err("scale is the 100 of 1 : 100".into());
                 }
-                Ok(json!({ "sheet": sheet, "placed": view, "views_on_sheet": now }))
+                // one that is there already is moved, when it says where or how large
+                let placed = |app: &Self| app.document.sheet(&sheet_path).and_then(|s| s.views.iter().rposition(|v| v.plan == view_path));
+                if placed(self).is_none() || (at.is_none() && scale.is_none()) {
+                    let before = self.document.sheet(&sheet_path).map_or(0, |s| s.views.len());
+                    let _ = self.update(Message::PlaceOnSheet(sheet_path.as_str().into(), view_path.as_str().into()));
+                    if self.document.sheet(&sheet_path).map_or(0, |s| s.views.len()) <= before {
+                        return Err(format!("'{view}' was not placed on '{sheet}'"));
+                    }
+                }
+                if let Some(k) = placed(self) {
+                    if let Some(scale) = scale {
+                        let _ = self.update(Message::SetScale(sheet_path.as_str().into(), k, scale));
+                    }
+                    if let Some(at) = at {
+                        let _ = self.update(Message::MoveOnSheet(sheet_path.as_str().into(), k, at));
+                    }
+                }
+                let now = self.document.sheet(&sheet_path);
+                let own = now.and_then(|s| s.views.iter().rfind(|v| v.plan == view_path)).map(|v| json!({ "at": v.at.map(|x| (x * 1000.0).round()), "scale": v.scale }));
+                Ok(json!({ "sheet": sheet, "placed": view, "views_on_sheet": now.map_or(0, |s| s.views.len()), "view": own }))
             }
             #[cfg(not(target_arch = "wasm32"))]
             "export_drawing" => {
@@ -892,6 +913,9 @@ pub impl App {
     }
 
     fn shot_answer(&mut self, shot: &window::Screenshot, a: &Value) -> Answer {
+        if shot.size.width == 0 || shot.size.height == 0 {
+            return Err("the window is minimised: there is nothing to see of it".into());
+        }
         let viewport = a.get("area").and_then(Value::as_str).unwrap_or("viewport") != "window";
         let s = shot.scale_factor;
         let (mut w, mut h, mut rgba) = (shot.size.width, shot.size.height, shot.rgba.to_vec());
@@ -2429,6 +2453,22 @@ mod tests {
     }
 
     #[test]
+    fn a_view_is_placed_on_a_sheet_moved_and_scaled() {
+        let mut app = app();
+        app.document.add_level("Ground", 0.0).unwrap();
+        let level = app.document.levels().last().unwrap().path.clone();
+        app.document.add_plan_of(&level, crate::document::PlanKind::Floor, "plan").unwrap();
+        let plan = app.document.plans().last().unwrap().name.clone();
+        let sheet = app.document.add_sheet("Plans");
+        assert_eq!(run(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan })).unwrap()["views_on_sheet"], 1);
+        let moved = run(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan, "at": [120, 80], "scale": 200 })).unwrap();
+        assert_eq!((&moved["views_on_sheet"], &moved["view"]["scale"]), (&json!(1), &json!(200.0)));
+        let at = app.document.sheet(&sheet).unwrap().views[0].at;
+        assert!((at[0] - 0.12).abs() < 1e-9 && (at[1] - 0.08).abs() < 1e-9, "{at:?}");
+        assert!(run(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan, "at": [120] })).is_err());
+    }
+
+    #[test]
     fn remote_hide_and_show_all() {
         let mut app = app();
         run(&mut app, "hide_elements", json!({ "ids": [7] })).expect("hide");
@@ -2587,6 +2627,11 @@ mod tests {
         assert!(shot_target(&at("old.png"), &none).unwrap_err().contains("overwrite"));
         assert!(shot_target(&at("old.png"), &json!({ "overwrite": true })).is_ok());
         assert!(shot_target(&json!(1), &none).is_err());
+        // a minimised window has no picture: that is said, for the window and for its viewport
+        let nothing = window::Screenshot::new(Vec::new(), iced::Size::new(0, 0), 1.0);
+        for area in ["window", "viewport"] {
+            assert!(App::default().shot_answer(&nothing, &json!({ "area": area })).unwrap_err().contains("minimised"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -6227,6 +6227,25 @@ pub mod structure {
         assert_eq!(number, planks.len());
         assert_eq!(listed.rows.iter().map(|r| r.cells[1].as_deref().unwrap()).collect::<Vec<_>>(), (1..=planks.iter().map(|p| p.mark).max().unwrap()).map(|n| format!("P{n}")).collect::<Vec<_>>());
         assert!(listed.rows.iter().any(|r| r.elements == vec![floor.0]));
+        // the plan may say how each field spans instead: its outline, an arrow and what it is
+        app.keep_model_history();
+        let _ = app.update(Message::NewPlanOf(path.as_str().into(), crate::document::PlanKind::Structural, "structure"));
+        let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+        app.keep_model_history();
+        let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+        let said = |app: &App| app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        assert_eq!((said(&app).len(), app.document.view_symbols(&plan).len()), (planks.len(), 0));
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::FloorNames, "span".into()));
+        let spans = said(&app);
+        assert_eq!(spans.len(), 3, "{spans:?}");
+        assert!(spans.iter().filter(|t| t.contains("200")).count() == 3 && spans.iter().all(|t| !t.starts_with('P')), "{spans:?}");
+        let lines = app.document.view_symbols(&plan).to_vec();
+        assert_eq!(lines.len(), 3 * 7, "four sides, an arrow and its two barbs each");
+        // the arrow of the first: along the 6 m it spans, over seven tenths of that
+        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0], b[1] - a[1]);
+        assert!(lines.iter().map(long).any(|(x, y)| x.abs() < 1e-9 && (y - 4.2).abs() < 1e-9), "{lines:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(said(&app).len(), planks.len(), "one step back");
     }
 }
 
@@ -10323,6 +10342,61 @@ pub mod structure_more3 {
             assert!((lo[0]..=hi[0]).contains(x) && (lo[1]..=hi[1]).contains(y));
         }
     }
+
+    #[test]
+    fn a_pile_legend_counts_the_piles_by_length_and_a_pile_plan_leaves_the_columns_unnamed() {
+        use crate::app::{App, Message};
+        use crate::document::{PileLegendField, PlanKind};
+        let mut app = App::default();
+        app.new_model("Ground");
+        let level = app.document.levels()[0].path.clone();
+        let square = |side: f64| ProfileDef::Rectangle { width: side, height: side };
+        // three of 350, of which two up to 8 m, and one of 450
+        for (i, (side, length)) in [(0.35, 7.93), (0.35, 7.83), (0.35, 8.43), (0.45, 8.0)].into_iter().enumerate() {
+            let x = i as f64 * 3.0;
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -0.5 - length), end: DVec3::new(x, 0.0, -0.5), profile: square(side), roll: 0.3 });
+            let id = app.add_element("Pile", Some(level.clone()), shape).unwrap();
+            let mut pile = app.modeller.model.get(id).unwrap().clone();
+            pile.kind_data.pile_mut().number = Some(i as u64 + 1);
+            app.modeller.model.insert(pile);
+        }
+        // on the piles a cap, on that a column
+        for (side, from, to) in [(1.2, -0.5, 0.0), (0.4, 0.0, 3.0)] {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, from), end: DVec3::new(0.0, 0.0, to), profile: square(side), roll: 0.0 });
+            app.add_element("Column", Some(level.clone()), shape).unwrap();
+        }
+        app.show_modelled();
+        let plan = app.document.add_plan_of(&level, PlanKind::StructuralUp, "piles").unwrap();
+        let path = app.add_pile_legend(&level, "Legend").unwrap();
+        app.tag_plans();
+        let said = |app: &App, path: &str| app.document.view_tags(path).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        let names = said(&app, &plan);
+        assert!(!names.iter().any(|t| t.contains("400")), "{names:?}");
+        assert!(["01", "02", "03", "04"].iter().all(|n| names.iter().any(|t| t == n)), "{names:?}");
+        let before = said(&app, &path);
+        // (what was made above is a step of its own)
+        app.keep_model_history();
+        let _ = app.update(Message::PileLegendField(path.as_str().into(), PileLegendField::Layout, "lengths".into()));
+        let table = said(&app, &path);
+        // title, the head, a row for each size, the totals and what the lengths are
+        let wanted = ["Paallegenda", "Paal [mm]", "Aantal", "8,00 m", "8,50 m", "350 × 350", "3", "2", "1", "450 × 450", "1", "1", "–", "Totaal", "4", "3", "1", "Paallengte naar boven afgerond op 0,5 m."];
+        assert_eq!(table, wanted);
+        let view = app.document.plan(&path).unwrap();
+        let (lo, hi) = view.crop.unwrap();
+        assert!(view.symbols.iter().flatten().all(|[x, y]| (lo[0]..=hi[0]).contains(x) && (lo[1]..=hi[1]).contains(y)));
+        assert_eq!(view.symbol_fills.len(), 2, "the slender one is marked with two triangles, the thick one is left open");
+        let _ = app.update(Message::Undo);
+        assert_eq!(said(&app, &path), before, "one step back");
+        // the plan names the piles alone when that is picked for it, and the cap again after a step back
+        let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+        assert!(names.iter().any(|t| t.contains("1200")), "{names:?}");
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::MemberNames, "piles".into()));
+        let mut numbers = said(&app, &plan);
+        numbers.sort();
+        assert_eq!(numbers, ["01", "02", "03", "04"]);
+        let _ = app.update(Message::Undo);
+        assert!(said(&app, &plan).iter().any(|t| t.contains("1200")));
+    }
 }
 
 pub mod spaces_more3 {
@@ -10714,6 +10788,33 @@ pub mod join_finishes {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) => Some((e.id, *j)),
             _ => None,
         }).collect()
+    }
+
+    #[test]
+    fn one_pick_joins_the_beams_on_every_column_selected_and_undoes_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut add = |start: glam::DVec3, end: glam::DVec3, height: f64| {
+            app.add_element("member", None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.4, height }, roll: 0.0, role: Default::default() })).unwrap()
+        };
+        let at = |k: i32, z: f64| glam::DVec3::new(f64::from(k) * 5.0, 0.0, z);
+        let mut ids: Vec<_> = (0..4).map(|k| add(at(k, 0.0), at(k, 3.0), 0.4)).collect();
+        ids.extend((0..3).map(|k| add(at(k, 3.27), at(k + 1, 3.27), 0.5)));
+        // of three beams in a row the list has what joins two of them, after what joins three
+        app.annotates = true;
+        app.select_modelled_all(&ids[4..]);
+        let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true)));
+        let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Typed("halved onto".into())));
+        let lap = bim_library::joint::entry("precast.lap.beams").unwrap();
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find(lap.en.as_str()).is_ok() || ui.find(lap.nl.as_str()).is_ok(), "the list shows it");
+        }
+        app.select_modelled_all(&ids);
+        pick_connector(&mut app, "precast.head.two");
+        assert_eq!(connectors(&app).len(), 2, "refused: {:?}", app.modeller.refusal);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step");
     }
 
     #[test]

@@ -66,11 +66,12 @@ fn material(m: Material, l: Language) -> &'static str {
 
 /// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
 /// that stands on a single element (a base plate, the recesses of a floor): each gets its own;
-/// for one of precast slabs and walls, which is made wherever those selected meet, and for one of
-/// two members in a line, which is made at every joint of a row of them.
+/// for one of precast slabs and walls, which is made wherever those selected meet, for one of
+/// two members in a line, which is made at every joint of a row of them, and for one of beams on a
+/// column head, which is made on every column that carries as many.
 fn joins(entry: &Entry, count: usize) -> bool {
     let members = usize::from(entry.joint.members);
-    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line)
+    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line || members > 1 && entry.joint.form == joint::Form::Head)
 }
 
 /// A value to pick for a size, as it is typed, and what it is called.
@@ -225,6 +226,8 @@ pub impl App {
     }
 
     /// The connectors the list shows: for how many members, of what they are, and those found.
+    /// With a few elements selected those of as many members come first, then those that are made
+    /// on each of them or wherever they meet: a row of four beams takes the joint of two.
     fn connectors_listed(&self) -> (Option<u8>, Option<Material>, Vec<&'static Entry>) {
         let pick = &self.modeller.connectors;
         let ids = self.connector_members();
@@ -248,7 +251,11 @@ pub impl App {
             let precast = !steel && members().any(|e| match &e.shape { Shape::Linear(l) => concrete(e, l), _ => true });
             if precast { Some(Material::Precast) } else { steel.then_some(Material::Steel) }
         });
-        (members, of, joint::find(members, of, &pick.typed))
+        let mut found = joint::find(members, of, &pick.typed);
+        if pick.members.is_none() && members.is_some() {
+            found.extend(joint::find(None, of, &pick.typed).into_iter().filter(|e| Some(e.joint.members) != members && joins(e, ids.len())));
+        }
+        (members, of, found)
     }
 
     fn connector_message(&mut self, message: ConnectorMessage) {

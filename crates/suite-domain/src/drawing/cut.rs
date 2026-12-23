@@ -173,6 +173,11 @@ pub struct Shown<'a> {
     /// come into the drawing at all, the others lying wholly outside the depth it looks through:
     /// a plan of one storey does not go through the triangles of the whole building. `None`: all.
     pub near: Option<&'a [Vec<std::ops::Range<usize>>]>,
+    /// The layers of floors laid of parts: a structural plan draws none of their covered edges
+    /// dashed (the cores of a slab, its foot), only what carries them.
+    pub floors: &'a [bool],
+    /// Whether it draws the edges of those floors that are seen: their joints.
+    pub joints: bool,
 }
 
 /// Hides no triangle.
@@ -183,7 +188,7 @@ fn none_hidden(_: usize, _: u32) -> bool {
 impl<'a> Shown<'a> {
     /// The layers that are on, with no element hidden.
     pub fn layers(layers: &'a [bool]) -> Self {
-        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None }
+        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: &[], joints: true }
     }
 
     /// Every layer, with no element hidden.
@@ -269,8 +274,15 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
     let mut steps = crate::frame_log::steps("a structural plan");
     let map = move |p: [f32; 3]| [p[0], p[1], high - p[2]];
     let depth = high - low;
-    let (edges, (mut cut, faces)) = crate::parallel::both(
-        || feature_edges(model, shown, map, 0.0, depth),
+    let floor = |l: usize| shown.floors.get(l).copied().unwrap_or(false);
+    let carrying = |l: usize, v: u32| floor(l) || (shown.hidden)(l, v);
+    let laid = |l: usize, v: u32| !floor(l) || (shown.hidden)(l, v);
+    let floors = shown.floors.contains(&true);
+    let ((edges, joints), (mut cut, faces)) = crate::parallel::both(
+        || {
+            let joints = if floors && shown.joints { feature_edges(model, Shown { hidden: &laid, ..shown }, map, 0.0, depth) } else { Vec::new() };
+            (feature_edges(model, if floors { Shown { hidden: &carrying, ..shown } } else { shown }, map, 0.0, depth), joints)
+        },
         || {
             let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
                 .map(|t| t.map(map))
@@ -280,7 +292,8 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
         },
     );
     steps.done("edges and faces");
-    let (seen, covered) = sorted(&faces, &edges);
+    let (mut seen, covered) = sorted(&faces, &edges);
+    seen.extend(sorted(&faces, &joints).0);
     steps.done("covered");
     cut.below = seen;
     // a covered edge under a line already drawn (a seen one, or another covered one: the top and
@@ -1812,6 +1825,21 @@ mod tests {
     }
 
     #[test]
+    fn a_structural_plan_dashes_what_carries_a_floor_of_planks_and_not_what_is_in_it() {
+        let layers = vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), block("Core", [0.5, 0.2, 2.05], [0.6, 3.8, 2.15]), block("Beam", [1.0, 1.0, 1.5], [3.0, 1.3, 2.0])];
+        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let long = |lines: &[Segment]| lines.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
+        let all = structural_at(&model, Shown::all(), 1.0, 3.0);
+        assert!((long(&all.hidden) - 4.6 - 7.4).abs() < 0.05, "the beam and the core: {}", long(&all.hidden));
+        let floors = [true, true, false];
+        let laid = structural_at(&model, Shown { floors: &floors, ..Shown::all() }, 1.0, 3.0);
+        assert!((long(&laid.hidden) - 4.6).abs() < 0.05, "the beam alone: {}", long(&laid.hidden));
+        assert_eq!(long(&laid.below), long(&all.below), "what is seen of the floor stays");
+        let bare = structural_at(&model, Shown { floors: &floors, joints: false, ..Shown::all() }, 1.0, 3.0);
+        assert!(bare.below.is_empty() && bare.hidden.len() == laid.hidden.len(), "{:?}", bare.below);
+    }
+
+    #[test]
     fn the_terrain_a_section_cuts_has_earth_under_it() {
         // a terrain of two triangles at height 0.5, and a wall standing on it
         let terrain = Layer { name: "Topography".into(), positions: vec![0., 0., 0.5, 10., 0., 0.5, 10., 4., 0.5, 0., 4., 0.5], indices: vec![0, 1, 2, 0, 2, 3], ..Layer::default() };
@@ -1877,7 +1905,7 @@ mod tests {
         room.positions.extend(&table.positions);
         let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![room]);
         let table_hidden = |_: usize, v: u32| v >= 24;
-        let shown = Shown { layers: &[], hidden: &table_hidden, faint: None, pieces: None, inks: None, near: None };
+        let shown = Shown { layers: &[], hidden: &table_hidden, ..Shown::all() };
         let all = plan_at(&model, Shown::all(), 0.0, 0.5);
         let without = plan_at(&model, shown, 0.0, 0.5);
         assert!(without.segments.len() < all.segments.len());

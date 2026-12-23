@@ -500,17 +500,40 @@ pub impl App {
                 // An authored drawing already has its own annotation layout, including
                 // which members were left unlabelled. Keep explicit drawing-set labels.
                 let authored = plan.presentation.get("origin").is_some() || !plan.lines.is_empty() || !plan.notes.is_empty();
+                // a plan of the piles names what lies on them, not the columns that stand on that:
+                // those would be written over the numbers
+                let column = |e: &bim_core::Element| plan.kind.looks_up() && !authored && matches!(&e.shape, bim_core::Shape::Linear(l)
+                    if e.linear_kind() == Some(bim_core::LinearKind::Column) && l.start.distance(l.end) > l.profile.profile().map_or(0.0, |p| {
+                        let (lo, hi) = p.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+                        (hi - lo).max_element()
+                    }));
+                // (or nothing but the piles, when the plan says so)
+                let piles_only = plan.kind.looks_up() && plan.presentation["member_names"] == "piles";
+                let left_out = |e: &bim_core::Element| column(e) || (piles_only && e.linear_kind() != Some(bim_core::LinearKind::Pile));
+                let unnamed: std::collections::BTreeSet<_> = model.iter().filter(|e| left_out(e)).map(|e| e.id).collect();
                 let mut bindings = Vec::new();
-                let mut tags = super::structure::member_tags(model, |e| super::structure::kept_planks(kept, model, library, e), &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
-                    |e| visible(e) && !(e.source.is_some() && (authored || e.level.is_none())) ,
+                // its floors by their planks, or by the way each field spans
+                let spans = plan.kind == crate::document::PlanKind::Structural && plan.presentation["floor_names"] == "span";
+                let mut tags = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
+                    |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
+                let mut span_lines = Vec::new();
+                if spans {
+                    let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
+                    let before = tags.len();
+                    let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale,
+                        |id| library.system_name(id, lang).unwrap_or_else(|| id.to_string()), visible,
+                        |k, id| bindings.push((before + k, format!("floor.{}", id.0))));
+                    tags.extend(notes);
+                    span_lines = lines;
+                }
                 for (k,key) in bindings {
                     super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
                 }
                 super::pile_symbols::member_labels(plan,model,source,&mut tags);
-                let mut symbols = Vec::new();
+                let mut symbols = span_lines;
                 if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
-                    super::pile_symbols::draw(model, plan, elevation, source, office_style, &mut tags, &mut symbols);
+                    super::pile_symbols::draw(model, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
                     if let Some(scene) = self.model.as_deref() {
                         plan.symbol_hits.retain_mut(|hit| {
                             let key = crate::model::ElementKey { model: source, source: hit.element };

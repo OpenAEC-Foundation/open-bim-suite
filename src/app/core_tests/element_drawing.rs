@@ -542,8 +542,9 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
+    /// Three edge beams halved onto each other with dowels of `dowel` metres (0: none), and the
+    /// drawing made of the middle one.
+    fn halved_beams(dowel: f64) -> App {
         use bim_library::joint::Param;
         let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };
         let mut app = App::default();
@@ -556,14 +557,35 @@ pub mod tests {
             e.reinforcement = Some(Default::default());
             app.modeller.model.add(e).unwrap()
         }).collect();
-        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(Param::Length, 0.2).with(Param::Height, 0.413).with(Param::Bolt, 0.0);
+        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(Param::Length, 0.2).with(Param::Height, 0.413).with(Param::Bolt, dowel);
         for pair in ids.windows(2) {
             app.modeller.model.connect_with(pair, &seat, "Seat").unwrap();
         }
         app.select_modelled(ids[1]);
         let _ = app.update(Message::ElementDrawing(Language::English));
+        app
+    }
+
+    /// The sizes of a dimension line, in millimetres.
+    fn millimetres(d: &crate::document::Dimension) -> Vec<i64> {
+        d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect()
+    }
+
+    #[test]
+    fn a_beam_seen_from_above_has_the_dowels_of_its_halved_ends_dimensioned() {
+        let app = halved_beams(0.016);
+        let top = app.document.sections().iter().find(|v| v.name.ends_with("Top view")).expect("its view from above");
+        let sizes: Vec<Vec<i64>> = top.dimensions.iter().map(millimetres).collect();
+        // along it a dowel's place in each end, across it the two of an end 120 apart
+        assert!(sizes.iter().any(|s| s.len() == 3 && (s.iter().sum::<i64>() - 7400).abs() <= 1), "{sizes:?}");
+        assert!(sizes.iter().any(|s| s.len() == 3 && (s.iter().sum::<i64>() - 570).abs() <= 1 && (s[1] - 120).abs() <= 1), "{sizes:?}");
+    }
+
+    #[test]
+    fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
+        let app = halved_beams(0.0);
+        let mm = millimetres;
         let view = app.document.sections().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
-        let mm = |d: &crate::document::Dimension| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>();
         let sizes: Vec<Vec<i64>> = view.dimensions.iter().map(mm).collect();
         // along its foot the tongues and what is between them, then all of it; up both ends the cut
         assert!(sizes.iter().any(|s| s.len() == 3 && (s[0] - 220).abs() <= 1 && (s[2] - 220).abs() <= 1), "{sizes:?}");
@@ -577,6 +599,16 @@ pub mod tests {
         let (from, to) = view.dimensions.iter().filter(|d| d.references().count() == 2 && d.length() > 7.0).map(|d| (d.to[0], d.from[0])).next().unwrap();
         let shown = bars_in(&app, &view.path).into_iter().flatten().map(|p| f64::from(p[0])).collect::<Vec<_>>();
         assert!(!shown.is_empty() && shown.iter().all(|x| *x > from + 0.02 && *x < to - 0.02), "{from} {to}");
+        // seen from above, over the elevation: as long as it is with its ends, and its steps up its
+        // side; the elevation has no letter for it
+        let top = app.document.sections().iter().find(|v| v.name.ends_with("Top view")).expect("its view from above");
+        let sizes: Vec<Vec<i64>> = top.dimensions.iter().map(mm).collect();
+        assert!(sizes.iter().any(|s| *s == [7400]), "{sizes:?}");
+        assert!(sizes.iter().any(|s| s.len() == 4 && s.iter().sum::<i64>() == 570), "{sizes:?}");
+        assert_eq!(view.presentation["section_marks"].as_array().map(Vec::len), Some(1));
+        let sheet = app.document.sheets().last().unwrap();
+        let at = |path: &str| sheet.views.iter().find(|v| v.plan == path).map(|v| v.at).unwrap();
+        assert!(at(&top.path)[1] > at(&view.path)[1] && (at(&top.path)[0] - at(&view.path)[0]).abs() < 1e-9, "{:?} {:?}", at(&top.path), at(&view.path));
     }
 
     #[test]
