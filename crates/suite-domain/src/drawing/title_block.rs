@@ -82,7 +82,9 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
         let width = w - 2.0 * pad;
         let address = &style.company;
         if let Some((caption, _)) = field.label() {
-            text(caption, x + pad, y + h - pad - h.min(0.008) * 0.2, 0.0016_f64.min(h * 0.2), width);
+            // close under the line above, so that it stays clear of the value in a low row
+            let height = 0.0016_f64.min(h * 0.2);
+            text(caption, x + pad, y + h - height - 0.0008_f64.min(h * 0.1), height, width);
         }
         let value = match field {
             Field::Logo => {
@@ -105,7 +107,7 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
             Field::Scale => scale_label(sheet),
             _ => doc.title_value(sheet, field).to_owned(),
         };
-        text(&value, x + pad, y + pad, 0.003_f64.min(h * 0.36), width);
+        text(&value, x + pad, y + pad, 0.003_f64.min(h * 0.3), width);
     }
     out
 }
