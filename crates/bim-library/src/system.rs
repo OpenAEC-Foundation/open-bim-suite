@@ -901,7 +901,7 @@ pub fn starter() -> Vec<SystemType> {
                 SystemLayer { offset: inside(plywood + vapour, service), grid: Grid::new(centres, row, Stack), members: Some(battens), panels: Panels::new("mineral-wool", service), lapped: false },
                 boards(inside(plywood + vapour + service, gypsum), "gypsum-board", gypsum, 2.0 * centres, row),
             ],
-            ..upright(id, TimberFrame, Grid::new(centres, row, Stack), Members::new(0.038, depth, "timber").framed(Framing::PLATES.with_unit(3.3).between_studs()), Panels::new("mineral-wool", depth))
+            ..upright(id, TimberFrame, Grid::new(centres, row, Stack), Members::new(0.038, depth, "timber").framed(Framing::PLATES.with_unit(3.3)), Panels::new("mineral-wool", depth))
         }
     };
     // that frame clad: over its membrane a ventilated cavity of battens 22×45 at the studs'
@@ -982,7 +982,7 @@ pub fn starter() -> Vec<SystemType> {
     // a plate laid flat over an opening
     let internal = SystemType {
         layers: [1.0, -1.0].map(|side| boards(side * (0.089 / 2.0 + 0.00625), "gypsum-board", 0.0125, 1.2, 3.0)).to_vec(),
-        ..upright("system.timber-frame-internal-89", TimberFrame, Grid::new(0.6, 3.0, Stack), Members::new(0.038, 0.089, "timber").framed(Framing::PLATES.with_header(0.038).between_studs()), Panels::new("mineral-wool", 0.089))
+        ..upright("system.timber-frame-internal-89", TimberFrame, Grid::new(0.6, 3.0, Stack), Members::new(0.038, 0.089, "timber").framed(Framing::PLATES.with_header(0.038)), Panels::new("mineral-wool", 0.089))
     };
     // a metal stud partition as Open BIM Studio's catalogue has it: steel studs `depth` deep at 600
     // between a bottom and a top track, mineral wool between them, and `linings` gypsum boards of
@@ -1361,7 +1361,7 @@ mod tests {
     #[test]
     fn a_timber_frame_has_its_layers_against_one_another() {
         let t = starter().into_iter().find(|t| t.id == "system.timber-frame-140").unwrap();
-        assert_eq!(t.members.framing, Some(Framing::PLATES.with_unit(3.3).between_studs()));
+        assert_eq!(t.members.framing, Some(Framing::PLATES.with_unit(3.3)));
         // from the outside in: the membrane, the frame, plywood, the vapour control layer, the
         // service zone, gypsum board; each layer against the one before it
         let mut faces: Vec<(f64, f64, &str)> = t.faces().map(|(offset, _, m, p)| (offset, m.map_or(0.0, |m| m.depth).max(p.thickness), p.material.as_str())).collect();
@@ -1456,7 +1456,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&aluminium).unwrap()["corners"], "mitre");
         assert!(serde_json::to_value(&aluminium).unwrap()["members"].get("framing").is_none());
         let frame = serde_json::to_value(starter().into_iter().find(|t| t.id == "system.timber-frame-140").unwrap()).unwrap();
-        assert_eq!(frame["members"]["framing"], serde_json::json!({"bottom_plates": 1, "top_plates": 1, "top_between": true, "header": 0.2, "unit": 3.3}));
+        assert_eq!(frame["members"]["framing"], serde_json::json!({"bottom_plates": 1, "top_plates": 1, "header": 0.2, "unit": 3.3}));
         // a framing written without a header has the nominal one
         let read: Framing = serde_json::from_str(r#"{"bottom_plates": 1, "top_plates": 2}"#).unwrap();
         assert_eq!(read, Framing { top_plates: 2, ..Framing::PLATES });

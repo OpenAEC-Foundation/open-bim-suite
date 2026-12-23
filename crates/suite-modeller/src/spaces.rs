@@ -533,7 +533,7 @@ pub impl App {
                     Some("cover") => Some(substructure::cover(&project, &sheets, &say)),
                     Some("element") => (|| {
                         let f = framed.iter().find(|f| Some(f.id.0) == of["element"].as_u64())?;
-                        office::part(f, &framed, (of["unit"].as_u64()? as usize).checked_sub(1)?, of["part"].as_str()?, &about, &say, &named)
+                        office::part(f, &framed, (of["unit"].as_u64()? as usize).checked_sub(1)?, of["part"].as_str()?, plan.scale, &about, &say, &named)
                     })(),
                     _ => None,
                 }

@@ -23,7 +23,7 @@
 //! A framed face frames the system's openings (a timber frame's): a king stud either side runs from
 //! plate to plate, a trimmer inside it carries the header over the opening, a window has a sill
 //! under it, and cripple studs stand above the header (over the trimmers too) and below the sill
-//! at the bay's centres. The bottom plates stop at a door. Insulation and boards stop at the openings, a board cut around one
+//! at the bay's centres. The bottom plates of timber run through under a door as well; the track of a cold-formed frame and the battens of a layer stop at it. Insulation and boards stop at the openings, a board cut around one
 //! into rectangles: the strips beside it, then the pieces below and above it. Only framed systems
 //! take openings.
 //!
@@ -647,7 +647,8 @@ fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
         return lying::finish(s, &plan.faces[0], length, s.base - sunk + own, outline, parts);
     }
     match face {
-        Some(face) => shaped::cut(s, face, parts),
+        // (its frame's joints, along its line)
+        Some(face) => shaped::cut(s, face, &plan.spans[0].joints.iter().map(|u| plan.spans[0].lo + u).collect::<Vec<_>>(), parts),
         None => Ok(parts),
     }
 }
@@ -1036,7 +1037,7 @@ impl Line {
 
 impl Frame<'_> {
     /// One unit of a frame, from `start` along to `end`, with `openings` in it (in order): its
-    /// plates, the bottom ones stopping at the doors, its end studs, and between them each
+    /// plates (those of a cold-formed frame or of a layer stopping at the doors), its end studs, and between them each
     /// opening between its king studs, filled between. A member stands `back` in from its start
     /// or from its end where a board's edge needs one, with a pocket between it and the end stud;
     /// and one either side of each of the stretches `posts` that the boards leave open, the pocket
@@ -1047,10 +1048,13 @@ impl Frame<'_> {
         let height = self.line.height;
         let (bottom, top) = (f64::from(framing.bottom_plates) * w, height - f64::from(framing.top_plates) * w);
         let frame = self;
+        // the plate of the timber frame itself runs through under a door; the track of a cold-formed
+        // one and the battens of a layer stop at it
+        let stops = frame.face.gauge.is_some() || frame.face.offset != 0.0;
         for k in 0..framing.bottom_plates {
             let v = (f64::from(k) + 0.5) * w;
             let mut from = start;
-            for o in openings.iter().filter(|o| is_door(o)) {
+            for o in openings.iter().filter(|o| stops && is_door(o)) {
                 frame.track(v, from, o.along, w, k + 1 == framing.bottom_plates)?;
                 from = o.along + o.width;
             }
@@ -1655,18 +1659,17 @@ mod tests {
     }
 
     #[test]
-    fn the_top_plate_of_a_timber_frame_stands_between_its_end_studs() {
+    fn a_top_plate_can_stand_between_the_end_studs() {
         let (w, d) = (0.038, 0.14);
-        let members = frame(&parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap(), d);
+        let between = reframed(typed(2.5, 2.7, "system.timber-frame-140"), Framing::between_studs);
+        let members = frame(&parts(&between).unwrap(), d);
         let has = |r: [f64; 4]| members.iter().filter(|m| near(**m, r)).count() == 1;
         // the bottom plate runs through under the studs; the end studs run up to the head and the
         // top plate lies between them
         assert!(has([0.0, 0.0, 2.5, w]) && has([w, 2.7 - w, 2.5 - w, 2.7]), "{members:?}");
         assert!(has([0.0, w, w, 2.7]) && has([2.5 - w, w, 2.5, 2.7]), "{members:?}");
         // as much timber as with both plates through, in as many pieces
-        let mut over = typed(2.5, 2.7, "system.timber-frame-140");
-        over.system_type.as_mut().unwrap().framing.as_mut().unwrap().top_between = false;
-        let through = frame(&parts(&over).unwrap(), d);
+        let through = frame(&parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap(), d);
         let area = |m: &[[f64; 4]]| m.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<f64>();
         assert!(through.len() == members.len() && (area(&through) - area(&members)).abs() < 1e-9);
         assert!(through.iter().any(|r| near(*r, [0.0, 2.7 - w, 2.5, 2.7])));
@@ -1675,9 +1678,9 @@ mod tests {
     #[test]
     fn a_timber_frame_has_plates_through_and_studs_from_its_start() {
         // 2.5 m by 2.7 m at 600: studs at either end and at 600, 1200, 1800 and 2400, the last
-        // against the end stud; here with the top plate over the end studs too
+        // against the end stud
         let (w, d) = (0.038, 0.14);
-        let parts = parts(&reframed(typed(2.5, 2.7, "system.timber-frame-140"), |f| Framing { top_between: false, ..f })).unwrap();
+        let parts = parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap();
         let members = frame(&parts, d);
         let plates: Vec<_> = members.iter().filter(|r| (r[2] - r[0] - 2.5).abs() < 1e-9).collect();
         assert_eq!(plates.len(), 2, "a bottom and a top plate through the length");
@@ -1813,16 +1816,15 @@ mod tests {
     }
 
     #[test]
-    fn a_door_stops_the_bottom_plate_and_has_no_sill() {
+    fn the_bottom_plate_runs_through_under_a_door_that_has_no_sill() {
         let (w, d) = (0.038, 0.14);
         let door = Opening { along: 0.6, sill: 0.0, width: 0.9, height: 2.1, framing: None };
         let parts = parts(&opened(3.0, 2.7, "system.timber-frame-140", vec![door])).unwrap();
         let members = frame(&parts, d);
         let bottom: Vec<_> = members.iter().filter(|r| r[1].abs() < 1e-9).collect();
-        assert_eq!(bottom.len(), 2, "{bottom:?}");
-        assert!(near(*bottom[0], [0.0, 0.0, 0.6, w]) && near(*bottom[1], [1.5, 0.0, 3.0, w]));
-        // nothing of any layer in the door
-        for p in &parts {
+        assert!(bottom.len() == 1 && near(*bottom[0], [0.0, 0.0, 3.0, w]), "{bottom:?}");
+        // nothing else of any layer in the door
+        for p in parts.iter().filter(|p| p.solid.bounds().1.z > w + 1e-9) {
             let (lo, hi) = p.solid.bounds();
             let apart = hi.x <= 0.6 + 1e-9 || lo.x >= 1.5 - 1e-9 || lo.z >= 2.1 - 1e-9;
             assert!(apart, "{:?} {lo} {hi}", p.material);
@@ -1975,12 +1977,12 @@ mod tests {
         // the boards are cut to the framed opening
         let boards = rects(&made, "plywood");
         assert!(boards.iter().all(|r| r[2] <= 1.19 + 1e-9 || r[0] >= 2.41 - 1e-9 || r[3] <= 0.895 + 1e-9 || r[1] >= 2.115 - 1e-9), "{boards:?}");
-        // a door keeps its foot: the bottom plate stops 10 short of it either side
+        // a door keeps its foot, and the bottom plate runs through under it
         let door = Opening { along: 1.2, sill: 0.0, width: 0.93, height: 2.1, framing: None };
         let s = reframed(opened(3.3, 2.7, "system.timber-frame-140", vec![door]), |f| f.with_clearance(clear));
         let members = frame(&parts(&s).unwrap(), d);
         let bottom: Vec<_> = members.iter().filter(|r| r[1].abs() < 1e-9).collect();
-        assert!(bottom.len() == 2 && (bottom[0][2] - 1.19).abs() < 1e-9 && (bottom[1][0] - 2.14).abs() < 1e-9, "{bottom:?}");
+        assert!(bottom.len() == 1 && near(*bottom[0], [0.0, 0.0, 3.3, 0.038]), "{bottom:?}");
     }
 
     #[test]
@@ -2041,7 +2043,7 @@ mod tests {
         // each unit has its own plates and end studs there
         let (w, d) = (0.038, 0.14);
         let members = frame(&parts(&asked).unwrap(), d);
-        assert!(members.iter().any(|m| near(*m, [3.0 - w, w, 3.0, 2.7])) && members.iter().any(|m| near(*m, [3.0, w, 3.0 + w, 2.7])), "end studs either side of the joint asked for");
+        assert!(members.iter().any(|m| near(*m, [3.0 - w, w, 3.0, 2.7 - w])) && members.iter().any(|m| near(*m, [3.0, w, 3.0 + w, 2.7 - w])), "end studs either side of the joint asked for");
         // also in a frame its type makes in one piece
         let whole = SystemDef { breaks: vec![3.0], ..typed(7.2, 2.7, "system.timber-frame-internal-89") };
         assert!(near_all(&units(&whole).unwrap(), &[3.0, 4.2]), "{:?}", units(&whole));
@@ -2137,7 +2139,7 @@ mod tests {
         assert!(bottom.len() == 3 && near(*bottom[1], [2.4, 0.0, 4.8, w]), "{bottom:?}");
         for joint in [2.4, 4.8] {
             let has = |r: [f64; 4]| members.iter().any(|m| near(*m, r));
-            assert!(has([joint - w, w, joint, 2.7]) && has([joint, w, joint + w, 2.7]), "end studs either side of {joint}");
+            assert!(has([joint - w, w, joint, 2.7 - w]) && has([joint, w, joint + w, 2.7 - w]), "end studs either side of {joint}");
             for material in ["plywood", "gypsum-board", "breather-membrane", "vapour-control-membrane"] {
                 assert!(rects(&parts, material).iter().all(|r| r[2] <= joint + 1e-9 || r[0] >= joint - 1e-9), "{material} across {joint}");
             }

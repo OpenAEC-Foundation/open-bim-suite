@@ -262,6 +262,13 @@ pub fn house() -> App {
     let gable: Vec<DVec2> = [(0.0, 0.0), (long, 0.0), (long, side), (long / 2.0, top), (0.0, side)].map(DVec2::from).to_vec();
     wall(&mut app, "W12", &first, OUTER, p(WIDTH, inner), p(WIDTH, DEPTH - inner), FLOOR, top, gable.clone());
     wall(&mut app, "W14", &first, OUTER, p(0.0, DEPTH - inner), p(0.0, inner), FLOOR, top, gable.clone());
+    // (their prefab units meet at the ridge)
+    for name in ["W12", "W14"] {
+        let mut element = app.modeller.model.iter().find(|e| e.name == name).unwrap().clone();
+        let Shape::System(s) = &mut element.shape else { panic!() };
+        s.breaks = vec![long / 2.0];
+        app.modeller.model.replace(element).unwrap();
+    }
     wall(&mut app, "B11", &first, INNER, p(3.6, inner), p(3.6, DEPTH - inner), FLOOR, top, gable);
     for (name, middle, sill, width, height) in [("W12", 2.1 - inner, 0.9, 1.2, 1.4), ("W14", DEPTH - inner - 3.9, 0.9, 1.2, 1.4), ("B11", 3.9 - inner, 0.0, 0.93, 2.315)] {
         opening(&mut app, name, middle, sill, width, height);
@@ -534,11 +541,12 @@ fn the_whole_drawing_set_is_laid_out_in_the_office_style() {
     let sheets = app.framed_set(Language::Dutch);
     let of = |app: &App, number: &str| app.document.sheets().iter().find(|s| app.document.title_value(s, bim_library::house::Field::Number) == number).unwrap_or_else(|| panic!("no sheet {number}")).clone();
     // elevations, fragments with the section, space with the timber, details, two plans and the list
-    for (number, views) in [("00", 2), ("01", 1), ("OB-11", 2), ("OB-12", 1), ("OB-13", 8), ("OB-14", 2), ("OB-15", 3), ("OB-16", 2), ("OB-17", 2), ("HV-01", 1), ("HSB-21", 4), ("HSB-22", 3), ("HSB-23", 3), ("HSB-24", 9), ("HSB-25", 1), ("HSB-26", 1), ("W01-1", 9), ("DK2", 9)] {
+    for (number, views) in [("00", 2), ("01", 1), ("OB-11", 2), ("OB-12", 1), ("OB-13", 8), ("OB-14", 2), ("OB-15", 3), ("OB-16", 2), ("OB-17", 2), ("HV-01", 1), ("HSB-21", 2), ("HSB-21-2", 2), ("HSB-22", 3), ("HSB-23", 2), ("HSB-23-2", 1), ("HSB-24", 3), ("HSB-24-3", 3), ("HSB-25", 1), ("HSB-26", 1), ("W01-1", 9), ("DK2", 4), ("DK2 (2)", 6)] {
         assert_eq!(of(&app, number).views.len(), views, "{number}");
     }
     let said = |app: &App, view: &str| app.document.view_tags(view).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
-    let on = |app: &App, number: &str| of(app, number).views.iter().flat_map(|v| said(app, &v.plan)).collect::<Vec<_>>();
+    // (a drawing with the sheets it goes on on)
+    let on = |app: &App, number: &str| app.document.sheets().iter().filter(|s| { let n = app.document.title_value(s, bim_library::house::Field::Number); n == number || n.strip_prefix(number).is_some_and(|rest| number.starts_with("HSB") && rest.starts_with('-')) }).flat_map(|s| s.views.iter()).flat_map(|v| said(app, &v.plan)).collect::<Vec<_>>();
     // every kind of drawing has the marks of the elements it shows
     for (number, marks) in [("HSB-21", ["W01-1", "W12-2"]), ("HSB-23", ["DK1", "W01-3"]), ("HSB-25", ["W01-1", "B02"]), ("HSB-26", ["W11-1", "B11"])] {
         let words = on(&app, number);
@@ -557,8 +565,9 @@ fn the_whole_drawing_set_is_laid_out_in_the_office_style() {
     // the list names every sheet
     let list = on(&app, "01");
     assert!(sheets.iter().all(|s| { let s = app.document.sheet(s).unwrap(); list.iter().any(|w| w == app.document.title_value(s, bim_library::house::Field::Number)) }), "{list:?}");
-    // no view lies over another, over the edge or over the title block
+    // no view lies over another, over the edge or over the title block; every sheet is an A2
     for s in app.document.sheets() {
+        assert_eq!(s.paper, [0.594, 0.420], "{}", s.name);
         let boxes: Vec<[f64; 4]> = s.views.iter().map(|v| {
             let (lo, hi) = app.document.view_marks(&v.plan).unwrap().1.unwrap();
             let o = app.document.view_origin(&v.plan).unwrap_or_default();

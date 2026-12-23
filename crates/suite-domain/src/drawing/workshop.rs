@@ -87,6 +87,14 @@ pub struct Framed {
 /// The corners round a set of points, in order.
 pub fn hull(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut sorted = points.to_vec();
+    // points a rounding apart sideways stand straight over each other: else their order says
+    // nothing of their heights, and a real corner is left out
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for i in 1..sorted.len() {
+        if sorted[i][0] - sorted[i - 1][0] < 1e-7 {
+            sorted[i][0] = sorted[i - 1][0];
+        }
+    }
     sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     sorted.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
     if sorted.len() < 3 {
@@ -543,15 +551,16 @@ fn clear_cut(f: &Framed, k: usize) -> f64 {
 }
 
 /// Drawing `part` (of [`PARTS`]) of unit `k` (from 0) of `f`, one of `all` the framed systems of
-/// the project `about`; `named` gives a material's name. None for a part that has nothing to show.
-pub fn part(f: &Framed, all: &[Framed], k: usize, part: &str, about: &About, say: Say, named: &dyn Fn(&str) -> String) -> Option<Marks> {
+/// the project `about`; `named` gives a material's name. The unit
+/// itself (its side, its front and its level section) is drawn at 1 : `scale`. None for a part that has nothing to show.
+pub fn part(f: &Framed, all: &[Framed], k: usize, part: &str, scale: f64, about: &About, say: Say, named: &dyn Fn(&str) -> String) -> Option<Marks> {
     if k >= f.units.len() {
         return None;
     }
     let d = match part {
-        "side" => side(f, k, say),
-        "front" => front(f, k, say),
-        "level" => level(f, k, say),
+        "side" => side(f, k, scale, say),
+        "front" => front(f, k, scale, say),
+        "level" => level(f, k, scale, say),
         "space" => space(f, k)?,
         "timber" => timber(f, k, say, named),
         "units" => units(all, say),
@@ -564,8 +573,8 @@ pub fn part(f: &Framed, all: &[Framed], k: usize, part: &str, about: &About, say
 }
 
 /// The frame seen square on, from outside (a floor and a roof from above).
-fn front(f: &Framed, k: usize, say: Say) -> Sketch {
-    let mut d = Sketch::new(SCALE);
+fn front(f: &Framed, k: usize, scale: f64, say: Say) -> Sketch {
+    let mut d = Sketch::new(scale);
     let own: Vec<&Bit> = f.unit(k).collect();
     let (lo, hi) = f.spread(k);
     let outline = |p: &Bit| hull(&p.points.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>());
@@ -631,7 +640,7 @@ fn front(f: &Framed, k: usize, say: Say) -> Sketch {
     d.chain(&[lo.y, hi.y], 1, line, column(&d, n - 5.5));
     let foot = [lo.x, bottom - d.paper(next + 9.0)];
     let name = if f.stands() { say("Vooraanzicht vanaf buiten", "Front, seen from outside") } else { say("Bovenaanzicht", "Seen from above") };
-    title(&mut d, foot, name, SCALE, say);
+    title(&mut d, foot, name, scale, say);
     d
 }
 
@@ -657,8 +666,8 @@ pub fn written(rows: &[Vec<String>], say: Say) -> Vec<Vec<String>> {
 }
 
 /// The unit cut upright, its outside to the left; a floor and a roof across their joists.
-fn side(f: &Framed, k: usize, say: Say) -> Sketch {
-    let mut d = Sketch::new(SCALE);
+fn side(f: &Framed, k: usize, scale: f64, say: Say) -> Sketch {
+    let mut d = Sketch::new(scale);
     let c = clear_cut(f, k);
     let map = move |q: DVec3| DVec3::new(-q.z, q.y, q.x - c);
     // the next stud behind the cut
@@ -681,8 +690,8 @@ fn side(f: &Framed, k: usize, say: Say) -> Sketch {
 }
 
 /// The unit cut level, its outside down, as it lies under its front.
-fn level(f: &Framed, k: usize, say: Say) -> Sketch {
-    let mut d = Sketch::new(SCALE);
+fn level(f: &Framed, k: usize, scale: f64, say: Say) -> Sketch {
+    let mut d = Sketch::new(scale);
     let (lo, hi) = f.spread(k);
     // through its windows, clear of their sills and heads
     let h = lo.y + (hi.y - lo.y).min(3.0) * 0.45;
@@ -694,7 +703,7 @@ fn level(f: &Framed, k: usize, say: Say) -> Sketch {
     let line = hi.x + d.paper(8.0);
     d.chain(&ends(f.unit(k).map(|p| (-p.hi.z, -p.lo.z))), 1, line, hi.x);
     let foot = [lo.x, -hi.z - d.paper(15.0)];
-    title(&mut d, foot, say("Horizontale doorsnede", "Level section"), SCALE, say);
+    title(&mut d, foot, say("Horizontale doorsnede", "Level section"), scale, say);
     d
 }
 
@@ -970,4 +979,24 @@ pub fn sheet_list(sheets: &[[String; 4]], say: Say) -> Marks {
     let rows: Vec<Vec<String>> = std::iter::once(head).chain(sheets.iter().map(|s| s.to_vec())).collect();
     d.table([0.0, 0.0], say("Tekeninglijst", "List of drawings"), &[26.0, 92.0, 24.0, 40.0], &rows);
     d.done()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hull;
+
+    #[test]
+    fn corners_a_rounding_apart_are_all_kept() {
+        // a unit 3 m by 2.762 with studs at its ends: many points nearly over each other
+        let mut points = Vec::new();
+        for (k, y) in [0.0, 0.038, 2.762, 2.724, 1.2].into_iter().enumerate() {
+            let off = [3e-16, -2e-13, 1e-13, -4e-16, 5e-14][k];
+            points.extend([[1.8 + off, y], [4.8 - off, y], [1.838 - off, y]]);
+        }
+        let round = hull(&points);
+        assert_eq!(round.len(), 4, "{round:?}");
+        for corner in [[1.8, 0.0], [4.8, 0.0], [4.8, 2.762], [1.8, 2.762]] {
+            assert!(round.iter().any(|q| (q[0] - corner[0]).abs() < 1e-6 && (q[1] - corner[1]).abs() < 1e-6), "{corner:?} not in {round:?}");
+        }
+    }
 }

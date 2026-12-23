@@ -2049,15 +2049,16 @@ pub mod systems {
     fn a_frame_is_set_by_its_plates_its_header_and_its_units() {
         let mut app = App::default();
         let _ = app.system_update(SystemMessage::Pick("system.timber-frame-140".into()));
-        assert_eq!((app.system_view.shown(), picked(&app).members.framing), (SystemGroup::TimberFrame, Some(Framing::PLATES.with_unit(3.3).between_studs())));
+        assert_eq!((app.system_view.shown(), picked(&app).members.framing), (SystemGroup::TimberFrame, Some(Framing::PLATES.with_unit(3.3))));
         // a double top plate, a header of 240, units of 6 m; left empty, a frame in one piece
         let _ = app.system_update(SystemMessage::Plates(Part::Face, true, 2));
         typed(&mut app, Part::Face, Size::Header, "240");
         typed(&mut app, Part::Face, Size::Unit, "6000");
-        assert_eq!(picked(&app).members.framing, Some(Framing { bottom_plates: 1, top_plates: 2, header: 0.24, unit: Some(6.0), ..Framing::PLATES.between_studs() }));
-        // its top plates over the end studs instead of between them
+        assert_eq!(picked(&app).members.framing, Some(Framing { bottom_plates: 1, top_plates: 2, header: 0.24, unit: Some(6.0), ..Framing::PLATES }));
+        // its top plates between the end studs instead of over them, and back
+        let _ = app.system_update(SystemMessage::TopBetween(Part::Face, true));
+        assert!(picked(&app).members.framing.unwrap().top_between);
         let _ = app.system_update(SystemMessage::TopBetween(Part::Face, false));
-        assert!(!picked(&app).members.framing.unwrap().top_between);
         typed(&mut app, Part::Face, Size::Unit, " ");
         assert_eq!(picked(&app).members.framing.unwrap().unit, None);
         // members on the grid's lines have no framing; framed again, plates of one

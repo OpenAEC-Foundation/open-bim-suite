@@ -30,6 +30,8 @@ struct Item {
     crop: Rect,
     scale: f64,
     room: [f64; 4],
+    /// Whether it has a title under it; a table and a workshop drawing say themselves what they are.
+    title: bool,
 }
 
 impl Item {
@@ -39,6 +41,10 @@ impl Item {
     }
 }
 
+/// The paper of the sheets of a set: A2, landscape (metres).
+const A2: [f64; 2] = crate::document::PAPERS[2].1;
+/// The scales the drawings of a prefab unit can have, the first it fits at.
+const UNIT_SCALES: [f64; 3] = [workshop::SCALE, 25.0, 50.0];
 /// The room between two views on a sheet (metres).
 const GAP: f64 = 0.010;
 /// How far the plans of a set cut above their level (metres): under the plates of a low wall that
@@ -172,45 +178,53 @@ impl App {
         self.document.set_view_layers(view, bars);
     }
 
-    /// A sheet of the set with `items` on it in rows, on the smallest paper they fit on.
-    fn office_sheet(&mut self, number: &str, name: &str, items: &[Item]) -> String {
-        let sheet = self.document.add_sheet(name);
-        self.document.set_title_value(&sheet, Field::Number, number.to_string());
-        let sizes: Vec<[f64; 2]> = items.iter().map(Item::size).collect();
-        let mut at = Vec::new();
-        // (a long A1 before an A0, which would stay half empty)
-        let papers = crate::document::PAPERS.map(|p| p.1);
-        for paper in papers[1..4].iter().copied().chain([[1.189, 0.594], papers[4], [1.6, 0.841], [2.4, 0.841]]) {
-            self.document.set_paper(&sheet, paper);
-            let ((lo, hi), block) = self.office_area(paper);
-            if let Some(found) = [GAP, GAP / 2.0].into_iter().find_map(|gap| rows(&sizes, lo, hi, block, gap)) {
-                at = found;
-                break;
+    /// The sheets of the set with `items` on them in rows: as many on an A2 as fit, the others on
+    /// the sheets after it, numbered on ("HSB-21", "HSB-21-2"). Only a view that is larger than an
+    /// A2 by itself gets a larger paper.
+    fn sheets_with(&mut self, number: &str, name: &str, items: &[Item]) -> Vec<String> {
+        let mut sheets = Vec::new();
+        let mut left = items;
+        while !left.is_empty() {
+            let n = sheets.len() + 1;
+            let sheet = self.document.add_sheet(&if n > 1 { format!("{name} ({n})") } else { name.to_string() });
+            self.document.set_title_value(&sheet, Field::Number, if n > 1 { format!("{number}-{n}") } else { number.to_string() });
+            let sizes: Vec<[f64; 2]> = left.iter().map(Item::size).collect();
+            let on = |app: &mut Self, paper: [f64; 2], count: usize| {
+                app.document.set_paper(&sheet, paper);
+                let ((lo, hi), block) = app.office_area(&sheet, paper);
+                [GAP, GAP / 2.0].into_iter().find_map(|gap| rows(&sizes[..count], lo, hi, block, gap))
+            };
+            // (a long A1 before an A0, which would stay half empty)
+            let papers = crate::document::PAPERS.map(|p| p.1);
+            let at = (1..=left.len()).rev().find_map(|count| on(self, A2, count))
+                .or_else(|| [papers[3], [1.189, 0.594], papers[4], [1.6, 0.841], [2.4, 0.841]].into_iter().find_map(|paper| on(self, paper, 1)))
+                .unwrap_or_else(|| vec![[0.03, 0.4]]);
+            let (here, after) = left.split_at(at.len());
+            for (item, at) in here.iter().zip(at) {
+                self.office_place(&sheet, item, at);
             }
+            left = after;
+            sheets.push(sheet);
         }
-        for (k, item) in items.iter().enumerate() {
-            let at = at.get(k).copied().unwrap_or([0.03, 0.4]);
-            self.office_place(&sheet, item, at, true);
-        }
-        sheet
+        sheets
     }
 
-    /// The area of a sheet that is free for drawings, and where its title block starts.
-    fn office_area(&self, paper: [f64; 2]) -> (Rect, [f64; 2]) {
+    /// The area of `sheet` that is free for drawings on `paper`, and where its title block starts.
+    fn office_area(&self, sheet: &str, paper: [f64; 2]) -> (Rect, [f64; 2]) {
         let wide = self.placement_area(paper);
-        let block = self.document.sheets().last().map(|s| crate::title_block::title_block(&self.document, s, &self.house).bounds).unwrap_or_default();
+        let block = self.document.sheet(sheet).map(|s| crate::title_block::title_block(&self.document, s, &self.house).bounds).unwrap_or_default();
         (([wide.0[0].max(0.022), 0.022], [wide.1[0], wide.1[1]]), [block[0][0] - 0.004, block[1][1].max(wide.0[1]) + 0.004])
     }
 
-    /// Puts a view on a sheet with the upper left corner of its room at `at`; with its title under it.
-    fn office_place(&mut self, sheet: &str, item: &Item, at: [f64; 2], title: bool) {
+    /// Puts a view on a sheet with the upper left corner of its room at `at`.
+    fn office_place(&mut self, sheet: &str, item: &Item, at: [f64; 2]) {
         let Some(i) = self.document.place_plan(sheet, &item.view) else { return };
         let (lo, hi) = item.crop;
         let size = [(hi[0] - lo[0]) / item.scale, (hi[1] - lo[1]) / item.scale];
         self.document.set_scale(sheet, i, item.scale);
         self.document.put_placed(sheet, i, [at[0] + item.room[0] + size[0] / 2.0, at[1] - item.room[3] - size[1] / 2.0]);
-        self.document.set_placed_title(sheet, i, Some(title));
-        if title {
+        self.document.set_placed_title(sheet, i, Some(item.title));
+        if item.title {
             self.document.set_placed_title_type(sheet, i, OFFICE_TITLE);
             self.document.move_placed_title(sheet, i, [0.0, 0.010 - item.room[1]]);
         }
@@ -237,8 +251,13 @@ impl App {
 
     /// The sheet of part `kind` of the set, when the project has it.
     fn sheet_of_set(&self, kind: &str) -> Option<String> {
+        self.sheets_of_set(kind).into_iter().next()
+    }
+
+    /// The sheets with views of `kind` of the set, in their order.
+    fn sheets_of_set(&self, kind: &str) -> Vec<String> {
         let of = |view: &str| { let p = self.document.view_presentation(view); p["workshop"]["set"] == kind || p["schedule"]["set"] == kind };
-        self.document.sheets().iter().find(|s| s.views.iter().any(|v| of(&v.plan))).map(|s| s.path.clone())
+        self.document.sheets().iter().filter(|s| s.views.iter().any(|v| of(&v.plan))).map(|s| s.path.clone()).collect()
     }
 
     /// A view that is a table of the project, of `kind` ("timber", "sheets").
@@ -251,7 +270,7 @@ impl App {
         self.tag_plans();
         let crop = self.document.view_marks(&view)?.1?;
         self.office_origin(&view, crop);
-        Some(Item { view, crop, scale: 1.0, room: [0.0; 4] })
+        Some(Item { view, crop, scale: 1.0, room: [0.0; 4], title: false })
     }
 
     /// Has a view stand on its sheets by the middle of what it shows.
@@ -274,20 +293,17 @@ impl App {
         let crop = (made.lo, made.hi);
         self.document.set_crop(&view, Some(crop));
         self.office_origin(&view, crop);
-        Some(Item { view, crop, scale, room: [0.0; 4] })
+        Some(Item { view, crop, scale, room: [0.0; 4], title: false })
     }
 
     /// A sheet of parts of the substructure, which say themselves what they are.
-    fn base_sheet(&mut self, base: &Base, number: &str, name: &str, parts: &[String], l: Language) -> String {
-        if let Some(there) = self.sheet_of_set(number) {
+    fn base_sheets(&mut self, base: &Base, number: &str, name: &str, parts: &[String], l: Language) -> Vec<String> {
+        let there = self.sheets_of_set(number);
+        if !there.is_empty() {
             return there;
         }
         let items: Vec<Item> = parts.iter().filter_map(|p| self.office_base(base, p, number, l)).collect();
-        let sheet = self.office_sheet(number, name, &items);
-        for k in 0..items.len() {
-            self.document.set_placed_title(&sheet, k, Some(false));
-        }
-        sheet
+        self.sheets_with(number, name, &items)
     }
 
     /// Makes views and sheets in one go (`make` gives the sheets): one step to take back.
@@ -338,14 +354,14 @@ impl App {
         let front_page = self.sheet_of_set("cover").unwrap_or_else(|| {
             let sheet = self.document.add_sheet(l.text("Voorblad", "Front page"));
             self.document.set_title_value(&sheet, Field::Number, "00".into());
-            self.document.set_paper(&sheet, [0.297, 0.420]);
+            self.document.set_paper(&sheet, A2);
             sheet
         });
         sheets.push(front_page.clone());
         let list = self.sheet_of_set("sheets").unwrap_or_else(|| {
             let sheet = self.document.add_sheet(l.text("Tekeninglijst", "List of drawings"));
             self.document.set_title_value(&sheet, Field::Number, "01".into());
-            self.document.set_paper(&sheet, [0.297, 0.420]);
+            self.document.set_paper(&sheet, A2);
             sheet
         });
         sheets.push(list.clone());
@@ -400,11 +416,11 @@ impl App {
                 let mut heights: Vec<f64> = facing.iter().flat_map(|f| [f.origin.z, f.place(DVec3::Y * f.height).z]).chain([all_hi.z]).collect();
                 heights.sort_by(f64::total_cmp);
                 self.office_chain(&view, style, &heights.iter().map(|z| DVec2::new(crop.0[0], *z)).collect::<Vec<_>>());
-                items.push(Item { view, crop, scale: 50.0, room: [0.014, 0.030, 0.034, 0.012] });
+                items.push(Item { view, crop, scale: 50.0, room: [0.014, 0.030, 0.034, 0.012], title: true });
             }
-            sheets.push(self.office_sheet("HSB-21", word("Gevelaanzichten", "Elevations"), &items));
+            sheets.extend(self.sheets_with("HSB-21", word("Gevelaanzichten", "Elevations"), &items));
         } else {
-            sheets.extend(self.sheet_of_set("elevations"));
+            sheets.extend(self.sheets_of_set("elevations"));
         }
 
         // the fragments of the façades and the section
@@ -436,18 +452,18 @@ impl App {
                 let mut storeys: Vec<f64> = over.iter().map(|o| o.origin.z).chain([top]).collect();
                 storeys.sort_by(f64::total_cmp);
                 self.office_chain(&view, style, &storeys.iter().map(|y| DVec2::new(crop.0[0] - 0.15, *y)).collect::<Vec<_>>());
-                items.push(Item { view, crop, scale: 20.0, room: [0.026, 0.018, 0.012, 0.004] });
+                items.push(Item { view, crop, scale: 20.0, room: [0.026, 0.018, 0.012, 0.004], title: true });
             }
             let name = word("Doorsnede A-A", "Section A-A");
             if let Some(view) = self.document.add_section_of(SectionKind::Section, name, from.to_array(), to.to_array(), 4.0) {
                 let crop = ([0.4, foot], [(to - from).length() - 0.4, all_hi.z + 0.5]);
                 self.office_view(&view, 50.0, crop, json!({ "set": "fragments", "main": true }), true, json!(false));
-                items.push(Item { view: view.clone(), crop, scale: 50.0, room: [0.014, 0.018, 0.034, 0.012] });
+                items.push(Item { view: view.clone(), crop, scale: 50.0, room: [0.014, 0.018, 0.034, 0.012], title: true });
                 section = Some(view);
             }
-            sheets.push(self.office_sheet("HSB-22", word("Gevelfragmenten en doorsnede", "Façade fragments and section"), &items));
+            sheets.extend(self.sheets_with("HSB-22", word("Gevelfragmenten en doorsnede", "Façade fragments and section"), &items));
         } else {
-            sheets.extend(self.sheet_of_set("fragments"));
+            sheets.extend(self.sheets_of_set("fragments"));
         }
 
         // the building in space, from its front and from its back, with its timber
@@ -463,15 +479,12 @@ impl App {
                 let crop = ([lo.x - 0.3, lo.y - 0.4], [hi.x + 0.3, hi.y + 0.4]);
                 self.office_view(&view, 50.0, crop, json!({ "set": "space" }), false, json!(false));
                 self.without_bars(&view);
-                items.push(Item { view, crop, scale: 50.0, room: [0.0, 0.014, 0.0, 0.0] });
+                items.push(Item { view, crop, scale: 50.0, room: [0.0, 0.014, 0.0, 0.0], title: true });
             }
             let mut table = self.office_table("timber", word("Houtstaat", "Timber list"));
-            let sheet = self.office_sheet("HSB-23", word("3D-blok en hoeveelheden", "3D block and quantities"), &table.take().into_iter().chain(items).collect::<Vec<_>>());
-            // a table says itself what it is
-            self.document.set_placed_title(&sheet, 0, Some(false));
-            sheets.push(sheet);
+            sheets.extend(self.sheets_with("HSB-23", word("3D-blok en hoeveelheden", "3D block and quantities"), &table.take().into_iter().chain(items).collect::<Vec<_>>()));
         } else {
-            sheets.extend(self.sheet_of_set("space"));
+            sheets.extend(self.sheets_of_set("space"));
         }
 
         // the floor plans, made before the details are taken from the first of them
@@ -507,7 +520,7 @@ impl App {
                 self.office_chain(&view, style, &stations.iter().map(|x| at(*x, 0.75)).collect::<Vec<_>>());
                 self.office_chain(&view, style, &[at(first, 1.15), at(last, 1.15)]);
             }
-            plans.push((name, Item { view, crop, scale: 50.0, room: [0.016, 0.026, 0.016, 0.016] }));
+            plans.push((name, Item { view, crop, scale: 50.0, room: [0.016, 0.026, 0.016, 0.016], title: true }));
         }
 
         // the details
@@ -530,20 +543,20 @@ impl App {
                 };
                 let room = DETAIL_ROOM.map(|r| r * 5.0);
                 self.office_view(&view, 5.0, crop, json!({ "set": "details", "code": code, "room": room }), false, json!(false));
-                items.push(Item { view, crop, scale: 5.0, room: [DETAIL_ROOM[0], DETAIL_ROOM[1] + 0.012, DETAIL_ROOM[2], DETAIL_ROOM[3]] });
+                items.push(Item { view, crop, scale: 5.0, room: [DETAIL_ROOM[0], DETAIL_ROOM[1] + 0.012, DETAIL_ROOM[2], DETAIL_ROOM[3]], title: true });
             }
             if !items.is_empty() {
-                sheets.push(self.office_sheet("HSB-24", word("Montagedetails", "Assembly details"), &items));
+                sheets.extend(self.sheets_with("HSB-24", word("Montagedetails", "Assembly details"), &items));
             }
         } else {
-            sheets.extend(self.sheet_of_set("details"));
+            sheets.extend(self.sheets_of_set("details"));
         }
         for (k, (level, ..)) in levels.iter().enumerate() {
             match self.sheet_of_set(&format!("plan {level}")) {
                 Some(there) => sheets.push(there),
                 None if !plans.is_empty() => {
                     let (name, item) = plans.remove(0);
-                    sheets.push(self.office_sheet(&format!("HSB-{}", 25 + k), &name, &[item]));
+                    sheets.extend(self.sheets_with(&format!("HSB-{}", 25 + k), &name, &[item]));
                 }
                 None => {}
             }
@@ -551,38 +564,40 @@ impl App {
         if let Some(there) = self.sheet_of_set("totals") {
             sheets.push(there);
         } else if let Some(item) = self.office_table("totals", word("Hoeveelhedenstaat", "Quantities")) {
-            let sheet = self.office_sheet("HV-01", word("Hoeveelhedenstaat", "Quantities"), &[item]);
-            self.document.set_placed_title(&sheet, 0, Some(false));
-            sheets.push(sheet);
+            sheets.extend(self.sheets_with("HV-01", word("Hoeveelhedenstaat", "Quantities"), &[item]));
         }
         sheets.extend(self.office_element_sheets(&[], l));
-        self.document.set_paper(&list, [0.297, 0.420]);
+        self.document.set_paper(&list, A2);
         if self.document.sheet(&list).is_some_and(|s| s.views.is_empty()) {
             if let Some(item) = self.office_table("sheets", word("Tekeninglijst", "List of drawings")) {
-                let ((lo, hi), _) = self.office_area([0.297, 0.420]);
-                self.office_place(&list, &item, [lo[0], hi[1]], false);
+                let ((lo, hi), _) = self.office_area(&list, A2);
+                self.office_place(&list, &item, [lo[0], hi[1]]);
             }
         }
-        // the front page: what the book holds, and the building under it
+        // the front page: what the book holds, and the building to its right
         if self.document.sheet(&front_page).is_some_and(|s| s.views.is_empty()) {
             if let Some(item) = self.office_table("cover", word("Voorblad", "Front page")) {
-                let ((lo, hi), _) = self.office_area([0.297, 0.420]);
-                let high = item.size()[1];
-                self.office_place(&front_page, &item, [lo[0], hi[1] - 0.008], false);
+                let ((lo, hi), block) = self.office_area(&front_page, A2);
+                let from = lo[0] + item.size()[0] + GAP;
+                self.office_place(&front_page, &item, [lo[0], hi[1] - 0.008]);
                 let look = -DVec2::from_angle(0.6).rotate(out);
                 let along = -look.perp();
                 let middle = (flat(all_lo) + flat(all_hi)) / 2.0;
                 if let Some(view) = self.document.add_section_of(SectionKind::Isometric, word("3D voorblad", "3D front page"), (middle - along * 5.0 - look * 20.0).to_array(), (middle + along * 5.0 - look * 20.0).to_array(), 60.0) {
                     let lens = Lens::section(self.document.section(&view).unwrap());
                     let (a, z) = bounds(b.points().chain(ground.iter().copied()).map(|p| flat(lens.see(p))));
-                    let item = Item { view: view.clone(), crop: ([a.x - 0.1, a.y - 0.1], [z.x + 0.1, z.y + 0.1]), scale: 75.0, room: [0.0; 4] };
-                    self.document.set_view_scale(&view, 75.0);
+                    let crop = ([a.x - 0.1, a.y - 0.1], [z.x + 0.1, z.y + 0.1]);
+                    // as large as there is room for over the title block
+                    let fits = |scale: &f64| (crop.1[0] - crop.0[0]) / scale <= hi[0] - from && (crop.1[1] - crop.0[1]) / scale <= hi[1] - 0.008 - block[1];
+                    let scale = [50.0, 75.0, 100.0, 200.0].into_iter().find(fits).unwrap_or(500.0);
+                    let item = Item { view: view.clone(), crop, scale, room: [0.0; 4], title: false };
+                    self.document.set_view_scale(&view, scale);
                     self.without_bars(&view);
                     self.document.set_view_presentation(&view, json!({ "workshop": { "set": "cover", "bare": true }, "grids": false, "section_marks": false, "sheet_caption": false, "drawingStyle": { "hatched": false, "cut_mm": 0.3, "beyond_mm": 0.13 } }));
                     self.document.set_crop(&view, Some(item.crop));
                     self.office_origin(&view, item.crop);
                     let wide = item.size()[0];
-                    self.office_place(&front_page, &item, [(lo[0] + hi[0] - wide) / 2.0, hi[1] - 0.008 - high - 0.012], false);
+                    self.office_place(&front_page, &item, [(from + hi[0] - wide) / 2.0, hi[1] - 0.008]);
                 }
             }
         }
@@ -596,15 +611,16 @@ impl App {
         let word = |nl: &'static str, en: &'static str| l.text(nl, en);
         let names = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
         let each: Vec<String> = base.beams().iter().flat_map(|(c, _)| [format!("beam:{}", c.name), format!("cut:{}", c.name)]).collect();
-        let mut sheets = vec![
-            self.base_sheet(base, "OB-11", word("Fundering", "Foundation"), &names(&["beams", "notes"]), l),
-            self.base_sheet(base, "OB-12", word("Begane-grondvloer", "Ground floor"), &names(&["floor"]), l),
-            self.base_sheet(base, "OB-13", word("Wapening funderingsbalken", "Reinforcement of the ground beams"), &each, l),
-            self.base_sheet(base, "OB-14", word("Wapening begane-grondvloer", "Reinforcement of the ground floor"), &names(&["nets-bottom", "nets-top"]), l),
-        ];
+        let mut sheets = [
+            self.base_sheets(base, "OB-11", word("Fundering", "Foundation"), &names(&["beams", "notes"]), l),
+            self.base_sheets(base, "OB-12", word("Begane-grondvloer", "Ground floor"), &names(&["floor"]), l),
+            self.base_sheets(base, "OB-13", word("Wapening funderingsbalken", "Reinforcement of the ground beams"), &each, l),
+            self.base_sheets(base, "OB-14", word("Wapening begane-grondvloer", "Reinforcement of the ground floor"), &names(&["nets-bottom", "nets-top"]), l),
+        ].concat();
         // the beams a section cuts across, each with the floor and what stands on it
-        if let Some(there) = self.sheet_of_set("base details") {
-            sheets.push(there);
+        let there = self.sheets_of_set("base details");
+        if !there.is_empty() {
+            sheets.extend(there);
         } else {
             let mut items = Vec::new();
             let front = b.front();
@@ -639,79 +655,106 @@ impl App {
                     let Some(view) = self.document.add_section_of(SectionKind::Section, &format!("{code}  {what}"), from.to_array(), to.to_array(), 0.35) else { continue };
                     let crop = ([s - 0.55, low - 0.13], [s + 0.6, high + 0.25 + 0.35]);
                     self.office_view(&view, 10.0, crop, json!({ "set": "base details", "code": code, "room": DETAIL_ROOM.map(|r| r * 10.0) }), false, json!(false));
-                    items.push(Item { view, crop, scale: 10.0, room: [DETAIL_ROOM[0], DETAIL_ROOM[1] + 0.012, DETAIL_ROOM[2], DETAIL_ROOM[3]] });
+                    items.push(Item { view, crop, scale: 10.0, room: [DETAIL_ROOM[0], DETAIL_ROOM[1] + 0.012, DETAIL_ROOM[2], DETAIL_ROOM[3]], title: true });
                 }
             }
             if !items.is_empty() {
-                sheets.push(self.office_sheet("OB-15", word("Details onderbouw", "Substructure details"), &items));
+                sheets.extend(self.sheets_with("OB-15", word("Details onderbouw", "Substructure details"), &items));
             }
         }
-        sheets.push(self.base_sheet(base, "OB-16", word("Onderbouw in 3D", "Substructure in 3D"), &names(&["blocks", "space"]), l));
-        sheets.push(self.base_sheet(base, "OB-17", word("Buigstaat en betonstaat", "Bar schedule and concrete"), &names(&["bars", "concrete"]), l));
+        sheets.extend(self.base_sheets(base, "OB-16", word("Onderbouw in 3D", "Substructure in 3D"), &names(&["blocks", "space"]), l));
+        sheets.extend(self.base_sheets(base, "OB-17", word("Buigstaat en betonstaat", "Bar schedule and concrete"), &names(&["bars", "concrete"]), l));
         sheets
     }
 
     /// The sheets of the prefab units of `only` (of all when none are named), laid out by the
-    /// project's template for them ([`bim_library::template::UNIT_SHEET`]). One that has its sheet
-    /// keeps it.
+    /// project's template for them ([`bim_library::template::UNIT_SHEET`]), on A2. A unit too long
+    /// for the template at 1 : 20 is drawn at 1 : 25, or its lists stand on a second sheet. One
+    /// that has its sheets keeps them.
     pub fn office_element_sheets(&mut self, only: &[ElementId], l: Language) -> Vec<String> {
         let all = Framed::all(&self.modeller.model);
         let say = |nl: &'static str, en: &'static str| l.text(nl, en);
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         // what stands on the sheet, by the project's template for it
         let layout = self.library.template_known(bim_library::template::UNIT_SHEET).and_then(|t| t.sheet.clone()).unwrap_or_default();
-        let cells: Vec<(usize, usize, &str)> = layout.rows.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate().filter_map(move |(c, part)| Some((r, c, unit_part(*part)?)))).collect();
+        let cells: Vec<(usize, usize, &'static str)> = layout.rows.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate().filter_map(move |(c, part)| Some((r, c, unit_part(*part)?)))).collect();
         let about = workshop::About { address: layout.address.clone(), ..Default::default() };
         let mut sheets = Vec::new();
         for f in all.iter().filter(|f| only.is_empty() || only.contains(&f.id)) {
             let Some(level) = f.level.clone().or_else(|| self.document.levels().first().map(|v| v.path.clone())) else { continue };
             for k in 0..f.units.len() {
-                let there = self.document.sheets().iter().find(|s| s.views.iter().any(|v| {
+                let there: Vec<String> = self.document.sheets().iter().filter(|s| s.views.iter().any(|v| {
                     let of = &self.document.view_presentation(&v.plan)["schedule"];
                     of["of"] == "element" && of["element"] == f.id.0 && of["unit"] == k + 1
-                }));
-                if let Some(there) = there {
-                    sheets.push(there.path.clone());
+                })).map(|s| s.path.clone()).collect();
+                if !there.is_empty() {
+                    sheets.extend(there);
                     continue;
                 }
                 let named = |key: &str| self.library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
-                let made: Vec<(&str, f64, Rect)> = cells.iter().filter_map(|&(_, _, part)| {
-                    let scale = match part { "side" | "front" | "level" => workshop::SCALE, "space" => workshop::SPACE_SCALE, _ => 1.0 };
-                    workshop::part(f, &all, k, part, &about, &say, &named).map(|m| (part, scale, (m.lo, m.hi)))
-                }).collect();
-                if made.is_empty() {
+                if cells.is_empty() {
                     continue;
                 }
                 let mark = f.mark(k);
-                let sheet = self.document.add_sheet(&format!("{} {mark}", say("Element", "Element")));
+                let title = format!("{} {mark}", say("Element", "Element"));
+                let sheet = self.document.add_sheet(&title);
                 self.document.set_title_value(&sheet, Field::Number, mark.clone());
-                // what each part takes in, on paper from its own origin
-                let boxes: Vec<(usize, usize, &str, Rect)> = cells.iter().filter_map(|&(row, column, part)| {
-                    let (_, scale, (lo, hi)) = made.iter().find(|m| m.0 == part)?;
-                    Some((row, column, part, (lo.map(|v| v / scale), hi.map(|v| v / scale))))
-                }).collect();
-                let mut spots: Vec<(&str, [f64; 2])> = Vec::new();
-                for (_, paper) in crate::document::PAPERS.iter().skip(2) {
-                    self.document.set_paper(&sheet, *paper);
-                    let (area, block) = self.office_area(*paper);
-                    let clear;
-                    (spots, clear) = unit_spots(&boxes, area, block);
-                    if clear {
-                        break;
+                self.document.set_paper(&sheet, A2);
+                let (area, block) = self.office_area(&sheet, A2);
+                // what each part takes in at a scale, in the model and on paper from its own origin
+                let made = |unit: f64| -> Vec<(usize, usize, &'static str, f64, Rect)> {
+                    cells.iter().filter_map(|&(row, column, part)| {
+                        let scale = match part { "side" | "front" | "level" => unit, "space" => workshop::SPACE_SCALE, _ => 1.0 };
+                        workshop::part(f, &all, k, part, scale, &about, &say, &named).map(|m| (row, column, part, scale, (m.lo, m.hi)))
+                    }).collect()
+                };
+                let paper = |parts: &[(usize, usize, &'static str, f64, Rect)], on: &dyn Fn(&str) -> bool| -> Vec<(usize, usize, &'static str, Rect)> {
+                    parts.iter().filter(|m| on(m.2)).map(|&(row, column, part, scale, (lo, hi))| (row, column, part, (lo.map(|v| v / scale), hi.map(|v| v / scale)))).collect()
+                };
+                // all of it on one sheet as the template says; else the lists on a second one, the
+                // level section with them where it finds no room under the front
+                let whole = |unit: f64| {
+                    let parts = made(unit);
+                    let (spots, clear) = unit_spots(&paper(&parts, &|_| true), area, block);
+                    clear.then_some((parts, vec![spots]))
+                };
+                let apart = |unit: f64| {
+                    let parts = made(unit);
+                    [&["side", "front", "level", "code"][..], &["side", "front", "code"]].into_iter().find_map(|first| {
+                        let (spots, clear) = unit_spots(&paper(&parts, &|p| first.contains(&p)), area, block);
+                        let rest = paper(&parts, &|p| p == "code" || !first.contains(&p));
+                        let sizes: Vec<[f64; 2]> = rest.iter().map(|(.., (a, b))| [b[0] - a[0], b[1] - a[1]]).collect();
+                        let at = rows(&sizes, area.0, area.1, block, GAP)?;
+                        clear.then(|| (parts.clone(), vec![spots, rest.iter().map(|r| r.2).zip(at).collect()]))
+                    })
+                };
+                let [large, middle, small] = UNIT_SCALES;
+                let found = whole(large).or_else(|| whole(middle)).or_else(|| apart(large)).or_else(|| apart(middle)).or_else(|| whole(small)).or_else(|| apart(small));
+                // (a unit larger than that stands on its sheet as the template says)
+                let (parts, places) = found.unwrap_or_else(|| {
+                    let parts = made(small);
+                    let spots = unit_spots(&paper(&parts, &|_| true), area, block).0;
+                    (parts, vec![spots])
+                });
+                for (n, spots) in places.into_iter().filter(|p| !p.is_empty()).enumerate() {
+                    let sheet = if n == 0 { sheet.clone() } else {
+                        let next = self.document.add_sheet(&format!("{title} ({})", n + 1));
+                        self.document.set_title_value(&next, Field::Number, format!("{mark} ({})", n + 1));
+                        self.document.set_paper(&next, A2);
+                        next
+                    };
+                    for (part, at) in spots {
+                        let Some(&(.., scale, crop)) = parts.iter().find(|m| m.2 == part) else { continue };
+                        let Some(view) = self.document.add_plan_of(&level, PlanKind::Floor, "") else { continue };
+                        self.document.set_view_name(&view, &format!("{mark} {part}"));
+                        self.document.set_view_scale(&view, scale);
+                        let origin = [(crop.0[0] + crop.1[0]) / 2.0, (crop.0[1] + crop.1[1]) / 2.0];
+                        self.document.set_view_presentation(&view, json!({ "schedule": { "of": "element", "element": f.id.0, "unit": k + 1, "part": part }, "origin": origin, "grids": false, "section_marks": false, "sheet_caption": false }));
+                        self.document.set_crop(&view, Some(crop));
+                        self.office_place(&sheet, &Item { view, crop, scale, room: [0.0; 4], title: false }, at);
                     }
+                    sheets.push(sheet);
                 }
-                let of = |part: &str| made.iter().find(|m| m.0 == part).map(|m| (m.1, m.2));
-                for (part, at) in spots {
-                    let Some((scale, crop)) = of(part) else { continue };
-                    let Some(view) = self.document.add_plan_of(&level, PlanKind::Floor, "") else { continue };
-                    self.document.set_view_name(&view, &format!("{mark} {part}"));
-                    self.document.set_view_scale(&view, scale);
-                    let origin = [(crop.0[0] + crop.1[0]) / 2.0, (crop.0[1] + crop.1[1]) / 2.0];
-                    self.document.set_view_presentation(&view, json!({ "schedule": { "of": "element", "element": f.id.0, "unit": k + 1, "part": part }, "origin": origin, "grids": false, "section_marks": false, "sheet_caption": false }));
-                    self.document.set_crop(&view, Some(crop));
-                    self.office_place(&sheet, &Item { view, crop, scale, room: [0.0; 4] }, at, false);
-                }
-                sheets.push(sheet);
             }
         }
         self.tag_plans();
