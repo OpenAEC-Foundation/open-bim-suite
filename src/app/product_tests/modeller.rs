@@ -6484,6 +6484,61 @@ pub mod take_over {
         assert_eq!(app.modeller.taken.len(), 1);
     }
 
+    /// The house with grid lines A (along its wall 7) and 1 (across it).
+    fn house_on_grids() -> Arc<Model> {
+        let mut model = Arc::try_unwrap(house()).unwrap();
+        let line = |name: &str, a: [f32; 3], b: [f32; 3]| crate::model::GridLine { name: name.into(), a, b };
+        model.project.grids = vec![line("A", [-1.0, 0.0, 0.0], [7.0, 0.0, 0.0]), line("1", [0.0, -1.0, 0.0], [0.0, 5.0, 0.0])];
+        Arc::new(model)
+    }
+
+    #[test]
+    fn the_grid_lines_of_the_file_come_with_the_first_wall_taken_over_and_only_once() {
+        use glam::DVec2;
+        let mut app = App::default();
+        app.set_model(house_on_grids());
+        app.modeller.in_modeller = true;
+        select(&mut app, 7);
+        let source = app.source_gripped().expect("a wall to take over");
+        assert!(app.take_over(source).is_some());
+        let grids: Vec<(String, DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.name.clone(), g.start, g.end)).collect();
+        assert_eq!(grids, vec![("A".to_string(), DVec2::new(-1.0, 0.0), DVec2::new(7.0, 0.0)), ("1".to_string(), DVec2::new(0.0, -1.0), DVec2::new(0.0, 5.0))]);
+        // a second time adds none
+        app.take_grids_over(&grids);
+        assert_eq!(app.modeller.model.grids().len(), 2);
+    }
+
+    #[test]
+    fn a_wall_of_a_file_that_was_moved_and_turned_is_taken_over_where_the_scene_shows_it_with_its_grid_lines() {
+        use glam::DVec2;
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("C:/work/site.ifc"), "IFC", vec![boxed(1, [-20.0, -20.0, -1.0], [-19.0, -19.0, 0.0])])));
+        app.add_model(house_on_grids());
+        app.models[1].placed.moved = DVec3::new(10.0, 5.0, 1.5);
+        app.models[1].placed.turned = 90.0;
+        app.replace_models();
+        app.modeller.in_modeller = true;
+        let scene = app.model.clone().unwrap();
+        let shown = scene.element_with_key(ElementKey { model: 1, source: 7 }).unwrap();
+        let mesh = scene.element_bounds(shown).unwrap();
+        let line = scene.project.grids.iter().find(|g| g.name == "A").expect("the file's grid line in the scene").clone();
+        select(&mut app, shown);
+        let source = app.source_gripped().expect("a wall to take over");
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &source.shape else { panic!() };
+        // the wall's axis runs through the middle of its mesh in the scene, not where the file drew it
+        let middle = (*start + *end) / 2.0;
+        let centre = DVec2::new(f64::from(mesh.min[0] + mesh.max[0]) / 2.0, f64::from(mesh.min[1] + mesh.max[1]) / 2.0);
+        assert!(middle.distance(centre) < 1e-3, "{middle} is not {centre}");
+        assert!((start.distance(*end) - 6.0).abs() < 1e-6 && (start.x - end.x).abs() < 1e-6, "turned a quarter: along y, {start} {end}");
+        assert!((base - f64::from(mesh.min[2])).abs() < 1e-3, "{base}");
+        // and the grid lines come where the scene shows them
+        assert!(app.take_over(source).is_some());
+        let taken = app.modeller.model.grids().iter().find(|g| g.name == "A").expect("grid line A taken over").clone();
+        let shown_line = [DVec2::new(f64::from(line.a[0]), f64::from(line.a[1])), DVec2::new(f64::from(line.b[0]), f64::from(line.b[1]))];
+        assert!(taken.start.distance(shown_line[0]) < 1e-3 && taken.end.distance(shown_line[1]) < 1e-3, "{taken:?} is not {shown_line:?}");
+        assert!((taken.start.x - taken.end.x).abs() < 1e-3, "turned with the file: {taken:?}");
+    }
+
     #[test]
     fn dragging_a_wall_of_the_file_takes_it_over_and_the_project_becomes_ifcx() {
         let mut app = opened();
