@@ -810,7 +810,7 @@ mod tests {
             let axes = Axes::new(v(x, y, -0.1), DVec3::X, DVec3::Z).unwrap();
             let ring = (0..16).map(|k| glam::DVec2::from_angle(std::f64::consts::TAU * k as f64 / 16.0) * 0.06).collect();
             let hole = Solid::extrude(&Profile::new(ring, Vec::new()).unwrap(), &axes, 0.5).unwrap();
-            drilled = boolean(&drilled, &hole, BooleanOp::Difference).unwrap();
+            drilled = boolean_whole(&drilled, &hole, BooleanOp::Difference).unwrap();
         }
         // four sides, a top and a bottom with three holes each, and the walls of the holes
         assert_eq!(drilled.faces.len(), 4 + 2 + 3 * 16);

@@ -426,6 +426,9 @@ impl App {
             self.document.set_levels(step.levels.to_vec());
         }
         self.document.dimensions_3d = step.dimensions_3d.clone();
+        // the drawing sets that were there, before the sheets that show their views: one made since
+        // goes, one taken back comes again
+        self.restore_drawing_sets(&step.drawing_sets);
         // the sheets as they stood, before what is on their views: a drawing's views come and go
         // with its sheet
         let sheets = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then) || self.document.sheets_lack(then)).cloned();
@@ -440,8 +443,6 @@ impl App {
             self.more_marks.clear();
             self.boxed_marks.clear();
         }
-        // the drawing sets that were there: one made since goes, one taken back comes again
-        self.restore_drawing_sets(&step.drawing_sets);
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);

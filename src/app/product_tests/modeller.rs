@@ -166,16 +166,18 @@ pub mod cursor3d {
     }
 
     #[test]
-    fn a_fresh_cursor_is_the_base_of_a_move_and_rotate_turns_about_it_on_enter() {
+    fn enter_takes_the_cursor_as_the_base_of_a_move_and_the_centre_of_a_rotate() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 4.0, 0.0);
         app.set_model_tool(None);
         app.select_modelled(bim_core::ElementId(1));
-        // the cursor on the wall's end; Move goes from there with one click
+        // the cursor on the wall's end; Move, Enter: it goes from there with one click
         place(&mut app, 4.0, 0.0);
         app.begin_transform(TransformKind::Move);
+        assert_eq!(app.modeller.transform.as_ref().map(|t| t.points.len()), Some(0));
+        let _ = app.update(Message::MeasureFinish);
         assert_eq!(app.modeller.transform.as_ref().map(|t| t.points.len()), Some(1));
         click(&mut app, 4.0, 2.0);
         assert_eq!(ends(&app, 1), (DVec2::new(0.0, 2.0), DVec2::new(4.0, 2.0)));

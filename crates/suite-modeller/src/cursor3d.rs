@@ -7,9 +7,9 @@
 //! - **How it shows.** The ring stays face-on at any zoom. The three arms follow the model axes.
 //! - **A snap point.** Once placed (not at home), a tool's click near it lands on it.
 //! - **Fresh.** A cursor moved since it was last used is the first point of the next wall, beam
-//!   or system drawn, and the base point of the next move; that spends it. One taken
-//!   home is not fresh.
-//! - **Rotate.** Enter while Rotate waits for its centre turns about the cursor, fresh or not.
+//!   or system drawn; that spends it. One taken home is not fresh.
+//! - **Move and Rotate.** Enter while Move waits for its base point or Rotate for its centre
+//!   takes the cursor, fresh or not.
 
 use crate::ext::modeller::*;
 use crate::transform::TransformKind;
