@@ -323,6 +323,48 @@ impl Dimension {
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
     }
 
+    /// Whether it holds on to the model: an end or a point between lies on an element or a grid
+    /// line that is there. Such a dimension follows the model; a loose one stands where it was put.
+    pub fn holds_on(&self) -> bool {
+        self.references().any(|(_, a)| a.is_some_and(|a| !a.lost))
+    }
+
+    /// Moves it whole: a loose one with the points it measures. One that holds on to the model
+    /// keeps those where the model has them, and its line moves.
+    pub fn shift(&mut self, delta: [f64; 2]) {
+        if self.holds_on() {
+            return self.shift_baseline(delta);
+        }
+        if !delta.iter().all(|v| v.is_finite()) { return; }
+        let add = |q: &mut [f64; 2]| *q = [q[0] + delta[0], q[1] + delta[1]];
+        add(&mut self.from);
+        add(&mut self.to);
+        if let Some(chain) = &mut self.chain {
+            chain.baseline.iter_mut().for_each(add);
+            chain.inner.iter_mut().for_each(|(q, _)| add(q));
+        }
+    }
+
+    /// It with reference `index` at `at`, holding on to `anchor`: its line and the way it measures
+    /// stay. `None` when that point would measure nothing: it lies on another one's station.
+    pub fn with_reference(&self, index: usize, at: [f64; 2], anchor: Option<Anchor>) -> Option<Dimension> {
+        let mut refs = self.references().collect::<Vec<_>>();
+        if index >= refs.len() || !at.iter().all(|v| v.is_finite()) || self.from == self.to {
+            return None;
+        }
+        let pos = self.station(at);
+        if refs.iter().enumerate().any(|(i, (q, _))| i != index && (self.station(*q) - pos).abs() < 0.001) {
+            return None;
+        }
+        refs[index] = (at, anchor);
+        refs.sort_by(|a, b| self.station(a.0).total_cmp(&self.station(b.0)));
+        // its line stays where it is, whichever point moves
+        let mut moved = self.clone();
+        moved.shift_baseline([0.0, 0.0]);
+        moved.set_references(&refs, self.axis());
+        Some(moved)
+    }
+
     pub fn measured_ends(&self) -> [[f64; 2]; 2] {
         [self.project(self.from), self.project(self.to)]
     }
@@ -533,6 +575,26 @@ impl Document {
         true
     }
 
+    /// Adds a dimension that measures level or plumb, whichever its two points lie further
+    /// apart in: its line runs along x or along y through `from`, and what it says is how far the
+    /// points are apart that way, not the slanting distance between them. False where
+    /// [`add_dimension`](Self::add_dimension) would be, or the points are not apart that way.
+    pub fn add_linear_dimension(&mut self, view: &str, from: [f64; 2], to: [f64; 2]) -> bool {
+        let (dx, dy) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+        if !(dx.is_finite() && dy.is_finite()) || dx.max(dy) < 0.001 {
+            return false;
+        }
+        // (the axis points from the first point to the second, so its stations rise)
+        let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
+        // points that lie level or plumb already measure the same along their own line: such a
+        // dimension is the plain one, as a file gives it back
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
+        let Some((dimensions, _)) = self.marks_mut(view) else { return false };
+        dimensions.push(dimension);
+        true
+    }
+
     /// Adds an ordered chain, with one measured interval per pair of adjacent references.
     pub fn add_dimension_chain(&mut self, view: &str, points: &[[f64; 2]]) -> bool {
         let (Some(&from), Some(&to)) = (points.first(), points.last()) else { return false };
@@ -575,6 +637,15 @@ impl Document {
         let total = Dimension { from: d.from, to: d.to, style: d.style, anchors: d.anchors,
             chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new() }) };
         dims.push(total);
+        true
+    }
+
+    /// Reference `reference` of a dimension goes to `at` and holds on to `anchor` there (see
+    /// [`Dimension::with_reference`]).
+    pub fn move_dimension_reference(&mut self, view: &str, index: usize, reference: usize, at: [f64; 2], anchor: Option<Anchor>) -> bool {
+        let Some(d) = self.dimension_mut(view, index) else { return false };
+        let Some(moved) = d.with_reference(reference, at, anchor) else { return false };
+        *d = moved;
         true
     }
 
@@ -692,5 +763,55 @@ impl Document {
         }
         dimensions.remove(index);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dimension(anchor: Option<Anchor>) -> Dimension {
+        Dimension { chain: None, from: [0.0, 0.0], to: [4.0, 0.0], style: 0, anchors: [anchor, None] }
+    }
+
+    fn anchor(lost: bool) -> Option<Anchor> {
+        Some(Anchor { element: 1, point: 0, offset: [0.0; 2], lost, side: 0, grid: false })
+    }
+
+    #[test]
+    fn a_loose_dimension_moves_whole_and_one_that_holds_on_moves_its_line() {
+        for loose in [None, anchor(true)] {
+            let mut d = dimension(loose);
+            assert!(!d.holds_on());
+            d.shift([1.0, 2.0]);
+            assert_eq!((d.from, d.to), ([1.0, 2.0], [5.0, 2.0]));
+            assert_eq!(d.measured_ends(), [[1.0, 2.0], [5.0, 2.0]]);
+            // with its line put elsewhere, that goes along too
+            d.shift_baseline([0.0, 1.0]);
+            d.shift([1.0, 1.0]);
+            assert_eq!((d.from, d.measured_ends()), ([2.0, 3.0], [[2.0, 4.0], [6.0, 4.0]]));
+        }
+        let mut d = dimension(anchor(false));
+        assert!(d.holds_on());
+        d.shift([1.0, 2.0]);
+        assert_eq!((d.from, d.to), ([0.0, 0.0], [4.0, 0.0]), "the points measured stay on the model");
+        assert_eq!(d.measured_ends(), [[0.0, 2.0], [4.0, 2.0]]);
+    }
+
+    #[test]
+    fn a_point_of_a_dimension_moves_and_its_line_stays() {
+        let mut d = dimension(None);
+        d.shift_baseline([0.0, 1.0]);
+        // either end, off the line: it still measures along the line
+        let last = d.with_reference(1, [6.0, -0.5], anchor(false)).unwrap();
+        assert_eq!((last.length(), last.measured_ends()), (6.0, [[0.0, 1.0], [6.0, 1.0]]));
+        assert!(last.anchors[1].is_some());
+        let first = dimension(None).with_reference(0, [1.0, 3.0], None).unwrap();
+        assert_eq!((first.length(), first.measured_ends()), (3.0, [[1.0, 0.0], [4.0, 0.0]]));
+        // past the other end they change places; on it there is nothing to measure
+        let past = d.with_reference(0, [7.0, 0.0], None).unwrap();
+        assert_eq!((past.from, past.to), ([4.0, 0.0], [7.0, 0.0]));
+        assert!(d.with_reference(0, [4.0, 2.0], None).is_none());
+        assert!(d.with_reference(2, [5.0, 2.0], None).is_none());
     }
 }

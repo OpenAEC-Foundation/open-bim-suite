@@ -15,8 +15,11 @@
 //! - Geometry is derived from element definitions ([`element`]). Solids and meshes are never the
 //!   source of truth and never change the definitions.
 
+pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
+pub mod recess;
+pub mod void;
 pub mod datum;
 mod delta;
 pub mod element;
@@ -35,15 +38,22 @@ pub mod pile;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
+pub mod connector;
+pub mod precast;
 pub mod fitted;
+pub mod frame_joints;
 pub mod surface;
+pub mod silhouette;
 pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;
+pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
 pub use cast_in::{CastIn, CastInKind, FaceHit};
+pub use recess::Neck;
+pub use void::VoidForm;
 pub use datum::GridDef;
 pub use group::Group;
 pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
@@ -107,7 +117,8 @@ pub enum Refusal {
     NoBody,
     /// A join of this kind takes two members.
     TwoMembers,
-    /// An end plate's bolts do not fit beside the member's profile or along it.
+    /// An end plate's bolts do not fit beside the member's profile or along it, or a recess in a
+    /// slab or a wall.
     BoltsDoNotFit,
     /// A splice takes two members in one line, end to end.
     NotInLine,
@@ -168,9 +179,9 @@ impl Refusal {
             Refusal::BooleanFailed => "The cut could not be made exactly.",
             Refusal::NoBody => "A connection has no body to cut with.",
             Refusal::TwoMembers => "This join takes two members.",
-            Refusal::BoltsDoNotFit => "The bolts do not fit on the plate.",
+            Refusal::BoltsDoNotFit => "The bolts or the sizes of the connector do not fit.",
             Refusal::NotInLine => "The members do not lie in one line.",
-            Refusal::NotRectangular => "Only a rectangular section takes this reinforcement.",
+            Refusal::NotRectangular => "Only a section with square corners takes this reinforcement.",
             Refusal::BarsDoNotFit => "The bars do not fit in the section.",
             Refusal::NoLayers => "A build-up needs a layer that is not a cavity.",
             Refusal::TooManyParts => "A system would have more than 50000 parts.",

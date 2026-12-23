@@ -51,9 +51,9 @@ pub impl App {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (origin, dir) = self.screen(width, height).ray(Vec2::new(x, y));
         self.clicked = Some((self.clicked.map_or(1, |c| c.0 + 1), origin, dir));
-        // what was picked before: a click on an element of a group picks the group, unless the
-        // group was picked already (then that element alone)
-        let was = (self.modeller.in_modeller && !add && !self.modeller.model.groups().is_empty()).then(|| self.selected_modelled());
+        // what was picked before: a click on an element of a group picks the group, unless Tab went
+        // into it (then that element alone)
+        let was = (self.modeller.in_modeller && !self.modeller.model.groups().is_empty()).then(|| self.selected_modelled());
         // the one element selected before: a slab clicked again gives its area reinforcement
         let had = (self.modeller.in_modeller && !add).then(|| self.defined().map(|e| e.id)).flatten();
         // a click puts grabbed elements down
@@ -65,6 +65,15 @@ pub impl App {
             return self.register_click(x, y, width, height);
         }
         if self.rebar_point_click(x,y,width,height) { return; }
+        if self.ceiling_room_click(x, y, width, height) {
+            return;
+        }
+        if self.split_click(x, y, width, height) {
+            return;
+        }
+        if self.ramp_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height, add) {
             return;
         }
@@ -75,6 +84,9 @@ pub impl App {
             return self.offset_click(x, y, width, height);
         }
         if self.modeller.pair_edit.is_some() {
+            if self.trim_click(x, y, width, height) {
+                return;
+            }
             return self.pair_click(x, y, width, height);
         }
         if self.modeller.grid_tool {
@@ -222,7 +234,7 @@ pub impl App {
             if let Some(near) = self.element_near(x, y, width, height).and_then(|id| self.shown_modelled(id)) {
                 self.click(Some(Pickable::Element(near)), add);
                 if let Some(was) = &was {
-                    crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+                    crate::app::modeller::GroupsExt::pick_whole_group(self, was, add);
                 }
                 self.area_clicked(had, x, y, width, height);
                 return;
@@ -230,7 +242,7 @@ pub impl App {
         }
         self.click(hit.map(|(l, t, _)| pickable_at(&model, l, t)), add);
         if let Some(was) = was.as_ref().filter(|_| self.modeller.rebar_tool.is_none()) {
-            crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+            crate::app::modeller::GroupsExt::pick_whole_group(self, was, add);
         }
         if self.modeller.in_modeller && self.modeller.rebar_tool.is_none() {
             self.area_clicked(had, x, y, width, height);

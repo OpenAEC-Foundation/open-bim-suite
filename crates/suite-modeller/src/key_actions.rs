@@ -33,6 +33,7 @@ pub impl ModelKey {
             ModelKey::DrawArc => l.text("Boog", "Arc"),
             ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
             ModelKey::CreateSimilar => l.text("Vergelijkbaar maken", "Create Similar"),
+            ModelKey::SelectInstances => l.text("Alle exemplaren selecteren", "Select all instances"),
             ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
             ModelKey::Move => TransformKind::Move.label(l),
             ModelKey::Copy => TransformKind::Copy.label(l),
@@ -41,6 +42,8 @@ pub impl ModelKey {
             ModelKey::Align => TransformKind::Align.label(l),
             ModelKey::Array => TransformKind::Array.label(l),
             ModelKey::ArrayRadial => TransformKind::ArrayRadial.label(l),
+            ModelKey::Scale => TransformKind::Scale.label(l),
+            ModelKey::Split => l.text("Splitsen", "Split"),
             ModelKey::Delete => l.text("Verwijderen", "Delete"),
             ModelKey::LevelUp => l.text("Niveau hoger", "Level up"),
             ModelKey::LevelDown => l.text("Niveau lager", "Level down"),
@@ -90,6 +93,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Align => "model.align",
         ModelKey::Array => "model.array",
         ModelKey::ArrayRadial => "model.array-radial",
+        ModelKey::Scale => "model.scale",
+        ModelKey::Split => "model.split",
         ModelKey::Delete => "model.delete",
         ModelKey::ZoomAll => "camera.fit",
         ModelKey::LevelMark => "annotate.level",
@@ -101,6 +106,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Shaded => "view.solid",
         ModelKey::Group => "model.group",
         ModelKey::Ungroup => "model.ungroup",
+        ModelKey::SelectInstances => "selection.instances",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
@@ -109,31 +115,10 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
 /// alone ("WA, W"). None when no key gives it.
 pub fn aliases_of(id: &str) -> Option<String> {
     let pairs = super::keys::PAIRS.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(p, _)| p.to_ascii_uppercase());
+    let pairs = pairs.chain(super::keys::COMMANDS.iter().filter(|(_, c)| *c == id).map(|(p, _)| p.to_ascii_uppercase()));
     let singles = super::keys::SINGLE.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(c, _)| c.to_ascii_uppercase().to_string());
     let all: Vec<String> = pairs.chain(singles).collect();
     (!all.is_empty()).then(|| all.join(", "))
-}
-
-/// The Modeller's keys for the shortcuts page: each letter, pair and page key with what it does.
-pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced::Element<'a, M> {
-    use openaec_ui::design::widgets as w;
-    let mut rows = iced::widget::column![w::mono_label(look, "MODELLER")].spacing(4);
-    let keys = super::keys::SINGLE.iter().map(|(c, k)| (c.to_ascii_uppercase().to_string(), *k));
-    let pairs = super::keys::PAIRS.iter().map(|(p, k)| (p.to_ascii_uppercase(), *k));
-    let pages = [("PgUp".to_string(), ModelKey::LevelUp), ("PgDn".to_string(), ModelKey::LevelDown)];
-    for (key, command) in keys.chain(pairs).chain(pages) {
-        rows = rows.push(w::property_row(look, command.label(l), w::secondary(look, key).into()));
-    }
-    // the 3D cursor has its own gestures (see `cursor3d`)
-    let cursor = [
-        (l.text("3D-cursor plaatsen", "Place the 3D cursor"), l.text("Shift + rechtermuisknop", "Shift + right button")),
-        (l.text("3D-cursor naar de oorsprong", "3D cursor home"), "Shift+C"),
-        (l.text("Roteren om de 3D-cursor", "Rotate about the 3D cursor"), "RO, Enter"),
-    ];
-    for (what, key) in cursor {
-        rows = rows.push(w::property_row(look, what, w::secondary(look, key).into()));
-    }
-    rows.into()
 }
 
 /// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a
@@ -228,7 +213,7 @@ pub impl App {
             ModelKey::Slab => self.start_model_tool(tool(ModelTool::Slab)),
             ModelKey::Column => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Column))),
             ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
-            ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
+            ModelKey::System => self.start_system_tool(bim_library::SystemGroup::CurtainWall, ModelTool::System.label(l)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
             ModelKey::CastIn => self.set_model_tool(tool(ModelTool::CastIn)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),
@@ -252,6 +237,7 @@ pub impl App {
                 let _ = self.update(Message::NoteTool(!self.note_tool));
             }
             ModelKey::CreateSimilar => self.create_similar(l),
+            ModelKey::SelectInstances => self.select_instances(),
             ModelKey::DrawLine | ModelKey::DrawPolyline | ModelKey::DrawRectangle | ModelKey::DrawCircle | ModelKey::DrawArc | ModelKey::DrawEllipse => {
                 use crate::app::drawings::marks::DrawKind;
                 let kind = match key {
@@ -287,6 +273,8 @@ pub impl App {
                 }
             }
             ModelKey::Rotate => self.begin_transform(TransformKind::Rotate),
+            ModelKey::Scale => self.begin_transform(TransformKind::Scale),
+            ModelKey::Split => self.toggle_split(),
             ModelKey::Mirror => self.begin_transform(TransformKind::Mirror),
             ModelKey::Align => self.begin_transform(TransformKind::Align),
             // nothing to make an array of: AR draws an arc on the view, as it did before

@@ -80,10 +80,19 @@ pub enum ShapeKind {
     Circle,
     Arc,
     Ellipse,
+    /// A closed outline filled in: a region of the drawing shown as one thing.
+    Region,
+    /// A closed outline that hides what the view draws within it.
+    Mask,
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 5] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse];
+    pub const ALL: [ShapeKind; 7] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Region, ShapeKind::Mask];
+
+    /// Whether its outline is filled: in the drawing's ink, or to hide what lies under it.
+    pub fn fills(self) -> bool {
+        matches!(self, ShapeKind::Region | ShapeKind::Mask)
+    }
 
     /// Its name in IFCX (`shapes` of a view).
     pub fn key(self) -> &'static str {
@@ -93,6 +102,8 @@ impl ShapeKind {
             ShapeKind::Circle => "circle",
             ShapeKind::Arc => "arc",
             ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Region => "region",
+            ShapeKind::Mask => "mask",
         }
     }
 
@@ -149,6 +160,8 @@ impl SymbolHit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanView {
     pub orthophoto: Option<crate::raster::OrthoPhoto>,
+    /// The images laid on it by hand (a photo, a scan, a logo): each where it lies in the plan.
+    pub images: Vec<crate::raster::PlacedImage>,
     /// The IfcX path, a UUID.
     pub path: String,
     pub name: String,
@@ -194,6 +207,9 @@ pub struct PlanView {
     pub symbol_hits: Vec<SymbolHit>,
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
+    /// The pens of the lines it draws by itself, in their order: so many lines, their colour and
+    /// their width (millimetres on paper). Lines past them have the usual pen.
+    pub symbol_pens: Vec<(usize, [u8; 3], f64)>,
     pub symbol_fills: Vec<Fill>,
     /// What its colour scheme (kept in its presentation) fills and says, made again from the model
     /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes
@@ -223,7 +239,7 @@ impl SectionView {
         }
         let word = match self.kind {
             SectionKind::Section => self.name.rsplit(' ').next(),
-            SectionKind::Elevation => self.name.split(' ').next(),
+            SectionKind::Elevation | SectionKind::Isometric => self.name.split(' ').next(),
         };
         word.unwrap_or(&self.name).to_string()
     }
@@ -249,6 +265,9 @@ pub enum SectionKind {
     Section,
     /// Outside the model, looking at a side of it: it cuts nothing.
     Elevation,
+    /// The model from a corner and from above, its three directions equally long: it cuts
+    /// nothing. Its line gives the way it looks (to the left of it), as of a section.
+    Isometric,
 }
 
 impl SectionKind {
@@ -257,12 +276,17 @@ impl SectionKind {
         match self {
             SectionKind::Section => "section",
             SectionKind::Elevation => "elevation",
+            SectionKind::Isometric => "isometric",
         }
     }
 
     /// The kind named `key` in IFCX; a section for anything else.
     pub fn from_key(key: &str) -> Self {
-        if key == "elevation" { SectionKind::Elevation } else { SectionKind::Section }
+        match key {
+            "elevation" => SectionKind::Elevation,
+            "isometric" => SectionKind::Isometric,
+            _ => SectionKind::Section,
+        }
     }
 }
 
@@ -308,6 +332,27 @@ pub struct SectionView {
     pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
+    /// What it says and draws by itself, made again from the model with every change.
+    pub own: OwnMarks,
+}
+
+/// Plans, sections and sheets that were made in one go: a drawing set (see
+/// [`Document::take_pages`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pages {
+    pub plans: Vec<PlanView>,
+    pub sections: Vec<SectionView>,
+    pub sheets: Vec<Sheet>,
+}
+
+/// What a section or an elevation says and draws by itself: its texts, its lines with their pens
+/// (as [`PlanView::symbol_pens`]) and its fills.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnMarks {
+    pub tags: Vec<Note>,
+    pub symbols: Vec<[[f64; 2]; 2]>,
+    pub pens: Vec<(usize, [u8; 3], f64)>,
+    pub fills: Vec<Fill>,
 }
 
 impl SectionView {
@@ -318,7 +363,101 @@ impl SectionView {
         let along = [dx / run, dy / run];
         (along, [-along[1], along[0]])
     }
+
+    /// The height it is cut level at, looking down, when it is a level section: its drawing then has
+    /// `u` along its line and `v` to the left of it, so it turns with what it is a section of.
+    pub fn level(&self) -> Option<f64> {
+        self.presentation["cut_level"].as_f64().filter(|_| self.kind == SectionKind::Section)
+    }
+
+    /// Whether it stands upright on its line: no isometric view and no level section.
+    pub fn is_upright(&self) -> bool {
+        !self.is_isometric() && self.level().is_none()
+    }
+
+    /// The plane it is cut along, and how far it looks beyond that.
+    pub fn plane(&self) -> CutPlane {
+        CutPlane { from: self.from, to: self.to, depth: self.depth, level: self.level() }
+    }
+
+    /// Whether it is an isometric view.
+    pub fn is_isometric(&self) -> bool {
+        self.kind == SectionKind::Isometric
+    }
+
+    /// Its drawing in the model: the model point of its origin, and the model directions of its
+    /// u and v. A section and an elevation stand upright on their line, a level section lies at its
+    /// height; an isometric view leans back, square to the way it looks.
+    pub fn frame(&self) -> [[f64; 3]; 3] {
+        let (along, n) = self.axes();
+        let origin = [self.from[0], self.from[1], 0.0];
+        let u = [along[0], along[1], 0.0];
+        if let Some(z) = self.level() {
+            return [[origin[0], origin[1], z], u, [n[0], n[1], 0.0]];
+        }
+        if !self.is_isometric() {
+            return [origin, u, [0.0, 0.0, 1.0]];
+        }
+        let (sin, cos) = ISOMETRIC_TILT.sin_cos();
+        [origin, u, [n[0] * sin, n[1] * sin, cos]]
+    }
+
+    /// The model point of point `q` of its drawing.
+    pub fn place(&self, q: [f64; 2]) -> [f64; 3] {
+        let [o, u, v] = self.frame();
+        std::array::from_fn(|k| o[k] + u[k] * q[0] + v[k] * q[1])
+    }
+
+    /// Where a model point is seen on its drawing.
+    pub fn seen(&self, p: [f64; 3]) -> [f64; 2] {
+        let [o, u, v] = self.frame();
+        let on = |axis: [f64; 3]| (0..3).map(|k| (p[k] - o[k]) * axis[k]).sum();
+        [on(u), on(v)]
+    }
+
+    /// The way it looks (unit).
+    pub fn looks(&self) -> [f64; 3] {
+        let (_, n) = self.axes();
+        if self.level().is_some() {
+            return [0.0, 0.0, -1.0];
+        }
+        if !self.is_isometric() {
+            return [n[0], n[1], 0.0];
+        }
+        let (sin, cos) = ISOMETRIC_TILT.sin_cos();
+        [n[0] * cos, n[1] * cos, -sin]
+    }
 }
+
+/// The plane a section is cut along: upright through the line `from` → `to` looking to its left,
+/// or, with a `level`, lying at that height along the line and looking down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CutPlane {
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// How far it looks beyond the plane (metres).
+    pub depth: f64,
+    pub level: Option<f64>,
+}
+
+impl CutPlane {
+    /// Where a model point lies in the section's drawing (u, v), and how far beyond the plane.
+    pub fn seen(&self, p: [f64; 3]) -> [f64; 3] {
+        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
+        let run = dx.hypot(dy).max(1e-9);
+        let (d, n) = ([dx / run, dy / run], [-dy / run, dx / run]);
+        let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
+        let (u, across) = (x * d[0] + y * d[1], x * n[0] + y * n[1]);
+        match self.level {
+            None => [u, p[2], across],
+            Some(z) => [u, across, z - p[2]],
+        }
+    }
+}
+
+/// How far an isometric view looks down (radians): so that the three directions of a box are
+/// drawn equally long.
+pub const ISOMETRIC_TILT: f64 = 0.615_479_708_670_387_3;
 
 /// Where a 3D view looks from and to (world, Z up, metres), and how.
 #[derive(Debug, Clone, Copy, PartialEq)]

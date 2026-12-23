@@ -42,6 +42,7 @@ fn rebar_value(r: &bim_core::reinforcement::Reinforcement, field: ElementField) 
         F::BottomBar => r.bottom.diameter,
         F::Stirrup => r.stirrup,
         F::StirrupSpacing => r.spacing,
+        F::CornerBar => r.corner,
         _ => return None,
     })
 }
@@ -58,6 +59,7 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
         F::BottomBar if v > 0.0 => r.bottom.diameter = v,
         F::Stirrup if v > 0.0 => r.stirrup = v,
         F::StirrupSpacing if v > 0.0 => r.spacing = v,
+        F::CornerBar if v > 0.0 => r.corner = v,
         _ => return None,
     }
     Some(r)
@@ -69,6 +71,17 @@ pub(crate) fn shown_cover(e: &Element) -> bim_core::reinforcement::Cover {
     e.cover.clone().unwrap_or_else(|| e.nets.and_then(|n| n.cover).map_or_else(Default::default, bim_core::reinforcement::Cover::even))
 }
 
+/// The length, height and thickness of a wall; `None` for anything else.
+fn wall_of(e: &Element) -> Option<[f64; 3]> {
+    match &e.shape {
+        Shape::Planar(p) => match &p.form {
+            PlanarForm::Wall { start, end, height, .. } => Some([start.distance(*end), *height, p.total_thickness()]),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The value of a field of a slab's or a wall's nets.
 fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<f64> {
     use ElementField as F;
@@ -78,6 +91,7 @@ fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<
         F::BottomSpacing => n.bottom.spacing,
         F::TopBar => n.top.map_or(0.0, |t| t.diameter),
         F::TopSpacing => n.top.map_or(0.0, |t| t.spacing),
+        F::Cage(size) => size.of(n.cages.as_ref()?),
         _ => return None,
     })
 }
@@ -94,6 +108,7 @@ fn nets_with(mut n: bim_core::reinforcement::Nets, field: ElementField, v: f64) 
         F::TopBar if v == 0.0 => n.top = None,
         F::TopBar if v > 0.0 => n.top = Some(bim_core::reinforcement::Net { diameter: v, spacing: n.top.map_or(n.bottom.spacing, |t| t.spacing) }),
         F::TopSpacing if v > 0.0 => n.top.as_mut()?.spacing = v,
+        F::Cage(size) => n.cages = Some(size.with(n.cages?, v)?),
         _ => return None,
     }
     Some(n)
@@ -246,6 +261,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => Some(*base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => Some(*top),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => Some(slope.map_or(0.0, |s| s.angle.to_degrees())),
+        (Shape::System(s), F::Slope) if s.lies() => Some(s.pitch.to_degrees()),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope: Some(s), outline, .. }, .. }), F::Eave) => Some((s.edge % outline.len().max(1) + 1) as f64),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, .. }, .. }), F::Height) => Some(*height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, .. }, .. }), F::Base) => Some(*base),
@@ -259,6 +275,8 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::Height) => Some(s.height),
         (Shape::System(s), F::Base) => Some(s.base),
         (Shape::System(s), F::Thickness) => Some(s.panel),
+        // the way the slabs of a floor run, from 0 up to 180
+        (Shape::System(s), F::Turn) if s.lies() => Some(((s.end - s.start).perp().to_angle().to_degrees() + 1e-9).rem_euclid(180.0)),
         (Shape::System(s), F::Width) => Some(s.member.x),
         (Shape::System(s), F::Depth) => Some(s.member.y),
         (Shape::System(s), F::SpacingAlong) => Some(s.spacing.x),
@@ -278,9 +296,11 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::GridAlong(i)) => s.grid.as_ref()?.along.get(i).copied(),
         (Shape::System(s), F::GridUp(i)) => s.grid.as_ref()?.up.get(i).copied(),
         (Shape::Connection(c), F::Bevel) => c.line.bevel,
+        (Shape::Connection(c), F::JoinGap) => Some(c.line.gap.unwrap_or(0.0)),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => Some(e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => Some(j.shown(p)),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => Some(e.thickness),
             F::PlateMargin => Some(e.edge),
@@ -390,9 +410,16 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
                 l.end.z = l.start.z - drop;
             }
         }
+        // (the line the slabs bear on keeps running the way it did, as near as can be)
+        (Shape::System(s), F::Turn) if s.lies() => {
+            let way = -glam::DVec2::from_angle(v.to_radians()).perp();
+            let way = if way.dot(s.end - s.start) < 0.0 { -way } else { way };
+            *s = bim_core::system::turned(s, way)?;
+        }
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => set(height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => set(base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => set(top),
+        (Shape::System(s), F::Slope) if s.lies() && (0.0..=85.0).contains(&v) => s.pitch = v.to_radians(),
         // no slope: it lies level again; its eave stays the edge it was
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => {
             let edge = slope.map_or(0, |s| s.edge);
@@ -429,9 +456,11 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::System(s), F::GridAlong(i)) => set(s.grid.as_mut()?.along.get_mut(i)?),
         (Shape::System(s), F::GridUp(i)) => set(s.grid.as_mut()?.up.get_mut(i)?),
         (Shape::Connection(c), F::Bevel) if v > 0.0 => c.line.bevel = Some(v),
+        (Shape::Connection(c), F::JoinGap) if v >= 0.0 => c.line.gap = (v > 0.0).then_some(v),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => set(&mut e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => *j = j.typed(p, v)?,
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => set(&mut e.thickness),
             F::PlateMargin => set(&mut e.edge),
@@ -475,6 +504,12 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if let Some(text) = self.void_field_text(e, field).or_else(|| crate::recesses::field_text(e, field)) {
+            return text;
+        }
+        if let (ElementField::Joint(p), Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. })) = (field, &e.shape) {
+            return crate::connectors::shown(j, p);
+        }
         if let Some(text) = self.pile_field_text(e, field).or_else(|| self.zone_field_text(e, field)) {
             return text;
         }
@@ -489,6 +524,9 @@ pub impl App {
         if field == ElementField::PileMark { return e.pile_mark().unwrap_or_default().to_string(); }
         if field == ElementField::Grade {
             return e.grade.clone().unwrap_or_default();
+        }
+        if let (ElementField::Cage(_), Some(v)) = (field, e.nets.as_ref().and_then(|n| nets_value(n, field))) {
+            return format!("{}", (v * 10.0).round() / 10.0);
         }
         let digits = match field {
             ElementField::Turn | ElementField::Slope => 1,
@@ -549,6 +587,9 @@ pub impl App {
         if let ElementField::Area(k, of) = field {
             return self.area_message(crate::app::kinds::modeller::rebar::AreaMessage::Typed(k, of, typed), Language::Dutch);
         }
+        if let (ElementField::Joint(param), true) = (field, self.selected_modelled().len() > 1) {
+            return self.type_on_connectors(param, typed);
+        }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         use ElementField as F;
@@ -568,6 +609,12 @@ pub impl App {
                 renamed.name = name.to_string();
                 self.change_element(renamed);
             }
+        } else if crate::recesses::is_field(field) {
+            if let Some(changed) = number(&typed).and_then(|v| crate::recesses::with_field(&e, field, v / 1000.0)).filter(|c| *c != e) {
+                self.change_element(changed);
+            }
+        } else if crate::voids::is_void_field(field) {
+            self.type_void_field(&e, field, &typed);
         } else if crate::pile_props::is_pile_field(field) {
             self.type_pile_field(&e, field, &typed);
         } else if crate::pile_props::is_zone_field(field) {
@@ -654,6 +701,63 @@ pub impl App {
         }
     }
 
+    /// Gives the selected wall, reinforced or not yet, cages round its openings instead of nets,
+    /// or its nets again. Refused when they do not fit in its thickness.
+    fn set_cages(&mut self, on: bool) {
+        let Some(e) = self.defined().filter(|e| wall_of(e).is_some()).cloned() else { return };
+        self.modeller.refusal = None;
+        let mut changed = e.clone();
+        let mut nets = e.nets.unwrap_or_default();
+        nets.cages = on.then(|| nets.cages.unwrap_or_default());
+        changed.nets = Some(nets);
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ if changed != e => self.change_element(changed),
+            _ => {}
+        }
+    }
+
+    /// The walls equal to `e`: as long, high and thick, with the same openings in the same places
+    /// (within 5 mm), but reinforced otherwise.
+    fn equal_walls(&self, e: &Element) -> Vec<bim_core::ElementId> {
+        let Some(own) = wall_of(e) else { return Vec::new() };
+        let near = |a: f64, b: f64| (a - b).abs() < 0.005;
+        let openings = |id| {
+            let mut all: Vec<[f64; 4]> = self.modeller.model.openings_of(id).iter().map(|o| [o.along, o.sill, o.width, o.height]).collect();
+            all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            all
+        };
+        let mine = openings(e.id);
+        self.modeller
+            .model
+            .iter()
+            .filter(|o| o.id != e.id && (o.nets != e.nets || o.covers() != e.covers()) && wall_of(o).is_some_and(|w| (0..3).all(|k| near(w[k], own[k]))))
+            .filter(|o| {
+                let theirs = openings(o.id);
+                theirs.len() == mine.len() && theirs.iter().flatten().zip(mine.iter().flatten()).all(|(a, b)| near(*a, *b))
+            })
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// Gives every wall equal to the selected one its reinforcement and its cover; one step.
+    fn reinforce_equal(&mut self) {
+        let Some(e) = self.defined().cloned() else { return };
+        let walls: Vec<Element> = self.equal_walls(&e).into_iter().filter_map(|id| self.modeller.model.get(id)).map(|o| Element { nets: e.nets, cover: e.cover.clone(), ..o.clone() }).collect();
+        if walls.is_empty() {
+            return;
+        }
+        self.modeller.refusal = None;
+        match self.modeller.model.edit_connected(walls, &[]) {
+            Ok(ids) => {
+                self.joins_follow(&ids);
+                self.show_modelled();
+                self.select_modelled(e.id);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
     /// Gives `e` the extras `extras`, when its reinforcement can be made with them; else the
     /// refusal is told and it stays as it was.
     fn change_extras(&mut self, e: &Element, extras: Vec<bim_core::reinforcement::Extra>) {
@@ -716,7 +820,7 @@ pub impl App {
 
     /// The covers of slab or wall `e`: of its faces, of each side with one of its own, and
     /// whether its nets have a cover of their own instead.
-    fn cover_rows<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn cover_rows(&self, e: &Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'static, Message> {
         use ElementField as F;
         let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
         let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
@@ -772,7 +876,7 @@ pub impl App {
     }
 
     /// The row that says what the selected loose bars are for, to pick; none without such bars.
-    fn bar_sort_row<'a>(&'a self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
+    fn bar_sort_row<'a>(&self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
         let bars = self.selected_bars();
         let sorts: Vec<_> = bars.iter().filter_map(|id| Some(self.modeller.model.get(*id)?.kind_data.bar()?.sort)).collect();
         let first = *sorts.first()?;
@@ -822,7 +926,7 @@ pub impl App {
     }
 
     /// The buttons that give a wall starter bars and hairpins over its head; none for another element.
-    fn wall_bar_buttons<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn wall_bar_buttons<'a>(&self, e: & Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
         let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
         let mut rows = column![].spacing(5);
         if matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
@@ -833,7 +937,7 @@ pub impl App {
 
     /// The rows of the extras of `e` in the properties: of each its sizes to type, its form to
     /// change and a button that takes it away.
-    fn extra_rows<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn extra_rows<'a>(&self, e: & Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
         use bim_core::reinforcement::{Extra, LineForm};
         use ElementField as F;
         let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
@@ -873,13 +977,19 @@ pub impl App {
                         .push(press(l.text("Haarspeld / boven / onder", "Hairpin / top / bottom"), Message::ExtraForm(k)));
                 }
                 Extra::Starters { left, .. } => {
+                    // at the edge of a slab there is one side the leg can lie: no choice
+                    let footing = self.modeller.model.footing_of(e);
+                    let left = &bim_core::reinforcement::starter_side(*left, footing.as_ref());
+                    let either = footing.is_none_or(|f| f.inward_left.is_none());
                     rows = rows
                         .push(prop_row(p, format!("{} {n}", l.text("Stekken", "Starters")), if *left { l.text("naar links", "to the left") } else { l.text("naar rechts", "to the right") }.to_string()))
                         .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
                         .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
                         .push(field(l.text("Been in wand (m)", "Leg in wall (m)"), F::ExtraLength(k)))
-                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)))
-                        .push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)));
+                    if either {
+                        rows = rows.push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                    }
                 }
                 Extra::HeadHairpins { .. } => {
                     rows = rows
@@ -1133,6 +1243,21 @@ pub impl App {
         self.change_element(changed);
     }
 
+    /// Changes the line join properties of the selected join of walls.
+    fn set_join_line(&mut self, change: impl FnOnce(&mut bim_core::LineJoin)) {
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        let mut joined = c.clone();
+        change(&mut joined.line);
+        if joined == *c {
+            return;
+        }
+        let mut changed = e.clone();
+        changed.shape = Shape::Connection(joined);
+        self.modeller.refusal = None;
+        self.change_element(changed);
+    }
+
     /// Turns the selected join round: its other member becomes the primary (the one that runs
     /// through).
     fn swap_join(&mut self) {
@@ -1261,7 +1386,7 @@ pub impl App {
 
     /// The Definition section: the selected modelled element's values to type in, and the openings
     /// of a wall or a timber frame.
-    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates { return None; }
         // area reinforcement picked: its own properties, not those of its slab
         if let Some(rows) = self.area_rows(p, l) {
@@ -1303,6 +1428,27 @@ pub impl App {
             if group.assembly {
                 rows = rows.push(line(l.text("Merk", "Mark"), typing(true, group.mark.as_deref().unwrap_or_default()), true));
             }
+            // the point it is moved and turned by, and the parts of the gizmo that stands there
+            let moving = self.modeller.transform.as_ref().is_some_and(|t| t.origin == Some(id));
+            let at = group.origin.map_or_else(|| l.text("midden van de groep", "middle of the group").to_string(), |o| {
+                let mm = |v: f64| format!("{:.0}", v * 1000.0);
+                format!("{} · {} · {} mm", mm(o.x), mm(o.y), mm(o.z))
+            });
+            rows = rows.push(prop_row(p, l.text("Nulpunt (x · y · z)", "Origin (x · y · z)").into(), at));
+            let act = |word: &'static str, message: Option<GroupMessage>| {
+                a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press_maybe(message.map(|m| Message::Explorer(ExplorerMessage::Group(m)))), a11y::Role::Button, word)
+            };
+            rows = rows.push(act(if moving { l.text("Klik het nieuwe nulpunt · stoppen", "Click the new origin · stop") } else { l.text("Nulpunt verplaatsen", "Move the origin") }, Some(GroupMessage::MoveOrigin(id))));
+            if group.origin.is_some() {
+                rows = rows.push(act(l.text("Nulpunt naar het midden", "Origin to the middle"), Some(GroupMessage::ResetOrigin(id))));
+            }
+            {
+                use crate::app::kinds::modeller::gizmo::GizmoSwitch;
+                let parts = self.gizmo_parts;
+                for switch in std::iter::once(GizmoSwitch::Shown).chain(GizmoSwitch::PARTS.into_iter().filter(|_| parts.shown)) {
+                    rows = rows.push(iced::widget::checkbox(parts.has(switch)).label(switch.label(l)).on_toggle(move |_| Message::ToggleGizmo(switch)).size(14).text_size(12));
+                }
+            }
             // its drawing: a plan and two sections of it alone, with their dimensions, on a sheet
             let word = if group.assembly { l.text("Samensteltekening", "Assembly drawing") } else { l.text("Groepstekening", "Group drawing") };
             rows = rows.push(a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word));
@@ -1340,6 +1486,14 @@ pub impl App {
         if let (Some(cast), Shape::Point(point)) = (&e.cast_in, &shape) {
             let dutch = l == openaec_ui::Language::Dutch;
             let host = self.modeller.model.get(cast.host).map_or_else(|| "-".to_string(), |h| h.name.clone());
+            if cast.kind.recess() {
+                rows = rows.push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()));
+                for (f, name) in crate::recesses::rows(cast.kind, l) {
+                    rows = rows.push(field(name, f));
+                }
+                rows = rows.push(prop_row(p, l.text("Sparing in", "Recess in").into(), host));
+                return Some(rows.into());
+            }
             rows = rows
                 .push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()))
                 .push(prop_row(p, l.text("Aanduiding", "Designation").into(), cast.kind.designation(point.size)))
@@ -1352,6 +1506,10 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
             return Some(rows.into());
         }
+        if e.void_form().is_some() {
+            return Some(self.void_rows(e, rows, p, l).into());
+        }
+        rows = self.frame_void_row(e, rows, p, l);
         if let Some(sort) = self.bar_sort_row(p, l) { rows = rows.push(sort); }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {
@@ -1482,8 +1640,11 @@ pub impl App {
                     .push(field(l.text("Staven onder", "Bottom bars"), F::BottomBars))
                     .push(field(l.text("Diameter onder (m)", "Bottom diameter (m)"), F::BottomBar))
                     .push(field(l.text("Beugel (m)", "Stirrup (m)"), F::Stirrup))
-                    .push(field(l.text("Beugelafstand (m)", "Stirrup spacing (m)"), F::StirrupSpacing))
-                    .push(self.extra_rows(e, p, l));
+                    .push(field(l.text("Beugelafstand (m)", "Stirrup spacing (m)"), F::StirrupSpacing));
+                if bars.iter().any(|b| b.kind == bim_core::reinforcement::BarKind::Lying) {
+                    rows = rows.push(field(l.text("Hoekstaven (m)", "Corner bars (m)"), F::CornerBar));
+                }
+                rows = rows.push(self.extra_rows(e, p, l));
             }
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
@@ -1499,14 +1660,35 @@ pub impl App {
             rows = rows.push(self.area_list(e, p, l));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
                 let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let holed = wall_of(e).is_some() && !self.modeller.model.openings_of(e.id).is_empty();
+                let press = |label: String, message: Message| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+                let equal = self.equal_walls(e).len();
+                if equal > 0 {
+                    rows = rows.push(press(format!("{} {equal} {}", l.text("Zelfde wapening op", "Same reinforcement on"), if equal == 1 { l.text("gelijke wand", "equal wall") } else { l.text("gelijke wanden", "equal walls") }), Message::ReinforceEqual));
+                }
+                if holed {
+                    let on = n.cages.is_some();
+                    let label = l.text("Korven rond openingen", "Cages round openings");
+                    rows = rows.push(a11y::node(iced::widget::checkbox(on).label(label).on_toggle(Message::Cages).size(14).text_size(12), a11y::Node::new(a11y::Role::CheckBox, label).checked(on)));
+                    if on {
+                        rows = rows
+                            .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, true, "", ""))));
+                        for size in bim_core::reinforcement::CageSize::ALL {
+                            let (nl, en) = size.names();
+                            rows = rows.push(field(l.text(nl, en), F::Cage(*size)));
+                        }
+                    }
+                }
+                if !(holed && n.cages.is_some()) {
                 rows = rows
-                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")))))
+                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, false, l.text("onder", "bottom"), l.text("boven", "top")))))
                     .push(field(l.text("Ondernet Ø (m)", "Bottom net Ø (m)"), F::BottomBar))
                     .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
                     .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))
                     .push(field(l.text("Bovennet h.o.h. (m)", "Top net spacing (m)"), F::TopSpacing))
                     .push(self.wall_bar_buttons(e, p, l))
                     .push(self.extra_rows(e, p, l));
+                }
             }
         }
         for (label, value) in self.member_rows(e, l) {
@@ -1517,8 +1699,12 @@ pub impl App {
         // a wall: how it is joined to the walls it meets
         rows = rows.push(self.wall_joint_rows(e, p, l));
         // a join: its kind to choose, and an end plate's sizes
+        if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) = &shape {
+            let Shape::Connection(c) = &shape else { return None };
+            rows = rows.push(self.connector_rows(p, l, c, *j));
+        }
         if let Shape::Connection(c) = &shape {
-            if c.kind != ConnectionKind::Cut {
+            if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) {
                 let choice = |label: &str, kind: ConnectionKind| {
                     let on = std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind);
                     a11y::named(button(text(label.to_string()).size(12))
@@ -1535,6 +1721,7 @@ pub impl App {
                         rows=rows.push(prop_row(p, if i==0 {l.text("Hoofdelement","Primary").to_string()} else {format!("{} {i}",l.text("Aansluiting","Branch"))}, name(id)));
                     }
                 }
+                let walls = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall()));
                 rows = if planars && !c.others.is_empty() {
                     // three or more walls at one point: one runs through, or all are mitred
                     let rows = rows.push(row![choice(l.text("Eén loopt door", "One runs through"), ConnectionKind::Butt), choice(l.text("Alles verstek", "All mitred"), ConnectionKind::Mitre)].spacing(6));
@@ -1559,6 +1746,7 @@ pub impl App {
                             .style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) })
                             .on_press(Message::JoinFinish(f))
                     };
+                    let lap = walls.then(|| finish(l.text("Liplas", "Half lap"), bim_core::EdgeFinish::Lap));
                     let rows = rows
                         .push(text(l.text("Randafwerking", "Edge finish")).size(12).color(p.text_secondary))
                         .push(
@@ -1566,9 +1754,11 @@ pub impl App {
                                 finish(l.text("Haaks", "Square"), bim_core::EdgeFinish::Square),
                                 finish(l.text("Verstek", "Mitre"), bim_core::EdgeFinish::Mitre),
                                 finish(l.text("Afgeschuind", "Bevel"), bim_core::EdgeFinish::Bevel),
-                                choice(l.text("Los", "Apart"), ConnectionKind::Apart),
                             ]
-                            .spacing(6),
+                            .push(lap)
+                            .push(choice(l.text("Los", "Apart"), ConnectionKind::Apart))
+                            .spacing(6)
+                            .wrap(),
                         );
                     let joined = c.kind != ConnectionKind::Apart;
                     let rows = if joined && c.finish() == bim_core::EdgeFinish::Bevel { rows.push(field(l.text("Afschuinafstand (m)", "Bevel distance (m)"), F::Bevel)) } else { rows };
@@ -1602,6 +1792,8 @@ pub impl App {
                         _=>rows
                     }
                 } else {
+                    let library = l.text("Kies uit de catalogus…", "Pick from the catalogue…");
+                    rows = rows.push(a11y::named(button(text(library).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true))), a11y::Role::Button, library));
                     rows=rows.push(row![choice(l.text("Kopplaat","End plate"),ConnectionKind::EndPlate(bim_core::join::EndPlate::default())),
                         choice(l.text("Lip","Fin plate"),ConnectionKind::FinPlate(bim_core::join::FinPlate::default()))].spacing(4))
                         .push(row![choice(l.text("Stomp","Butt"),ConnectionKind::Butt),choice(l.text("Stomp op profiel","Butt to profile"),ConnectionKind::ButtToProfile)].spacing(4))
@@ -1612,6 +1804,34 @@ pub impl App {
                             choice(l.text("Voetplaat","Base plate"),ConnectionKind::BasePlate(bim_core::join::BasePlate::default()))].spacing(4))
                     } else {rows}
                 };
+            }
+            // walls may be kept apart by a joint, as prefab elements are
+            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall())) {
+                let set = |label: &'static str, on: bool, message: Message| {
+                    a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
+                };
+                let gap = c.line.gap;
+                rows = rows.push(text(l.text("Voeg", "Joint gap")).size(12).color(p.text_secondary)).push(
+                    row![
+                        set(l.text("Geen voeg", "No gap"), gap.is_none(), Message::JoinGap(None)),
+                        set(l.text("Prefab, 10 mm", "Prefab, 10 mm"), gap == Some(0.01), Message::JoinGap(Some(0.01))),
+                    ]
+                    .spacing(6),
+                );
+                if gap.is_some() {
+                    rows = rows.push(field(l.text("Voegbreedte (m)", "Gap width (m)"), F::JoinGap));
+                    rows = rows.push(row![set(l.text("Gevuld", "Filled"), !c.line.open, Message::JoinFilled(true)), set(l.text("Open", "Left open"), c.line.open, Message::JoinFilled(false))].spacing(6));
+                    if c.finish() == bim_core::EdgeFinish::Square {
+                        rows = rows.push(text(l.text("Eind van de wand die stopt", "End of the wall that stops")).size(12).color(p.text_secondary)).push(
+                            row![
+                                set(l.text("Evenwijdig aan de andere", "Parallel to the other"), !c.line.square_end, Message::JoinSquareEnd(false)),
+                                set(l.text("Haaks op zichzelf", "Square to itself"), c.line.square_end, Message::JoinSquareEnd(true)),
+                            ]
+                            .spacing(6)
+                            .wrap(),
+                        );
+                    }
+                }
             }
             // what it is to the analysis model
             if let Some(fixity) = c.kind.fixity() {
@@ -1671,6 +1891,9 @@ pub impl App {
         }
         // a floor made as a system: its openings, across it where a wall's are up it
         let lying = matches!(&shape, Shape::System(s) if s.lies());
+        if lying {
+            rows = rows.push(field(l.text("Richting platen (°)", "Slab direction (°)"), F::Turn));
+        }
         if let (true, Some((openings, _))) = (lying, openings_of(&shape)) {
             for i in 0..openings.len() {
                 let round = openings[i].framing.is_some_and(|f| f.round);
@@ -1691,6 +1914,7 @@ pub impl App {
             // the plan its slabs are laid from
             let label = l.text("Legplan…", "Laying plan…");
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, label));
+            rows = rows.push(sheets_button(p, l.text("Legplan op blad", "Laying plan on a sheet"), l));
         }
         if let (false, Some((openings, _))) = (lying, openings_of(&shape)) {
             for i in 0..openings.len() {
@@ -1749,7 +1973,9 @@ pub impl App {
                 rows = rows.push(add);
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
-                rows = rows.push(draw);
+                rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
+                let set = l.text("Hele tekeningset op bladen", "Whole drawing set on sheets");
+                rows = rows.push(a11y::named(button(text(set).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FramedSet(l)), a11y::Role::Button, set));
             }
         }
         // a run, a fitting or an appliance of the building services: its connectors and its network
@@ -1764,6 +1990,11 @@ pub impl App {
         rows = rows.push(prop_row(p, l.text("Basiselement", "Base element").to_string(), base.to_string()));
         Some(rows.into())
     }
+}
+
+/// The button that puts the workshop's drawings of the selected system on sheets of the project.
+fn sheets_button(p: Palette, label: &'static str, l: Language) -> iced::Element<'static, Message> {
+    a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementSheets(l)), a11y::Role::Button, label).into()
 }
 
 /// A value to type in: its label, and a field that sends what is typed.

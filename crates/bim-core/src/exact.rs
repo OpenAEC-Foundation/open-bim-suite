@@ -192,6 +192,8 @@ pub fn parts(model: &Model, id: ElementId) -> Result<Vec<ExactPart>, Refusal> {
     let sewn = |p: &Part| Ok(ExactPart { class: p.class, material: p.material.clone(), brep: from_solid(&p.solid)?, curved: false });
     let mut out = Vec::new();
     let made: Option<Vec<(Option<String>, Brep)>> = match &e.shape {
+        // (what is tilted is taken as it was made: its definition stands upright)
+        _ if e.tilt.is_some() => None,
         Shape::Linear(l) => match round_section(&l.profile) {
             Some((outer, inner)) if uncut(&body, &[linear_solid(l, None, None)?.volume()]) => Some(vec![(None, round_member(l, outer, inner)?)]),
             _ => None,

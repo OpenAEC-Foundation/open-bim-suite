@@ -367,6 +367,26 @@ fn editing_a_type_opens_it_in_the_library_product() {
     assert_eq!(studio.app.buildup_view.picked.as_deref(), Some(a.as_str()), "its editor is open");
 }
 
+#[test]
+fn editing_the_profile_of_a_steel_beam_makes_its_type_and_opens_the_profile_editor() {
+    use crate::shell::{Msg, Studio};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(crate::product::Product::Modeller);
+    studio.app.new_model("Level 0");
+    let beam = bim_core::LinearDef { start: glam::DVec3::ZERO, end: glam::DVec3::new(4.0, 0.0, 0.0), profile: bim_core::ProfileDef::steel("HEA 220").unwrap(), roll: 0.0, role: Default::default() };
+    let id = studio.app.add_element("Beam", None, bim_core::Shape::Linear(beam)).unwrap();
+    studio.app.select_modelled(id);
+    assert!(studio.app.type_choices(Language::English).unwrap().can_edit);
+    let _ = studio.update(Msg::App(Message::TypeSelect(TypeSelectMessage::Edit)));
+    assert_eq!(studio.product(), crate::product::Product::Library);
+    let picked = studio.app.profile_view.picked.clone().expect("its type in the editor");
+    assert_eq!(studio.app.library.linear_name(&picked, bim_library::Lang::En).as_deref(), Some("HEA 220"));
+    // the beam follows the profile, also as a shape of its own
+    let _ = studio.update(Msg::App(Message::Profile(crate::app::kinds::library::profiles::ProfileMessage::Free)));
+    let bim_core::Shape::Linear(l) = &studio.app.modeller.model.get(id).unwrap().shape else { panic!() };
+    assert!(matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Polygon { outer, .. }, .. } if outer.len() == 12), "{:?}", l.profile);
+}
+
 // ---- the types of the marks of a drawing: texts, lines, sections, grid lines
 
 fn text_of(app: &App, plan: &str) -> crate::document::Note {
@@ -539,6 +559,30 @@ fn a_grid_line_holds_a_grid_type() {
     assert_eq!(app.document.grid_type_of(&name).bubble, 4.0);
     let _ = app.update(Message::Redo);
     assert_eq!(app.document.grid_type_of(&name).bubble, 6.0);
+}
+
+#[test]
+fn the_title_of_a_view_on_a_sheet_holds_a_type() {
+    let mut app = model();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    let sheet = app.document.add_sheet("Sheet");
+    app.document.place_plan(&sheet, &plan).unwrap();
+    let _ = app.update(Message::OpenDocSheet(std::sync::Arc::from(sheet.as_str())));
+    let _ = app.update(Message::PickOnSheet(Some(suite_app::app::drawings::paper::SheetPick::Title(0))));
+    let choices = app.type_choices(Language::English).unwrap();
+    assert!(choices.off.is_none() && matches!(&choices.current, Current::Type(c) if c.name == "Standard"), "{choices:?}");
+    assert_eq!(choices.options.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Standard", "With line", "Name only"]);
+    let held = |app: &App| { let v = &app.document.sheet(&sheet).unwrap().views[0]; app.document.view_title_type_of(v).clone() };
+    pick_type(&mut app, "With line");
+    assert!(held(&app).line > 0.0);
+    let _ = app.update(Message::Undo);
+    assert_eq!(held(&app).name, "Standard");
+    let _ = app.update(Message::Redo);
+    assert_eq!(held(&app).name, "With line");
+    // picked by its view, the type can be given there too
+    let _ = app.update(Message::SetTitleType(std::sync::Arc::from(sheet.as_str()), 0, "Name only".into()));
+    assert_eq!(held(&app).scale_size, 0.0);
 }
 
 // ---- the link of a project type to the general library
@@ -1019,6 +1063,39 @@ fn component_colours_and_distinct_buildings_survive_a_round_trip() {
 }
 
 #[test]
+fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view() {
+    use crate::app::ext::*;
+    use crate::app::MenuItem;
+    let mut app = open_typed(typed_file());
+    let a = imported_beam(&app,10);
+    let b = imported_beam(&app,11);
+    app.select_modelled(a);
+    let copies = app.transform_elements(&[a],&suite_modeller::transform::Map::Shift(glam::DVec3::Y*8.),true);
+    let c = copies[0];
+    // SA with one beam selected: it and its copy, not the beam of another type
+    app.select_modelled(a);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.len()==2 && selected.contains(&a) && selected.contains(&c) && !selected.contains(&b), "{selected:?}");
+    // with beams of two types selected: all of both types
+    app.select_modelled_all(&[a,b]);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && selected.contains(&b) && selected.contains(&c), "{selected:?}");
+    // the copy hidden: in the view it is left out, in the entire project it is taken along
+    app.select_modelled(c);
+    let _ = app.update(Message::HideSelection);
+    app.select_modelled(a);
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstancesInView));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && !selected.contains(&c), "{selected:?}");
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstances));
+    assert!(app.selected_modelled().contains(&c));
+    // the letters S, A are that key
+    assert!(suite_modeller::keys::PAIRS.iter().any(|(pair, key)| *pair == "sa" && *key == suite_modeller::keys::ModelKey::SelectInstances));
+}
+
+#[test]
 fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
     use crate::app::ext::*;
     use crate::app::MenuItem;
@@ -1465,7 +1542,7 @@ fn witness_lines_are_added_and_taken_away_one_step_each_until_escape() {
     let _ = app.update(Message::Escape);
     assert!(app.reference_target.is_none());
     // and the line itself is moved without its witness points
-    let _ = app.update(Message::ShiftMark(view.clone(), MarkPick::Dimension(0), [0.0, 0.5]));
+    let _ = app.update(Message::ShiftDimensionLine(view.clone(), 0, [0.0, 0.5]));
     let d = &app.document.view_marks(&plan).unwrap().0[0];
     assert_eq!(d.measured_ends()[0][1], 0.5);
     assert_eq!(d.from, [0.0, 0.0]);

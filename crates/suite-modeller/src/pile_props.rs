@@ -271,7 +271,7 @@ pub impl App {
 
     /// The rows of a pile: its type, head and tip level on the basis the project shows, and its
     /// cone resistance profile. None for what is not a pile.
-    fn pile_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn pile_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         use ElementField as F;
         let values = self.modeller.model.pile_values(e.id).filter(|_| e.is_pile())?;
         let field = |label: &str, f: F| field_row(p, label, self.element_field_text(e, f), f);
@@ -315,7 +315,7 @@ pub impl App {
     /// The rows of a driving zone: its driving level and tip level on the basis the project
     /// shows, its cone resistance profile, and how many piles it has and how many of them are
     /// locked to it. None for what is not a zone.
-    fn zone_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn zone_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         use ElementField as F;
         if !e.is_zone() {
             return None;

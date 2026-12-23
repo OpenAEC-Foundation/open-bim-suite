@@ -44,20 +44,8 @@ pub struct Quantities {
 
 /// The quantities of `model`.
 pub fn quantities(model: &bim_core::Model) -> Quantities {
-    let mut q = Quantities { elements: 0, walls: 0.0, slabs: 0.0 };
-    for e in model.iter() {
-        if matches!(e.shape, Shape::Connection(_)) {
-            continue;
-        }
-        q.elements += 1;
-        let volume: f64 = model.evaluate(e.id).map(|parts| parts.iter().map(|p| p.solid.volume()).sum()).unwrap_or(0.0);
-        match &e.shape {
-            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => q.walls += volume,
-            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => q.slabs += volume,
-            _ => {}
-        }
-    }
-    q
+    let (walls, slabs) = model.volumes();
+    Quantities { elements: model.iter().filter(|e| !matches!(e.shape, Shape::Connection(_))).count(), walls, slabs }
 }
 
 /// A refusal of the options, in the interface language.
@@ -619,7 +607,7 @@ pub impl App {
 
     /// The design options and variants in the right pane, while nothing is selected in the
     /// Modeller.
-    fn options_panel(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn options_panel(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates || self.modeller.shown.is_none() {
             return None;
         }
@@ -714,7 +702,7 @@ pub impl App {
     }
 
     /// The option the selected modelled elements belong to, and the options that take them away.
-    fn option_of_selection(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn option_of_selection(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates {
             return None;
         }

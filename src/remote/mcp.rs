@@ -41,6 +41,59 @@ pixels of the last viewport screenshot. Elements (BIM) have ids and properties: 
 inspect with get_element (size, area, volume), highlight with select. Measurements are drawn in the viewport until \
 clear_measurements. Camera and section commands land at once, so a screenshot right after shows the result.";
 
+/// What an agent has to know to model at once, without asking for anything first.
+const MODELLING: &str = "\n\nEverything is a command, run with command_run; command_list finds commands and says what they take. \
+Send as many commands as you can in one command_run: a whole storey, or a whole building, in one call is much faster than a call \
+per element. Modelling commands that follow one another go into the model together and are one step to take back (edit.undo); when one \
+is refused none of them is kept and the error says which one and why.\n\
+Modelling (the Modeller, metres and degrees, x east, y north, z up):\n\
+- file.new {level}: an empty project with one level at 0\n\
+- model.level {levels: [{name, elevation}]}\n\
+- model.grid {x: [..], y: [..]}: numbered lines at each x, lettered lines at each y; or {lines: [{name, at: [x1,y1,x2,y2]}]}\n\
+- model.add {kind, at, level, ...}. at by kind: wall, beam, duct, pipe, cable_tray, system (curtain wall, frame), stair: [x1,y1,x2,y2], a list \
+of those, or a path [[x,y],...] with closed: true to go round; beams and services also take [x1,y1,z1,x2,y2,z2] for their axis. \
+floor, roof, ceiling: a rectangle [x1,y1,x2,y2], an outline [[x,y],...], or a list of those; holes the same way. column, pile, object: [x,y] or \
+[x,y,rotation], or a list. door, window, opening: with in: wall ids, distances along the wall to the middle [1.2, 4.0]; without in, points [[x,y],...] in the walls there. \
+Sizes: width is the thickness of a wall or floor and the width of the rest, depth the height of a beam's section, height how high it stands \
+(left out: up to the next level). type is a type of the library or a steel profile (HEA200).\n\
+- model.copy {elements, levels: [names]} repeats a storey; {elements, by: [dx,dy,dz], times} repeats a bay\n\
+- model.move {elements, by}, model.change {elements, type, width, depth, height, ...}, model.delete {elements}\n\
+- model.list {} gives levels, grid lines and counts; {kind, level} a row per element; model.types {kind, search} the types\n\
+- drawings {action: new_plan, level}, {action: dimensions, view}, {action: new_sheet, name}, {action: place, sheet, view} make drawings\n\
+The user sees agents do this work in the window; app.show sets that and films it. \
+A command may have as: \"name\"; later commands of the same call use its elements as \"$name\" (all) or \"$name.0\" (the first). elements also takes ids, \"12..57\" and \"selection\".\n\
+Example: {\"commands\": [{\"id\":\"model.level\",\"params\":{\"levels\":[{\"name\":\"Ground\",\"elevation\":0},{\"name\":\"First\",\"elevation\":3}]}}, \
+{\"id\":\"model.add\",\"as\":\"facade\",\"params\":{\"kind\":\"wall\",\"level\":\"Ground\",\"width\":0.3,\"at\":[[0,0],[10,0],[10,8],[0,8]],\"closed\":true}}, \
+{\"id\":\"model.add\",\"params\":{\"kind\":\"window\",\"in\":\"$facade.0\",\"at\":[2,5,8]}}, \
+{\"id\":\"model.add\",\"params\":{\"kind\":\"floor\",\"level\":\"Ground\",\"at\":[0,0,10,8]}}, {\"id\":\"app.screenshot\"}]}";
+
+/// Which tools a client is shown. A call is accepted under every name whichever it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// The two every OpenAEC app has (OpenAEC-Blueprint `docs/opdrachten.md`): one finds the
+    /// commands, one runs them. The whole list costs an agent some thirty thousand tokens before
+    /// it has done anything.
+    Commands,
+    /// Every command as a tool of its own.
+    Plain,
+    /// The same under the SuperCloud's names.
+    Prefixed,
+}
+
+/// The names the Blueprint gives to what every app can do, and the command behind each.
+const COMMAND_NAMES: [(&str, &str); 10] = [
+    ("file.new", "new_project"),
+    ("file.open", "open_file"),
+    ("file.save", "save_file"),
+    ("document.inspect", "get_state"),
+    ("app.screenshot", "screenshot"),
+    ("app.show", "show"),
+    ("edit.undo", "undo"),
+    ("edit.redo", "redo"),
+    ("view.fit", "zoom_to"),
+    ("view.set", "set_view"),
+];
+
 const PREFIXED_NOTE: &str = " Here every tool name starts with viewer3d_: open_file is viewer3d_open, save_file is \
 viewer3d_opslaan, get_state is viewer3d_stand, and the others are viewer3d_ plus the name used above. Files are in \
 the work folder; give paths relative to it.";
@@ -78,6 +131,177 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str], rea
         "inputSchema": { "type": "object", "properties": properties, "required": required },
         "annotations": { "readOnlyHint": read_only, "destructiveHint": false, "openWorldHint": false },
     })
+}
+
+/// The commands that model, as `command_list` gives them. They run in the viewer by the list
+/// (`model_run`), so that those that follow one another are one change.
+pub fn model_commands() -> Vec<Value> {
+    let n = |d: &str| json!({ "type": "number", "description": d });
+    let t = |d: &str| json!({ "type": "string", "description": d });
+    let b = |d: &str| json!({ "type": "boolean", "description": d });
+    let at = |d: &str| json!({ "type": "array", "description": d });
+    let elements = json!({ "description": "Ids [12, 13], \"12..57\", \"$name\" or \"$name.0\" of a command with as, \"selection\", or a list of these" });
+    let kinds = json!({ "type": "string", "enum": ["wall", "floor", "roof", "ceiling", "beam", "column", "pile", "duct", "pipe", "cable_tray", "system", "stair", "door", "window", "opening", "object"] });
+    vec![
+        tool("model.level", "Add levels, each with its floor plan. One that is there at that height is left as it is.", json!({ "levels": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "elevation": { "type": "number" } }, "required": ["name", "elevation"] } } }), &["levels"], false),
+        tool("model.grid", "Add grid lines: numbered ones at each x and lettered ones at each y, or lines of your own.", json!({ "x": at("Where the numbered lines cross the x axis"), "y": at("Where the lettered lines cross the y axis"), "past": n("How far they go on past the outermost (default 1)"), "lines": at("[{name, at: [x1, y1, x2, y2]}]") }), &[], false),
+        tool("model.add", "Add elements of one kind at every place given, with the settings given. Returns their ids.", json!({
+            "kind": kinds, "at": { "description": "Where: see the instructions of this server; [x1,y1,x2,y2], [[x,y],...] or a list" },
+            "level": t("The name of their level (default: the one worked on in the window)"), "closed": b("A path goes back to where it began"),
+            "in": elements, "type": t("A type of the library by id or name (model.types), or a steel profile"),
+            "width": n("Thickness of a wall or floor; width or diameter of the rest"), "depth": n("Height of a beam's section, depth of a column or object"),
+            "height": n("How high it stands; of a beam: its top above the level; of a pile: its length. Left out: up to the next level"), "to_level": t("Reach up to this level"),
+            "offset": n("Above its level"), "sill": n("Of a window or an opening"), "location": t("centre (default), exterior (the face on the right of the way it runs) or interior: which lies on the line given"),
+            "grade": t("Strength class"), "name": t("In place of the usual name; a number follows"), "service": t("Of a duct, pipe or cable tray: supply_air, cold_water, waste, ..."),
+            "round": b("A round duct"), "rotation": n("Degrees"), "mirrored": b("A door hinged at the other side"),
+            "holes": at("Of a floor: a rectangle, an outline or a list of those"), "slope": n("Of a roof: how it rises from an edge, in degrees"), "edge": { "type": "integer", "description": "The edge it rises from, 0 the first" }, "railing": b("Of a stair (default true)")
+        }), &["kind", "at"], false),
+        tool("model.copy", "Copy elements onto other levels (with what they reach up to), or a number of times a step further.", json!({ "elements": elements, "levels": at("Names of the levels to copy to"), "by": at("[dx, dy] or [dx, dy, dz]"), "times": { "type": "integer" } }), &["elements"], false),
+        tool("model.move", "Move elements; the doors and windows in a wall go along.", json!({ "elements": elements, "by": at("[dx, dy] or [dx, dy, dz]") }), &["elements", "by"], false),
+        tool("model.change", "Change the type, sizes, top, grade or name of elements.", json!({ "elements": elements, "type": t("As model.add"), "width": n("As model.add"), "depth": n("As model.add"), "height": n("How high it stands"), "to_level": t("Reach up to this level"), "grade": t("Strength class"), "name": t("Its name") }), &["elements"], false),
+        tool("model.delete", "Delete elements, and the connections they are in.", json!({ "elements": elements }), &["elements"], false),
+        tool("model.list", "Without parameters: the levels, the grid lines and how many elements there are per class. With kind, level or elements: a row per element (id, class, name, level, at, size, type).", json!({ "kind": kinds, "level": t("A level's name"), "elements": elements, "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 200, at most 500" } }), &[], true),
+        tool("model.types", "The types a kind can be of: id and name.", json!({ "kind": kinds, "search": t("Words in the id or the name"), "limit": { "type": "integer" } }), &["kind"], true),
+    ]
+}
+
+/// The two tools of every OpenAEC app.
+fn command_tools() -> [Value; 2] {
+    [
+        tool("command_list", "Find commands. Without parameters: the name of every command with a line about it. With search (words) or ids: those commands with their parameters.",
+            json!({ "search": { "type": "string" }, "ids": { "type": "array", "items": { "type": "string" } } }), &[], true),
+        tool("command_run", "Run commands one after another until the first that fails. Put as much as you can in one call. Modelling commands (model.*) that follow one another are one change and one step to take back.",
+            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
+                "id": { "type": "string", "description": "model.add, file.open, app.screenshot, ... (command_list)" }, "params": { "type": "object" },
+                "as": { "type": "string", "description": "A name for the elements a model command makes, used later in this call as $name" }
+            }, "required": ["id"] } }, "agent": { "type": "string", "description": "The name the user sees at this work in the window; several agents at once each take their own" } }), &["commands"], false),
+    ]
+}
+
+/// Every command with its definition, under the name an agent runs it by.
+fn commands() -> Vec<Value> {
+    let mut all = model_commands();
+    all.extend(tools().into_iter().filter(|t| !matches!(t["name"].as_str(), Some("model_run" | "command_list" | "command_run"))).map(|mut t| {
+        if let Some((name, _)) = COMMAND_NAMES.iter().find(|(_, plain)| t["name"] == *plain) {
+            t["name"] = json!(name);
+        }
+        t
+    }));
+    all
+}
+
+/// The command behind a name `command_run` is given.
+fn plain_command(id: &str) -> Option<String> {
+    COMMAND_NAMES.iter().find(|(name, _)| *name == id).map(|(_, plain)| plain.to_string()).or_else(|| command_of(id)).filter(|c| !matches!(c.as_str(), "command_list" | "command_run"))
+}
+
+/// Every command with what it does and takes, for a client that is no MCP client.
+pub fn described() -> Vec<Value> {
+    commands().into_iter().map(|c| json!({ "id": c["name"], "about": c["description"], "params": c["inputSchema"]["properties"], "required": c["inputSchema"]["required"] })).collect()
+}
+
+/// Whether there is a command of this name.
+pub fn is_command(id: &str) -> bool {
+    if id.starts_with("model.") { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
+}
+
+fn list_commands(args: &Value) -> Value {
+    let words: Vec<String> = args["search"].as_str().unwrap_or_default().to_lowercase().split_whitespace().map(str::to_string).collect();
+    let ids: Vec<&str> = args["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let whole = !words.is_empty() || !ids.is_empty();
+    let found: Vec<Value> = commands()
+        .into_iter()
+        .filter_map(|c| {
+            let (name, about) = (c["name"].as_str()?, c["description"].as_str()?);
+            if !whole {
+                // its first sentence
+                let line: String = about.split_once(". ").map_or(about, |(first, _)| first).chars().take(110).collect();
+                return Some(json!([name, line]));
+            }
+            let text = format!("{name} {about}").to_lowercase();
+            let hit = ids.iter().any(|i| *i == name || plain_command(i).is_some_and(|p| plain_command(name).as_deref() == Some(p.as_str()))) || (!words.is_empty() && words.iter().all(|w| text.contains(w)));
+            hit.then(|| json!({ "id": name, "about": about, "params": c["inputSchema"]["properties"], "required": c["inputSchema"]["required"] }))
+        })
+        .collect();
+    json!({ "commands": found })
+}
+
+/// Runs the commands of `command_run`: the modelling ones that follow one another together, the
+/// others each by itself. Gives the content of the answer and whether one failed.
+fn run_commands(call: &mut Call, args: &Value) -> (Vec<Value>, bool) {
+    let mut out = run_list(call, args);
+    let mut content = vec![];
+    for result in out["results"].as_array_mut().into_iter().flatten() {
+        if let Some(Value::String(data)) = result.as_object_mut().and_then(|o| o.remove("png_base64")) {
+            content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+        }
+    }
+    let failed = out.get("error").is_some();
+    // what was wrong before anything ran is said alone
+    let text = match (&out["error"], out.get("results")) {
+        (Value::String(why), None) => why.clone(),
+        _ => out.to_string(),
+    };
+    content.push(json!({ "type": "text", "text": text }));
+    (content, failed)
+}
+
+/// Runs the commands of `args` until the first that fails: `results`, one per command, with
+/// `error` and `not_run` when one failed. A picture is in its result as `png_base64`.
+pub fn run_list(call: &mut Call, args: &Value) -> Value {
+    let Some(list) = args["commands"].as_array().filter(|l| !l.is_empty()) else {
+        return json!({ "error": "commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]" });
+    };
+    let id = |c: &Value| c["id"].as_str().unwrap_or_default().to_string();
+    let models = |c: &Value| c["id"].as_str().is_some_and(|i| i.starts_with("model."));
+    // a name that is none is found before anything runs
+    if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| !models(c) && plain_command(&id(c)).is_none()) {
+        return json!({ "error": format!("command {}: there is no command {}; command_list finds them. Nothing was run", k + 1, id(c)) });
+    }
+    let (mut results, mut failed) = (Vec::new(), None);
+    let mut k = 0;
+    while k < list.len() && failed.is_none() {
+        let first = k;
+        let answer = if models(&list[k]) {
+            while k < list.len() && models(&list[k]) {
+                k += 1;
+            }
+            let mut run = json!({ "commands": &list[first..k] });
+            if args["agent"].is_string() {
+                run["agent"] = args["agent"].clone();
+            }
+            call("model_run", &run, timeout_of("model_run"))
+        } else {
+            k += 1;
+            let command = plain_command(&id(&list[first])).unwrap_or_default();
+            let mut params = list[first].get("params").filter(|p| p.is_object()).cloned().unwrap_or_else(|| json!({}));
+            if command == "drawings" && args["agent"].is_string() {
+                params["agent"] = args["agent"].clone();
+            }
+            call(&command, &params, timeout_of(&command))
+        };
+        match answer {
+            Ok(mut result) => {
+                match result.as_object_mut().and_then(|o| o.remove("results")) {
+                    Some(Value::Array(each)) if models(&list[first]) => {
+                        results.extend(each);
+                        // the connections made where the elements meet
+                        if let Some(joins) = result.get("joins") {
+                            results.push(json!({ "joins": joins }));
+                        }
+                    }
+                    _ => results.push(result),
+                }
+            }
+            Err(why) => failed = Some(if k - first > 1 { format!("commands {} to {}: {why}", first + 1, k) } else { format!("command {} ({}): {why}", first + 1, id(&list[first])) }),
+        }
+    }
+    let mut out = json!({ "results": results });
+    if let Some(why) = &failed {
+        out["error"] = json!(why);
+        out["not_run"] = json!(list.len() - k);
+    }
+    out
 }
 
 /// The tools, under their names without a prefix (the viewer's command names).
@@ -223,10 +447,11 @@ pub fn tools() -> Vec<Value> {
         tool("load_surroundings", "Request the selected surroundings layers at the current GIS location. Loading is asynchronous.", json!({}), &[], false),
         tool("zoom_to", "Frame the model, the selection or elements from the current direction. Use target 'visible' to fit only visible geometry.",
             json!({ "target": target_schema("What to frame") }), &[], false),
-        tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, flip up axis (for files with Y up), fill of cut faces.",
+        tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, the gizmo of a selection and its parts (arrows, square, ring_x, ring_y, ring_z), flip up axis (for files with Y up), fill of cut faces.",
             json!({
                 "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden"] },
                 "model_origins": { "type": "boolean" }, "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
+                "gizmo": { "type": "boolean" }, "gizmo_parts": { "type": "object", "properties": { "arrows": { "type": "boolean" }, "square": { "type": "boolean" }, "ring_x": { "type": "boolean" }, "ring_y": { "type": "boolean" }, "ring_z": { "type": "boolean" } } },
                 "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" }
             }), &[], false),
         tool("explode", "The exploded view: pull the model apart per storey (Revit levels) or per element, by a percentage per axis, and switch it on or off. Frame it afterwards with zoom_to.",
@@ -284,11 +509,12 @@ pub fn tools() -> Vec<Value> {
                 "offset": { "type": "array", "items": { "type": "number" } },
                 "shown": { "type": "boolean" }
             }), &[], false),
-        tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
+        tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; dimensions (view) gives a floor plan or a section its usual dimensions: over all, and between its grid lines or levels; dimension (view, points: [[x, y], ...] in metres of the view, or a list of those) puts dimension lines through those points; text (view, at, text) puts a text; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "points": { "type": "array", "items": { "type": "array" } }, "agent": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
         tool("surface_patterns", "The patterns materials show on their surfaces in the 3D view, as lines on the model: the joints of brickwork, the boards of a cladding. set is an object from the name of a material to its pattern, { line: [r, g, b], grids: [{ angle (radians), origin: [x, y], shift, offset, dashes }] } in metres on the surface, as a Revit file has the surface patterns of its materials; it replaces the patterns. A layer of the model takes the pattern of the material it is named after. clear takes the patterns away, on: false hides them. The answer says which materials drew on which layers, how many lines, whether they were cut off at the most the view draws, and the names of the layers of the model.", json!({ "set": { "type": "object" }, "clear": { "type": "boolean" }, "on": { "type": "boolean" } }), &[], false),
-        tool("groups", "The Modeller: the groups and assemblies of the modelled project. A group is a set of elements picked, moved and copied as one; a group that is an assembly has a mark no other has (A1, A2, ...). action: list (without one); make (elements: ids of modelled elements, name); add and remove (group, elements); ungroup, select and drawing (group: the drawing is a plan and two sections of the group alone with their dimensions on a sheet); rename (group, name); assembly (group, on); mark (group, mark). Each is one undo step. Returns the groups with their ids, names, elements, and marks.", json!({ "action": { "type": "string" }, "group": { "type": "integer" }, "elements": { "type": "array", "items": { "type": "integer" } }, "name": { "type": "string" }, "on": { "type": "boolean" }, "mark": { "type": "string" } }), &[], false),
+        tool("groups", "The Modeller: the groups and assemblies of the modelled project. A group is a set of elements picked, moved and copied as one; a group that is an assembly has a mark no other has (A1, A2, ...). action: list (without one); make (elements: ids of modelled elements, name); add and remove (group, elements); ungroup, select and drawing (group: the drawing is a plan and two sections of the group alone with their dimensions on a sheet); rename (group, name); assembly (group, on); mark (group, mark); origin (group, at: [x, y, z] in metres, or null for its middle: the point its gizmo stands at and it turns about); turn (group, axis: x, y or z, degrees, about its origin). Each is one undo step. Returns the groups with their ids, names, elements, marks and origins.", json!({ "action": { "type": "string" }, "group": { "type": "integer" }, "elements": { "type": "array", "items": { "type": "integer" } }, "name": { "type": "string" }, "on": { "type": "boolean" }, "mark": { "type": "string" }, "at": { "type": ["array", "null"], "items": { "type": "number" } }, "axis": { "type": "string", "enum": ["x", "y", "z"] }, "degrees": { "type": "number" } }), &[], false),
         tool("numbering", "Number elements by a rule, in the order they stand in the building. action: list (without one: the numberings the modelled project keeps); preview (what each element has and would get, and the marks that would occur twice; works for any file); apply (write the marks into the elements of the modelled project, one undo step); keep (with a name) and remove (name). The rule is given as rule, else the one kept under name, else the usual one (Door-1). rule: { classes: [\"IfcDoor\"] (none: every class), order: [{ axis: 0, 1 or 2, down, tolerance in metres: what differs less is on one row }], place: middle, low or high, parts: [{ kind: text, text } | { kind: value, field: class, type, level, name, material or group, keep: first characters } | { kind: counter, start, step, width, digits: number, capitals or letters, per: [fields it starts again for] }], target: mark or name, clear_others }. elements: ids to number (none: all); shown: only what is in sight.", json!({ "action": { "type": "string" }, "name": { "type": "string" }, "rule": { "type": "object" }, "elements": { "type": "array", "items": { "type": "integer" } }, "shown": { "type": "boolean" } }), &[], false),
-        tool("reinforce", "The Modeller: give slabs and walls of the modelled project their nets, or with on: false take them away, in one undo step. elements: the ids of the modelled elements. cover in mm, and bottom and top as [diameter, spacing] in mm; top: null for one net only (a wall's bottom net is the one in its left face). What is not given stays as the element has it; an element without nets gets the usual ones. starters: { diameter, spacing, up, in, side: left or right } in mm gives the walls among the elements L-shaped starter bars along their foot (a leg of up in the wall, a leg of in in the slab they stand on, pointing to the given side of the wall seen from its start to its end; without side: towards the slab, else left; sort: starter_net when they come as a welded net); hairpins: { diameter, spacing, leg } in mm gives them hairpins over their head with a leg down each face. Returns how many were changed and which ids were no slab or wall.", json!({ "elements": { "type": "array", "items": { "type": "integer" } }, "on": { "type": "boolean" }, "starters": { "type": "object" }, "hairpins": { "type": "object" }, "cover": { "type": "number" }, "bottom": { "type": "array", "items": { "type": "number" } }, "top": { "type": ["array", "null"], "items": { "type": "number" } } }), &["elements"], false),
+        tool("openings", "The Modeller: openings (sparingen) in walls as elements of their own, each with a width, a height, a sill, a length (the thickness of its wall) and a draft: how much further out each side lies at its wide face than at its narrow one, so that its mould comes out. action: list (without one); place (wall: the id of a wall, along: from its start to the middle of the opening, width, height, sill: above the wall's base); around (elements: ids of doors and windows: an opening for each, which follows it when it is moved or changed; clearance: the space round it); set (elements: ids of openings; width, height, draft, wide, clearance, around: the id of a door or window to follow, or null to let go of it; around a frame its width, height and place come from that frame). wide: outside (the wall's right side) or inside, the face it is widest at. All sizes in mm. Each action is one undo step. Returns the openings, with the walls each is cut in. Openings in slabs are not made this way.", json!({ "action": { "type": "string" }, "wall": { "type": "integer" }, "along": { "type": "number" }, "sill": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" }, "draft": { "type": "number" }, "wide": { "type": "string", "enum": ["outside", "inside"] }, "clearance": { "type": "number" }, "around": { "type": ["integer", "null"] }, "elements": { "type": "array", "items": { "type": "integer" } } }), &[], false),
+        tool("reinforce", "The Modeller: give slabs and walls of the modelled project their nets, or with on: false take them away, in one undo step. elements: the ids of the modelled elements. cover in mm, and bottom and top as [diameter, spacing] in mm; top: null for one net only (a wall's bottom net is the one in its left face). What is not given stays as the element has it; an element without nets gets the usual ones. starters: { diameter, spacing, up, in, side: left or right } in mm gives the walls among the elements L-shaped starter bars along their foot (a leg of up in the wall, a leg of in in the slab they stand on, pointing to the given side of the wall seen from its start to its end; without side: towards the slab, else left; sort: starter-net when they come as a welded net); hairpins: { diameter, spacing, leg } in mm gives them hairpins over their head with a leg down each face. Returns how many were changed and which ids were no slab or wall.", json!({ "elements": { "type": "array", "items": { "type": "integer" } }, "on": { "type": "boolean" }, "starters": { "type": "object" }, "hairpins": { "type": "object" }, "cover": { "type": "number" }, "bottom": { "type": "array", "items": { "type": "number" } }, "top": { "type": ["array", "null"], "items": { "type": "number" } } }), &["elements"], false),
         tool("construction_aids", "What building the foundation needs beside the foundation itself, made from the piles and the footings in sight as a model of its own: the length each pile is driven over its head, its starter bars, the reinforcement cage of each footing beam and the formwork around each footing. cages is the standard of the project: a list of { name, width, top: [how many, diameter], bottom: [how many, diameter], flank: [how many, diameter], stirrups: [diameter, spacing] } in mm; a beam takes the cage of its width, else the first. cover, overlength, starters and formwork (mm) and name (the file's name) are optional. Beside the foundation stand the machines of the site (pile rig, excavator, trucks, truck mixer, concrete pump, mobile crane), each an element per colour under the machine's name; equipment: false leaves them out, aids: false leaves out what is made of the piles and footings (the machines then come as a model of their own). machines says where a machine stands, by its name: { at: [x, y], turned } in metres and degrees; the answer's stands says where each stands, ground on what level. objects is what else stands on the site: { name, outline: [[x, y], ...], height, colour: [r, g, b] }. piles and footings are the words an element is known by as one or the other, in its class, its name or its layer (a minus before a word: not those); without them the classes IfcPile and IfcFooting and the usual words. The answer holds text, the IFCX file of what was made (to keep and open as a model), and how many piles, footings, cages, bars and formworks there are.", json!({ "cages": { "type": "array", "items": { "type": "object" } }, "cover": { "type": "number" }, "overlength": { "type": "number" }, "starters": { "type": "number" }, "formwork": { "type": "number" }, "name": { "type": "string" }, "equipment": { "type": "boolean" }, "aids": { "type": "boolean" }, "machines": { "type": "object" }, "objects": { "type": "array", "items": { "type": "object" } }, "piles": { "type": "array", "items": { "type": "string" } }, "footings": { "type": "array", "items": { "type": "string" } } }), &[], false),
         tool("remarks", "Pins remarks in the 3D view, each at its place in the model with its number and the start of its text: set is the list that replaces the pins ({ at: [x, y, z], number, text, done, open }; done draws it faint, open larger with more of its text), clear: true takes them away; without either the pins are listed.", json!({ "set": { "type": "array", "items": { "type": "object", "properties": { "at": { "type": "array", "items": { "type": "number" } }, "number": { "type": "string" }, "text": { "type": "string" }, "done": { "type": "boolean" }, "open": { "type": "boolean" } }, "required": ["at"] } }, "clear": { "type": "boolean" } }), &[], false),
         tool("color_elements", "Draws elements in colours of their own, as when a value over them is shown in a gradient: colors is a list of { ids, color: [r, g, b] } (0 to 255) and replaces what was painted before; ghost ({ keep: [ids], opacity }, the selection without keep) draws everything but those elements faint, so they stand out while the rest stays in sight; reset: true alone gives every element its own colours back.", json!({ "colors": { "type": "array", "items": { "type": "object", "properties": { "ids": { "type": "array", "items": { "type": "integer" } }, "color": { "type": "array", "items": { "type": "number" } } }, "required": ["ids", "color"] } }, "ghost": { "type": "object", "properties": { "keep": { "type": "array", "items": { "type": "integer" } }, "opacity": { "type": "number" } } }, "reset": { "type": "boolean" } }), &[], false),
@@ -329,6 +555,12 @@ pub fn tools() -> Vec<Value> {
                 "width":{"type":"number","exclusiveMinimum":0},"depth":{"type":"number","exclusiveMinimum":0},
                 "name":{"type":"string"},"level":{"type":"string"}
             }}}}), &["runs"], false),
+        tool("new_project", "Start an empty project with one level at 0. Refused when the open project has changes that are not saved, unless discard is true.",
+            json!({ "level": { "type": "string", "description": "The name of its first level" }, "discard": { "type": "boolean" } }), &[], false),
+        tool("show", "How the work of agents is shown to the user. What a command makes is there at once for you; the window plays it: agents with a name and a colour put the elements, the dimensions and the views on the sheets in place. on: false shows everything at once; agents: how many (1 to 24, usually 10); names: their names; seconds: how long the work of one command takes on the screen, or the whole of play (0: as long as fits the work); orbit: degrees a second the camera goes round the model meanwhile. play: true builds the whole open project once more, whatever file it came from: the model from the ground up, then the views with dimensions, then the sheets. film: the path of an .mp4 (absolute, or in the work folder) records that, with fps (30) and area: viewport (usual) or window; overwrite: true replaces a file; it needs ffmpeg on this computer. The answer comes at once: call again without parameters to see whether it still plays (seconds_left) and whether the film is ready. stop: true ends it.",
+            json!({ "on": { "type": "boolean" }, "agents": { "type": "integer" }, "names": { "type": "array", "items": { "type": "string" } }, "seconds": { "type": "number" }, "orbit": { "type": "number" }, "play": { "type": "boolean" }, "film": { "type": "string" }, "fps": { "type": "integer" }, "area": { "type": "string", "enum": ["viewport", "window"] }, "overwrite": { "type": "boolean" }, "stop": { "type": "boolean" } }), &[], false),
+        tool("model_run", "The Modeller: carry out modelling commands (model.level, model.grid, model.add, model.copy, model.move, model.change, model.delete, model.list, model.types; command_list says what they take) in one step to take back: all of them, or none when one is refused. command_run does this with those among its commands.",
+            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } } }), &["commands"], false),
         tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end. With the Cast-in tool on (keys IV; choose its kind with tool_option), the point is a point of the plan: the item goes in the face of the wall under it that the point is nearer to (at the height of the tool's strip above the level worked on), or in the top of the slab under it, its axis square to the face and into that element, its outer end flush with the face; a sleeve goes through the whole thickness and cuts its hole. The item keeps the element it is cast into as its host, and goes with it when the host is moved or deleted. With the Grid tool on, the first point starts a grid line and the second ends it (a grid line is drawn in the plan, too).",
             json!({"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number","description":"Door and Window: the way the width runs, in degrees from the x axis"},"mirrored":{"type":"boolean","description":"Door: hinged at the end of its width and not at its start"}}), &["x","y"], false),
         tool("modeller_options", "The Modeller: the design options and variants of the modelled project. action list (default) gives the options (id, name, group, elements, takes_away), the variants, the variant shown, the option edited, whether the project is kept in Git and what the variant shown holds (elements, wall and slab volume in m3). add_option (name, group: options of one group exclude each other), add_variant (name, options: their ids), assign (ids, option: its id, none for the base), take_away (option, ids, removed: false gives them back), edit (option: new elements go into it; none for the base), activate (variant: its name; none for the base alone), git (on: keep the project in Git; every save then writes a file per option and variant and commits them), delete_option (option), delete_variant (variant), quantities (variant), housing_demo (a terraced house with a dormer, two extensions of one group and a garage, in the variants Basis, Comfort and Maximaal).",
@@ -339,7 +571,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "minItems": 1, "description": "The clicks in order, each [x, y]" } }), &["points"], false),
         tool("export_drawing", "Write the drawing of the sheet or view shown in the active tab to a file, as its Export button does: the format is the path's extension (pdf, svg, dxf, dwg, png or ifccad).",
             json!({ "path": { "type": "string", "description": "Where to write it (absolute)" } }), &["path"], false),
-        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall: the building systems, timber and steel frames among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. Use ui_select for the list in the GUI.",
+        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall, and the building systems: Timber frame, Mass timber, Steel frame, Masonry and the others; a roof's types are the Roof tool's, its roof systems among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. Use ui_select for the list in the GUI.",
             json!({
                 "type": { "type": "string", "description": "The type to pick: its id or its name" },
                 "language": { "type": "string", "description": "The language of the names: en, nl, de or fr" }
@@ -352,13 +584,15 @@ pub fn tools() -> Vec<Value> {
             }), &[], false),
         tool("hatch_standard", "The Modeller: the hatch standard the project's drawings hatch what is cut by: NEN 47 in colour (key openaec: the signs of NEN 47 on a colour, and more kinds of material; the one a project starts with) or NEN 47 (key nen47: the signs in black on the paper). Without a standard it lists them and says which is chosen; with one (its key or its name) it chooses that, as the list of the house style does, and the drawings follow.",
             json!({ "standard": { "type": "string", "description": "The standard to choose: nen47, openaec, or one of the project's own" } }), &[], false),
-        tool("element_drawings", "The Modeller: write the element drawings of the framed systems (timber frames, steel frames, metal stud walls) into a folder, as the Element drawings button of the properties panel does: for every prefab unit the drawing of its frame with its dimensions and the list of its members, then one of every layer with boards or battens. Of every framed system, or of the selected ones with selection: true. Returns the files written.",
+        tool("element_drawings", "The Modeller: write the element drawings of the framed systems (timber frames, steel frames, metal stud walls) into a folder, as the Element drawings button of the properties panel does: for every prefab unit the drawing of its frame with its dimensions and the list of its members, then one of every layer with boards or battens. Of every framed system, or of the selected ones with selection: true. Returns the files written. With sheets: true they are put on sheets of the project instead, one per prefab unit, and follow the model; with set: true as well the whole drawing set of the building is made: the list of drawings, elevations, façade fragments and a section, the building in space with its timber list, details, floor plans and the units.",
             json!({
-                "folder": { "type": "string", "description": "The folder to write into (absolute); made when it is not there" },
+                "folder": { "type": "string", "description": "The folder to write into (absolute); made when it is not there. Needed unless sheets is true" },
+                "sheets": { "type": "boolean", "description": "Put the drawings on sheets of the project instead of writing files" },
+                "set": { "type": "boolean", "description": "With sheets: the whole drawing set of the building, not the units alone" },
                 "format": { "type": "string", "enum": ["pdf", "svg", "dxf", "dwg", "png", "ifccad"], "description": "pdf when left out" },
                 "selection": { "type": "boolean", "description": "Only the selected systems" },
                 "language": { "type": "string", "description": "The language of the material names: en, nl, de or fr" }
-            }), &["folder"], false),
+            }), &[], false),
         tool("open_drawing", "The project's own drawings: without a name, lists its floor plans, sections and elevations, and sheets; with one, opens that drawing in its tab (exact name, else the first that contains it).",
             json!({ "name": { "type": "string" } }), &[], false),
         tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them.",
@@ -541,13 +775,20 @@ pub fn command_of(name: &str) -> Option<String> {
         .find(|(_, contract)| *contract == name)
         .map(|(plain, _)| plain.to_string())
         .unwrap_or_else(|| name.strip_prefix(PREFIX).unwrap_or(name).to_string());
-    tools().iter().any(|t| t["name"] == plain.as_str()).then_some(plain)
+    // (the definitions are long: their names are looked up once)
+    static NAMES: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| tools().iter().chain(&command_tools()).filter_map(|t| t["name"].as_str().map(str::to_string)).collect());
+    names.contains(&plain).then_some(plain)
 }
 
 /// The tools as `tools/list` gives them: with the SuperCloud names when `prefixed`.
-pub fn tool_list(prefixed: bool) -> Vec<Value> {
-    let mut tools = tools();
-    if prefixed {
+pub fn tool_list(names: Names) -> Vec<Value> {
+    let mut all = command_tools().to_vec();
+    if names != Names::Commands {
+        all.extend(tools());
+    }
+    let mut tools = all;
+    if names == Names::Prefixed {
         for t in &mut tools {
             let name = prefixed_name(t["name"].as_str().unwrap_or_default());
             t["name"] = json!(name);
@@ -558,7 +799,7 @@ pub fn tool_list(prefixed: bool) -> Vec<Value> {
 
 /// How long a command may take: opening and saving a large model takes minutes.
 pub fn timeout_of(command: &str) -> Duration {
-    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "validate_ifc" | "optimize_ifc" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
+    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "model_run" | "validate_ifc" | "optimize_ifc" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
 }
 
 /// How a tool call reaches the viewer: command, arguments, time-out; the viewer's answer.
@@ -568,6 +809,13 @@ fn call_tool(call: &mut Call, name: &str, args: &Value) -> Value {
     let Some(command) = command_of(name) else {
         return json!({ "content": [{ "type": "text", "text": format!("unknown tool '{name}'") }], "isError": true });
     };
+    if command == "command_list" {
+        return json!({ "content": [{ "type": "text", "text": list_commands(args).to_string() }], "isError": false });
+    }
+    if command == "command_run" {
+        let (content, failed) = run_commands(call, args);
+        return json!({ "content": content, "isError": failed });
+    }
     match call(&command, args, timeout_of(&command)) {
         Ok(mut result) => {
             let image = result.as_object_mut().and_then(|o| o.remove("png_base64"));
@@ -585,14 +833,14 @@ fn call_tool(call: &mut Call, name: &str, args: &Value) -> Value {
 }
 
 /// Answers one JSON-RPC message; `None` for a notification.
-pub fn handle(msg: &Value, prefixed: bool, call: &mut Call) -> Option<Value> {
+pub fn handle(msg: &Value, names: Names, call: &mut Call) -> Option<Value> {
     let id = msg.get("id")?.clone(); // notifications get no answer
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let result = match msg["method"].as_str().unwrap_or("") {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
             let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
-            let instructions = if prefixed { format!("{INSTRUCTIONS}{PREFIXED_NOTE}") } else { INSTRUCTIONS.to_string() };
+            let instructions = if names == Names::Prefixed { format!("{INSTRUCTIONS}{PREFIXED_NOTE}{MODELLING}") } else { format!("{INSTRUCTIONS}{MODELLING}") };
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
@@ -601,7 +849,7 @@ pub fn handle(msg: &Value, prefixed: bool, call: &mut Call) -> Option<Value> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tool_list(prefixed) }),
+        "tools/list" => json!({ "tools": tool_list(names) }),
         "tools/call" => call_tool(call, params["name"].as_str().unwrap_or(""), params.get("arguments").unwrap_or(&json!({}))),
         method => {
             return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("method not found: {method}") } }));
@@ -611,13 +859,13 @@ pub fn handle(msg: &Value, prefixed: bool, call: &mut Call) -> Option<Value> {
 }
 
 /// Answers a message or a batch as text; `None` when it held only notifications.
-pub fn handle_text(text: &str, prefixed: bool, call: &mut Call) -> Option<String> {
+pub fn handle_text(text: &str, names: Names, call: &mut Call) -> Option<String> {
     let answer = match serde_json::from_str::<Value>(text) {
         Ok(Value::Array(batch)) => {
-            let answers: Vec<Value> = batch.iter().filter_map(|m| handle(m, prefixed, call)).collect();
+            let answers: Vec<Value> = batch.iter().filter_map(|m| handle(m, names, call)).collect();
             (!answers.is_empty()).then(|| Value::Array(answers))
         }
-        Ok(msg) => handle(&msg, prefixed, call),
+        Ok(msg) => handle(&msg, names, call),
         Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": e.to_string() } })),
     };
     answer.map(|a| a.to_string())
@@ -647,6 +895,14 @@ impl std::fmt::Debug for HttpConfig {
 }
 
 impl HttpConfig {
+    /// An endpoint of a program that is started for it alone.
+    pub fn new(addr: IpAddr, port: u16, secret: String) -> Result<Self, String> {
+        if secret.chars().count() < MIN_SECRET || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(format!("the token is at least {MIN_SECRET} letters, digits and signs, without spaces"));
+        }
+        Ok(Self { addr, port, secret })
+    }
+
     /// From the variables `var` gives: `None` when neither port nor secret is set, an error when
     /// they do not make a working endpoint.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>, managed: bool) -> Option<Result<Self, String>> {
@@ -679,8 +935,14 @@ impl HttpConfig {
     /// Binds the endpoint and serves it on a thread of its own; `handler` answers a request body
     /// (JSON-RPC) with a response body, or `None` for notifications only.
     pub fn serve(self, handler: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> std::io::Result<()> {
+        self.serve_with(handler, None).map(|_| ())
+    }
+
+    /// The same, with every path but `/mcp` for `api`. Gives the port it listens on.
+    pub fn serve_with(self, handler: impl Fn(&str) -> Option<String> + Send + Sync + 'static, api: Option<Arc<Api>>) -> std::io::Result<u16> {
         let listener = TcpListener::bind((self.addr, self.port))?;
-        eprintln!("MCP server listening on http://{}:{}/mcp", self.addr, self.port);
+        let port = listener.local_addr()?.port();
+        eprintln!("MCP server listening on http://{}:{port}/mcp", self.addr);
         let secret: Arc<str> = self.secret.into();
         let handler = Arc::new(handler);
         let active = Arc::new(AtomicUsize::new(0));
@@ -703,10 +965,10 @@ impl HttpConfig {
                     continue;
                 }
                 let slot = Slot(active.clone());
-                let (secret, handler) = (secret.clone(), handler.clone());
+                let (secret, handler, api) = (secret.clone(), handler.clone(), api.clone());
                 let spawned = std::thread::Builder::new().spawn(move || {
                     let _slot = slot;
-                    let _ = http_connection(stream, &secret, &*handler);
+                    let _ = http_connection(stream, &secret, &*handler, api.as_deref());
                 });
                 // no thread to be had: the connection closes (and its slot comes free)
                 if spawned.is_err() {
@@ -714,9 +976,30 @@ impl HttpConfig {
                 }
             }
         })?;
-        Ok(())
+        Ok(port)
     }
 }
+
+/// What answers the requests that are not MCP: method, path with its query, and body.
+pub type Api = dyn Fn(&str, &str, &[u8]) -> Reply + Send + Sync;
+
+/// An answer to a request that is not MCP.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(status: u16, value: &Value) -> Self {
+        Self { status, content_type: "application/json", body: value.to_string().into_bytes() }
+    }
+}
+
+/// The largest file a client puts, and the time it has for it.
+const MAX_FILE: usize = 1 << 30;
+const FILE_TIME: Duration = Duration::from_secs(600);
 
 /// Connections served at the same time; the next ones are refused at once.
 const MAX_CONNECTIONS: usize = 32;
@@ -772,18 +1055,24 @@ type Refusal = (u16, &'static str);
 /// Whether the endpoint takes a request, before its body is read: no browser (a request with an
 /// `Origin` header), the right secret, the path `/mcp` and the method POST.
 fn admit(req: &Request, secret: &str) -> Result<(), Refusal> {
-    if req.header("origin").is_some() {
-        return Err((403, "requests from a browser (with an Origin header) are not accepted"));
-    }
-    let token = req.header("authorization").and_then(|v| v.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
-    if !token.is_some_and(|t| same(t.as_bytes(), secret.as_bytes())) {
-        return Err((401, "missing or wrong Authorization: Bearer <OPENAEC_MCP_GEHEIM>"));
-    }
+    known(req, secret)?;
     if req.path.split('?').next() != Some("/mcp") {
         return Err((404, "the MCP endpoint is /mcp"));
     }
     if req.method != "POST" {
         return Err((405, "only POST: this server sends no event stream"));
+    }
+    Ok(())
+}
+
+/// Whether a request comes from a client that may ask anything here: no browser, the right secret.
+fn known(req: &Request, secret: &str) -> Result<(), Refusal> {
+    if req.header("origin").is_some() {
+        return Err((403, "requests from a browser (with an Origin header) are not accepted"));
+    }
+    let token = req.header("authorization").and_then(|v| v.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
+    if !token.is_some_and(|t| same(t.as_bytes(), secret.as_bytes())) {
+        return Err((401, "missing or wrong Authorization: Bearer <token>"));
     }
     Ok(())
 }
@@ -832,7 +1121,11 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
+        409 => "Conflict",
         413 => "Payload Too Large",
+        422 => "Unprocessable Content",
+        500 => "Internal Server Error",
+        504 => "Gateway Timeout",
         503 => "Service Unavailable",
         _ => "Error",
     };
@@ -852,12 +1145,19 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
 }
 
 /// One request per connection: admit it, read the body, answer, close.
-fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
+fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>) -> std::io::Result<()> {
     let mut write = stream.try_clone()?;
     // a client that does not take its answer does not hold the connection either
     write.set_write_timeout(Some(REQUEST_TIME))?;
     let mut reader = BufReader::new(Deadline { stream, until: Instant::now() + REQUEST_TIME });
-    let answered = answer_request(&mut reader, &mut write, secret, handler);
+    let answered = match read_request(&mut reader) {
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+        Ok(Some(req)) => match api.filter(|_| req.path.split('?').next() != Some("/mcp")) {
+            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api),
+            None => answer_request(&req, &mut reader, &mut write, secret, handler),
+        },
+    };
     // Close without a reset: a socket closed with unread data in it (a refused request's body)
     // sends RST, and the client may lose the answer. Only a little, briefly.
     let _ = write.shutdown(std::net::Shutdown::Write);
@@ -866,9 +1166,46 @@ fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Op
     answered
 }
 
-fn answer_request(reader: &mut impl BufRead, write: &mut TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
-    let Some(req) = read_request(reader)? else { return Ok(()) };
-    if let Err((status, text)) = admit(&req, secret) {
+/// A request that is not MCP: whether the program runs, or one for `api` of a client that is known.
+fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &str, api: &Api) -> std::io::Result<()> {
+    let send = |write: &mut TcpStream, r: Reply| respond(write, r.status, Some(r.content_type), &r.body);
+    let refuse = |status: u16, why: &str| Reply::json(status, &json!({ "error": why }));
+    if req.method == "GET" && req.path == "/health" {
+        return send(write, Reply::json(200, &json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })));
+    }
+    if let Err((status, why)) = known(req, secret) {
+        return send(write, refuse(status, why));
+    }
+    if req.header("transfer-encoding").is_some() {
+        return send(write, refuse(411, "send Content-Length, not chunks"));
+    }
+    let length = match req.header("content-length").map(str::parse::<usize>) {
+        None if matches!(req.method.as_str(), "POST" | "PUT") => return send(write, refuse(411, "Content-Length is required")),
+        None => 0,
+        Some(Ok(length)) => length,
+        Some(Err(_)) => return send(write, refuse(400, "Content-Length is not a number")),
+    };
+    let file = req.method == "PUT";
+    if length > if file { MAX_FILE } else { MAX_BODY } {
+        return send(write, refuse(413, "the request is too large"));
+    }
+    if file {
+        reader.get_mut().until = Instant::now() + FILE_TIME;
+    }
+    // clients that ask first (curl, with a larger body) wait for this before they send it
+    if req.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
+        write.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    // (the room for it comes as it comes in, not at a client's word)
+    let mut body = Vec::new();
+    if reader.by_ref().take(length as u64).read_to_end(&mut body)? < length {
+        return send(write, refuse(400, "the body is shorter than Content-Length says"));
+    }
+    send(write, api(&req.method, &req.path, &body))
+}
+
+fn answer_request(req: &Request, reader: &mut impl BufRead, write: &mut TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
+    if let Err((status, text)) = admit(req, secret) {
         return respond(write, status, Some("text/plain; charset=utf-8"), text.as_bytes());
     }
     if req.header("transfer-encoding").is_some() {
@@ -901,8 +1238,8 @@ mod tests {
 
     #[test]
     fn tools_have_unique_names_and_object_schemas() {
-        for prefixed in [false, true] {
-            let tools = tool_list(prefixed);
+        for listed in [Names::Commands, Names::Plain, Names::Prefixed] {
+            let (tools, prefixed) = (tool_list(listed), listed == Names::Prefixed);
             let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
             let n = names.len();
             names.sort_unstable();
@@ -914,8 +1251,49 @@ mod tests {
     }
 
     #[test]
+    fn a_client_sees_two_tools_and_reaches_every_command_through_them() {
+        assert_eq!(tool_list(Names::Commands).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["command_list", "command_run"]);
+        // every command is listed once, under a name command_run takes
+        let all = list_commands(&json!({}));
+        let all = all["commands"].as_array().unwrap();
+        assert_eq!(all.len(), tools().len() - 1 + model_commands().len());
+        assert!(all.iter().all(|c| { let n = c[0].as_str().unwrap(); n.starts_with("model.") || plain_command(n).is_some() }));
+        // what a client is shown before it does anything stays small
+        let shown = json!(tool_list(Names::Commands)).to_string().len() + INSTRUCTIONS.len() + MODELLING.len();
+        assert!(shown < 8000, "{shown}");
+        let found = list_commands(&json!({ "ids": ["model.add"], "search": "clash" }));
+        assert!(found["commands"].as_array().unwrap().iter().any(|c| c["params"]["kind"]["enum"][0] == "wall"));
+    }
+
+    #[test]
+    fn modelling_commands_that_follow_one_another_go_together() {
+        let mut seen = Vec::new();
+        let mut call = |cmd: &str, args: &Value, _: Duration| {
+            seen.push((cmd.to_string(), args["commands"].as_array().map_or(0, Vec::len)));
+            Ok(match cmd {
+                "model_run" => json!({ "results": args["commands"].as_array().unwrap().iter().map(|_| json!({ "count": 1 })).collect::<Vec<_>>(), "joins": 9 }),
+                "screenshot" => json!({ "width": 2, "png_base64": "AAAA" }),
+                _ => json!({}),
+            })
+        };
+        let ask = |commands: Value| json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "command_run", "arguments": { "commands": commands } } });
+        let answer = handle(&ask(json!([{ "id": "file.open", "params": { "path": "a.ifcx" } }, { "id": "model.level" }, { "id": "model.add" }, { "id": "app.screenshot" }, { "id": "model.list" }])), Names::Commands, &mut call).unwrap();
+        let content = answer["result"]["content"].as_array().unwrap();
+        assert_eq!((content[0]["type"].as_str(), content[1]["type"].as_str(), answer["result"]["isError"].as_bool()), (Some("image"), Some("text"), Some(false)));
+        // a wrong name stops the list before anything runs
+        let wrong = handle(&ask(json!([{ "id": "model.add" }, { "id": "nope" }])), Names::Commands, &mut call).unwrap();
+        assert_eq!(wrong["result"]["isError"], true);
+        assert_eq!(seen, [("open_file".to_string(), 0), ("model_run".to_string(), 2), ("screenshot".to_string(), 0), ("model_run".to_string(), 1)]);
+        // the first that fails ends it, and what was done before it is said
+        let mut fails = |cmd: &str, _: &Value, _: Duration| if cmd == "undo" { Err("no".to_string()) } else { Ok(json!({ "done": 1 })) };
+        let half = handle(&ask(json!([{ "id": "document.inspect" }, { "id": "edit.undo" }, { "id": "edit.redo" }])), Names::Commands, &mut fails).unwrap();
+        let said: Value = serde_json::from_str(half["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!((said["results"].as_array().unwrap().len(), said["not_run"].clone(), said["error"].as_str().unwrap().contains("command 2 (edit.undo)")), (1, json!(1), true));
+    }
+
+    #[test]
     fn supercloud_names_lead_to_the_same_commands() {
-        let names: Vec<String> = tool_list(true).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        let names: Vec<String> = tool_list(Names::Prefixed).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
         for contract in ["viewer3d_open", "viewer3d_opslaan", "viewer3d_stand", "viewer3d_screenshot", "viewer3d_find_elements"] {
             assert!(names.iter().any(|n| n == contract), "{contract} is listed");
         }
@@ -933,12 +1311,12 @@ mod tests {
     #[test]
     fn answers_initialize_and_lists_tools() {
         let mut call = no_viewer();
-        let init = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), false, &mut call).unwrap();
+        let init = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), Names::Plain, &mut call).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), false, &mut call).is_none());
-        let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), false, &mut call).unwrap();
+        assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), Names::Plain, &mut call).is_none());
+        let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), Names::Plain, &mut call).unwrap();
         assert!(list["result"]["tools"].as_array().unwrap().len() > 20);
-        let bad = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" }), false, &mut call).unwrap();
+        let bad = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" }), Names::Plain, &mut call).unwrap();
         assert_eq!(bad["error"]["code"], -32601);
     }
 
@@ -950,16 +1328,16 @@ mod tests {
             Ok(json!({ "width": 2, "png_base64": "AAAA" }))
         };
         let msg = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "viewer3d_open", "arguments": { "path": "a.ifc" } } });
-        let answer = handle(&msg, true, &mut call).unwrap();
+        let answer = handle(&msg, Names::Prefixed, &mut call).unwrap();
         let content = answer["result"]["content"].as_array().unwrap();
         assert_eq!(content[0]["type"], "image");
         assert_eq!(content[1]["type"], "text");
         // unknown tools are an error result, not a protocol error, and never reach the viewer
-        let unknown = handle(&json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "rm_rf" } }), true, &mut call).unwrap();
+        let unknown = handle(&json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "rm_rf" } }), Names::Prefixed, &mut call).unwrap();
         assert_eq!(unknown["result"]["isError"], true);
         // a batch with only a notification has no answer
-        assert!(handle_text(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#, true, &mut call).is_none());
-        assert!(handle_text("{not json", true, &mut call).unwrap().contains("-32700"));
+        assert!(handle_text(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#, Names::Prefixed, &mut call).is_none());
+        assert!(handle_text("{not json", Names::Prefixed, &mut call).unwrap().contains("-32700"));
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, "open_file");
         assert_eq!(seen[0].1["path"], "a.ifc");
@@ -1031,6 +1409,27 @@ mod tests {
     }
 
     #[test]
+    fn other_paths_go_to_the_api_of_a_known_client_only() {
+        let config = HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "0123456789abcdef".into()).unwrap();
+        let api: Arc<Api> = Arc::new(|method: &str, path: &str, body: &[u8]| Reply::json(200, &json!({ "asked": format!("{method} {path} {}", body.len()) })));
+        let port = config.serve_with(|_| None, Some(api)).unwrap();
+        let ask = |head: &str, body: &str| {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        let auth = "Authorization: Bearer 0123456789abcdef";
+        assert!(ask("GET /health HTTP/1.1", "").contains("\"ok\""));
+        assert!(ask("POST /api/x HTTP/1.1", "{}").starts_with("HTTP/1.1 401"));
+        assert!(ask(&format!("POST /api/x HTTP/1.1\r\n{auth}\r\nOrigin: http://localhost"), "{}").starts_with("HTTP/1.1 403"));
+        assert!(ask(&format!("PUT /files/a?b HTTP/1.1\r\n{auth}"), "12345").contains("PUT /files/a?b 5"));
+        assert!(ask(&format!("GET /mcp HTTP/1.1\r\n{auth}"), "").starts_with("HTTP/1.1 405"), "MCP stays as it is");
+        assert!(HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "short".into()).is_err());
+    }
+
+    #[test]
     fn serves_mcp_over_http() {
         let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into() };
         // bind on a free port ourselves, then serve it as `serve` does
@@ -1041,7 +1440,7 @@ mod tests {
             for stream in listener.incoming().flatten() {
                 let secret = secret.clone();
                 std::thread::spawn(move || {
-                    let _ = http_connection(stream, &secret, &|body| handle_text(body, true, &mut no_viewer()));
+                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None);
                 });
             }
         });

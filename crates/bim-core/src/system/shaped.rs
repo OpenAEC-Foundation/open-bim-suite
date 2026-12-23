@@ -44,8 +44,9 @@ pub(super) fn bounded(s: &SystemDef) -> Result<Option<(SystemDef, Vec<DVec2>)>, 
 /// The `parts` of standing system `s` (made as its rectangle) cut to `outline` in its face. A
 /// framed system gets a plate along every edge of the outline that is not an edge of the
 /// rectangle (a sloping cut, a lowered head), as wide and as deep as its members: the members
-/// of its frame end under it, everything else on the outline.
-pub(super) fn cut(s: &SystemDef, outline: &[DVec2], parts: Vec<PartSolid>) -> Result<Vec<PartSolid>, Refusal> {
+/// of its frame end under it, everything else on the outline. A plate is cut at the `joints`
+/// between the system's prefab units, so each unit has its own.
+pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<PartSolid>) -> Result<Vec<PartSolid>, Refusal> {
     if outline.is_empty() {
         return Ok(parts);
     }
@@ -121,11 +122,41 @@ pub(super) fn cut(s: &SystemDef, outline: &[DVec2], parts: Vec<PartSolid>) -> Re
         let across = Axes::new((s.start + left * half).extend(s.base), dir.extend(0.0), (-left).extend(0.0))?;
         for i in (0..n).filter(|i| plated[*i]) {
             let k = (i + 1) % n;
-            let plate = Profile::new(vec![ring[i], ring[k], inner[k], inner[i]], Vec::new())?;
-            kept.push(PartSolid { class: "IfcMember", solid: Solid::extrude(&plate, &across, s.member.y)?, material: frame.clone() });
+            let mut rest = vec![ring[i], ring[k], inner[k], inner[i]];
+            let mut pieces = Vec::new();
+            for &u in joints {
+                let before = beside(&rest, u, -1.0);
+                let after = beside(&rest, u, 1.0);
+                // (a sliver is no piece)
+                if area2(&before).abs() > 1e-6 && area2(&after).abs() > 1e-6 {
+                    pieces.push(before);
+                    rest = after;
+                }
+            }
+            pieces.push(rest);
+            for piece in pieces {
+                kept.push(PartSolid { class: "IfcMember", solid: Solid::extrude(&Profile::new(piece, Vec::new())?, &across, s.member.y)?, material: frame.clone() });
+            }
         }
     }
     Ok(kept)
+}
+
+/// What of convex `ring` lies past `u` along (`way` 1) or before it (`way` -1).
+fn beside(ring: &[DVec2], u: f64, way: f64) -> Vec<DVec2> {
+    let past = |p: DVec2| (p.x - u) * way;
+    let mut kept = Vec::with_capacity(ring.len() + 2);
+    for i in 0..ring.len() {
+        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+        let (a, b) = (past(p), past(q));
+        if a >= -1e-9 {
+            kept.push(p);
+        }
+        if (a > 1e-9 && b < -1e-9) || (a < -1e-9 && b > 1e-9) {
+            kept.push(p + (q - p) * (a / (a - b)));
+        }
+    }
+    kept
 }
 
 /// Twice the area of `ring`, above zero when it runs counter-clockwise.
@@ -194,12 +225,39 @@ mod tests {
     use glam::DVec2;
 
     fn frame(outline: Vec<DVec2>, openings: Vec<Opening>) -> SystemDef {
-        let generic = SystemDef { grid: None, start: DVec2::new(2.0, 1.0), end: DVec2::new(2.0, 5.8), base: 0.5, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings, breaks: Vec::new(), outline, division: None };
+        let generic = SystemDef { grid: None, start: DVec2::new(2.0, 1.0), end: DVec2::new(2.0, 5.8), base: 0.5, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings, breaks: Vec::new(), outline, division: None, pitch: 0.0 };
         generic.typed_from(&Library::starter(), "system.timber-frame-140").unwrap()
     }
 
     fn volume(s: &SystemDef) -> f64 {
         parts(s).unwrap().iter().map(|p| p.solid.volume()).sum()
+    }
+
+    #[test]
+    fn a_sloping_plate_is_cut_at_the_joint_between_two_units() {
+        let p = DVec2::new;
+        let mut s = frame(vec![p(0.0, 0.0), p(4.8, 0.0), p(4.8, 0.9), p(1.2, 2.7), p(0.0, 2.7)], Vec::new());
+        let sloping = |s: &SystemDef| {
+            let made = parts(s).unwrap();
+            // the members that lie along the slope: no stud, which only ends on it
+            let on = |q: &glam::DVec3| (q.z - 0.5 - (0.9 + (4.8 - (q.y - 1.0)) * 0.5)).abs() < 1e-6;
+            let plates: Vec<(f64, f64, f64)> = made.iter().filter(|m| m.class == "IfcMember" && { let (from, to) = m.solid.positions.iter().filter(|q| on(q)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q.y), b.max(q.y))); to - from > 0.5 }).map(|m| { let (lo, hi) = m.solid.bounds(); (lo.y - 1.0, hi.y - 1.0, m.solid.volume()) }).collect();
+            (made, plates)
+        };
+        s.breaks = vec![2.4];
+        let (made, plates) = sloping(&s);
+        assert_eq!(plates.len(), 2, "{plates:?}");
+        assert!(plates.iter().all(|x| x.1 <= 2.4 + 1e-6 || x.0 >= 2.4 - 1e-6), "{plates:?}");
+        // (the battens of its service zone are put on over the joint)
+        for m in made.iter().filter(|m| m.class == "IfcMember" && m.solid.bounds().0.x > 1.92) {
+            let (lo, hi) = m.solid.bounds();
+            assert!(hi.y - 1.0 <= 2.4 + 1e-6 || lo.y - 1.0 >= 2.4 - 1e-6, "over the joint: {lo} {hi}");
+        }
+        // the two are as much as one through
+        s.breaks.clear();
+        s.system_type.as_mut().unwrap().framing.as_mut().unwrap().unit = None;
+        let (_, through) = sloping(&s);
+        assert!(through.len() == 1 && (through[0].2 - plates.iter().map(|x| x.2).sum::<f64>()).abs() < 1e-9, "{through:?} {plates:?}");
     }
 
     #[test]

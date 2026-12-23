@@ -343,7 +343,7 @@ impl App {
 
     /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
     /// right pane, so no button stands over the table.
-    pub fn schedule_export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn schedule_export_control(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
         // with reinforcement in the model: its bending schedule for the bending machine
         let bars = self.bar_exchange().is_some().then(|| button(text("BVBS").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportBars));

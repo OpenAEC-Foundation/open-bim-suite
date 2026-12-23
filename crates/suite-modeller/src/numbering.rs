@@ -259,8 +259,9 @@ pub impl App {
         Ok(count)
     }
 
-    /// The numbering in the right pane, while it is open.
-    fn numbering_panel(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    /// The numbering that is open, for the window it has of its own: its rule, scrolling in
+    /// `height`, and under it what can be done with it.
+    fn numbering_card(&self, p: Palette, l: Language, height: f32) -> Option<Widget<'static, Message>> {
         let ui = self.modeller.numbering.as_ref().filter(|_| self.modeller.in_modeller)?;
         let rule = &ui.rule;
         let send = |m: NumberingMessage| Message::Explorer(ExplorerMessage::Numbering(m));
@@ -271,10 +272,10 @@ pub impl App {
         let small = |s: String| text(s).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
         let heading = |s: &'static str| text(s).size(12).font(FONT_BOLD).color(p.text);
         let typed = |field: NumberField, now: String| ui.typing.as_ref().filter(|(f, _)| *f == field).map_or(now, |(_, said)| said.clone());
-        let entry = move |hint: &str, field: NumberField, now: String, width: Length| text_input(hint, &typed(field, now)).on_input(move |said| send(NumberingMessage::Typed(field, said))).size(12).padding([2, 6]).width(width);
+        let entry = move |name: &'static str, hint: &str, field: NumberField, now: String, width: Length| a11y::named(text_input(hint, &typed(field, now)).on_input(move |said| send(NumberingMessage::Typed(field, said))).size(12).padding([2, 6]).width(width), a11y::Role::TextField, name);
 
         let mut rows = Column::new().spacing(5);
-        rows = rows.push(entry(l.text("Naam", "Name"), NumberField::Name, rule.name.clone(), Fill));
+        rows = rows.push(entry(l.text("Naam", "Name"), l.text("Naam", "Name"), NumberField::Name, rule.name.clone(), Fill));
         let picked = self.selected_modelled().len();
         rows = rows.push(small(if picked > 0 { format!("{picked} {}", l.text("elementen geselecteerd", "elements selected")) } else { l.text("Alle elementen van het model", "Every element of the model").into() }));
 
@@ -317,7 +318,7 @@ pub impl App {
                 with.order[k].down = c.0.1;
                 set(with)
             }).text_size(12).padding([2, 6]).width(Fill);
-            rows = rows.push(row![pick, entry("mm", NumberField::Tolerance(k), format!("{:.0}", along.tolerance * 1000.0), Length::Fixed(62.0)), small("mm".into())].spacing(4).align_y(Center));
+            rows = rows.push(row![pick, entry(l.text("Op één rij binnen", "On one row within"), "mm", NumberField::Tolerance(k), format!("{:.0}", along.tolerance * 1000.0), Length::Fixed(62.0)), small("mm".into())].spacing(4).align_y(Center));
         }
         rows = rows.push(small(l.text("Binnen de maat achter een richting staan elementen op één rij.", "Within the size behind a direction elements are on one row.").into()));
         let places = [(Place::Middle, l.text("Midden van het element", "Middle of the element")), (Place::Low, l.text("Laagste hoek", "Lowest corner")), (Place::High, l.text("Hoogste hoek", "Highest corner"))].map(|(v, name)| Choice(v, name.to_string()));
@@ -338,8 +339,8 @@ pub impl App {
             without.parts.remove(k);
             let mut line = row![kind].spacing(4).align_y(Center);
             match part {
-                Part::Text { text } => line = line.push(entry("", NumberField::Text(k), text.clone(), Fill)),
-                Part::Value { keep, .. } => line = line.push(entry(l.text("Hele waarde", "Whole value"), NumberField::Keep(k), keep.map_or(String::new(), |n| n.to_string()), Fill)),
+                Part::Text { text } => line = line.push(entry(l.text("Tekst", "Text"), "", NumberField::Text(k), text.clone(), Fill)),
+                Part::Value { keep, .. } => line = line.push(entry(l.text("Aantal tekens", "Number of characters"), l.text("Hele waarde", "Whole value"), NumberField::Keep(k), keep.map_or(String::new(), |n| n.to_string()), Fill)),
                 Part::Counter { .. } => {}
             }
             rows = rows.push(line.push(press("×", Some(set(without)))));
@@ -352,7 +353,7 @@ pub impl App {
                 };
                 let from = rule.clone();
                 let write = pick_list(ways.to_vec(), ways.iter().find(|c| c.0 == *digits).cloned(), move |c| set(change(&from, &|d, _| *d = c.0))).text_size(12).padding([2, 6]).width(Fill);
-                let part_entry = |name: &'static str, field: NumberField, now: String| column![small(name.into()), entry("", field, now, Fill)].spacing(1).width(Fill);
+                let part_entry = |name: &'static str, field: NumberField, now: String| column![small(name.into()), entry(name, "", field, now, Fill)].spacing(1).width(Fill);
                 rows = rows.push(row![
                     part_entry(l.text("Begin", "Start"), NumberField::Start(k), start.to_string()),
                     part_entry(l.text("Stap", "Step"), NumberField::Step(k), step.to_string()),
@@ -394,13 +395,15 @@ pub impl App {
             let first: Vec<&str> = ui.preview.doubles.iter().take(5).map(String::as_str).collect();
             rows = rows.push(text(format!("{}: {}", l.text("Komt meer dan één keer voor", "Occurs more than once"), first.join(", "))).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph));
         }
-        rows = rows.push(row![
+        let actions = row![
             press(l.text("Toepassen", "Apply"), (changes > 0).then(|| send(NumberingMessage::Apply))),
             press(l.text("Bewaren in project", "Keep in project"), (!rule.name.trim().is_empty()).then(|| send(NumberingMessage::Save))),
             press(l.text("Verwijderen", "Delete"), ui.saved.is_some().then(|| send(NumberingMessage::Delete))),
             press(l.text("Sluiten", "Close"), Some(send(NumberingMessage::Close))),
-        ].spacing(4).wrap());
-        Some(container(rows).padding([2, 8]).into())
+        ].spacing(4).wrap();
+        // (room at the right for the scroll bar)
+        let rule = iced::widget::scrollable(container(rows).padding(iced::Padding::ZERO.right(14))).width(Fill);
+        Some(Column::new().spacing(12).push(container(rule).max_height(height)).push(actions).into())
     }
 }
 

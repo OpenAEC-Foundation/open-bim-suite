@@ -161,6 +161,8 @@ impl PointRole {
 pub enum OpeningKind {
     Door,
     Window,
+    /// An opening and nothing in it: see [`crate::void`].
+    Void,
 }
 
 /// A linear element: `profile` from `start` to `end`, turned `roll` radians about its axis. A
@@ -1036,7 +1038,7 @@ fn clip(ring: &[DVec2], origin: DVec2, dir: DVec2, at: f64, keep_past: bool) -> 
 }
 
 /// The convex outline round `points`, anticlockwise.
-fn hull(points: &[DVec2]) -> Vec<DVec2> {
+pub(crate) fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
@@ -1081,6 +1083,8 @@ pub enum SlabRole {
     Floor,
     Roof,
     Ceiling,
+    /// A slab one walks or drives up: it rises from its lower end to its upper one.
+    Ramp,
 }
 
 impl SlabRole {
@@ -1326,6 +1330,15 @@ pub struct SystemDef {
     /// panel of its own (see [`OwnGrid`]); none: equal bays about `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<OwnGrid>,
+    /// A lying system that slopes (a roof's plane): how steeply it rises from its line, the
+    /// eave, to its left (radians). Its top is at its `base` there; its width, its outline and
+    /// its openings are measured in plan.
+    #[serde(default, skip_serializing_if = "is_level")]
+    pub pitch: f64,
+}
+
+fn is_level(pitch: &f64) -> bool {
+    *pitch == 0.0
 }
 
 /// The grid of a curtain wall that is its own, in place of equal bays: where its lines stand
@@ -1433,6 +1446,14 @@ pub enum ConnectionKind {
     /// A steel base plate: the secondary (a column) stands on the primary on a plate, a bed of
     /// grout and four anchors (see [`crate::join::BasePlate`]).
     BasePlate(crate::join::BasePlate),
+    /// A steel gusset plate: the secondary (a brace) stops short of the primary's face, and a
+    /// plate welded to that face in the plane of the two is bolted through the brace (see
+    /// [`crate::join::Gusset`]).
+    Gusset(crate::join::Gusset),
+    /// A connector of the catalogue: one parametric connection of one to four members, of steel,
+    /// timber or precast concrete (see [`crate::connector`]). One of a single member (a cap, a
+    /// base plate) has it as its primary and its secondary.
+    Joint(bim_library::joint::Joint),
     /// A bend between two runs of a building service that meet end to end: both stop short of the
     /// corner and a fitting turns from the one into the other (see [`crate::join::Bend`]).
     Bend(crate::join::Bend),
@@ -1482,8 +1503,20 @@ impl ConnectionKind {
     /// a cut).
     pub fn fixity(&self) -> Option<Fixity> {
         match self {
-            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) => Some(Fixity::Pinned),
+            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) => Some(Fixity::Pinned),
             ConnectionKind::EndPlate(_) | ConnectionKind::Splice(_) => Some(Fixity::Rigid),
+            ConnectionKind::Joint(j) => {
+                use bim_library::joint::{Form, Material, Param, Place};
+                match j.form {
+                    // what is only an end, no joint
+                    Form::Cap | Form::Stiffener => None,
+                    Form::EndPlate | Form::Welded if matches!(j.place, Place::ColumnFlange | Place::Knee | Place::Line) => Some(Fixity::Rigid),
+                    Form::Splice | Form::Socket | Form::Loops => Some(Fixity::Rigid),
+                    Form::Cover if j.on(Param::Flanges) => Some(Fixity::Rigid),
+                    Form::Rods if j.of == Material::Timber => Some(Fixity::Rigid),
+                    _ => Some(Fixity::Pinned),
+                }
+            }
             _ => None,
         }
     }
@@ -1501,6 +1534,11 @@ pub enum EdgeFinish {
     /// The mitre with its outer corner cut off square to it, at the bevel distance from the
     /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
     Bevel,
+    /// A half lap of two walls: each keeps half its thickness where they meet. At a corner the
+    /// outer half of the primary runs on to the secondary's outer face and its inner half stops at
+    /// the inner one, the secondary filling what is left; two in line reach half a thickness past
+    /// each other. An end on another wall's side stops there, as a square one.
+    Lap,
 }
 
 /// The properties of a join where planar elements meet along a line (two walls, a wall and a
@@ -1516,6 +1554,17 @@ pub struct LineJoin {
     /// None: the thicker element's thickness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bevel: Option<f64>,
+    /// How far apart two walls are kept where they meet (metres, above zero): the joint of prefab
+    /// elements, filled unless `open`. None: they touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// With a gap: the end that stops is square to its own wall, and the filling takes the wedge
+    /// that leaves; else it runs parallel to the face it stops at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub square_end: bool,
+    /// The gap is left open: nothing fills it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl LineJoin {
@@ -1530,12 +1579,17 @@ impl LineJoin {
         self.bevel.unwrap_or(thicker)
     }
 
-    /// Whether what it sets can be: a bevel distance set is above zero.
+    /// Whether what it sets can be: a bevel distance and a gap set are above zero.
     pub fn check(&self) -> Result<(), crate::Refusal> {
-        match self.bevel {
-            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
-            _ => Ok(()),
+        if [self.bevel, self.gap].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
+            return Err(crate::Refusal::NotPositive);
         }
+        Ok(())
+    }
+
+    /// Whether its joint is a body of its own: a gap that is filled.
+    pub fn filled(&self) -> bool {
+        self.gap.is_some() && !self.open
     }
 }
 
@@ -1691,10 +1745,17 @@ pub struct Element {
     /// element holds it (see [`crate::cast_in`]). Its shape is a point element then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_in: Option<crate::cast_in::CastIn>,
+    /// The draft of an opening element, and the door or window it is made for (see
+    /// [`crate::void`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub void: Option<crate::void::VoidForm>,
     /// Its mark: what a drawing, a schedule and the workshop call it by (see
     /// [`crate::numbering`]). A pile and an assembly have marks of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<crate::tilt::Tilt>,
     pub shape: Shape,
 }
 
@@ -1705,7 +1766,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, mark: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
@@ -1726,13 +1787,25 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), mark: self.mark.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
     /// `None` when it has none.
     pub fn plate_bars(&self) -> Option<crate::reinforcement::PlateBars<'_>> {
         (self.nets.is_some() || !self.bar_areas.is_empty()).then(|| crate::reinforcement::PlateBars { nets: self.nets, areas: &self.bar_areas, extras: &self.extras, cover: self.covers() })
+    }
+
+    /// The covers its reinforcement keeps, for a drawing to name: that of each face of a slab or a
+    /// wall, or that on the stirrups of a member. Empty without reinforcement.
+    pub fn bar_covers(&self) -> Vec<f64> {
+        match (self.plate_bars(), &self.reinforcement) {
+            (Some(bars), _) => {
+                let cover = bars.nets.map_or_else(|| bars.cover.clone(), |n| n.covers(&bars.cover));
+                [cover.top, cover.bottom, cover.side].into_iter().chain(cover.sides.iter().map(|s| s.1)).collect()
+            }
+            (None, r) => r.iter().map(|r| r.cover).collect(),
+        }
     }
 
     /// The concrete cover of its faces: its own, else the usual one.
@@ -1799,21 +1872,27 @@ impl Element {
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
+            Shape::Point(PointDef { opening: Some(OpeningKind::Void), .. }) => "IfcOpeningElement",
             Shape::Point(p) => p.role.class(),
             Shape::Linear(_) => self.linear_kind().map_or("IfcMember", LinearKind::ifc_class),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Roof, .. }, .. }) => "IfcRoof",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ramp, .. }, .. }) => "IfcRamp",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => "IfcSlab",
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
-            Shape::System(_) => "IfcCurtainWall",
+            Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
-            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_), .. }) => "IfcElementAssembly",
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
+            // a connector is one too, but for a joint that is only the shape of its members
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.form != bim_library::joint::Form::Dovetail => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
+            // the filled joint between two walls
+            Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",
         }
     }
@@ -2065,7 +2144,7 @@ pub const PANE: f64 = 0.02;
 /// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block.
 pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
     let (w, h, f) = (p.size.x, p.size.z, FRAME_WIDTH);
-    let Some(kind) = p.opening.filter(|_| w > 3.0 * f && h > 3.0 * f) else {
+    let Some(kind) = p.opening.filter(|k| *k != OpeningKind::Void && w > 3.0 * f && h > 3.0 * f) else {
         // a block, and the stubs of its connectors when it is an appliance
         return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p)).map(|solid| (solid, false)).collect());
     };
@@ -2077,6 +2156,8 @@ pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
     let side = w / 2.0 - f / 2.0;
     let mut solids = Vec::new();
     match kind {
+        // (its sides are made with its form, see `crate::void`)
+        OpeningKind::Void => {}
         OpeningKind::Window => {
             solids.push((block(0.0, 0.0, DVec3::new(w, depth, f))?, false));
             solids.push((block(0.0, h - f, DVec3::new(w, depth, f))?, false));
@@ -2756,7 +2837,7 @@ mod tests {
 
     #[test]
     fn a_system_fills_its_domain_with_members_and_panels() {
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let parts = system_parts(&s).unwrap();
         let members = parts.iter().filter(|p| p.class == "IfcMember").count();
         let panels = parts.iter().filter(|p| p.class == "IfcPlate").count();

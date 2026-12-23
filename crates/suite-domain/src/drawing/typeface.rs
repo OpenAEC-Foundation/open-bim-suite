@@ -296,9 +296,14 @@ pub fn swiss_condensed() -> Option<&'static [u8]> {
 
 pub const ARIAL_NARROW: &str = "Arial Narrow";
 
-pub fn arial_narrow() -> Option<&'static [u8]> {
+pub fn arial_narrow(bold: bool) -> Option<&'static [u8]> {
     static REGULAR: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    static BOLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    if bold {
+        BOLD.get_or_init(|| installed_ttf("arialnb.ttf", "ArialNarrow-Bold")).as_deref()
+    } else {
+        REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    }
 }
 
 pub fn calibri(bold: bool) -> Option<&'static [u8]> {
@@ -345,7 +350,9 @@ fn family(name: &str) -> Option<&'static str> {
             if let Some(bytes) = swiss_condensed() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
         }
         if name.eq_ignore_ascii_case(ARIAL_NARROW) {
-            if let Some(bytes) = arial_narrow() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            for bold in [false, true] {
+                if let Some(bytes) = arial_narrow(bold) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            }
         }
         if name.eq_ignore_ascii_case("Calibri") {
             for bold in [false, true] {

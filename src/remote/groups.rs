@@ -15,13 +15,15 @@ fn ids(v: Option<&Value>) -> Vec<ElementId> {
 }
 
 fn listed(app: &App) -> Value {
-    app.modeller.model.groups().iter().map(|g| json!({ "id": g.id, "name": g.name, "elements": g.members.iter().map(|m| m.0).collect::<Vec<_>>(), "assembly": g.assembly, "mark": g.mark })).collect()
+    app.modeller.model.groups().iter().map(|g| json!({ "id": g.id, "name": g.name, "elements": g.members.iter().map(|m| m.0).collect::<Vec<_>>(), "assembly": g.assembly, "mark": g.mark, "origin": g.origin.map(|o| o.to_array()) })).collect()
 }
 
 /// `action`: `list` (without one); `make` (`elements`: the ids of modelled elements, `name`);
 /// `add` and `remove` (`group`, `elements`); `ungroup`, `select` and `drawing` (`group`);
 /// `rename` (`group`, `name`); `assembly` (`group`, `on`); `mark` (`group`, `mark`). Each is one
-/// step to take back. Answers with the groups as they are then; `drawing` also with the sheet
+/// step to take back. `origin` (`group`, `at`: [x, y, z] in metres, or null for its middle) puts
+/// its origin elsewhere, and `turn` (`group`, `axis`: x, y or z, `degrees`) turns it about it.
+/// Answers with the groups as they are then; `drawing` also with the sheet
 /// that shows.
 pub fn groups(app: &mut App, a: &Value) -> Answer {
     let action = a.get("action").and_then(Value::as_str).unwrap_or("list");
@@ -69,12 +71,38 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
                 return Err(why);
             }
         }
+        "origin" => {
+            let id = group()?;
+            let at = match a.get("at") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(serde_json::from_value::<[f64; 3]>(v.clone()).map_err(|_| "at: [x, y, z] in metres, or null".to_string())?.into()),
+            };
+            app.set_group_origin(id, at);
+        }
+        "turn" => {
+            use suite_modeller::{gizmo::GizmoExt, transform::{Map, TransformExt}};
+            let id = group()?;
+            let degrees = a.get("degrees").and_then(Value::as_f64).filter(|d| d.is_finite()).ok_or("degrees required")?;
+            let axis = match a.get("axis").and_then(Value::as_str).unwrap_or("z") {
+                "x" => glam::DVec3::X,
+                "y" => glam::DVec3::Y,
+                "z" => glam::DVec3::Z,
+                _ => return Err("axis: x, y or z".into()),
+            };
+            let members = app.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
+            app.select_modelled_group(&members);
+            let about = app.gizmo_middle().ok_or("the group does not show")?;
+            app.transform_elements(&members, &Map::turn(axis, about, degrees.to_radians()), false);
+            if let Some(why) = refused(app) {
+                return Err(why);
+            }
+        }
         "drawing" => {
             let id = group()?;
-            app.assembly_drawing(id, openaec_ui::Language::English);
+            app.assembly_drawing(id, crate::app::widgets::standalone_language());
             return Ok(json!({ "groups": listed(app), "sheets": app.document.sheets().iter().map(|s| s.name.clone()).collect::<Vec<_>>() }));
         }
-        other => return Err(format!("groups: unknown action {other} (list, make, add, remove, ungroup, select, rename, assembly, mark, drawing)")),
+        other => return Err(format!("groups: unknown action {other} (list, make, add, remove, ungroup, select, rename, assembly, mark, origin, turn, drawing)")),
     }
     Ok(json!({ "groups": listed(app) }))
 }
@@ -109,7 +137,7 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
     };
     let nets = |had: Option<Nets>| {
         let had = had.unwrap_or_default();
-        Nets { cover: a.get("cover").and_then(mm).or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top) }
+        Nets { cover: a.get("cover").and_then(mm).or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top), cages: had.cages }
     };
     // the bars that tie a wall to its slab: starters along its foot, hairpins over its head
     let size = |v: Option<&Value>, key: &str| v.and_then(|o| o.get(key)).and_then(mm);

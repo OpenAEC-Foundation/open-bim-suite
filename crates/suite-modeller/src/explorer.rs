@@ -302,7 +302,7 @@ pub impl App {
         let shown = |path: &str| self.active_plan.as_deref() == Some(path) && self.active_doc_sheet.is_none();
         let view = |depth: u8, path: &str, name: &str| ExplorerRow { depth, key: String::new(), label: name.to_string(), beside: String::new(), count: None, open: None, picked: shown(path), on_click: ExplorerMessage::View(Arc::from(path)) };
         let sheet = |depth: u8, path: &str, name: String| ExplorerRow { depth, key: String::new(), label: name, beside: String::new(), count: None, open: None, picked: self.active_doc_sheet.as_deref() == Some(path), on_click: ExplorerMessage::Sheet(Arc::from(path)) };
-        let of_model = |path: &str| self.assembly_of_view(path).is_none();
+        let of_model = |path: &str| self.assembly_of_view(path).is_none() && !self.is_workshop_view(path);
         let plans: Vec<_> = d.plans().iter().filter(|v| of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect();
         let sections = |kind: SectionKind| -> Vec<_> { d.sections().iter().filter(|v| v.kind == kind && of_model(&v.path)).map(|v| view(3, &v.path, &v.name)).collect() };
         // the model in 3D is always there, before the 3D views that were kept
@@ -313,6 +313,7 @@ pub impl App {
             ("views-plans", l.text("Plattegronden", "Floor plans"), plans),
             ("views-sections", l.text("Doorsneden", "Sections"), sections(SectionKind::Section)),
             ("views-elevations", l.text("Aanzichten", "Elevations"), sections(SectionKind::Elevation)),
+            ("views-isometric", l.text("Isometrieën", "Isometric views"), sections(SectionKind::Isometric)),
             ("views-3d", l.text("3D-weergaven", "3D views"), views_3d),
             ("views-sheets", l.text("Tekenbladen", "Sheets"), sheets),
         ];
@@ -392,6 +393,8 @@ pub impl App {
                         }
                     }
                     GroupMessage::Assembly(id, on) => self.set_group_assembly(id, on),
+                    GroupMessage::MoveOrigin(id) => self.move_group_origin(id),
+                    GroupMessage::ResetOrigin(id) => self.set_group_origin(id, None),
                 }
             }
         }
@@ -432,7 +435,7 @@ pub impl App {
 
     /// The explorer, drawn: a row per row of [`App::explorer_rows`], indented by its depth, a
     /// branch with its chevron to open or close it.
-    fn model_explorer(&self, p: Palette, l: Language) -> Widget<'_, Message> {
+    fn model_explorer(&self, p: Palette, l: Language) -> Widget<'static, Message> {
         let mut list = Column::new().spacing(0);
         for r in self.explorer_rows(l) {
             let indent = Space::new().width(f32::from(r.depth) * 12.0);

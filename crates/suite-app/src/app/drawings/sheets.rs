@@ -7,6 +7,7 @@ use crate::document::{Dimension, DimensionStyle, Note, Tick};
 use crate::drawing::Cut;
 use crate::model::{Model, Sheet, SheetRect};
 use std::sync::Arc;
+use crate::pen::{Line, Pen};
 use crate::theme::Palette;
 use iced::alignment;
 use iced::mouse;
@@ -92,7 +93,7 @@ impl App {
         }
         let index = self.explode_index.clone().filter(|_| units.iter().any(|u| *u));
         let hidden = |l: usize, v: u32| index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
-        let shown = crate::drawing::Shown { layers: &layers, hidden: &hidden, faint: None, pieces: None, inks: None };
+        let shown = crate::drawing::Shown { layers: &layers, hidden: &hidden, faint: None, pieces: None, inks: None, near: None };
         let mut cut = crate::drawing::view_at(&model, shown, camera.forward, saved.clip.as_ref());
         cut.stamp = crate::drawing::cut::Stamp::new();
         self.cuts.insert(key, Arc::new(cut));
@@ -181,7 +182,10 @@ impl App {
         let tables = sheet.tables.iter().map(|t| t.filled(self.schedules.iter().find(|s| s.name == t.schedule))).collect();
         let schedule_indices = sheet.tables.iter().map(|t| self.schedules.iter().position(|s| s.name == t.schedule)).collect();
         let drawing = SheetDrawing { model, sheet: index, placed, tables, schedule_indices, styles: self.document.dimension_styles().to_vec(), palette: p, empty };
-        container(crate::clip::clip(canvas_widget(drawing).width(Fill).height(Fill))).width(Fill).height(Fill).style(move |_| p.panel()).into()
+        // its lines and faces in a layer kept while it moves, under the canvas of its texts
+        let drawing = std::rc::Rc::new(drawing);
+        let under = { let drawing = drawing.clone(); move |state: &DrawingState| SheetUnder { drawing: drawing.clone(), zoom: state.zoom, pan: state.pan } };
+        container(crate::clip::clip(crate::kept_canvas::over(under, canvas_widget(SheetTop(drawing)).width(Fill).height(Fill)))).width(Fill).height(Fill).style(move |_| p.panel()).into()
     }
 }
 
@@ -404,6 +408,224 @@ pub(crate) fn draw_text(frame: &mut Frame, t: &crate::model::DraftText, on: &dyn
     }
 }
 
+/// The sheet's canvas as its tab shows it, over its [`SheetUnder`].
+struct SheetTop(std::rc::Rc<SheetDrawing>);
+
+impl canvas::Program<Message> for SheetTop {
+    type State = DrawingState;
+
+    fn update(&self, state: &mut DrawingState, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        self.0.update(state, event, bounds, cursor)
+    }
+    fn draw(&self, state: &DrawingState, renderer: &iced::Renderer, theme: &iced::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+        self.0.draw(state, renderer, theme, bounds, cursor)
+    }
+    fn mouse_interaction(&self, state: &DrawingState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        self.0.mouse_interaction(state, bounds, cursor)
+    }
+}
+
+/// The paper of a sheet, and the lines and faces on it: what takes time to draw. Kept while the
+/// sheet is moved or zoomed.
+struct SheetUnder {
+    drawing: std::rc::Rc<SheetDrawing>,
+    zoom: f32,
+    pan: Vector,
+}
+
+impl SheetUnder {
+    fn fit(&self, size: Size) -> Option<Fit> {
+        self.drawing.fit(&DrawingState { zoom: self.zoom, pan: self.pan, ..DrawingState::default() }, size)
+    }
+}
+
+impl crate::kept_canvas::Drawing for SheetUnder {
+    fn name(&self) -> &'static str {
+        "SheetUnder"
+    }
+
+    fn key(&self, _size: Size) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let d = &self.drawing;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (Arc::as_ptr(&d.model) as usize, d.sheet, d.palette.dark, d.placed.len(), d.tables.len(), crate::pen::is_thin()).hash(&mut hasher);
+        for p in &d.placed {
+            match p {
+                Placed::Frame => 0.hash(&mut hasher),
+                Placed::Draft(k) => (1, k).hash(&mut hasher),
+                Placed::View { cut, crop, lines, fills, .. } => {
+                    (cut.as_ref().map(|c| c.stamp.0), fills.len(), lines.len()).hash(&mut hasher);
+                    crop.iter().flat_map(|(lo, hi)| [lo, hi]).chain(lines.iter().flatten()).flatten().for_each(|v| v.to_bits().hash(&mut hasher));
+                    fills.iter().for_each(|f| {
+                        f.color.hash(&mut hasher);
+                        f.loops.iter().flatten().flatten().for_each(|v| v.to_bits().hash(&mut hasher));
+                    });
+                }
+            }
+        }
+        for t in &d.tables {
+            t.columns.iter().chain(&t.origin).chain(t.rows.iter().map(|r| &r.height)).for_each(|v| v.to_bits().hash(&mut hasher));
+        }
+        hasher.finish()
+    }
+
+    fn lie(&self, size: Size) -> Option<[f32; 3]> {
+        // a sheet with nothing on it says so on its canvas
+        Some(self.fit(size).map_or([1.0, 0.0, 0.0], |fit| [fit.scale, fit.origin.x, fit.top]))
+    }
+
+    fn draw(&self, pen: &mut dyn Pen, size: Size) {
+        if let Some(fit) = self.fit(size) {
+            self.drawing.draw_under(pen, &fit);
+        }
+    }
+}
+
+/// The pieces a placed view shows in: each its part of the drawing, how far it is moved, and
+/// whether the crop is split. A crop split in pieces has parts of the view left out and the
+/// pieces moved together (`SheetViewport::split`); any other is one piece.
+fn pieces(v: &crate::model::SheetViewport, crop: Option<([f64; 2], [f64; 2])>) -> Vec<(Option<([f64; 2], [f64; 2])>, [f64; 2], bool)> {
+    match (&v.split, crop) {
+        (Some(split), Some((lo, hi))) => split
+            .pieces
+            .iter()
+            .map(|p| {
+                let k = usize::from(split.axis.min(1));
+                let (mut low, mut high, mut shift) = (lo, hi, [0.0; 2]);
+                let span = hi[k] - lo[k];
+                (low[k], high[k], shift[k]) = (lo[k] + p[0] * span, lo[k] + p[1] * span, p[2]);
+                (Some((low, high)), shift, true)
+            })
+            .collect(),
+        _ => vec![(crop, [0.0, 0.0], false)],
+    }
+}
+
+/// Where a placed view's drawing lies on the canvas: its own origin where the viewport has it,
+/// else its crop in the viewport's box, else the middle of what it cuts in the middle of that;
+/// along the view's own axes, so a turned view lies turned on the sheet.
+fn laid<'a>(v: &'a crate::model::SheetViewport, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, fit: &'a Fit) -> Option<impl Fn([f64; 2]) -> Point + use<'a>> {
+    let extent = cut.and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+    let (from, to) = match (v.anchor, crop, extent) {
+        (Some(anchor), ..) => (anchor, v.origin),
+        (None, Some((lo, _)), _) => (lo, v.rect.min),
+        (None, None, Some((lo, hi))) => ([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], v.rect.center()),
+        (None, None, None) => return None,
+    };
+    let (ratio, [cx, cy]) = (f64::from(v.ratio), v.turn);
+    Some(move |q: [f64; 2]| {
+        let (dx, dy) = (q[0] - from[0], q[1] - from[1]);
+        fit.point([to[0] + ((dx * cx + dy * cy) * ratio) as f32, to[1] + ((dy * cx - dx * cy) * ratio) as f32])
+    })
+}
+
+impl SheetDrawing {
+    /// See [`SheetUnder`].
+    fn draw_under(&self, pen: &mut dyn Pen, fit: &Fit) {
+        let p = self.palette;
+        let Some(sheet) = self.sheet() else { return };
+        let (paper, ink) = (self.paper(), p.text);
+        let rgb = |c: [u8; 3]| Color::from_rgb8(c[0], c[1], c[2]);
+        if let Some(r) = &sheet.paper {
+            let (at, size) = fit.rect(r);
+            let end = Point::new(at.x + size.width, at.y + size.height);
+            pen.plane(Point::new(at.x + 3.0, at.y + 3.0), Point::new(end.x + 3.0, end.y + 3.0), Color { a: 0.12, ..Color::BLACK });
+            pen.plane(at, end, paper);
+        }
+        // the regions of the title block filled in one colour, under its lines; one without a
+        // colour of its own masks what lies under it: the paper shows
+        for f in &sheet.fills {
+            let loops: Vec<Vec<Point>> = f.loops.iter().map(|l| l.iter().map(|q| fit.point(*q)).collect()).collect();
+            pen.area(&loops, if f.color == [0, 0, 0] { paper } else { rgb(f.color) });
+        }
+        // the title block's lines, each in its own colour where it has one; a line count that
+        // does not match gives them all the ink
+        let own = |k: usize| if sheet.line_colors.len() == sheet.lines.len() { sheet.line_colors[k].filter(|c| *c != [0, 0, 0]) } else { None };
+        for (k, l) in sheet.lines.iter().enumerate() {
+            pen.lines(&mut std::iter::once((fit.point(l[0]), fit.point(l[1]))), Line::plain(own(k).map_or(ink, rgb), 0.9));
+        }
+        for (i, v) in sheet.viewports.iter().enumerate() {
+            match self.placed.get(i) {
+                Some(Placed::Draft(k)) => {
+                    let Some(d) = self.model.project.drafts.get(*k) else { continue };
+                    // a drawing's point on the sheet: its origin where the viewport has it
+                    let on = |q: [f32; 2]| fit.point([v.origin[0] + q[0] * v.ratio, v.origin[1] + q[1] * v.ratio]);
+                    // the regions filled in one colour, under the lines: black is the ink of the sheet
+                    let shade = |c: [u8; 3]| if c == [0, 0, 0] { ink } else { rgb(c) };
+                    for f in &d.fills {
+                        let loops: Vec<Vec<Point>> = f.loops.iter().map(|l| l.iter().map(|q| on(*q)).collect()).collect();
+                        pen.area(&loops, if f.color == [0, 0, 0] { paper } else { shade(f.color) });
+                    }
+                    // the lines, those with a colour of their own in it and over the others
+                    let own = |k: usize| d.line_colors.get(k).copied().flatten();
+                    pen.lines(&mut d.lines.iter().enumerate().filter(|(k, _)| own(*k).is_none()).map(|(_, l)| (on(l.a), on(l.b))), Line::plain(ink, 0.8));
+                    for (k, l) in d.lines.iter().enumerate() {
+                        if let Some(c) = own(k) {
+                            pen.lines(&mut std::iter::once((on(l.a), on(l.b))), Line::plain(shade(c), 0.8));
+                        }
+                    }
+                }
+                Some(Placed::View { cut, crop, lines, fills, .. }) => {
+                    let Some(whole) = laid(v, cut.as_deref(), *crop, fit) else { continue };
+                    for (crop, shift, split) in pieces(v, *crop) {
+                        let on = |q: [f64; 2]| whole([q[0] + shift[0], q[1] + shift[1]]);
+                        let mut draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
+                            let mut lines = segments.iter().filter_map(|[a, z]| {
+                                let (a, z) = (a.map(f64::from), z.map(f64::from));
+                                let (a, z) = match crop {
+                                    Some((lo, hi)) => crate::drawing2d::clip(a, z, lo, hi)?,
+                                    None => (a, z),
+                                };
+                                Some((on(a), on(z)))
+                            });
+                            pen.lines(&mut lines, Line::plain(color, width));
+                        };
+                        if let Some(cut) = cut {
+                            // the cut faces in their hatch, then what is seen beyond the cut, thin
+                            // and grey, then the cut itself
+                            let per_metre = v.ratio * fit.scale;
+                            let grey = Color { a: 0.55, ..ink };
+                            crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(on(q)), per_metre, 0.0, None);
+                            draw(pen, &cut.below, grey, 0.5);
+                            draw(pen, &cut.segments, ink, 1.1);
+                            crate::app::hatch::draw_rounds(pen, cut, crop, &|q| Some(on(q)), per_metre, 1.1, ink);
+                            // the lines the view's filters give a pen of their own
+                            for inked in &cut.inked {
+                                let (plain, width) = if inked.cut { (ink, 1.1) } else { (grey, 0.5) };
+                                draw(pen, &inked.lines, inked.ink.color.map_or(plain, rgb), inked.ink.wide(width, inked.cut));
+                            }
+                        }
+                        // the regions the view fills in one colour, under its own lines (black is
+                        // the ink of the sheet), cut to its crop: a masking region that reaches
+                        // past it still covers what lies under it within
+                        for f in fills {
+                            let loops: Vec<Vec<Point>> = f.loops.iter().map(|l| match crop {
+                                Some((lo, hi)) => clip_outline(l, lo, hi),
+                                None => l.clone(),
+                            }).map(|l| l.into_iter().map(on).collect()).collect();
+                            pen.area(&loops, if f.color == [0, 0, 0] { ink } else { rgb(f.color) });
+                        }
+                        // the lines of its dimensions and tags reach past its crop, as its texts do;
+                        // its detail lines are cut to it where they are read
+                        pen.lines(&mut lines.iter().filter(|l| shows(crop, split, [(l[0][0] + l[1][0]) / 2.0, (l[0][1] + l[1][1]) / 2.0])).map(|l| (on(l[0]), on(l[1]))), Line::plain(ink, 0.7));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn paper(&self) -> Color {
+        if self.palette.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }
+    }
+}
+
+/// Whether a piece of a view shows an annotation that stands at `q`: of a split view only the
+/// piece it is in does.
+fn shows(crop: Option<([f64; 2], [f64; 2])>, split: bool, q: [f64; 2]) -> bool {
+    !split || crop.is_some_and(|(lo, hi)| (0..2).all(|k| q[k] >= lo[k] && q[k] <= hi[k]))
+}
+
 impl canvas::Program<Message> for SheetDrawing {
     type State = DrawingState;
 
@@ -488,17 +710,14 @@ impl canvas::Program<Message> for SheetDrawing {
             label(&mut frame, self.empty.clone(), centre, 13.0, p.text_muted, alignment::Horizontal::Center, alignment::Vertical::Bottom);
             return vec![frame.into_geometry()];
         };
-        let paper = if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
-        let ink = p.text;
+        let (paper, ink) = (self.paper(), p.text);
         let faint = Color { a: 0.35, ..p.text_secondary };
         // what lies outside the canvas is not worth its lines
         let seen = |a: Point, b: Point| a.x.max(b.x) >= 0.0 && a.x.min(b.x) <= bounds.width && a.y.max(b.y) >= 0.0 && a.y.min(b.y) <= bounds.height;
 
-        // the paper, with the title block's usual 10 mm frame (20 mm on the binding side)
+        // round the paper, the title block's usual 10 mm frame (20 mm on the binding side)
         if let Some(r) = &sheet.paper {
             let (at, size) = fit.rect(r);
-            frame.fill_rectangle(Point::new(at.x + 3.0, at.y + 3.0), size, Color { a: 0.12, ..Color::BLACK });
-            frame.fill_rectangle(at, size, paper);
             frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(faint).with_width(1.0));
             let inner = SheetRect { min: [r.min[0] + 0.02, r.min[1] + 0.01], max: [r.max[0] - 0.01, r.max[1] - 0.01] };
             // a sheet without a title block of its own gets a frame and its name
@@ -509,44 +728,13 @@ impl canvas::Program<Message> for SheetDrawing {
                 label(&mut frame, sheet.title.clone(), title, 14.0, ink, alignment::Horizontal::Right, alignment::Vertical::Bottom);
             }
         }
-        // the images of the title block, under its lines
+        // the images of the title block
         for i in &sheet.images {
             let (centre, size) = (fit.point(i.center), Size::new(i.size[0] * fit.scale, i.size[1] * fit.scale));
             let at = Point::new(centre.x - size.width / 2.0, centre.y - size.height / 2.0);
             if seen(at, Point::new(at.x + size.width, at.y + size.height)) {
                 frame.draw_image(Rectangle::new(at, size), canvas::Image::new(i.image.clone()).rotation(iced::Radians(-i.angle)));
             }
-        }
-        // the regions of the title block filled in one colour, under its lines
-        for f in &sheet.fills {
-            let outlines = Path::new(|path| {
-                for outline in f.loops.iter().filter(|l| l.len() >= 3) {
-                    path.move_to(fit.point(outline[0]));
-                    for &q in &outline[1..] {
-                        path.line_to(fit.point(q));
-                    }
-                    path.close();
-                }
-            });
-            // one without a colour of its own masks what lies under it: the paper shows
-            let color = if f.color == [0, 0, 0] { paper } else { Color::from_rgb8(f.color[0], f.color[1], f.color[2]) };
-            frame.fill(&outlines, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
-        }
-        // the title block: its lines and its texts
-        // each line in its own colour where it has one; a line count that does not match gives
-        // them all the ink
-        let own = |k: usize| if sheet.line_colors.len() == sheet.lines.len() { sheet.line_colors[k].filter(|c| *c != [0, 0, 0]) } else { None };
-        let mut colors: Vec<Option<[u8; 3]>> = (0..sheet.lines.len()).map(own).collect();
-        colors.sort_unstable();
-        colors.dedup();
-        for c in colors {
-            let block = Path::new(|path| {
-                for (a, b) in sheet.lines.iter().enumerate().filter(|(k, _)| own(*k) == c).map(|(_, l)| (fit.point(l[0]), fit.point(l[1]))).filter(|(a, b)| seen(*a, *b)) {
-                    path.move_to(a);
-                    path.line_to(b);
-                }
-            });
-            frame.stroke(&block, Stroke::default().with_color(c.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2]))).with_width(0.9));
         }
         // a text on a dark region is written in the paper's colour, to stay readable
         let dark = |p: [f32; 2]| {
@@ -630,34 +818,6 @@ impl canvas::Program<Message> for SheetDrawing {
                 Some(Placed::Draft(k)) => self.model.project.drafts.get(*k).is_some_and(|d| {
                     // a drawing's point on the sheet: its origin where the viewport has it
                     let on = |q: [f32; 2]| fit.point([v.origin[0] + q[0] * v.ratio, v.origin[1] + q[1] * v.ratio]);
-                    // the regions filled in one colour, under the lines: black is the ink of the sheet
-                    let shade = |c: [u8; 3]| if c == [0, 0, 0] { ink } else { Color::from_rgb8(c[0], c[1], c[2]) };
-                    for f in &d.fills {
-                        let outlines = Path::new(|path| {
-                            for outline in f.loops.iter().filter(|l| l.len() >= 3) {
-                                path.move_to(on(outline[0]));
-                                for &q in &outline[1..] {
-                                    path.line_to(on(q));
-                                }
-                                path.close();
-                            }
-                        });
-                        frame.fill(&outlines, canvas::Fill { style: canvas::Style::Solid(if f.color == [0, 0, 0] { paper } else { shade(f.color) }), rule: canvas::fill::Rule::EvenOdd });
-                    }
-                    // the lines, those with a colour of their own in it
-                    let own = |k: usize| d.line_colors.get(k).copied().flatten();
-                    let mut colors: Vec<Option<[u8; 3]>> = d.line_colors.iter().flatten().map(|c| Some(*c)).collect();
-                    colors.sort_unstable();
-                    colors.dedup();
-                    for c in std::iter::once(None).chain(colors) {
-                        let lines = Path::new(|path| {
-                            for (a, b) in d.lines.iter().enumerate().filter(|(k, _)| own(*k) == c).map(|(_, l)| (on(l.a), on(l.b))).filter(|(a, b)| seen(*a, *b)) {
-                                path.move_to(a);
-                                path.line_to(b);
-                            }
-                        });
-                        frame.stroke(&lines, Stroke::default().with_color(c.map_or(ink, shade)).with_width(0.8));
-                    }
                     // what a metre of paper is on screen
                     let paper = fit.scale;
                     for m in &d.dimensions {
@@ -713,107 +873,12 @@ impl canvas::Program<Message> for SheetDrawing {
                     }
                     true
                 }),
-                Some(Placed::View { cut, crop, dimensions, notes, lines, fills }) => {
-                    // a drawing's point on the sheet: its own origin where the viewport has it, else
-                    // its crop in the viewport's box, else the middle of what it cuts in the middle
-                    // of that
-                    let extent = cut.as_ref().and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
-                    let anchor = match (v.anchor, crop, extent) {
-                        (Some(anchor), ..) => Some((anchor, v.origin)),
-                        (None, Some((lo, _)), _) => Some((*lo, v.rect.min)),
-                        (None, None, Some((lo, hi))) => Some(([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], v.rect.center())),
-                        (None, None, None) => None,
-                    };
-                    anchor.is_some_and(|(from, to)| {
-                        let ratio = f64::from(v.ratio);
-                        // along the view's own axes: a turned view lies turned on the sheet
-                        let [cx, cy] = v.turn;
-                        let on = |q: [f64; 2]| {
-                            let (dx, dy) = (q[0] - from[0], q[1] - from[1]);
-                            fit.point([to[0] + ((dx * cx + dy * cy) * ratio) as f32, to[1] + ((dy * cx - dx * cy) * ratio) as f32])
-                        };
-                        let turned = cy.atan2(cx) as f32;
-                        // a crop split in pieces (parts of the view left out, the pieces moved
-                        // together, `SheetViewport::split`): each piece cut to its part of the crop
-                        // and moved; else the crop whole
-                        let pieces: Vec<(Option<([f64; 2], [f64; 2])>, [f64; 2], bool)> = match (&v.split, crop) {
-                            (Some(split), Some((lo, hi))) => split
-                                .pieces
-                                .iter()
-                                .map(|p| {
-                                    let k = usize::from(split.axis.min(1));
-                                    let (mut low, mut high, mut shift) = (*lo, *hi, [0.0; 2]);
-                                    let span = hi[k] - lo[k];
-                                    (low[k], high[k], shift[k]) = (lo[k] + p[0] * span, lo[k] + p[1] * span, p[2]);
-                                    (Some((low, high)), shift, true)
-                                })
-                                .collect(),
-                            _ => vec![(*crop, [0.0, 0.0], false)],
-                        };
-                        let whole = on;
-                        for (crop, shift, split) in pieces {
-                            let crop = &crop;
+                Some(Placed::View { cut, crop, dimensions, notes, .. }) => {
+                    laid(v, cut.as_deref(), *crop, &fit).is_some_and(|whole| {
+                        let turned = v.turn[1].atan2(v.turn[0]) as f32;
+                        for (crop, shift, split) in pieces(v, *crop) {
                             let on = |q: [f64; 2]| whole([q[0] + shift[0], q[1] + shift[1]]);
-                            // what an annotation stands on: of a split view only the piece it is in
-                            let here = |q: [f64; 2]| !split || crop.is_some_and(|(lo, hi)| (0..2).all(|k| q[k] >= lo[k] && q[k] <= hi[k]));
-                            let piece = |a: [f64; 2], z: [f64; 2]| match crop {
-                                Some((lo, hi)) => crate::drawing2d::clip(a, z, *lo, *hi),
-                                None => Some((a, z)),
-                            };
-                            let stroke = |frame: &mut Frame, segments: &mut dyn Iterator<Item = ([f64; 2], [f64; 2])>, color: Color, width: f32| {
-                                let path = Path::new(|path| {
-                                    for (a, b) in segments.filter_map(|(a, z)| piece(a, z)).map(|(a, z)| (on(a), on(z))).filter(|(a, b)| seen(*a, *b)) {
-                                        path.move_to(a);
-                                        path.line_to(b);
-                                    }
-                                });
-                                frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
-                            };
-                            let wide = |s: &[[f32; 2]; 2]| (s[0].map(f64::from), s[1].map(f64::from));
-                            if let Some(cut) = cut {
-                                // the cut faces in their hatch, under the lines
-                                crate::app::hatch::draw_fills(&mut frame, cut, *crop, &|q| Some(on(q)), (ratio * f64::from(fit.scale)) as f32, None);
-                                // what is seen beyond the cut, thin and grey, then the cut itself
-                                stroke(&mut frame, &mut cut.below.iter().map(wide), Color { a: 0.55, ..ink }, 0.5);
-                                stroke(&mut frame, &mut cut.segments.iter().map(wide), ink, 1.1);
-                                // the lines the view's filters give a pen of their own
-                                for inked in &cut.inked {
-                                    let (plain, width) = if inked.cut { (ink, 1.1) } else { (Color { a: 0.55, ..ink }, 0.5) };
-                                    let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
-                                    stroke(&mut frame, &mut inked.lines.iter().map(wide), color, inked.ink.wide(width, inked.cut));
-                                }
-                            }
-                            // the regions the view fills in one colour, under its own lines (black is
-                            // the ink of the sheet), cut to its crop: a masking region that reaches
-                            // past it still covers what lies under it within
-                            // (each outline cut to the crop itself: a clipped frame of the canvas is
-                            // drawn under all its parent draws, the paper too)
-                            for f in fills.iter() {
-                                let outlines = Path::new(|path| {
-                                    for outline in f.loops.iter().map(|l| match crop {
-                                        Some((lo, hi)) => clip_outline(l, *lo, *hi),
-                                        None => l.clone(),
-                                    }) {
-                                        let Some((&first, rest)) = outline.split_first().filter(|_| outline.len() >= 3) else { continue };
-                                        path.move_to(on(first));
-                                        for &q in rest {
-                                            path.line_to(on(q));
-                                        }
-                                        path.close();
-                                    }
-                                });
-                                let color = if f.color == [0, 0, 0] { ink } else { Color::from_rgb8(f.color[0], f.color[1], f.color[2]) };
-                                frame.fill(&outlines, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
-                            }
-                            // the lines of its dimensions and tags reach past its crop, as its texts do;
-                            // its detail lines are cut to it where they are read
-                            let marks = Path::new(|path| {
-                                for (a, b) in lines.iter().filter(|l| here([(l[0][0] + l[1][0]) / 2.0, (l[0][1] + l[1][1]) / 2.0])).map(|l| (on(l[0]), on(l[1]))).filter(|(a, b)| seen(*a, *b)) {
-                                    path.move_to(a);
-                                    path.line_to(b);
-                                }
-                            });
-                            frame.stroke(&marks, Stroke::default().with_color(ink).with_width(0.7));
+                            let here = |q: [f64; 2]| shows(crop, split, q);
                             let paper = fit.scale;
                             for d in dimensions {
                                 let Some(style) = self.styles.get(d.style).or(self.styles.first()) else { continue };

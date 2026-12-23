@@ -52,6 +52,8 @@ pub enum Mark {
     Line(String, usize),
     /// The mark of a section or an elevation (its place among the document's).
     Section(usize),
+    /// The title of a view on a sheet: the sheet's path, the view's index on it.
+    ViewTitle(String, usize),
 }
 
 /// What the selector types: whatever is selected.
@@ -108,6 +110,10 @@ pub trait TypeProvider: Sync {
     /// Adds to `library` the type that `s`'s loose values make, and returns its id.
     fn make(&self, _library: &mut Library, _s: &Subject) -> Option<String> {
         None
+    }
+    /// Whether editing `s` makes a type of what it is first: it holds none that can be edited.
+    fn edit_makes(&self, _app: &App, _s: &Subject) -> bool {
+        false
     }
     /// Whether type `id` can be copied under a name of its own.
     fn duplicable(&self, _app: &App, _id: &str) -> bool {
@@ -173,7 +179,7 @@ fn look_at(item: crate::app::kinds::library::base::Item) -> Message {
 }
 
 /// The providers, in the order they are asked.
-pub static PROVIDERS: [&dyn TypeProvider; 9] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions, &crate::type_marks::Texts, &crate::type_marks::Lines, &crate::type_marks::Sections, &crate::type_marks::Grids];
+pub static PROVIDERS: [&dyn TypeProvider; 10] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions, &crate::type_marks::Texts, &crate::type_marks::Lines, &crate::type_marks::Sections, &crate::type_marks::Grids, &crate::type_marks::ViewTitles];
 
 /// `e` as another element with `shape`.
 fn reshaped(e: &Element, shape: Shape) -> Retyped {
@@ -311,6 +317,42 @@ fn rectangular(profile:&ProfileDef) -> bool {
     matches!(profile,ProfileDef::Rectangle{..} | ProfileDef::Catalogue {shape:ProfileShape::Rectangle{..},..})
 }
 
+/// The free shape of a profile by its corners.
+fn free_shape(outer: &[DVec2], holes: &[Vec<DVec2>]) -> ProfileShape {
+    let ring = |ring: &[DVec2]| ring.iter().map(|p| p.to_array()).collect();
+    ProfileShape::Polygon { outer: ring(outer), holes: holes.iter().map(|h| ring(h)).collect() }
+}
+
+/// The type of `role` that `profile` makes: steel under its designation, any other shape as it is,
+/// under the name it has. Its id.
+fn make_profile_type(library: &mut Library, role: LinearRole, profile: &ProfileDef) -> Option<String> {
+    let id = own_id(&format!("{role:?}").to_lowercase(), |id| library.linear_type(id).is_some());
+    let named = |shape: ProfileShape, name: String, library: &Library| {
+        let material = library.material("steel").or(library.materials.first())?.key.clone();
+        let mut t = LinearType::new(&id, role, &material, shape);
+        t.name = Some(name);
+        Some(t)
+    };
+    let made = match profile {
+        ProfileDef::Catalogue { designation, shape } => match LinearType::steel(&id, role, designation) {
+            Some(steel) => {
+                if library.material("steel").is_none() {
+                    library.add_material(Library::starter().material("steel")?.clone()).ok()?;
+                }
+                steel
+            }
+            None => named(shape.clone(), designation.clone(), library)?,
+        },
+        ProfileDef::ISection { height, width, web, flange } => named(ProfileShape::I { h: *height, b: *width, tw: *web, tf: *flange, r: 0.0, slope: 0.0 }, profile.name(), library)?,
+        ProfileDef::Polygon { outer, holes } => {
+            named(free_shape(outer, holes), profile.name(), library)?
+        }
+        _ => return None,
+    };
+    library.add_linear_type(made).ok()?;
+    Some(id)
+}
+
 impl TypeProvider for Linears {
     fn category(&self, s: &Subject) -> Option<String> {
         if let Subject::FileMember { role, .. } = s { return Some(Family::Member(*role).key()); }
@@ -358,12 +400,13 @@ impl TypeProvider for Linears {
     fn make(&self, library: &mut Library, s: &Subject) -> Option<String> {
         let e = s.element()?;
         let Shape::Linear(l) = &e.shape else { return None };
+        let Some(Family::Member(role)) = Family::of(e) else { return None };
         let shape = match &l.profile {
             ProfileDef::Rectangle { width, height } => ProfileShape::Rectangle { width: *width, depth: *height },
             ProfileDef::Circle { diameter } => ProfileShape::Circle { diameter: *diameter },
-            _ => return None,
+            // a profile of the steel table, or one of its own: a type under the name it has
+            other => return make_profile_type(library, role, other),
         };
-        let Some(Family::Member(role)) = Family::of(e) else { return None };
         let material = library.materials.first()?.key.clone();
         let mm = |v: f64| format!("{:.0}", v * 1000.0);
         let size = match &shape {
@@ -378,6 +421,18 @@ impl TypeProvider for Linears {
         let id = wanted.id.clone();
         library.add_linear_type(wanted).ok()?;
         Some(id)
+    }
+    fn edit_makes(&self, app: &App, s: &Subject) -> bool {
+        let Some(e) = s.element().filter(|e| matches!(Family::of(e), Some(Family::Member(_)))) else { return false };
+        self.current(app, s).is_none_or(|id| app.library.linear_type(&id).is_none())
+            && match &e.shape {
+                // (a type stands with the middle of its bounding box on the axis: another would move)
+                Shape::Linear(LinearDef { profile: ProfileDef::Polygon { outer, holes }, .. }) => {
+                    let shape = free_shape(outer, holes);
+                    shape.same(&shape.clone().centred())
+                }
+                _ => true,
+            }
     }
     fn duplicable(&self, app: &App, id: &str) -> bool {
         app.library.linear_type(id).is_some() || app.library.service_type(id).is_some()
@@ -472,6 +527,8 @@ impl Objects {
             Shape::Point(p) => Some(match p.opening {
                 Some(bim_core::OpeningKind::Door) => Some(ObjectGroup::Door),
                 Some(bim_core::OpeningKind::Window) => Some(ObjectGroup::Window),
+                // an opening has its own sizes and no type
+                Some(bim_core::OpeningKind::Void) => return None,
                 None => None,
             }),
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => Some(Some(ObjectGroup::Stair)),
@@ -661,6 +718,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
         }
         Subject::Mark(Mark::Line(..)) => return l.text("Lijn", "Line").to_string(),
         Subject::Mark(Mark::Section(_)) => return l.text("Doorsnede", "Section").to_string(),
+        Subject::Mark(Mark::ViewTitle(..)) => return l.text("Beeldtitel", "View title").to_string(),
         Subject::Grid(_) => return l.text("Stramien", "Grid line").to_string(),
         Subject::FileFloor { role, .. } => return match role {
             Role::Ceiling => l.text("Plafond","Ceiling"),
@@ -684,6 +742,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
     let name = match &e.shape {
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Door) => l.text("Deur", "Door"),
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Window) => l.text("Raam", "Window"),
+        Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Void) => l.text("Sparing", "Opening"),
         Shape::Point(_) => l.text("Object", "Object"),
         Shape::Linear(_) => match e.linear_kind() {
             Some(bim_core::LinearKind::Beam) => l.text("Ligger", "Beam"),
@@ -701,6 +760,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
             bim_core::SlabRole::Floor => l.text("Vloer", "Floor"),
             bim_core::SlabRole::Roof => l.text("Dak", "Roof"),
             bim_core::SlabRole::Ceiling => l.text("Plafond", "Ceiling"),
+            bim_core::SlabRole::Ramp => l.text("Hellingbaan", "Ramp"),
         },
         Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => l.text("Trap", "Stair"),
         Shape::System(_) => l.text("Systeem", "System"),
@@ -820,7 +880,7 @@ pub impl App {
             _ => None,
         };
         let can_duplicate = held_id.is_some_and(|id| provider.duplicable(self, id));
-        let can_edit = !matches!(first, Subject::FileFloor { .. } | Subject::FileWall(_) | Subject::FileMember { .. }) && held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
+        let can_edit = !matches!(first, Subject::FileFloor { .. } | Subject::FileWall(_) | Subject::FileMember { .. }) && (held_id.is_some_and(|id| !provider.edit(self, id).is_empty()) || self.edit_makes_type());
         let fields = held_id.map(|id| provider.fields(self, id, l)).unwrap_or_default();
         let can_delete = held_id.is_some_and(|id| provider.deletable(self, id));
         Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit, fields, can_delete, held: held_id.map(String::from), key: key.clone() })
@@ -862,10 +922,26 @@ pub impl App {
     }
 
     fn select_instances(&mut self) {
+        self.select_instances_where(false);
+    }
+
+    /// Select all instances: every element of the type of each element selected (all the doors
+    /// of this door's type, all the walls of that wall's), in the whole project or, with
+    /// `in_view`, only those the view shows now. As the reference modeller's SA.
+    fn select_instances_where(&mut self, in_view: bool) {
         use crate::selection::Pickable;
-        let Some(key) = self.instance_key() else { return };
+        // the types of all that is selected, not of the first alone
+        let keys: std::collections::HashSet<(String, String)> = self.sel.items().iter().filter_map(|item| match item {
+            Pickable::Element(id) => self.instance_type_key(*id),
+            _ => None,
+        }).collect();
+        if keys.is_empty() { return; }
         let Some(scene) = self.model.as_ref() else { return };
-        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| self.instance_type_key(id).as_ref()==Some(&key)).collect();
+        let shown = |id: u64| {
+            let unit = self.explode_index.as_ref().and_then(|index| index.element_unit(id));
+            unit.and_then(|u| self.units.get(u)).is_none_or(|state| state[3] as u8 & crate::units::UNIT_HIDDEN == 0)
+        };
+        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| (!in_view || shown(id)) && self.instance_type_key(id).is_some_and(|key| keys.contains(&key))).collect();
         ids.sort_unstable();
         if ids.is_empty() { return; }
         self.pick_grid(None);
@@ -881,6 +957,11 @@ pub impl App {
         }
         if let Some((view, k)) = self.picked_dimension() {
             return vec![Subject::Mark(Mark::Dimension(view, k))];
+        }
+        if let (Some(sheet), Some(suite_app::app::drawings::paper::SheetPick::Title(i))) = (&self.active_doc_sheet, self.sheet_pick) {
+            if self.document.sheet(sheet).is_some_and(|s| i < s.views.len()) {
+                return vec![Subject::Mark(Mark::ViewTitle(sheet.clone(), i))];
+            }
         }
         if let (Some(view), true) = (self.shown_view(), self.annotates) {
             let mark = match self.mark_pick {
@@ -1065,6 +1146,10 @@ pub impl App {
     /// The type the selection holds opened for editing: in the Library product when the
     /// type has an editor there (the shell shows it, see `type_edit_opens`).
     fn open_type_editor(&mut self) {
+        // a member of the steel table or with a profile of its own becomes of a type first
+        if self.edit_makes_type() {
+            self.make_type();
+        }
         let Some((provider, id)) = self.held_type() else { return };
         for message in provider.edit(self, &id) {
             let _ = self.update(message);
@@ -1074,7 +1159,20 @@ pub impl App {
     /// Whether editing the type of the selection opens an editor: what the shell asks to bring
     /// the product with the editors forward.
     fn type_edit_opens(&self) -> bool {
-        self.held_type().is_some_and(|(provider, id)| !provider.edit(self, &id).is_empty())
+        self.edit_makes_type() || self.held_type().is_some_and(|(provider, id)| !provider.edit(self, &id).is_empty())
+    }
+
+    /// Whether editing the type of the selection makes one of it first: all of it is one profile,
+    /// which no type of the library has.
+    fn edit_makes_type(&self) -> bool {
+        let subjects = self.subjects();
+        let Some((provider, _)) = subjects.first().and_then(|s| served(s)) else { return false };
+        let profile = |s: &Subject| match s.element().map(|e| &e.shape) {
+            Some(Shape::Linear(l)) => Some(l.profile.clone()),
+            _ => None,
+        };
+        let first = subjects.first().and_then(profile);
+        subjects.iter().all(|s| provider.edit_makes(self, s) && profile(s) == first)
     }
 
     /// A field of the type the selection holds typed over; the marks that hold the type follow it.
@@ -1121,7 +1219,7 @@ pub impl App {
     }
 
     /// The selector for the right pane: at its top, whatever is selected or placed.
-    fn type_selector(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn type_selector(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates {
             return None;
         }

@@ -139,6 +139,37 @@ impl Camera {
         self.distance = radius / half.sin() * 1.15;
     }
 
+    /// Frames the bounds to the edge, where `fit` keeps a sphere about them in the picture: as near as leaves their corners within `share` of the
+    /// picture's half width and height, with `turning` from every side the camera goes round.
+    pub fn fit_close(&mut self, bounds: &Bounds, aspect: f32, share: f32, turning: bool) {
+        self.fit(bounds, aspect);
+        if !bounds.is_valid() {
+            return;
+        }
+        let corners: Vec<Vec3> = (0..8).map(|i| Vec3::from_array(std::array::from_fn(|a| if i >> a & 1 == 0 { bounds.min[a] } else { bounds.max[a] }))).collect();
+        let steps = if turning { 36 } else { 1 };
+        let inside = |distance: f32| {
+            (0..steps).all(|k| {
+                let c = Camera { distance, yaw: self.yaw + k as f32 * std::f32::consts::TAU / steps as f32, ..*self };
+                let m = c.view_proj(aspect);
+                corners.iter().all(|&p| {
+                    let q = m * p.extend(1.0);
+                    q.w > 0.0 && q.x.abs() <= share * q.w && q.y.abs() <= share * q.w
+                })
+            })
+        };
+        // (seen in perspective a corner that comes near can need more room than `fit` leaves)
+        let (mut near, mut far) = (self.distance * 0.05, self.distance * 4.0);
+        if !inside(far) {
+            return;
+        }
+        for _ in 0..24 {
+            let middle = (near + far) / 2.0;
+            if inside(middle) { far = middle } else { near = middle }
+        }
+        self.distance = far;
+    }
+
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * 0.008;
         self.pitch = (self.pitch + dy * 0.008).clamp(-MAX_PITCH, MAX_PITCH);
@@ -305,6 +336,26 @@ mod tests {
         assert!((c.eye() - Vec3::new(4.0, 5.0, 6.0)).length() < 1e-4, "{:?}", c.eye());
         assert!((c.forward() - forward).length() < 1e-5);
         assert!((c.distance - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_close_fit_fills_the_picture_and_keeps_the_box_in_it_all_the_way_round() {
+        let bounds = Bounds { min: [0.0, 0.0, -8.0], max: [30.0, 12.0, 16.0] };
+        for ortho in [false, true] {
+            let mut c = Camera { ortho, ..Camera::default() };
+            c.fit(&bounds, 2.0);
+            c.fit_close(&bounds, 2.0, 0.85, true);
+            let mut most = 0.0f32;
+            for k in 0..36 {
+                let m = Camera { yaw: c.yaw + (k as f32 * 10.0).to_radians(), ..c }.view_proj(2.0);
+                for i in 0..8 {
+                    let p = Vec3::new([0.0, 30.0][i & 1], [0.0, 12.0][i >> 1 & 1], [-8.0, 16.0][i >> 2]);
+                    let q = m.project_point3(p);
+                    most = most.max(q.x.abs()).max(q.y.abs());
+                }
+            }
+            assert!((0.84..=0.851).contains(&most), "{most}");
+        }
     }
 
     #[test]

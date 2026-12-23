@@ -8,6 +8,46 @@ use std::collections::HashMap;
 /// A line on a drawing: from, to (x, y).
 pub type Segment = [[f32; 2]; 2];
 
+/// A circle on a drawing: a bar cut across. It is drawn round, whatever the scale, and never as
+/// the sides of a polygon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub at: [f32; 2],
+    pub radius: f32,
+}
+
+impl Round {
+    /// How many lines draw it where a drawing holds nothing but lines (a file of lines, a view
+    /// laid in the 3D model).
+    const SIDES: usize = 48;
+
+    /// It as lines that run on from each other and close.
+    pub fn lines(&self) -> impl Iterator<Item = [[f64; 2]; 2]> + use<> {
+        let (at, r) = (self.at.map(f64::from), f64::from(self.radius));
+        let point = move |i: usize| {
+            let (sin, cos) = (std::f64::consts::TAU * (i % Self::SIDES) as f64 / Self::SIDES as f64).sin_cos();
+            [at[0] + r * cos, at[1] + r * sin]
+        };
+        (0..Self::SIDES).map(move |i| [point(i), point(i + 1)])
+    }
+
+    /// Whether a view cropped to `crop` shows it: its middle lies within.
+    pub fn within(&self, crop: Option<([f64; 2], [f64; 2])>) -> bool {
+        crop.is_none_or(|(lo, hi)| (0..2).all(|k| (lo[k]..=hi[k]).contains(&f64::from(self.at[k]))))
+    }
+}
+
+/// The signs of the reinforcement a section cuts: the bars seen along their length as lines, and
+/// those cut across as circles as thick as they are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signs {
+    pub lines: Vec<Segment>,
+    /// How thick the bar of each line is (metres), where that is known: else empty, and the
+    /// lines are drawn as what is cut.
+    pub thick: Vec<f32>,
+    pub rounds: Vec<Round>,
+}
+
 /// The cut of a floor plan: the line segments where the triangles of the shown layers cross the
 /// plane at height `z`, and their extent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -32,6 +72,8 @@ pub struct Cut {
     /// The cut lines and the edges beyond the cut of the elements the view draws in a pen of
     /// their own (a Revit view's filters); they are not in `segments` and `below`.
     pub inked: Vec<Inked>,
+    /// The circles drawn with its cut lines: the bars it cuts across.
+    pub rounds: Vec<Round>,
     /// Which cut this is (see [`Stamp`]).
     pub stamp: Stamp,
 }
@@ -120,16 +162,20 @@ const SIDE: f32 = 0.03;
 #[derive(Clone, Copy)]
 pub struct Shown<'a> {
     pub layers: &'a [bool],
-    pub hidden: &'a dyn Fn(usize, u32) -> bool,
+    pub hidden: &'a (dyn Fn(usize, u32) -> bool + Sync),
     /// The triangles drawn faint (in halftone), by their layer and first vertex; `None`: none.
-    pub faint: Option<&'a dyn Fn(usize, u32) -> bool>,
+    pub faint: Option<&'a (dyn Fn(usize, u32) -> bool + Sync)>,
     /// The pieces joined elements make (an element to its piece): the edges on the seam between
     /// two elements of one piece are left out where the faces round it lie in one plane. `None`:
     /// no elements are joined.
     pub pieces: Option<&'a HashMap<u64, u32>>,
     /// The triangles whose lines are drawn in an ink of their own, by their layer and first
     /// vertex: which of the inks (cut lines, edges beyond the cut) they take; `None`: none.
-    pub inks: Option<(&'a dyn Fn(usize, u32) -> Option<usize>, &'a [(Ink, Ink)])>,
+    pub inks: Option<(&'a (dyn Fn(usize, u32) -> Option<usize> + Sync), &'a [(Ink, Ink)])>,
+    /// Per layer the stretches of its triangles (places among its indices, in order) that can
+    /// come into the drawing at all, the others lying wholly outside the depth it looks through:
+    /// a plan of one storey does not go through the triangles of the whole building. `None`: all.
+    pub near: Option<&'a [Vec<std::ops::Range<usize>>]>,
 }
 
 /// Hides no triangle.
@@ -140,7 +186,7 @@ fn none_hidden(_: usize, _: u32) -> bool {
 impl<'a> Shown<'a> {
     /// The layers that are on, with no element hidden.
     pub fn layers(layers: &'a [bool]) -> Self {
-        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None }
+        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None }
     }
 
     /// Every layer, with no element hidden.
@@ -152,13 +198,69 @@ impl<'a> Shown<'a> {
     fn on(&self, i: usize) -> bool {
         self.layers.get(i).copied().unwrap_or(true)
     }
+
+    /// The triangles of layer `i` that can come into the drawing, each with its number.
+    fn faces(self, i: usize, layer: &'a crate::model::Layer) -> impl Iterator<Item = (usize, &'a [u32])> + 'a {
+        let near = self.near.and_then(|n| n.get(i));
+        let all = near.is_none().then_some(0..layer.indices.len());
+        all.into_iter().chain(near.into_iter().flatten().cloned()).flat_map(move |r| {
+            let first = r.start / 3;
+            layer.indices.get(r).unwrap_or_default().chunks_exact(3).enumerate().map(move |(k, t)| (first + k, t))
+        })
+    }
+
+    /// Whether what starts at index `first` of layer `i` can come into the drawing.
+    fn reaches(&self, i: usize, first: usize) -> bool {
+        self.near.and_then(|n| n.get(i)).is_none_or(|n| n.get(n.partition_point(|r| r.end <= first)).is_some_and(|r| r.start <= first))
+    }
+}
+
+/// The stretches of the triangles of each layer (see [`Shown::near`]) without the elements that
+/// lie wholly under `low` or over `high`, by the bounds `of` gives an element; one without
+/// bounds, and what is of no element, is always among them.
+pub fn between(model: &Model, of: impl Fn(u64) -> Option<crate::model::Bounds>, low: f32, high: f32) -> Vec<Vec<std::ops::Range<usize>>> {
+    // (an element that only touches the depth may still give a line on it)
+    let (low, high) = (low.min(high) - 0.01, low.max(high) + 0.01);
+    model
+        .layers
+        .iter()
+        .map(|layer| {
+            let mut near: Vec<std::ops::Range<usize>> = Vec::new();
+            let mut at = 0;
+            for &(id, first, count) in &layer.elements {
+                let (first, end) = (first as usize, (first + count) as usize);
+                if first % 3 != 0 || count % 3 != 0 || first < at {
+                    return std::iter::once(0..layer.indices.len()).collect();
+                }
+                let far = of(id).is_some_and(|b| b.max[2] < low || b.min[2] > high);
+                // what lies before it and is of no element, and itself
+                let to = if far { first } else { end };
+                if to > at {
+                    match near.last_mut() {
+                        Some(last) if last.end == at => last.end = to,
+                        _ => near.push(at..to),
+                    }
+                }
+                at = end;
+            }
+            if layer.indices.len() > at {
+                match near.last_mut() {
+                    Some(last) if last.end == at => last.end = layer.indices.len(),
+                    _ => near.push(at..layer.indices.len()),
+                }
+            }
+            near
+        })
+        .collect()
 }
 
 /// A floor plan's drawing: the cut at `high` and the edges seen from above between `low` and
 /// `high`, of what is `shown`, left out where something nearer the cut covers them.
 pub fn plan_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
-    let mut cut = cut_at(model, shown, high);
-    cut.below = seen_between(model, shown, high - low, move |p| [p[0], p[1], high - p[2]]);
+    let mut steps = crate::frame_log::steps("a floor plan");
+    let (below, mut cut) = crate::parallel::both(|| seen_between(model, shown, high - low, move |p| [p[0], p[1], high - p[2]]), || cut_at(model, shown, high));
+    cut.below = below;
+    steps.done("seen and cut");
     part(&mut cut, model, shown, move |p| [p[0], p[1], high - p[2]], high - low, None);
     cut.extent = extent(drawn(&cut));
     cut
@@ -167,14 +269,22 @@ pub fn plan_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
 /// A structural plan's drawing: a floor plan's, with the edges something nearer the cut covers
 /// (the piles and beams under a floor) kept apart, to draw dashed.
 pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
-    let mut cut = cut_at(model, shown, high);
+    let mut steps = crate::frame_log::steps("a structural plan");
     let map = move |p: [f32; 3]| [p[0], p[1], high - p[2]];
     let depth = high - low;
-    let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
-        .map(|t| t.map(map))
-        .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
-        .collect();
-    let (seen, covered) = sorted(&faces, &feature_edges(model, shown, map, 0.0, depth));
+    let (edges, (mut cut, faces)) = crate::parallel::both(
+        || feature_edges(model, shown, map, 0.0, depth),
+        || {
+            let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
+                .map(|t| t.map(map))
+                .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
+                .collect();
+            (cut_at(model, shown, high), faces)
+        },
+    );
+    steps.done("edges and faces");
+    let (seen, covered) = sorted(&faces, &edges);
+    steps.done("covered");
     cut.below = seen;
     // a covered edge under a line already drawn (a seen one, or another covered one: the top and
     // the foot of a pile) is left out
@@ -189,6 +299,7 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
         }
     }
     part(&mut cut, model, shown, map, depth, None);
+    steps.done("pens");
     cut.extent = extent(self::drawn(&cut));
     cut
 }
@@ -198,7 +309,7 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
 /// depth from the cut, down to `depth`) that lie on an edge or a cut of such an element and on
 /// none of another, and the cut faces of the faint elements. A faint element's covered edges are
 /// not drawn dashed. `edges`: the edges of the faint elements and of the others, where known.
-fn part(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
+fn part(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
     part_faint(cut, model, shown, map, depth, edges);
     let Some((of, inks)) = shown.inks else { return };
     for (k, &(on_cut, beyond)) in inks.iter().enumerate() {
@@ -224,7 +335,7 @@ fn apart(all: &mut Vec<Segment>, on: &Lines, off: &Lines) -> Vec<Segment> {
 
 /// The edges (as given, else found here) and the cuts of the triangles `shown.faint` takes, and
 /// those of the others: [(edges of them, of the others), (cuts of them, of the others)].
-fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) -> [(Lines, Lines); 2] {
+fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) -> [(Lines, Lines); 2] {
     let Some(faint) = shown.faint else { return Default::default() };
     let [of_faint, of_plain] = edges.unwrap_or_else(|| {
         let [_, of_faint, of_plain] = feature_edges_apart(model, shown, map, 0.0, depth, true);
@@ -240,7 +351,7 @@ fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Co
     for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = &layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
-        for t in layer.indices.chunks_exact(3).filter(|t| !(shown.hidden)(i, t[0])) {
+        for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
             let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
             if let Some(s) = cross([a, b, c].map(map), 0.0) {
                 if faint(i, t[0]) { &mut faint_cuts } else { &mut plain_cuts }.add(s);
@@ -251,7 +362,7 @@ fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Co
 }
 
 /// Sets apart what the view draws faint (see [`part`]).
-fn part_faint(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
+fn part_faint(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
     let Some(faint) = shown.faint else { return };
     // the edges and the cuts of the faint elements alone and of the others alone
     let [(faint_edges, plain_edges), (faint_cuts, plain_cuts)] = lines_of(model, shown, map, depth, edges);
@@ -363,12 +474,21 @@ pub fn ceiling_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
 
 /// The outlines and creases of what is shown, in the frame `map` gives (its third coordinate the
 /// depth from the cut), between the cut and `depth`: the parts no triangle nearer the cut covers.
-fn seen_between(model: &Model, shown: Shown, depth: f32, map: impl Fn([f32; 3]) -> [f32; 3] + Copy) -> Vec<Segment> {
-    let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
-        .map(|t| t.map(map))
-        .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
-        .collect();
-    visible(&faces, &feature_edges(model, shown, map, 0.0, depth))
+fn seen_between(model: &Model, shown: Shown, depth: f32, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send) -> Vec<Segment> {
+    let (faces, edges) = crate::parallel::both(
+        || {
+            let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
+                .map(|t| t.map(map))
+                .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
+                .collect();
+            faces
+        },
+        || feature_edges(model, shown, map, 0.0, depth),
+    );
+    let mut steps = crate::frame_log::steps("what lies beyond");
+    let seen = visible(&faces, &edges);
+    steps.done("covered");
+    seen
 }
 
 /// The outlines and creases of the triangles between `low` and `high`, clipped to that range and
@@ -386,7 +506,7 @@ fn flat([a, b]: [[f32; 3]; 2]) -> Option<Segment> {
 fn triangles<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = [[f32; 3]; 3]> + 'a {
     model.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
         let p = &layer.positions;
-        layer.indices.chunks_exact(3).filter(move |t| !(shown.hidden)(i, t[0])).filter_map(move |t| {
+        shown.faces(i, layer).filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(_, t)| {
             let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
             Some([corner(t[0])?, corner(t[1])?, corner(t[2])?])
         })
@@ -395,7 +515,7 @@ fn triangles<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = [[f
 
 /// The outlines and creases of the triangles shown in the frame `map` gives (its third
 /// coordinate the depth), clipped to `low` ≤ depth ≤ `high`.
-fn feature_edges(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3], low: f32, high: f32) -> Vec<[[f32; 3]; 2]> {
+fn feature_edges(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32) -> Vec<[[f32; 3]; 2]> {
     let [all, ..] = feature_edges_apart(model, shown, map, low, high, false);
     all
 }
@@ -434,7 +554,7 @@ impl std::hash::Hasher for Mix {
 /// [`feature_edges`] of all triangles shown and, with `apart` and where the view draws elements
 /// faint, of the faint ones alone and of the others alone (else those two are empty): found in
 /// one walk over the triangles, each edge keeping what it is among each of the three.
-fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3], low: f32, high: f32, apart: bool) -> [Vec<[[f32; 3]; 2]>; 3] {
+fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32, apart: bool) -> [Vec<[[f32; 3]; 2]>; 3] {
     // edges by their ends rounded to 0.1 mm, so faces that do not share vertices still meet
     let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
     let crease = CREASE_DEGREES.to_radians().cos();
@@ -443,15 +563,32 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
     // first face, how many faces, a crease seen, a silhouette seen (its two faces turned one
     // towards the viewer and one away: the outline of a rounded body that has no crease)
     type Among = ([f32; 3], u32, bool, bool);
+    // a large model is walked by several threads, each keeping the edges of its own share
+    let shares: Vec<u64> = (0..if model.triangle_count() > 20_000 { 8 } else { 1 }).collect();
+    let share_of = |(a, b): &([i64; 3], [i64; 3])| {
+        let mut mix = Mix::default();
+        a.iter().chain(b).for_each(|v| std::hash::Hasher::write_i64(&mut mix, *v));
+        (mix.0 >> 32) % shares.len() as u64
+    };
+    let walk = |share: u64| {
     let mut edges: HashMap<([i64; 3], [i64; 3]), ([f32; 3], [f32; 3], [Among; 3]), std::hash::BuildHasherDefault<Mix>> = HashMap::default();
     for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = &layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
-        for t in layer.indices.chunks_exact(3).filter(|t| !(shown.hidden)(i, t[0])) {
+        for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
             let (Some(c0), Some(c1), Some(c2)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
             let c = [c0, c1, c2].map(&map);
             let (lo, hi) = (c[0][2].min(c[1][2]).min(c[2][2]), c[0][2].max(c[1][2]).max(c[2][2]));
             if hi < low || lo > high {
+                continue;
+            }
+            let keys = c.map(key);
+            let ids = [0, 1, 2].map(|k| {
+                let (ka, kb) = (keys[k], keys[(k + 1) % 3]);
+                if ka <= kb { (ka, kb) } else { (kb, ka) }
+            });
+            let mine = ids.map(|id| share_of(&id) == share);
+            if !mine.contains(&true) {
                 continue;
             }
             let (u, v) = (sub(c[1], c[0]), sub(c[2], c[0]));
@@ -463,11 +600,9 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
             let n = n.map(|x| x / len);
             // which of the two it is a face of besides all
             let own = faint.map(|faint| if faint(i, t[0]) { 1 } else { 2 });
-            for k in 0..3 {
+            for k in (0..3).filter(|k| mine[*k]) {
                 let (a, b) = (c[k], c[(k + 1) % 3]);
-                let (ka, kb) = (key(a), key(b));
-                let id = if ka <= kb { (ka, kb) } else { (kb, ka) };
-                let entry = edges.entry(id).or_insert((a, b, [([0.0; 3], 0, false, false); 3]));
+                let entry = edges.entry(ids[k]).or_insert((a, b, [([0.0; 3], 0, false, false); 3]));
                 for among in std::iter::once(0).chain(own) {
                     let state = &mut entry.2[among];
                     state.1 += 1;
@@ -511,8 +646,19 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
             }
         }
     }
+    out
+    };
+    let (seams, walked) = crate::parallel::both(
+        || seams(model, shown, &map),
+        || crate::parallel::stretches(&shares, 1, |mine| mine.iter().map(|share| walk(*share)).collect::<Vec<_>>()),
+    );
+    let mut out: [Vec<[[f32; 3]; 2]>; 3] = Default::default();
+    for part in walked.into_iter().flatten() {
+        for (all, some) in out.iter_mut().zip(part) {
+            all.extend(some);
+        }
+    }
     // the seams between joined elements are no edges
-    let seams = seams(model, shown, &map);
     out.map(|edges| without_seams(edges, &seams))
 }
 
@@ -543,7 +689,7 @@ fn line_of(a: [f32; 3], b: [f32; 3]) -> Option<(LineKey, [f32; 3], f32, f32)> {
 /// an edge of another of the same piece and, their faces against each other left aside, the
 /// faces round it lie in one plane: a wall standing flush on a floor, two beams of one height
 /// side by side. Per line, the stretches along it. In the frame `map` gives.
-fn seams(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3]) -> HashMap<LineKey, Vec<(f32, f32)>> {
+fn seams(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> HashMap<LineKey, Vec<(f32, f32)>> {
     let Some(pieces) = shown.pieces else { return HashMap::new() };
     let flat = CREASE_DEGREES.to_radians().cos();
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -553,7 +699,7 @@ fn seams(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3]) -> Has
     for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = &layer.positions;
         for &(id, first, count) in &layer.elements {
-            let Some(&piece) = pieces.get(&id) else { continue };
+            let Some(&piece) = pieces.get(&id).filter(|_| shown.reaches(i, first as usize)) else { continue };
             let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
             if indices.first().is_some_and(|v| (shown.hidden)(i, *v)) {
                 continue;
@@ -654,13 +800,37 @@ fn without_seams(edges: Vec<[[f32; 3]; 2]>, seams: &HashMap<LineKey, Vec<(f32, f
 /// the upright plane through the line meets what is shown, and the edges seen beyond it up to
 /// `depth`, left out where something nearer covers them.
 pub fn section_at(model: &Model, shown: Shown, from: [f64; 2], to: [f64; 2], depth: f64) -> Cut {
-    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-    let run = dx.hypot(dy).max(1e-9);
-    let (d, n) = ([dx / run, dy / run], [-dy / run, dx / run]);
+    cut_along(model, shown, crate::document::CutPlane { from, to, depth, level: None })
+}
+
+/// A section's drawing along `plane`, upright or level (see [`crate::document::CutPlane`]).
+pub fn cut_along(model: &Model, shown: Shown, plane: crate::document::CutPlane) -> Cut {
+    beyond_plane(model, shown, move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32), plane.depth)
+}
+
+/// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for
+/// its u and v): the outlines and creases of what is shown, seen from a corner and from above
+/// along the way to the left of `from` → `to`, left out where something nearer covers them.
+pub fn isometric_at(model: &Model, shown: Shown, view: &crate::document::SectionView) -> Cut {
+    use glam::DVec3;
+    let ([origin, u, v], f) = (view.frame().map(DVec3::from), DVec3::from(view.looks()));
+    // depths count from a plane in front of everything, so it cuts nothing
+    let (lo, hi) = (model.bounds.min.map(f64::from), model.bounds.max.map(f64::from));
+    let deep = (0..8).map(|k| (DVec3::from(std::array::from_fn(|i| if k >> i & 1 == 0 { lo[i] } else { hi[i] })) - origin).dot(f));
+    let (near, far) = deep.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
+    if near > far {
+        return Cut::default();
+    }
     let map = move |p: [f32; 3]| {
-        let (x, y) = (p[0] as f64 - from[0], p[1] as f64 - from[1]);
-        [(x * d[0] + y * d[1]) as f32, p[2], (x * n[0] + y * n[1]) as f32]
+        let p = DVec3::from(p.map(f64::from)) - origin;
+        [p.dot(u) as f32, p.dot(v) as f32, (p.dot(f) - near + 1.0) as f32]
     };
+    beyond_plane(model, shown, map, far - near + 2.0)
+}
+
+/// The drawing of what is shown in the frame `map` gives (its third coordinate the depth): cut
+/// at depth 0, and seen beyond it up to `depth`.
+fn beyond_plane(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f64) -> Cut {
     let mut segments = Vec::new();
     let mut beyond = Vec::new();
     let mut faces = Faces::default();
@@ -850,7 +1020,7 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
 const DEPTH_PIXELS: f32 = 2048.0;
 
 /// The parts of `edges` (u, v, depth) that no triangle of `faces` covers.
-fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
+pub(crate) fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
     sorted(faces, edges).0
 }
 
@@ -869,19 +1039,50 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
     }
     let pixel = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / DEPTH_PIXELS).max(1e-4);
     let (w, h) = (((hi[0] - lo[0]) / pixel) as usize + 2, ((hi[1] - lo[1]) / pixel) as usize + 2);
-    let mut depth = vec![f32::INFINITY; w * h];
-    for face in faces {
-        let polygon = in_front(face);
-        for k in 1..polygon.len().saturating_sub(1) {
-            draw_depth(&mut depth, (w, h), lo, pixel, [polygon[0], polygon[k], polygon[k + 1]]);
+    let mut depth = vec![(f32::INFINITY, 0.0); w * h];
+    // the nearest faces first, so that what lies wholly behind them (the cores of a floor under its
+    // top, most of a building under its roof) is passed over without drawing it
+    let near = |t: &[[f32; 3]; 3]| t[0][2].min(t[1][2]).min(t[2][2]);
+    let mut order: Vec<(f32, u32)> = faces.iter().enumerate().map(|(k, t)| (near(t), k as u32)).collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    // band by band, spread over the cores: each draws the rows of its own of every face
+    crate::parallel::stretches_mut(&mut depth, w * Behind::SIDE, 200_000, |first, depth| {
+        let rows = first / w..(first + depth.len()) / w;
+        let from = [lo[0], lo[1] + rows.start as f32 * pixel];
+        let mut behind = Behind::new(w, rows.len());
+        let mut look = order.len() / 64;
+        for (n, &(nearest, k)) in order.iter().enumerate() {
+            if n == look && n > 0 {
+                behind.look(depth, w);
+                look *= 2;
+            }
+            let face = &faces[k as usize];
+            let row = |v: f32| (v - lo[1]) / pixel;
+            let (low, high) = (row(face[0][1].min(face[1][1]).min(face[2][1])), row(face[0][1].max(face[1][1]).max(face[2][1])));
+            if high + 2.0 < rows.start as f32 || low - 2.0 > rows.end as f32 || behind.hides(face, nearest, from, pixel) {
+                continue;
+            }
+            let polygon = in_front(face);
+            for k in 1..polygon.len().saturating_sub(1) {
+                draw_depth(depth, w, rows.clone(), lo, pixel, [polygon[0], polygon[k], polygon[k + 1]]);
+            }
         }
-    }
-    // an edge lies on its own faces: it shows unless something is clearly nearer
-    let slack = 0.02 + 4.0 * pixel;
-    let at = |p: [f32; 3]| {
-        let (x, y) = (((p[0] - lo[0]) / pixel) as usize, ((p[1] - lo[1]) / pixel) as usize);
-        depth[y.min(h - 1) * w + x.min(w - 1)]
+    });
+    // an edge lies on its own faces: it shows unless something is clearly nearer, which in a pixel
+    // of a face that slopes is as much as the face falls in it
+    let clear = |z: f32, x: usize, y: usize| {
+        let (nearest, falls) = depth[y.min(h - 1) * w + x.min(w - 1)];
+        z <= nearest + 0.02 + falls.min(4.0 * pixel)
     };
+    // what is just nearer may lie beside the edge, in the same pixel (the pixels of a large building
+    // are wide): then the edge is in the open on one side at least
+    let shows = |p: [f32; 3]| {
+        let (x, y) = (((p[0] - lo[0]) / pixel) as usize, ((p[1] - lo[1]) / pixel) as usize);
+        let nearest = depth[y.min(h - 1) * w + x.min(w - 1)].0;
+        clear(p[2], x, y) || (p[2] <= nearest + 0.02 + 4.0 * pixel && (clear(p[2], x + 1, y) || clear(p[2], x.saturating_sub(1), y) || clear(p[2], x, y + 1) || clear(p[2], x, y.saturating_sub(1))))
+    };
+    // each edge is walked by itself: spread over the cores
+    let walked = crate::parallel::stretches(edges, 2000, |edges| {
     let (mut out, mut covered) = (Vec::new(), Vec::new());
     for &[a, b] in edges {
         let steps = (((b[0] - a[0]).hypot(b[1] - a[1]) / pixel * 1.5).ceil() as usize).max(1);
@@ -894,7 +1095,7 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
         let mut last = a;
         for k in 0..=steps {
             let p = point(k);
-            let seen = p[2] <= at(p) + slack;
+            let seen = shows(p);
             match run {
                 None => run = Some((p, seen)),
                 Some((s, was)) if was != seen => {
@@ -908,6 +1109,13 @@ fn sorted(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> (Vec<Segment>, Ve
         if let Some((s, was)) = run {
             if was { &mut out } else { &mut covered }.extend(flat([s, b]));
         }
+    }
+    (out, covered)
+    });
+    let (mut out, mut covered) = (Vec::new(), Vec::new());
+    for (seen, not) in walked {
+        out.extend(seen);
+        covered.extend(not);
     }
     (out, covered)
 }
@@ -928,8 +1136,50 @@ fn in_front(t: &[[f32; 3]; 3]) -> Vec<[f32; 3]> {
     out
 }
 
-/// Draws a triangle (u, v, depth) into the depth image, keeping the nearest depth per pixel.
-fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
+/// The farthest depth in each square of a depth image, to tell at a glance that a face lies behind
+/// all that is drawn there.
+struct Behind {
+    farthest: Vec<f32>,
+    across: usize,
+    down: usize,
+}
+
+impl Behind {
+    /// The side of a square (pixels).
+    const SIDE: usize = 16;
+
+    fn new(w: usize, h: usize) -> Self {
+        let (across, down) = (w.div_ceil(Self::SIDE), h.div_ceil(Self::SIDE));
+        Self { farthest: vec![f32::INFINITY; across * down], across, down }
+    }
+
+    /// Looks at the depth image, `w` wide, as it is now.
+    fn look(&mut self, depth: &[(f32, f32)], w: usize) {
+        self.farthest.fill(f32::NEG_INFINITY);
+        for (y, row) in depth.chunks_exact(w).enumerate() {
+            let squares = &mut self.farthest[y / Self::SIDE * self.across..][..self.across];
+            for (square, cells) in squares.iter_mut().zip(row.chunks(Self::SIDE)) {
+                *square = cells.iter().fold(*square, |far, c| far.max(c.0));
+            }
+        }
+    }
+
+    /// Whether a face, `nearest` its least depth, lies behind what is drawn wherever it is.
+    fn hides(&self, face: &[[f32; 3]; 3], nearest: f32, lo: [f32; 2], pixel: f32) -> bool {
+        let range = |axis: usize, most: usize| {
+            let (a, b) = face.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), c| (a.min(c[axis]), b.max(c[axis])));
+            let square = |v: f32| ((v - lo[axis]) / pixel / Self::SIDE as f32) as usize;
+            // (a pixel wider: a face is drawn in the pixels its edges run through)
+            square(a - pixel)..=square(b + pixel).min(most - 1)
+        };
+        let xs = range(0, self.across);
+        range(1, self.down).all(|y| self.farthest[y * self.across..][xs.clone()].iter().all(|far| nearest > *far))
+    }
+}
+
+/// Draws a triangle (u, v, depth) into `depth`, those `rows` of the depth image, keeping per pixel
+/// the nearest depth and how much the face there falls over a pixel.
+fn draw_depth(depth: &mut [(f32, f32)], w: usize, rows: std::ops::Range<usize>, lo: [f32; 2], pixel: f32, t: [[f32; 3]; 3]) {
     let px = t.map(|c| [(c[0] - lo[0]) / pixel, (c[1] - lo[1]) / pixel, c[2]]);
     let area = (px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]);
     if area.abs() < 1e-9 {
@@ -938,19 +1188,42 @@ fn draw_depth(depth: &mut [f32], (w, h): (usize, usize), lo: [f32; 2], pixel: f3
     let x0 = px.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
     let x1 = (px.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(w - 1);
     let y0 = px.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
-    let y1 = (px.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(h - 1);
+    let y1 = (px.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() as usize).min(rows.end - 1);
+    let y0 = y0.max(rows.start);
+    let (p, q) = (sub(px[1], px[0]), sub(px[2], px[0]));
+    let falls = ((p[2] * q[1] - q[2] * p[1]) / area).abs() + ((q[2] * p[0] - p[2] * q[0]) / area).abs();
     let edge = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    // where the triangle is widest along x its rows are short: only the pixels between its sides in
+    // a row are looked at (one more at either end, for the rounding)
+    let span = |y: usize| {
+        let (lo, hi) = (y as f32, y as f32 + 1.0);
+        let (mut a, mut b) = (f32::INFINITY, f32::NEG_INFINITY);
+        for k in 0..3 {
+            let (p, q) = (px[k], px[(k + 1) % 3]);
+            let (p, q) = if p[1] <= q[1] { (p, q) } else { (q, p) };
+            if q[1] < lo || p[1] > hi {
+                continue;
+            }
+            let at = |v: f32| if q[1] - p[1] < 1e-6 { p[0] } else { p[0] + ((v - p[1]) / (q[1] - p[1])).clamp(0.0, 1.0) * (q[0] - p[0]) };
+            for x in [at(lo), at(hi)].into_iter().chain((q[1] - p[1] < 1e-6).then_some(q[0])) {
+                a = a.min(x);
+                b = b.max(x);
+            }
+        }
+        (((a - 1.0).max(0.0) as usize).max(x0), ((b + 1.0).max(0.0) as usize).min(x1))
+    };
     for y in y0..=y1 {
-        for x in x0..=x1 {
+        let (from, to) = span(y);
+        for x in from..=to {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
             let (w0, w1, w2) = (edge(px[1], px[2], cx, cy) / area, edge(px[2], px[0], cx, cy) / area, edge(px[0], px[1], cx, cy) / area);
             if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
                 continue;
             }
             let z = w0 * px[0][2] + w1 * px[1][2] + w2 * px[2][2];
-            let cell = &mut depth[y * w + x];
-            if z < *cell {
-                *cell = z;
+            let cell = &mut depth[(y - rows.start) * w + x];
+            if z < cell.0 {
+                *cell = (z, falls);
             }
         }
     }
@@ -1133,7 +1406,7 @@ pub fn faces_at(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3])
 fn keyed<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = ((usize, Option<u64>), Option<u32>, [[f32; 3]; 3])> + 'a {
     model.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
         let p = &layer.positions;
-        layer.indices.chunks_exact(3).enumerate().filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(k, t)| {
+        shown.faces(i, layer).filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(k, t)| {
             let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
             Some(((i, layer.element_at(k)), model.project.part_at(i, k), [corner(t[0])?, corner(t[1])?, corner(t[2])?]))
         })
@@ -1345,6 +1618,18 @@ mod tests {
         assert!(!ceiling.below.is_empty());
     }
 
+    #[test]
+    fn a_plan_of_a_large_building_hides_what_lies_just_under_a_floors_top() {
+        // a duct cast in a floor 200 thick, 60 mm under its top, in a building 150 m long; and a kerb
+        // on the floor, whose foot shows
+        let layers = vec![block("Floor", [0.0, 0.0, 2.0], [150.0, 14.0, 2.2]), block("Duct", [10.0, 4.0, 2.04], [140.0, 4.1, 2.14]), block("Kerb", [10.0, 8.0, 2.2], [140.0, 8.4, 2.35])];
+        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let plan = plan_at(&model, Shown::all(), -0.5, 3.0);
+        let between = |lo: f32, hi: f32| plan.below.iter().filter(|[a, b]| (lo..=hi).contains(&a[1]) && (lo..=hi).contains(&b[1])).map(|[a, b]| (a[0] - b[0]).abs()).sum::<f32>();
+        assert!(between(3.9, 4.2) < 1.0, "the duct is seen through the floor: {}", between(3.9, 4.2));
+        assert!(between(7.9, 8.1) > 129.0 && between(8.3, 8.5) > 129.0);
+    }
+
     /// A closed pillow, 0.8 x 0.5 m at `(x, y)`, its widest ring at height `z` and 0.1 m above and
     /// under it its faces: the sides lean in 15 mm per 0.1 m, so the two faces that meet at the
     /// widest ring turn only 17 degrees (under the crease angle) and the ring is the outline of
@@ -1463,6 +1748,46 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_passes_over_the_other_storeys_and_draws_the_same() {
+        // one layer: a block of each of three storeys, a loose triangle between them, and one
+        // whose top just touches what the plan looks at
+        let mut layer = block("Walls", [0.0, 0.0, 0.0], [4.0, 0.3, 3.0]);
+        let mut bounds: HashMap<u64, crate::model::Bounds> = HashMap::new();
+        layer.elements.clear();
+        let mut boxes = vec![(10u64, [0.0, 0.0, 0.0], [4.0, 0.3, 3.0])];
+        for (id, x, lo, hi) in [(11, 0.0, 3.0, 6.0), (12, 6.0, 6.0, 9.0), (13, 12.0, 2.0, 3.5)] {
+            boxes.push((id, [x, 0.0, lo], [x + 4.0, 0.3, hi]));
+        }
+        for (k, &(id, lo, hi)) in boxes.iter().enumerate() {
+            if k > 0 {
+                let other = block("", lo, hi);
+                let base = layer.vertex_count() as u32;
+                layer.positions.extend(&other.positions);
+                layer.normals.extend(&other.normals);
+                layer.indices.extend(other.indices.iter().map(|i| i + base));
+            }
+            let first = layer.elements.last().map_or(0, |e| e.1 + e.2);
+            layer.elements.push((id, first, layer.indices.len() as u32 - first));
+            bounds.insert(id, crate::model::Bounds { min: lo, max: hi });
+        }
+        // of no element: always looked at
+        let base = layer.vertex_count() as u32;
+        layer.positions.extend([20.0, 0.0, 3.6, 21.0, 0.0, 3.6, 20.0, 1.0, 3.6]);
+        layer.normals.extend([0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        layer.indices.extend([base, base + 1, base + 2]);
+        let ends: Vec<usize> = layer.elements.iter().map(|e| (e.1 + e.2) as usize).collect();
+        let all = layer.indices.len();
+        let model = Model::new(PathBuf::from("house.ifc"), "IFC", vec![layer]);
+        let near = between(&model, |id| bounds.get(&id).copied(), 3.5, 4.5);
+        assert_eq!(near, [vec![ends[0]..ends[1], ends[2]..all]], "the storey itself, what touches it and the loose triangle");
+        let whole = plan_at(&model, Shown::all(), 3.5, 4.5);
+        assert_eq!(plan_at(&model, Shown { near: Some(&near), ..Shown::all() }, 3.5, 4.5), whole);
+        assert!(!whole.segments.is_empty() && !whole.below.is_empty() && whole.fills.iter().all(|f| f.element == Some(11)));
+        // an element whose bounds are not known is not passed over
+        assert_eq!(between(&model, |_| None, 3.5, 4.5), [vec![0..all]]);
+    }
+
+    #[test]
     fn short_pieces_join_into_runs_whatever_their_order() {
         // a square in pieces, given out of order and some the other way round, and a lone line
         let square: Vec<Segment> = vec![[[1.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [1.0, 0.0]], [[0.0, 1.0], [0.0, 0.0]], [[0.0, 1.0], [1.0, 1.0]], [[5.0, 5.0], [6.0, 5.0]]];
@@ -1555,7 +1880,7 @@ mod tests {
         room.positions.extend(&table.positions);
         let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![room]);
         let table_hidden = |_: usize, v: u32| v >= 24;
-        let shown = Shown { layers: &[], hidden: &table_hidden, faint: None, pieces: None, inks: None };
+        let shown = Shown { layers: &[], hidden: &table_hidden, faint: None, pieces: None, inks: None, near: None };
         let all = plan_at(&model, Shown::all(), 0.0, 0.5);
         let without = plan_at(&model, shown, 0.0, 0.5);
         assert!(without.segments.len() < all.segments.len());

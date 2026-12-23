@@ -123,6 +123,14 @@ pub fn find<'a>(found: &'a [Found], args: &Value) -> Result<(usize, &'a Found), 
     list.get(nth).copied().ok_or_else(|| format!("{} controls are named '{name}', not {}", list.len(), nth + 1))
 }
 
+/// Whether another control drawn after control `k` lies where a click on it would land, and is no
+/// part of it: a list goes on under the bar below it, out of view.
+pub fn covered(found: &[Found], k: usize, f: &Found, size: Size) -> bool {
+    let Some(at) = aim(f.bounds, size) else { return false };
+    let part = |b: Rectangle| b.x >= f.bounds.x - 0.5 && b.y >= f.bounds.y - 0.5 && b.x + b.width <= f.bounds.x + f.bounds.width + 0.5 && b.y + b.height <= f.bounds.y + f.bounds.height + 0.5;
+    found[k + 1..].iter().any(|g| is_control(g) && g.bounds.contains(at) && !part(g.bounds))
+}
+
 /// Where a click on a control lands: the middle of its part that is on screen.
 pub fn aim(bounds: Rectangle, size: Size) -> Option<iced::Point> {
     let screen = Rectangle::new(iced::Point::ORIGIN, size);

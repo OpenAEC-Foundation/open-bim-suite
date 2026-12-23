@@ -5,16 +5,18 @@
 
 use crate::app::{App, Message};
 use crate::document::PlanKind;
-use crate::drawing::{ceiling_at, plan_at, section_at, structural_at, Cut, Ink, Shown};
+use crate::drawing::{ceiling_at, cut_along, isometric_at, plan_at, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
 use crate::model::Model;
 use iced::Task;
 use std::sync::Arc;
 
 /// What a view cuts through.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) enum CutKind {
-    Section { from: [f64; 2], to: [f64; 2], depth: f64 },
+    Section(crate::document::CutPlane),
+    /// Nothing: the model from a corner, as this isometric view sees it.
+    Isometric(Box<crate::document::SectionView>),
     Plan { kind: PlanKind, low: f64, high: f64 },
 }
 
@@ -33,7 +35,10 @@ pub(crate) struct CutJob {
     pub looks: Option<Arc<std::collections::HashMap<u64, crate::hatching::Look>>>,
     /// The signs of the reinforcement a section cuts (see `App::rebar_signs`), in the cut's
     /// own coordinates: drawn with its cut lines.
-    pub signs: Vec<crate::drawing::Segment>,
+    pub signs: crate::drawing::Signs,
+    /// What an element's own drawing shows of its bars (see `App::element_bars`): thin lines, as
+    /// what is seen beyond the cut.
+    pub bars: crate::app::drawings::element_drawing::ElementBars,
 }
 
 impl CutJob {
@@ -44,7 +49,7 @@ impl CutJob {
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.axes == other.axes
-            && self.signs == other.signs && match (&self.looks, &other.looks) {
+            && self.signs == other.signs && self.bars == other.bars && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
                 _ => false,
@@ -59,10 +64,17 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
-        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
+        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs, bars } = self;
+        let mut steps = crate::frame_log::steps("a cut");
+        let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
         let inked = |l: usize, v: u32| index.as_ref().and_then(|ix| unit_ink.get(ix.unit(l, v)).copied().flatten());
+        // a plan passes over what lies on the other storeys
+        let near = match (&kind, &index) {
+            (&CutKind::Plan { low, high, .. }, Some(ix)) => Some(crate::drawing::between(&model, |id| ix.unit_bounds(ix.element_unit(id)? as u32), low as f32, high as f32)),
+            _ => None,
+        };
         let index = index.clone().filter(|_| units.iter().chain(&halftone).any(|u| *u));
         // reinforcing bars are left out as solids: a section draws signs for those it cuts, and a
         // reinforcement drawing has its own
@@ -72,18 +84,49 @@ impl CutJob {
         let hidden = |l: usize, v: u32| model.project.bar_at(l, v) || (plan && model.project.symbol_at(l, v)) || index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
         let faint = |l: usize, v: u32| index.as_ref().is_some_and(|ix| halftone.get(ix.unit(l, v)).copied().unwrap_or(false));
         // the pieces joined elements of one material make: the seams within one are not drawn
+        steps.done("storeys");
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
-        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &dyn Fn(usize, u32) -> bool), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &dyn Fn(usize, u32) -> Option<usize>, inks.as_slice())) };
-        let mut cut = match kind {
-            CutKind::Section { from, to, depth } => section_at(&model, shown, from, to, depth),
-            CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
+        steps.done("pieces");
+        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref() };
+        // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
+        let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
+        let shown = Shown { layers: &layers, ..shown };
+        let made = |shown: Shown| match &kind {
+            &CutKind::Section(plane) => cut_along(&model, shown, plane),
+            CutKind::Isometric(view) => isometric_at(&model, shown, view),
+            &CutKind::Plan { kind, low, high } if kind.looks_up() => ceiling_at(&model, shown, low as f32, high as f32),
             // a structural plan looks through the floor: what lies under it is drawn dashed
-            CutKind::Plan { kind: PlanKind::Structural, low, high } => structural_at(&model, shown, low as f32, high as f32),
-            CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
+            &CutKind::Plan { kind: PlanKind::Structural, low, high } => structural_at(&model, shown, low as f32, high as f32),
+            &CutKind::Plan { low, high, .. } => plan_at(&model, shown, low as f32, high as f32),
         };
+        let mut cut = made(shown);
+        steps.done("lines");
+        // what a plan passes over would have given nothing
+        if near.is_some() && crate::testing::active() {
+            assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
+        }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
-        cut.segments.extend(signs);
+        steps.done("hatches");
+        // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
+        if isometric {
+            cut.below.extend(signs.lines);
+        } else if signs.thick.len() == signs.lines.len() {
+            // a bar no thicker than it is, or bars side by side would run into one
+            for (line, thick) in signs.lines.into_iter().zip(signs.thick) {
+                let ink = crate::drawing::cut::Ink { color: None, width: Some((thick * 1000.0 / scale as f32).clamp(0.13, 0.35)) };
+                match cut.inked.iter_mut().find(|i| i.cut && i.ink == ink) {
+                    Some(same) => same.lines.push(line),
+                    None => cut.inked.push(crate::drawing::cut::Inked { ink, cut: true, lines: vec![line] }),
+                }
+            }
+        } else {
+            cut.segments.extend(signs.lines);
+        }
+        cut.rounds = signs.rounds;
+        cut.below.extend(bars.plain);
+        cut.faint_below.extend(bars.faint);
+        cut.inked.extend(bars.inked);
         for axis in axes {
             if let Some(line) = kind.project_axis(axis) {
                 cut.below.push(line);
@@ -95,17 +138,17 @@ impl CutJob {
 }
 
 impl CutKind {
-    fn project_axis(self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
+    fn project_axis(&self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
         use glam::{DVec2, DVec3};
-        let (points, low, high) = match self {
+        let (points, low, high) = match *self {
+            Self::Isometric(ref view) => {
+                let [a, b] = axis.map(|p| view.seen(p.to_array()).map(|v| v as f32));
+                return ((a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).then_some([a, b]);
+            }
             Self::Plan { low, high, .. } => (axis, low, high),
-            Self::Section { from, to, depth } => {
-                let origin = DVec2::from_array(from);
-                let u = (DVec2::from_array(to) - origin).try_normalize()?;
-                (axis.map(|q| {
-                    let xy = q.truncate() - origin;
-                    DVec3::new(xy.dot(u), q.z, xy.dot(u.perp()))
-                }), 0.0, depth)
+            Self::Section(plane) => {
+                (DVec2::from_array(plane.to) - DVec2::from_array(plane.from)).try_normalize()?;
+                (axis.map(|q| DVec3::from(plane.seen(q.to_array()))), 0.0, plane.depth)
             }
         };
         let [a, b] = points;
@@ -319,7 +362,7 @@ mod bar_projection_tests {
         let plan = CutKind::Plan { kind: PlanKind::Structural, low: -1.0, high: 1.0 };
         let axis = [DVec3::new(-2.0, 0.0, -2.0), DVec3::new(2.0, 0.0, 2.0)];
         assert_eq!(plan.project_axis(axis), Some([[-1.0, 0.0], [1.0, 0.0]]));
-        let section = CutKind::Section { from: [0.0, 0.0], to: [5.0, 0.0], depth: 1.0 };
+        let section = CutKind::Section(crate::document::CutPlane { from: [0.0, 0.0], to: [5.0, 0.0], depth: 1.0, level: None });
         let axis = [DVec3::new(-2.0, -2.0, -2.0), DVec3::new(2.0, 2.0, 2.0)];
         assert_eq!(section.project_axis(axis), Some([[0.0, 0.0], [1.0, 1.0]]));
         assert!(section.project_axis([DVec3::new(0.0, 2.0, -5.0), DVec3::new(3.0, 3.0, 0.0)]).is_none());

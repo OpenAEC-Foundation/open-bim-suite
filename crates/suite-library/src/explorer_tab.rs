@@ -183,7 +183,7 @@ pub impl App {
     }
 
     /// The Library tab.
-    fn library_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn library_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let lib = &self.library;
         let lg = lang(l);
         let view = &self.library_view;
@@ -622,7 +622,8 @@ pub(crate) fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
-        SystemGroup::Masonry | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
+        SystemGroup::Roof => l.text("Sporen en balken", "Rafters and joists"),
+        SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
     }
 }
 
@@ -650,7 +651,7 @@ pub fn elevation(t: &SystemType, lib: &Library, line: Color) -> Elevation {
     let rows = (0.9 / t.grid.row).ceil().clamp(1.0, 8.0);
     let (length, height) = (bays * t.grid.bay, rows * t.grid.row);
     let upright = SystemType { lying: None, layers: Vec::new(), ..t.clone() };
-    let face = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(length, 0.0), base: 0.0, height, spacing: glam::DVec2::ONE, member: glam::DVec2::ONE, panel: 1.0, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let face = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(length, 0.0), base: 0.0, height, spacing: glam::DVec2::ONE, member: glam::DVec2::ONE, panel: 1.0, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     let typed = face.typed(&upright);
     let window = bim_core::Opening { along: (length - 1.2) / 2.0, sill: 0.9, width: 1.2, height: 1.2, framing: None };
     let with_window = typed.clone().filter(|_| t.members.framing.is_some()).map(|s| SystemDef { openings: vec![window], ..s });
@@ -687,6 +688,8 @@ pub(crate) fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Opt
         ProfileShape::T { h, b, tw, tf, .. } => format!("h {} · b {} · tw {} · tf {} mm", mm_en(h), mm_en(b), mm_en(tw), mm_en(tf)),
         ProfileShape::Rhs { h, b, t, .. } => format!("h {} · b {} · t {} mm", mm_en(h), mm_en(b), mm_en(t)),
         ProfileShape::Chs { d, t } => format!("d {} · t {} mm", mm_en(d), mm_en(t)),
+        ProfileShape::Ledge { h, b, web, left_seat, right_seat, nib, .. } => format!("h {} · b {} · tw {} · {} / {} · {} mm", mm_en(h), mm_en(b), mm_en(web), mm_en(left_seat), mm_en(right_seat), mm_en(nib)),
+        ProfileShape::Polygon { .. } => format!("b {} · h {} mm", mm_en(shape.size().x), mm_en(shape.size().y)),
     }];
     if let Ok(props) = shape.props() {
         lines.push(format!("A {:.1} cm² · Iy {:.0} cm⁴ · Iz {:.0} cm⁴", props.area * 1e4, props.iu * 1e8, props.iv * 1e8));

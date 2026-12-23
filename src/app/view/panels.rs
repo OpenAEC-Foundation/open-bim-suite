@@ -14,7 +14,7 @@ pub impl App {
     /// The explorer's Model tab, organised as Revit's project browser: one search field, the
     /// models, then collapsible groups (views by kind, schedules, sheets, rooms by level) with
     /// their counts. The layers are in the right pane, per view.
-    fn model_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn model_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let Some(model) = &self.model else {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         };
@@ -262,7 +262,7 @@ pub impl App {
     /// The right pane's Properties tab: the view shown and project data (nothing selected) or the
     /// selection, the section box, then file, geometry and bounds. Labels and values share the
     /// width 2 : 3 and wrap, so long words never run into each other.
-    fn properties_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn properties_tab(&self, p: Palette, l: Language) -> Element<'static, Message> {
         // Docs shown: the project folder and the picked document, also without a model
         if let Some(docs) = self.docs_properties(p, l) {
             return docs;
@@ -311,16 +311,18 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
-        // the numbering that is open
-        if let Some(rows) = self.numbering_panel(p, l) {
-            content = content.push(section(l.text("Nummering", "Numbering"))).push(rows).push(rule::horizontal(1));
-        }
         // the type of what is selected, or of what the tool on places: one selector for everything
         // (area reinforcement picked has none: that of its slab would be taken for its own)
         let own_type = self.picked_area().is_none();
         if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)).filter(|_| own_type) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
+        // a tool on: its sizes and settings, right under its type and before those of the view
+        if let Some(rows) = self.placement_bar(p, l) {
+            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
+            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
+        }
+        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
@@ -386,12 +388,10 @@ pub impl App {
         if let Some(rows) = self.turn_options(p, l) {
             content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
         }
-        // a tool on: its type and sizes
-        if let Some(rows) = self.placement_bar(p, l) {
-            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
-            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
+        // the connectors to pick from
+        if let Some(rows) = self.connector_list(p, l) {
+            content = content.push(section(l.text("Verbinding kiezen", "Pick a connector"))).push(rows).push(rule::horizontal(1));
         }
-        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
         // the Cover tool on: the cover it gives the face that is clicked
         if let Some(rows) = self.cover_bar(p, l) {
             content = content.push(section(l.text("Dekking", "Cover"))).push(rows).push(rule::horizontal(1));
@@ -434,6 +434,10 @@ pub impl App {
 
         // a modelled element's definition, typed in
         if let Some(rows) = self.element_properties(p, l) {
+            content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
+        }
+        // several connectors: their sizes together
+        if let Some(rows) = self.connectors_together(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
         }
         // the design option the selected elements belong to

@@ -250,6 +250,8 @@ impl Library {
             t.corners == system.corners
                 && t.lying.is_some() == system.lying.is_some()
                 && near(t.lying.unwrap_or(0.0), system.lying.unwrap_or(0.0))
+                && near(t.pitch.unwrap_or(0.0), system.pitch.unwrap_or(0.0))
+                && t.layers.iter().map(|l| l.lapped).eq(system.layers.iter().map(|l| l.lapped))
                 && t.faces().count() == system.faces().count()
                 && t.faces().zip(system.faces()).all(|((oa, ga, ma, pa), (ob, gb, mb, pb))| {
                     near(oa, ob) && same_grid(ga, gb) && same_members(ma, mb) && pa.material == pb.material && near(pa.thickness, pb.thickness)
@@ -495,6 +497,28 @@ impl Library {
             next = template.on.as_deref().and_then(|on| self.template_known(on));
         }
         pile
+    }
+
+    /// The templates that each make a sheet of a piece whose trade template is `key`: those that
+    /// build on it and say how their sheet is put together, else `key` itself when it does; else
+    /// the same of the template it builds on.
+    pub fn sheet_templates(&self, key: &str) -> Vec<&ViewTemplate> {
+        for template in self.template_pile(key) {
+            let mut keys: Vec<String> = Vec::new();
+            for t in template::starter().into_iter().chain(self.view_templates.iter().cloned()) {
+                if !keys.contains(&t.key) {
+                    keys.push(t.key);
+                }
+            }
+            let on_it: Vec<&ViewTemplate> = keys.iter().filter_map(|k| self.template_known(k)).filter(|t| t.sheet.as_ref().is_some_and(|s| !s.of_unit()) && t.on.as_deref() == Some(template.key.as_str())).collect();
+            if !on_it.is_empty() {
+                return on_it;
+            }
+            if template.sheet.as_ref().is_some_and(|s| !s.of_unit()) {
+                return vec![template];
+            }
+        }
+        Vec::new()
     }
 
     /// The view template `key` of the library, to change.

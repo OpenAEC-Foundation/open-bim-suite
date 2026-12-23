@@ -261,7 +261,7 @@ pub impl App {
     }
 
     /// The terrain section of the GIS tab.
-    fn terrain_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    fn terrain_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);

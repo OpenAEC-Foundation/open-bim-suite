@@ -134,9 +134,9 @@ impl SystemType {
     /// Whether it bears: what it says itself, else what its code says, else what its group says.
     pub fn load_bearing(&self) -> Option<bool> {
         self.delivery.load_bearing.or_else(|| bears(&self.nlsfb())).or(match self.group {
-            SystemGroup::Floor => Some(true),
-            SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::MetalStud | SystemGroup::Cladding | SystemGroup::Ceiling => Some(false),
-            SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::Masonry => None,
+            SystemGroup::Floor | SystemGroup::Roof => Some(true),
+            SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::MetalStud | SystemGroup::SandwichPanel | SystemGroup::Cladding | SystemGroup::Ceiling => Some(false),
+            SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast => None,
         })
     }
 

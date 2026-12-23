@@ -58,7 +58,7 @@ impl Loader for IfcxLoader {
             read_with_imports(source, &mut files, &mut seen, 0)?;
         }
         progress.set(Phase::Convert);
-        convert(&files)
+        convert(files)
     }
 }
 
@@ -526,9 +526,22 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn mesh(&mut self, mesh: &Value, node: &Composed, name: &str, tree: &str, world: DMat4, color: Option<[f32; 4]>, element: Option<&Element>) {
         let points: Vec<DVec3> = mesh.get("points").map(points).unwrap_or_default().into_iter().map(|p| world.transform_point3(p)).collect();
+        // one for every point, or (as they are written now) one for so many points on
         let colours = mesh.get("openaec::vertexRGBA8")
             .and_then(|v| v.as_array()).filter(|v| v.len() == points.len())
-            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>());
+            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>())
+            .or_else(|| {
+                let runs = mesh.get(crate::export::ifcx::COLOUR_RUNS)?.as_array()?;
+                let mut all: Vec<[u8; 4]> = Vec::with_capacity(points.len());
+                for run in runs {
+                    let (n, r, g, b, a) = <(u32, u8, u8, u8, u8) as serde::Deserialize>::deserialize(run).ok()?;
+                    if all.len() + n as usize > points.len() {
+                        return None;
+                    }
+                    all.resize(all.len() + n as usize, [r, g, b, a]);
+                }
+                (all.len() == points.len()).then_some(all)
+            });
         let indices = ints(mesh.get("faceVertexIndices"));
         let mut counts = ints(mesh.get("faceVertexCounts"));
         if counts.is_empty() {
@@ -632,13 +645,13 @@ impl Scene {
 }
 
 /// Composes the files (the later stronger) and draws the tree.
-fn convert(files: &[Read]) -> Result<Loaded, String> {
+fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     let mut flat: HashMap<String, Flat> = HashMap::new();
     // roots: top-level paths that no node holds or inherits; also not a child a stronger layer
     // took out (that one is gone, not a root of its own)
     let mut used = HashSet::new();
-    for read in files {
-        for node in &read.file.data {
+    for read in &mut files {
+        for node in &mut read.file.data {
             let targets = node.children.values().flatten();
             let targets = targets.chain(node.inherits.values().flatten());
             used.extend(targets.map(|t| head(t).to_string()));
@@ -652,8 +665,10 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
                     None => entry.inherits.remove(name),
                 };
             }
-            for (key, value) in &node.attributes {
-                entry.attributes.insert(key.clone(), Rc::new(value.clone()));
+            // (moved, not copied: the meshes are most of a file; the drawings are read again below)
+            for (key, value) in &mut node.attributes {
+                let value = if key.starts_with("o3v::") { value.clone() } else { value.take() };
+                entry.attributes.insert(key.clone(), Rc::new(value));
             }
         }
     }
@@ -732,7 +747,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     // the library a modelled project's file holds: its materials and types come back under their
     // own key, before the elements made of them
     if !definitions.is_empty() {
-        let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
+        let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().filter(|(k, _)| *k != "usd::usdgeom::mesh").map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
         nodes.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         if let Ok(library) = bim_library::ifcx::read(&serde_json::json!({ "data": nodes })) {
             if library != bim_library::Library::default() {

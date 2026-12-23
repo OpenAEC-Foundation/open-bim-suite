@@ -34,7 +34,7 @@ pub(crate) fn has_top(shape: &Shape) -> bool {
 }
 
 /// Where `shape` stands and how high its top is: (base, top), in its own coordinates.
-pub(crate) fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
+pub fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
     if !has_top(shape) {
         return None;
     }
@@ -182,7 +182,7 @@ pub impl App {
     /// The rows of an element between levels in the properties: its base level and how far above
     /// it it stands, the level its top reaches (to choose) and the offset above that (to type).
     /// `None` for an element that has no top to set.
-    fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let choices = self.top_choices(e, l);
         let (base, _) = base_and_top(&e.shape_in_project(&self.modeller.model.grid))?;
         let level = e.level.as_deref().and_then(|path| self.document.level(path));

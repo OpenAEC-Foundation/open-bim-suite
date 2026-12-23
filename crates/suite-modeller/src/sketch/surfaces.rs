@@ -145,6 +145,7 @@ pub(super) fn apply(sketch: &mut Sketch, action: SurfaceAction) {
             sketch.second = None;
             sketch.cursor = None;
             sketch.vertex = None;
+            sketch.corners.clear();
             sketch.picked = None;
             sketch.pending = None;
             sketch.tracing = None;
@@ -256,7 +257,7 @@ pub(super) fn options(
     edit: &SurfaceEdit,
     p: crate::theme::Palette,
     l: Language,
-) -> iced::Element<'_, Message> {
+) -> iced::Element<'static, Message> {
     use iced::widget::{button, column, container, row, text, text_input};
     use iced::Length::Fill;
     let page = &edit.pages[edit.active];

@@ -9,3 +9,4 @@ pub mod settings_dir;
 pub mod clip;
 pub mod swipe;
 pub mod kept_canvas;
+pub mod pen;

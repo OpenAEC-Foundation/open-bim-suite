@@ -42,11 +42,11 @@ fn p(x: f64, y: f64) -> DVec2 {
 
 /// A standing system of type `id` on the line `a`–`b`, or lying in the rectangle from `a` to `b`.
 fn system(app: &App, id: &str, a: DVec2, b: DVec2, height: f64, openings: Vec<Opening>) -> Option<Shape> {
-    let generic = SystemDef { start: a, end: b, base: 0.0, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let generic = SystemDef { start: a, end: b, base: 0.0, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     let t = app.library.system_type(id)?;
     if let Some(above) = t.lying {
         let (lo, hi) = (a.min(b), a.max(b));
-        let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: generic.base + above, height: hi.y - lo.y, openings: Vec::new(), ..generic };
+        let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: generic.base + above, height: hi.y - lo.y, openings: Vec::new(), pitch: t.pitch.unwrap_or(0.0).to_radians(), ..generic };
         return rectangle.laid(t).map(Shape::System);
     }
     generic.typed_from(&app.library, id).map(Shape::System)
@@ -110,6 +110,19 @@ pub fn build() -> (App, Log) {
     for (a, b) in [(p(clear, clear), p(4.2 - clear, d - clear)), (p(4.2 + clear, clear), p(w - clear, d - clear))] {
         if let Some(s) = system(&app, "system.ceiling-600x600", a, b, h, Vec::new()) {
             add(&mut app, &mut log, &name("system.ceiling-600x600"), s);
+        }
+    }
+    // a hip roof of clay tiles over it, with eaves of 0.4, a system for every plane
+    let (o, id) = (0.4, "system.roof-tiles-clay");
+    let ring = [p(-o, -o), p(w + o, -o), p(w + o, d + o), p(-o, d + o)];
+    if let (Some(t), Ok(planes)) = (lib.system_type(id), bim_core::element::roof_planes(&ring, &[40.0_f64.to_radians(); 4])) {
+        for (outline, slope) in planes {
+            let Some(slope) = slope else { continue };
+            let (start, end) = (outline[slope.edge % outline.len()], outline[(slope.edge + 1) % outline.len()]);
+            let level = SystemDef { start, end, base: h + 0.4, height: d, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline, grid: None, division: None, pitch: slope.angle };
+            if let Some(s) = level.laid(t) {
+                add(&mut app, &mut log, &name(id), Shape::System(s));
+            }
         }
     }
 
@@ -249,6 +262,51 @@ fn writes_the_systems_showcase() {
     write(&app, log, "SHOWCASE_OUT", "target/systems-showcase.ifcx");
 }
 
+/// Every steel connector of the catalogue whose names hold the words of `typed`, each on members
+/// of its own, ten beside each other.
+fn connectors(typed: &str) -> (App, Log) {
+    let mut app = super::modeller::modeller_lib::modelling();
+    let mut log = Log::default();
+    let level = app.work_plane().2;
+    let grid = app.modeller.model.grid.clone();
+    for (k, entry) in bim_library::joint::find(None, Some(bim_library::joint::Material::Steel), typed).into_iter().enumerate() {
+        let at = DVec3::new(4.0 * (k % 10) as f64, -4.0 * (k / 10) as f64, 1.5);
+        let ids: Vec<ElementId> = bim_core::connector::example(&entry.joint)
+            .into_iter()
+            .map(|l| {
+                let name = if l.start.truncate().distance(l.end.truncate()) < 1e-6 { "Column" } else { "Beam" };
+                let shape = Shape::Linear(LinearDef { start: l.start + at, end: l.end + at, ..l });
+                app.modeller.model.add(Element::in_project(&grid, name, level.clone(), shape)).expect("a member")
+            })
+            .collect();
+        match app.modeller.model.connect_with(&ids, &entry.joint, &entry.en) {
+            Ok(_) => log.placed += 1,
+            Err(refusal) => log.refused.push(format!("{}: {refusal:?}", entry.key)),
+        }
+    }
+    app.show_modelled();
+    (app, log)
+}
+
+/// The steel connectors as a project to open: `SHOWCASE_FIND` holds the words they are found by
+/// (all of them without).
+#[test]
+#[ignore = "writes a project file; run it by name"]
+fn writes_the_steel_connectors() {
+    let (app, log) = connectors(&std::env::var("SHOWCASE_FIND").unwrap_or_default());
+    write(&app, log, "SHOWCASE_OUT", "target/steel-connectors.ifcx");
+}
+
+#[test]
+fn the_ribbed_end_plates_are_made_in_a_project() {
+    let (app, log) = connectors("rib");
+    assert!(log.refused.is_empty() && log.placed >= 9, "{:?}", log.refused);
+    let model = &app.modeller.model;
+    for e in model.iter() {
+        assert!(!model.evaluate(e.id).unwrap().is_empty(), "{}", e.name);
+    }
+}
+
 /// Writes `app`'s project to the file environment variable `var` names (else `default`), and
 /// prints what the kernel made of it and what it refused.
 fn write(app: &App, mut log: Log, var: &str, default: &str) {
@@ -300,7 +358,7 @@ fn reports_overlaps_in_the_systems_showcase() {
 }
 
 /// Prints every pair of parts of `app`'s model that share volume.
-fn report_overlaps(app: &App) {
+pub fn report_overlaps(app: &App) {
     const CLEAR: f64 = 1e-4;
     const VOLUME: f64 = 1e-7;
     let model = &app.modeller.model;
@@ -347,7 +405,7 @@ fn report_overlaps(app: &App) {
 
 /// A standing system of type `id` on the line `a`–`b` from `base` up `height`.
 fn standing(app: &App, id: &str, a: DVec2, b: DVec2, base: f64, height: f64, openings: Vec<Opening>) -> Option<Shape> {
-    let generic = SystemDef { start: a, end: b, base, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let generic = SystemDef { start: a, end: b, base, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     generic.typed_from(&app.library, id).map(Shape::System)
 }
 
@@ -356,7 +414,7 @@ fn standing(app: &App, id: &str, a: DVec2, b: DVec2, base: f64, height: f64, ope
 fn lying(app: &App, id: &str, a: DVec2, b: DVec2, level: f64) -> Option<Shape> {
     let t = app.library.system_type(id)?;
     let (lo, hi) = (a.min(b), a.max(b));
-    let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: level + t.lying?, height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: level + t.lying?, height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     rectangle.laid(t).map(Shape::System)
 }
 

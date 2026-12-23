@@ -454,7 +454,7 @@ pub impl App {
             Vec::new()
         };
         Some(EditOverlay {
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             mesh: None,
             picked: vec![false; points.len()],
             points,
@@ -563,7 +563,7 @@ pub impl App {
         }
     }
 
-    fn rebar_bar(&self, l: Language) -> Option<iced::Element<'_, Message>> {
+    fn rebar_bar(&self, l: Language) -> Option<iced::Element<'static, Message>> {
         if !self.modeller.in_modeller || !self.annotates {
             return None;
         }

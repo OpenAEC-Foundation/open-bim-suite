@@ -7,8 +7,11 @@
 //!   far, or a distance is typed; a click or Enter puts it down and Esc drops it.
 //! - **A drag of a ring** turns the selection about that axis, by steps of a degree; a click on it
 //!   starts the turn, which then follows the cursor or takes a typed angle. Everything turns about
-//!   the vertical; about x and y only beams, columns and bars do, so those rings show for a
-//!   selection of nothing else.
+//!   x, y or z: beams, columns and bars by themselves then run another way, anything else is
+//!   tilted (see `bim_core::tilt`).
+//! - **It stands at the middle, or at the origin of the group** when that was put elsewhere. While
+//!   the origin itself is moved, the arrows and the square move it alone.
+//! - **Each part can be left out** (see [`GizmoParts`]): the arrows, the square, each ring, or all.
 //! - All are the Move and Rotate of the ribbon, so what is moved shows where it would come, what is joined
 //!   follows, and it is one step to take back.
 
@@ -19,17 +22,17 @@ use glam::{DVec3, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{mouse, Color, Point, Rectangle, Size};
 
-pub use crate::app::kinds::modeller::gizmo::{Gizmo, GizmoEvent, Part};
+pub use crate::app::kinds::modeller::gizmo::{Gizmo, GizmoEvent, GizmoParts, GizmoSwitch, Part};
 
 /// A move by the gizmo is rounded to this (metres).
 const ROUND: f64 = 0.01;
 /// How long the arrows are, how far beside one a press still takes it, and half the size of the
 /// square in the middle (logical pixels).
-const ARROW: f32 = 64.0;
+const ARROW: f32 = 40.0;
 const NEAR: f32 = 7.0;
-const SQUARE: f32 = 6.0;
+const SQUARE: f32 = 4.0;
 /// How large the rings are (logical pixels).
-const RING: f32 = 84.0;
+const RING: f32 = 52.0;
 
 const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
 
@@ -49,9 +52,22 @@ pub impl App {
             }
             return Some(m.cursor.or(t.points.first().copied())?);
         }
+        // the origin of a group being moved
+        if let Some(t) = m.transform.as_ref().filter(|t| t.origin.is_some()) {
+            return t.points.first().copied();
+        }
         let busy = m.transform.is_some() || m.grab.is_some() || m.edit.is_some() || m.tool.is_some() || m.sketch.is_some() || m.rebar_tool.is_some() || m.grid_tool || self.measure.tool.is_some();
         if busy || self.selected_modelled().len() < 2 {
             return None;
+        }
+        self.gizmo_middle()
+    }
+
+    /// The origin of the selected group when it was set, else the middle of what is selected.
+    fn gizmo_middle(&self) -> Option<DVec3> {
+        use crate::groups::GroupsExt;
+        if let Some(at) = self.selected_group().and_then(|id| self.modeller.model.group(id)).and_then(|g| g.origin) {
+            return Some(at);
         }
         let index = self.explode_index.as_deref()?;
         let mut all = crate::model::Bounds::empty();
@@ -70,6 +86,13 @@ pub impl App {
         match event {
             GizmoEvent::Press(part) => {
                 let Some(at) = self.gizmo_at() else { return };
+                // the origin of a group: it goes along the arrow, the group stays
+                if let Some(t) = self.modeller.transform.as_mut().filter(|t| t.origin.is_some()) {
+                    if matches!(part, Part::Ring(_)) { return }
+                    t.points = vec![at];
+                    (self.modeller.cursor, self.modeller.snap_mark, self.modeller.gizmo) = (Some(at), None, Some(Gizmo { part }));
+                    return;
+                }
                 // an arrow of a move under way: the move goes on from there along that arrow
                 if self.modeller.gizmo.is_some() {
                     self.modeller.transform = None;
@@ -189,12 +212,19 @@ pub impl App {
 
     /// The gizmo over the viewport; none when it is not shown.
     fn gizmo_overlay(&self, ink: Color) -> Option<GizmoOverlay> {
+        let _timed = crate::frame_log::canvas("gizmo");
         let at = self.gizmo_at()?;
+        let parts = self.gizmo_parts;
+        let of_origin = self.modeller.transform.as_ref().is_some_and(|t| t.origin.is_some());
+        if !parts.shown && !of_origin {
+            return None;
+        }
         // in a drawing a ring would show as a line but for the one square to it
         let spatial = !self.drawing_view_shown();
-        let tilts = spatial && self.selected_modelled().iter().all(|id| self.modeller.model.get(*id).is_some_and(|e| matches!(e.shape, bim_core::Shape::Linear(_))));
         let plan = self.shown_view().is_some_and(|v| self.document.plan(v).is_some());
-        Some(GizmoOverlay { rings: [tilts, tilts, spatial || plan], at: at.as_vec3(), held: self.modeller.gizmo, view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink })
+        let across = self.upright_axis();
+        let rings = [0, 1, 2].map(|k| !of_origin && parts.rings[k] && (spatial || (k == 2 && plan) || across.is_some_and(|a| a.dot(AXES[k]).abs() > 0.999)));
+        Some(GizmoOverlay { rings, arrows: parts.arrows || of_origin, square: parts.square || of_origin, at: at.as_vec3(), held: self.modeller.gizmo, view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink })
     }
 }
 
@@ -203,6 +233,8 @@ pub struct GizmoOverlay {
     pub at: Vec3,
     /// Which rings show: about x, y and z.
     pub rings: [bool; 3],
+    pub arrows: bool,
+    pub square: bool,
     /// The arrow or the square that moves now.
     pub held: Option<Gizmo>,
     /// Model to clip space.
@@ -230,7 +262,7 @@ impl GizmoOverlay {
         let shown = AXES.map(|a| self.project(size, self.at + a.as_vec3()).map(|p| p - middle));
         let longest = shown.iter().flatten().map(|v| v.x.hypot(v.y)).fold(0.0f32, f32::max);
         let tips = shown.map(|v| {
-            let v = v?;
+            let v = v.filter(|_| self.arrows)?;
             let share = v.x.hypot(v.y) / longest;
             (longest > 1e-6 && share > 0.15).then(|| {
                 let to = ARROW * share.max(0.5) / (share * longest);
@@ -259,7 +291,7 @@ impl GizmoOverlay {
     /// What a press at `at` takes: the square, an arrow or a ring.
     fn hit(&self, size: Size, at: Point) -> Option<Part> {
         let (middle, tips) = self.tips(size)?;
-        if (at.x - middle.x).abs() <= SQUARE + 2.0 && (at.y - middle.y).abs() <= SQUARE + 2.0 {
+        if self.square && (at.x - middle.x).abs() <= SQUARE + 2.0 && (at.y - middle.y).abs() <= SQUARE + 2.0 {
             return Some(Part::Square);
         }
         let near = crate::app::drawings::marks::near;
@@ -335,6 +367,7 @@ impl canvas::Program<Message> for GizmoOverlay {
             });
             frame.fill(&head, colours[k]);
         }
+        if !self.square { return vec![frame.into_geometry()] }
         let square = Path::rectangle(Point::new(middle.x - SQUARE, middle.y - SQUARE), Size::new(2.0 * SQUARE, 2.0 * SQUARE));
         frame.fill(&square, Color { a: if lit(Part::Square) { 0.9 } else { 0.45 }, ..self.ink });
         frame.stroke(&square, canvas::Stroke::default().with_color(self.ink).with_width(1.5));

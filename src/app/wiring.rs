@@ -21,6 +21,7 @@ pub(crate) fn hooks() -> Hooks {
         bar_exchange: App::bar_exchange_impl,
         level_added: App::level_added_impl,
         rebar_signs: App::rebar_signs_impl,
+        rebar_lines: App::rebar_lines_impl,
         selected_modelled: App::selected_modelled_impl,
         select_modelled: App::select_modelled_impl,
         set_model_tool: App::set_model_tool_impl,

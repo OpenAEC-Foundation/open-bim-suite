@@ -211,7 +211,7 @@ impl PlateBars<'_> {
                         for (a, b) in &own {
                             let (from, to) = (from.max(*a), to.min(*b));
                             if to - from >= SHORTEST {
-                                bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, area: Some(k), drop: 0.0 });
+                                bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, area: Some(k), drop: 0.0, cage: None });
                             }
                         }
                     }
@@ -234,6 +234,11 @@ impl PlateBars<'_> {
     /// The starters and head hairpins of a wall: see [`Nets::bent`].
     pub fn bent(&self, def: &PlanarDef, openings: &[Opening], footing: Option<&Footing>) -> Result<Vec<BentBar>, Refusal> {
         self.nets.map_or(Ok(Vec::new()), |n| n.bent(def, openings, self.extras, footing, &self.cover))
+    }
+
+    /// The centre lines of those: see [`Nets::bent_lines`].
+    pub fn bent_lines(&self, def: &PlanarDef, openings: &[Opening], footing: Option<&Footing>) -> Result<Vec<BarLine>, Refusal> {
+        self.nets.map_or(Ok(Vec::new()), |n| n.bent_lines(def, openings, self.extras, footing, &self.cover))
     }
 
     /// As round rods: see [`Nets::bent_solids`].

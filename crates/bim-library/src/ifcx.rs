@@ -120,6 +120,13 @@ pub fn profile_value(profile: &ProfileShape, name: Option<&str>) -> Value {
     for (attribute, of) in attributes {
         value.insert(attribute.into(), json!(of));
     }
+    // a free shape by its corners: its outline, and its openings
+    if let ProfileShape::Polygon { outer, holes } = profile {
+        value.insert("OuterCurve".into(), json!(outer));
+        if !holes.is_empty() {
+            value.insert("InnerCurves".into(), json!(holes));
+        }
+    }
     Value::Object(value)
 }
 
@@ -128,6 +135,13 @@ pub fn profile_value(profile: &ProfileShape, name: Option<&str>) -> Value {
 /// definition the library does not hold, or lacks an attribute IFC requires.
 pub fn profile_of(value: &Value) -> Option<ProfileShape> {
     let class = value.get("class")?.as_str()?;
+    if let Some(outer) = value.get("OuterCurve") {
+        let holes = match value.get("InnerCurves").filter(|v| !v.is_null()) {
+            Some(holes) => serde_json::from_value(holes.clone()).ok()?,
+            None => Vec::new(),
+        };
+        return Some(ProfileShape::Polygon { outer: serde_json::from_value(outer.clone()).ok()?, holes });
+    }
     let number = |attribute: &str| value.get(attribute).filter(|v| !v.is_null()).map(Value::as_f64);
     let values: Option<Vec<f64>> = ProfileShape::ifc_attributes(class)?
         .iter()

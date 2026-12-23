@@ -1,5 +1,6 @@
 //! Drawings: paper, sheets and their export, marks, drafts, hatches, underlays and the drawing of elements.
 
+pub mod isometric;
 pub mod paper;
 pub mod sheets;
 pub mod sheet_export;
@@ -18,4 +19,5 @@ pub mod element_drawing;
 pub mod assembly_drawing;
 pub mod sheet_snap;
 pub(crate) mod element_drawings;
+pub(crate) mod framed_set;
 pub(crate) mod level_marks;

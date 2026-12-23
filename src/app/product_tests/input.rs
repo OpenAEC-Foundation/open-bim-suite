@@ -354,6 +354,23 @@ fn a_distance_typed_in_a_move_goes_the_way_the_cursor_points() {
 }
 
 #[test]
+fn a_move_waits_for_its_first_point_also_with_the_3d_cursor_placed() {
+    let l = Language::English;
+    let mut app = one_wall_selected();
+    app.modeller.cursor3d.at = glam::DVec3::new(9.0, 9.0, 0.0);
+    app.modeller.cursor3d.placed = true;
+    app.modeller.cursor3d.fresh = true;
+    let _ = app.update(Message::ModelKey(ModelKey::Move, l));
+    assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty()), "the first click says the base point");
+    click_at(&mut app, 1.0, 1.0);
+    near_ends(&app, 0, (1.0, 1.0), (4.0, 1.0));
+    click_at(&mut app, 3.0, 2.0);
+    near_ends(&app, 0, (3.0, 2.0), (6.0, 2.0));
+    let _ = app.update(Message::Undo);
+    near_ends(&app, 0, (1.0, 1.0), (4.0, 1.0));
+}
+
+#[test]
 fn a_copy_stays_on_for_more_copies_and_the_last_copy_is_selected() {
     use glam::DVec3;
     let l = Language::English;

@@ -170,7 +170,7 @@ pub fn read_ref(model: &Model, id: u64) -> ReadElement {
 }
 
 /// The corners of element `id` of `model` as the view shows them.
-fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
+pub(crate) fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
     let mut out = Vec::new();
     for (l, first, count) in model.element_ranges(id) {
         let layer = &model.layers[l];
@@ -285,6 +285,16 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
                 code = b.code.clone().unwrap_or_default();
             }
             props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
+        }
+        Shape::System(s) => {
+            if let Some(t) = s.system_type.as_ref().and_then(|t| library.system_type(&t.id)) {
+                type_name = library.system_name(&t.id, lang).unwrap_or_default();
+                code = t.nlsfb();
+            }
+            props.push(("Thickness".into(), format!("{:.3} m", s.thickness())));
+            props.push(("Length".into(), format!("{:.3} m", s.start.distance(s.end))));
+            props.push(("LoadBearing".into(), s.group().carries().to_string()));
+            props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }
         _ => {}
     }

@@ -218,7 +218,7 @@ pub impl App {
         self.modeller.refusal = None;
         self.modeller.typing = None;
         let tool = if k.is_some() { SketchTool::Pick } else { SketchTool::Rectangle };
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: None, stair: false, zone: false, body: false, bars: Some((id, k)), path: Vec::new(), slopes: Vec::new(), top, segments, tool, first, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, corners: Vec::new(), moving: None, rise: None, element: None, new: None, stair: false, zone: false, body: false, bars: Some((id, k)), path: Vec::new(), slopes: Vec::new(), top, segments, tool, first, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of an area is done: `rings`, in plan, each an area of its own on slab `id`; the
@@ -277,7 +277,7 @@ pub impl App {
     }
 
     /// The areas of slab `e` in its properties: each to pick, and a button that draws one.
-    fn area_list<'a>(&'a self, e: &'a Element, p: Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn area_list(&self, e: &Element, p: Palette, l: Language) -> iced::widget::Column<'static, Message> {
         let press = |label: String, message: AreaMessage| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Area(message, l)), a11y::Role::Button, label);
         let mut rows = column![].spacing(5);
         if !matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope: None, .. }, .. })) {
@@ -290,7 +290,7 @@ pub impl App {
     }
 
     /// The properties of the area picked, in place of those of its slab.
-    fn area_rows(&self, p: Palette, l: Language) -> Option<iced::Element<'_, Message>> {
+    fn area_rows(&self, p: Palette, l: Language) -> Option<iced::Element<'static, Message>> {
         let k = self.picked_area()?;
         let e = self.defined()?;
         let area = e.bar_areas.get(k)?;

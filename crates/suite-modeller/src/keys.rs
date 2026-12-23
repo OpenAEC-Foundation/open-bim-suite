@@ -46,10 +46,13 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("rc", ModelKey::DrawRectangle),
     ("ci", ModelKey::DrawCircle),
     ("cs", ModelKey::CreateSimilar),
+    ("sa", ModelKey::SelectInstances),
     ("de", ModelKey::Delete),
     ("mv", ModelKey::Move),
     ("co", ModelKey::Copy),
     ("ro", ModelKey::Rotate),
+    ("re", ModelKey::Scale),
+    ("sp", ModelKey::Split),
     ("mm", ModelKey::Mirror),
     ("al", ModelKey::Align),
     ("cl", ModelKey::Column),
@@ -85,32 +88,69 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("sd", ModelKey::Shaded),
 ];
 
-/// The letters that start a pair and still run at once: their command alone does no harm before
+/// The two letters of commands of the ribbon that are no [`ModelKey`]: the letters and the id of
+/// the command.
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("rf", "model.roof"),
+    ("cg", "model.ceiling"),
+    ("rp", "model.ramp"),
+    ("rb", "model.rebar"),
+    ("nr", "model.number"),
+    ("ek", "sketch.edit"),
+    ("ll", "project.level"),
+    ("sh", "project.sheet"),
+    ("tl", "view.thin-lines"),
+];
+
+/// The commands that run at once although their letter starts a pair: alone they do no harm before
 /// the pair's (G grabs, and GR lets go again for the grid tool; I is the grid tool, and IV takes
 /// the cast-in tool in its place).
-pub const EAGER: &[char] = &['g', 's', 'i'];
+pub const EAGER: &[ModelKey] = &[ModelKey::Grab, ModelKey::Select, ModelKey::Grid];
 
-/// The letter of a command alone.
-fn single(c: char) -> Option<ModelKey> {
-    SINGLE.iter().find(|(k, _)| *k == c).map(|(_, m)| *m)
-}
-
-/// Whether a pair starts with this letter.
-fn starts_pair(c: char) -> bool {
-    PAIRS.iter().any(|(p, _)| p.starts_with(c))
-}
-
-/// What a letter typed comes to: a command of the Modeller, or a letter it has no use for, given
-/// back to the app's own shortcuts (F fits, H hides).
+/// What a letter typed comes to: a command of the Modeller, a command of the ribbon by its id, or
+/// a letter without a use here, given back to the app's own shortcuts (F fits, H hides).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Key(ModelKey),
+    Command(&'static str),
     Letter(char),
 }
 
-/// A letter alone: its command, else the letter itself.
-fn alone(c: char) -> Step {
-    single(c).map_or(Step::Letter(c), Step::Key)
+/// The letters and pairs of letters that are a command, as they come or as the user set them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Letters(Vec<(String, Step)>);
+
+impl Letters {
+    /// One letter or two (lower case) and what they do; of the same letters the first counts.
+    pub fn new(letters: Vec<(String, Step)>) -> Letters {
+        Letters(letters)
+    }
+
+    /// The letters as they come.
+    pub fn standard() -> std::sync::Arc<Letters> {
+        static STANDARD: std::sync::OnceLock<std::sync::Arc<Letters>> = std::sync::OnceLock::new();
+        STANDARD
+            .get_or_init(|| {
+                let singles = SINGLE.iter().map(|(c, k)| (c.to_string(), Step::Key(*k)));
+                let pairs = PAIRS.iter().map(|(p, k)| (p.to_string(), Step::Key(*k)));
+                std::sync::Arc::new(Letters(singles.chain(pairs).chain(COMMANDS.iter().map(|(p, id)| (p.to_string(), Step::Command(id)))).collect()))
+            })
+            .clone()
+    }
+
+    fn get(&self, letters: &str) -> Option<Step> {
+        self.0.iter().find(|(l, _)| l == letters).map(|(_, s)| *s)
+    }
+
+    /// A letter alone: its command, else the letter itself.
+    fn alone(&self, c: char) -> Step {
+        self.get(c.encode_utf8(&mut [0; 4])).unwrap_or(Step::Letter(c))
+    }
+
+    /// Whether a pair starts with this letter.
+    fn starts_pair(&self, c: char) -> bool {
+        self.0.iter().any(|(l, _)| l.len() == 2 && l.starts_with(c))
+    }
 }
 
 /// The letters typed so far: the one waiting for its pair, and when it was typed.
@@ -118,34 +158,57 @@ fn alone(c: char) -> Step {
 pub struct KeySequence {
     /// The letter, when it was typed, and whether it ran already (see [`EAGER`]).
     pending: Option<(char, Instant, bool)>,
+    /// The letters as the user set them; `None` as they come.
+    letters: Option<std::sync::Arc<Letters>>,
 }
 
 impl KeySequence {
+    /// The letters that count from now on (`None`: as they come).
+    pub fn set_letters(&mut self, letters: Option<std::sync::Arc<Letters>>) {
+        self.pending = None;
+        self.letters = letters;
+    }
+
+    fn letters(&self) -> std::sync::Arc<Letters> {
+        self.letters.clone().unwrap_or_else(Letters::standard)
+    }
+
+    /// Whether letter `c` alone is the command `key`.
+    pub fn is_alone(&self, c: char, key: ModelKey) -> bool {
+        self.letters().alone(c) == Step::Key(key)
+    }
+
+    /// Whether letter `c`, typed now, makes a pair with the one waiting.
+    pub fn completes(&self, c: char) -> bool {
+        self.pending.is_some_and(|(first, ..)| self.letters().get(&format!("{first}{}", c.to_ascii_lowercase())).is_some())
+    }
+
     /// Letter `c` typed at `now`: what it comes to, in order (nothing while it waits for a
     /// second letter).
     pub fn steps(&mut self, c: char, now: Instant) -> Vec<Step> {
         let c = c.to_ascii_lowercase();
+        let letters = self.letters();
         let mut out = Vec::new();
         if let Some((first, at, ran)) = self.pending.take() {
             if now.duration_since(at) <= WINDOW {
                 let pair: String = [first, c].iter().collect();
-                if let Some((_, m)) = PAIRS.iter().find(|(p, _)| *p == pair) {
-                    return vec![Step::Key(*m)];
+                if let Some(step) = letters.get(&pair) {
+                    return vec![step];
                 }
             }
             // no such pair, or too late: the first is what it is alone
             if !ran {
-                out.push(alone(first));
+                out.push(letters.alone(first));
             }
         }
-        if starts_pair(c) {
-            let eager = EAGER.contains(&c);
+        if letters.starts_pair(c) {
+            let eager = matches!(letters.alone(c), Step::Key(k) if EAGER.contains(&k));
             if eager {
-                out.push(alone(c));
+                out.push(letters.alone(c));
             }
             self.pending = Some((c, now, eager));
         } else {
-            out.push(alone(c));
+            out.push(letters.alone(c));
         }
         out
     }
@@ -154,7 +217,7 @@ impl KeySequence {
     pub fn press(&mut self, c: char, now: Instant) -> Vec<ModelKey> {
         self.steps(c, now).into_iter().filter_map(|s| match s {
             Step::Key(k) => Some(k),
-            Step::Letter(_) => None,
+            _ => None,
         }).collect()
     }
 
@@ -165,14 +228,14 @@ impl KeySequence {
             return None;
         }
         self.pending = None;
-        (!ran).then(|| alone(c))
+        (!ran).then(|| self.letters().alone(c))
     }
 
     /// The command of [`KeySequence::expire_step`], if it is one.
     pub fn expire(&mut self, now: Instant) -> Option<ModelKey> {
         match self.expire_step(now)? {
             Step::Key(k) => Some(k),
-            Step::Letter(_) => None,
+            _ => None,
         }
     }
 
@@ -307,6 +370,24 @@ mod tests {
     }
 
     #[test]
+    fn letters_the_user_set_count_instead_of_those_that_come_along() {
+        let t = Instant::now();
+        let mut k = KeySequence::default();
+        // as they come: RF is the roof, a command of the ribbon
+        assert!(k.steps('r', t).is_empty() && k.completes('f') && !k.completes('q'));
+        assert_eq!(k.steps('f', t), vec![Step::Command("model.roof")]);
+        // Q grabs, QQ is the wall, W nothing any more
+        let own = vec![("q".to_string(), Step::Key(ModelKey::Grab)), ("qq".to_string(), Step::Key(ModelKey::Wall))];
+        k.set_letters(Some(std::sync::Arc::new(Letters::new(own))));
+        assert!(k.is_alone('q', ModelKey::Grab) && !k.is_alone('g', ModelKey::Grab));
+        assert_eq!(k.steps('w', t), vec![Step::Letter('w')]);
+        assert_eq!(k.steps('q', t), vec![Step::Key(ModelKey::Grab)], "grabbing does not wait");
+        assert_eq!(k.steps('q', t), vec![Step::Key(ModelKey::Wall)]);
+        k.set_letters(None);
+        assert!(k.is_alone('g', ModelKey::Grab));
+    }
+
+    #[test]
     fn letters_without_a_command_of_the_modeller_are_given_back() {
         let t = Instant::now();
         let mut k = KeySequence::default();
@@ -331,9 +412,13 @@ mod tests {
         for (p, _) in PAIRS {
             assert!(seen.insert(p.to_string()) && p.len() == 2, "{p}");
         }
-        // a letter that runs at once has a command alone and starts a pair
-        for c in EAGER {
-            assert!(single(*c).is_some() && starts_pair(*c), "{c}");
+        for (p, _) in COMMANDS {
+            assert!(seen.insert(p.to_string()) && p.len() == 2, "{p}");
+        }
+        // a command that runs at once has a letter alone that starts a pair
+        let letters = Letters::standard();
+        for key in EAGER {
+            assert!(SINGLE.iter().any(|(c, k)| k == key && letters.starts_pair(*c)), "{key:?}");
         }
     }
 }

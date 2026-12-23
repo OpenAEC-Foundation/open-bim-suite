@@ -1,0 +1,514 @@
+//! The connectors of the catalogue (`bim_library::joint`) in the Modeller: a list with pictures in
+//! the right pane to pick one from, and the sizes of the one selected.
+//!
+//! **Picking**: the Connector button opens the list. It shows the connectors for as many members as are
+//! selected, of steel where one of them is a steel profile; the numbers and the materials above it
+//! and the words typed show others. A click makes the connector of the members selected, whichever
+//! was selected first (the kernel finds which runs through), in sizes that fit them. With too
+//! few or too many selected it is kept, and made with a button once the members are.
+//!
+//! **Changing**: a connector selected shows its sizes in millimetres; each is a parameter of the
+//! connection, and so is another connector picked from the list in its place.
+
+use crate::app::kinds::modeller::connectors::ConnectorMessage;
+use crate::app::kinds::modeller::element_props::ElementField;
+use crate::app::{prop_row, App, Message};
+use crate::ext::modeller::*;
+use crate::theme::Palette;
+use bim_core::{BaseKind, ConnectionDef, ConnectionKind, ElementId, ProfileDef, Shape};
+use bim_library::joint::{self, Entry, Joint, Material, Param, Unit};
+use iced::widget::image::Handle;
+use iced::widget::text::Wrapping;
+use iced::widget::{checkbox, column, container, row, text, text_input, Column};
+use iced::{Center, Element as Widget, Length};
+use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::a11y::menu::pick_list;
+use openaec_ui::design::a11y::{self, Role};
+use openaec_ui::Language;
+use std::sync::OnceLock;
+
+/// The pictures of the catalogue in its order, this many beside each other, of this many pixels
+/// (made with `cargo run -p bim-core --example connector_pictures`).
+const SHEET: &[u8] = include_bytes!("../assets/connectors.png");
+const COLUMNS: u32 = 10;
+const PICTURE: u32 = 96;
+
+/// The picture of each connector of the catalogue.
+fn pictures() -> &'static [Handle] {
+    static READ: OnceLock<Vec<Handle>> = OnceLock::new();
+    READ.get_or_init(|| {
+        let Ok(sheet) = image::load_from_memory(SHEET) else { return Vec::new() };
+        let sheet = sheet.into_rgba8();
+        (0..joint::catalogue().len() as u32)
+            .map(|k| {
+                let one = image::imageops::crop_imm(&sheet, k % COLUMNS * PICTURE, k / COLUMNS * PICTURE, PICTURE, PICTURE).to_image();
+                Handle::from_rgba(PICTURE, PICTURE, one.into_raw())
+            })
+            .collect()
+    })
+}
+
+/// A connector's picture on a light ground, `side` wide.
+fn picture<'a>(entry: &Entry, side: f32) -> Widget<'a, Message> {
+    let at = joint::catalogue().iter().position(|e| e.key == entry.key);
+    let ground = |_: &iced::Theme| container::Style { background: Some(iced::Color::from_rgb8(0xf4, 0xf5, 0xf7).into()), border: iced::Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() };
+    match at.and_then(|k| pictures().get(k)) {
+        Some(handle) => container(iced::widget::image(handle.clone()).width(side).height(side)).style(ground).into(),
+        None => iced::widget::Space::new().width(side).height(side).into(),
+    }
+}
+
+/// A material of members, as the list names it.
+fn material(m: Material, l: Language) -> &'static str {
+    let (nl, en) = m.names();
+    l.text(nl, en)
+}
+
+/// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
+/// that stands on a single element (a base plate, the recesses of a floor): each gets its own;
+/// for one of precast slabs and walls, which is made wherever those selected meet, and for one of
+/// two members in a line, which is made at every joint of a row of them.
+fn joins(entry: &Entry, count: usize) -> bool {
+    let members = usize::from(entry.joint.members);
+    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line)
+}
+
+/// A value to pick for a size, as it is typed, and what it is called.
+#[derive(Debug, Clone, PartialEq)]
+struct Choice(String, String);
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// What there is to pick from for a size instead of typing it; nothing for one that is typed.
+/// A preloaded set only with a size it is made in, and the other way round.
+fn choices(j: &Joint, p: Param, l: Language) -> Vec<Choice> {
+    let hv = bim_library::bolt::Grade::Hv.code();
+    let made = |j: Joint| !(p == Param::Bolt || p == Param::BoltGrade) || j.get(Param::BoltGrade) != hv || j.preloadable();
+    if p == Param::Bolt && j.bolted() {
+        let own = j.shown(p);
+        let mut all: Vec<f64> = bim_library::bolt::Size::all().map(|d| (d * 1e4).round() / 10.0).filter(|d| *d >= 10.0 && made(j.with(p, d / 1000.0))).collect();
+        if !all.contains(&own) {
+            all.push(own);
+            all.sort_by(f64::total_cmp);
+        }
+        return all.into_iter().map(|d| Choice(d.to_string(), format!("M{d}"))).collect();
+    }
+    p.choices().iter().enumerate().filter(|(k, _)| made(j.with(p, *k as f64))).map(|(k, (nl, en))| Choice(k.to_string(), l.text2(nl, en).to_string())).collect()
+}
+
+/// Whether a size says nothing while another is off: the depth of a haunch that is not there.
+fn idle(j: &Joint, p: Param) -> bool {
+    match p {
+        Param::HaunchDepth | Param::HaunchBoth => j.get(Param::Haunch) == 0.0,
+        Param::RibHeight => !j.on(Param::Ribs),
+        Param::RibLength | Param::RibThickness => !j.on(Param::PlateRibs),
+        Param::Hole | Param::BoltGrade => j.get(Param::Bolt) == 0.0,
+        // where along the joint: in the middle, or from its start at a pitch
+        Param::Pitch => j.count(Param::Number) == 1,
+        Param::Seam => j.members != 1,
+        Param::Sides => j.members == 1 && j.form == joint::Form::Hammer,
+        Param::Anchor => j.form == joint::Form::Hammer && j.count(Param::Sides) > 1 || j.form == joint::Form::Slot && j.members != 1,
+        // slots in the ends of the slabs of a floor: what they bear on is not part of it
+        Param::Offset | Param::RingBars | Param::Ring | Param::Strip => j.members == 1 && j.form == joint::Form::Slot,
+        _ => false,
+    }
+}
+
+#[easy_ext::ext(ConnectorsExt)]
+pub impl App {
+    /// The connector selected: its connection and what it is.
+    fn selected_connector(&self) -> Option<(&ConnectionDef, Joint)> {
+        match &self.defined()?.shape {
+            Shape::Connection(c) => match c.kind {
+                ConnectionKind::Joint(j) => Some((c, j)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The connectors selected, where nothing but two or more of one form are: their sizes are
+    /// changed together.
+    fn selected_connectors(&self) -> Vec<(ElementId, Joint)> {
+        let ids = self.selected_modelled();
+        let found: Vec<(ElementId, Joint)> = ids
+            .iter()
+            .filter_map(|id| match &self.modeller.model.get(*id)?.shape {
+                Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) => Some((*id, *j)),
+                _ => None,
+            })
+            .collect();
+        let same = found.windows(2).all(|w| (w[0].1.form, w[0].1.members, w[0].1.of) == (w[1].1.form, w[1].1.members, w[1].1.of));
+        if found.len() > 1 && found.len() == ids.len() && same { found } else { Vec::new() }
+    }
+
+    /// Gives every connector selected the size typed for `param`, as one step; refused where one
+    /// of them cannot be made with it, and then none changes.
+    fn type_on_connectors(&mut self, param: Param, typed: String) {
+        let chosen = self.selected_connectors();
+        let Some((first, _)) = chosen.first().copied() else { return };
+        self.modeller.refusal = None;
+        let changed: Vec<bim_core::Element> = crate::element_props::number(&typed)
+            .map(|v| {
+                chosen
+                    .iter()
+                    .filter_map(|(id, j)| {
+                        let j = j.typed(param, v).filter(|new| new != j)?;
+                        let mut e = self.modeller.model.get(*id)?.clone();
+                        let Shape::Connection(c) = &mut e.shape else { return None };
+                        c.kind = ConnectionKind::Joint(j);
+                        Some(e)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !changed.is_empty() {
+            match self.modeller.model.edit_connected(changed, &[]) {
+                Ok(_) => {
+                    self.show_modelled();
+                    self.select_modelled_all(&chosen.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+                }
+                Err(why) => self.modeller.refusal = Some(why),
+            }
+        }
+        self.modeller.typing = Some((first, ElementField::Joint(param), typed));
+    }
+
+    /// The sizes of the connectors selected together: one they do not share stays open.
+    fn connectors_together(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        if !self.annotates {
+            return None;
+        }
+        let chosen = self.selected_connectors();
+        let (first, j) = *chosen.first()?;
+        let form = j.form.names();
+        let count = l.text("{n} verbindingen", "{n} connectors").replace("{n}", &chosen.len().to_string());
+        let mut rows = Column::new().spacing(5).push(prop_row(p, l.text("Soort", "Kind").to_string(), l.text(form.0, form.1).to_string())).push(prop_row(p, l.text("Samen", "Together").to_string(), count));
+        rows = self.size_rows(p, l, rows, &j, |param| {
+            if let Some((id, ElementField::Joint(q), typed)) = &self.modeller.typing {
+                if *id == first && *q == param {
+                    return typed.clone();
+                }
+            }
+            if chosen.iter().all(|(_, o)| (o.shown(param) - j.shown(param)).abs() < 1e-6) { shown(&j, param) } else { String::new() }
+        });
+        Some(rows.into())
+    }
+
+    /// What a connector picked now joins: the members of the connection selected, else the
+    /// members selected, with the walls, the slabs and the floor systems among them.
+    fn connector_members(&self) -> Vec<ElementId> {
+        let model = &self.modeller.model;
+        let picked = self.selected_modelled();
+        if let [only] = picked[..] {
+            if let Some(Shape::Connection(c)) = model.get(only).map(|e| &e.shape) {
+                let mut members: Vec<ElementId> = Vec::new();
+                for id in c.members() {
+                    if !members.contains(&id) {
+                        members.push(id);
+                    }
+                }
+                members.retain(|id| model.get(*id).is_some_and(|e| matches!(e.base(), BaseKind::Linear | BaseKind::Planar | BaseKind::System)));
+                return members;
+            }
+        }
+        let flat = |e: &bim_core::Element| match &e.shape {
+            Shape::Planar(p) => matches!(p.form, bim_core::element::PlanarForm::Slab { .. } | bim_core::element::PlanarForm::Wall { .. }),
+            Shape::System(s) => s.lies(),
+            _ => false,
+        };
+        picked.into_iter().filter(|id| model.get(*id).is_some_and(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_member) || flat(e))).collect()
+    }
+
+    /// The connectors the list shows: for how many members, of what they are, and those found.
+    fn connectors_listed(&self) -> (Option<u8>, Option<Material>, Vec<&'static Entry>) {
+        let pick = &self.modeller.connectors;
+        let ids = self.connector_members();
+        let members = pick.members.unwrap_or_else(|| (1..=4).contains(&ids.len()).then_some(ids.len() as u8));
+        let of = pick.of.unwrap_or_else(|| {
+            // another in the place of one: of the same material
+            if let Some((_, j)) = self.selected_connector() {
+                return Some(j.of);
+            }
+            use bim_library::ProfileShape as P;
+            // a beam with ledges or of a concrete grade is of concrete, a rolled section of steel
+            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
+            let rolled = |l: &bim_core::LinearDef| match &l.profile {
+                ProfileDef::Catalogue { shape, designation } => !matches!(shape, P::Rectangle { .. } | P::Circle { .. } | P::Ledge { .. }) || bim_library::profile::steel(designation).is_some(),
+                ProfileDef::ISection { .. } => true,
+                _ => false,
+            };
+            let members = || ids.iter().filter_map(|id| self.modeller.model.get(*id));
+            let steel = members().any(|e| matches!(&e.shape, Shape::Linear(l) if rolled(l)));
+            // walls and floors are joined by the connectors of precast concrete
+            let precast = !steel && members().any(|e| match &e.shape { Shape::Linear(l) => concrete(e, l), _ => true });
+            if precast { Some(Material::Precast) } else { steel.then_some(Material::Steel) }
+        });
+        (members, of, joint::find(members, of, &pick.typed))
+    }
+
+    fn connector_message(&mut self, message: ConnectorMessage) {
+        match message {
+            ConnectorMessage::Open(open) => {
+                let pick = &mut self.modeller.connectors;
+                *pick = Default::default();
+                pick.open = open;
+                self.modeller.refusal = None;
+            }
+            ConnectorMessage::Typed(typed) => self.modeller.connectors.typed = typed,
+            ConnectorMessage::Members(n) => self.modeller.connectors.members = Some(n),
+            ConnectorMessage::Of(m) => self.modeller.connectors.of = Some(m),
+            ConnectorMessage::Pick(key, l) => {
+                let Some(entry) = joint::entry(&key) else { return };
+                if joins(entry, self.connector_members().len()) {
+                    self.place_connector(entry, l);
+                } else {
+                    self.modeller.refusal = None;
+                    self.modeller.connectors.wanted = Some(key);
+                }
+            }
+            ConnectorMessage::Turn => self.swap_join(),
+        }
+    }
+
+    /// Makes `entry` of the members selected, and selects it: its sizes show. Refused, the
+    /// list stays with the reason.
+    fn place_connector(&mut self, entry: &Entry, l: Language) {
+        let ids = self.connector_members();
+        let name = l.text2(&entry.nl, &entry.en);
+        if ids.len() > usize::from(entry.joint.members) {
+            return self.place_connector_on_each(entry, &ids, name, l);
+        }
+        match self.modeller.model.connect_with(&ids, &entry.joint, name) {
+            Ok((id, made)) => {
+                self.modeller.refusal = None;
+                self.modeller.connectors = Default::default();
+                self.show_modelled();
+                self.select_modelled(id);
+                // smaller than the catalogue's where the members ask for it: say which sizes
+                let changed: Vec<String> = made
+                    .params()
+                    .into_iter()
+                    .filter(|p| (made.shown(*p) - entry.joint.shown(*p)).abs() > 0.05)
+                    .map(|p| format!("{} {}", l.text(p.names().0, p.names().1).to_lowercase(), shown(&made, p)))
+                    .collect();
+                self.status = crate::app::Status::Loaded(if changed.is_empty() { name.to_string() } else { format!("{name}: {} ({})", l.text("aangepast aan de elementen", "made to fit the elements"), changed.join(", ")) });
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
+    /// Makes connector `entry` on each of `ids`, or, for one of more precast slabs and walls,
+    /// wherever those meet, and selects them all. Where it does not fit is said; does it fit
+    /// nowhere, the list stays with the reason.
+    fn place_connector_on_each(&mut self, entry: &Entry, ids: &[ElementId], name: &str, l: Language) {
+        let (mut made, mut refused) = (Vec::new(), Some(bim_core::Refusal::NotTouching));
+        for group in self.modeller.model.connector_groups(ids, &entry.joint) {
+            match self.modeller.model.connect_with(&group, &entry.joint, name) {
+                Ok((id, _)) => made.push(id),
+                Err(why) => refused = Some(why),
+            }
+        }
+        if made.is_empty() {
+            self.modeller.refusal = refused;
+            return;
+        }
+        self.modeller.refusal = None;
+        self.modeller.connectors = Default::default();
+        self.show_modelled();
+        self.select_modelled_all(&made);
+        let on = if entry.joint.members == 1 { l.text("{n} van {m} elementen", "{n} of {m} elements") } else { l.text("{n} gemaakt tussen {m} elementen", "{n} made between {m} elements") };
+        let on = on.replace("{n}", &made.len().to_string()).replace("{m}", &ids.len().to_string());
+        self.status = crate::app::Status::Loaded(format!("{name}: {on}"));
+    }
+
+    /// The list of connectors in the right pane, while it is open.
+    fn connector_list(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let pick = &self.modeller.connectors;
+        if !self.annotates || !pick.open || self.modeller.shown.is_none() {
+            return None;
+        }
+        let send = |m: ConnectorMessage| Message::Connector(m);
+        let chip = |label: String, on: bool, m: ConnectorMessage| {
+            a11y::named(button(text(label.clone()).size(12)).padding([3, 8]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(send(m)), Role::Button, label)
+        };
+        let small = |s: String| text(s).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
+        let (members, of, found) = self.connectors_listed();
+        let count = self.connector_members().len();
+        let mut rows = Column::new().spacing(6);
+        // what to do now
+        let wanted = pick.wanted.as_deref().and_then(joint::entry);
+        let needs = |n: u8| if n == 1 { l.text("Selecteer 1 element.", "Select 1 element.").to_string() } else { l.text("Selecteer {n} elementen.", "Select {n} elements.").replace("{n}", &n.to_string()) };
+        if let Some(entry) = wanted {
+            let ready = joins(entry, count);
+            let label = l.text("Verbinding maken", "Make the connection");
+            let make = a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.primary_button(s)).on_press_maybe(ready.then(|| send(ConnectorMessage::Pick(entry.key.clone(), l)))), Role::Button, label);
+            let say = if ready && count > usize::from(entry.joint.members) {
+                let on = if entry.joint.members == 1 { l.text("Op elk van de {n} geselecteerde elementen.", "On each of the {n} selected elements.") } else { l.text("Overal waar de {n} geselecteerde elementen elkaar raken.", "Wherever the {n} selected elements meet.") };
+                on.replace("{n}", &count.to_string())
+            } else if ready { l.text("De elementen zijn geselecteerd.", "The elements are selected.").to_string() } else { needs(entry.joint.members) };
+            rows = rows.push(row![picture(entry, 72.0), column![text(l.text2(&entry.nl, &entry.en)).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(say), make].spacing(4)].spacing(8));
+        } else if count == 0 {
+            rows = rows.push(small(l.text("Selecteer 1 tot 4 staven, wanden of vloeren en kies een verbinding.", "Select 1 to 4 members, walls or floors and pick a connector.").to_string()));
+        }
+        let label = l.text("Zoek een verbinding", "Find a connector");
+        rows = rows.push(a11y::node(text_input(label, &pick.typed).on_input(move |t| send(ConnectorMessage::Typed(t))).size(12).padding([4, 6]), a11y::Node::new(Role::TextField, label).value(pick.typed.clone())));
+        // for how many members, and of what
+        let mut numbers = row![small(l.text("Elementen", "Elements").to_string()), chip(l.text("Alle", "All").to_string(), members.is_none(), ConnectorMessage::Members(None))].spacing(4).align_y(Center);
+        for n in 1..=4 {
+            numbers = numbers.push(chip(n.to_string(), members == Some(n), ConnectorMessage::Members(Some(n))));
+        }
+        let mut materials = row![chip(l.text("Alle", "All").to_string(), of.is_none(), ConnectorMessage::Of(None))].spacing(4);
+        for m in [Material::Steel, Material::Timber, Material::Precast] {
+            materials = materials.push(chip(material(m, l).to_string(), of == Some(m), ConnectorMessage::Of(Some(m))));
+        }
+        rows = rows.push(numbers.wrap()).push(materials.wrap());
+        rows = rows.push(small(if found.is_empty() { l.text("Niets gevonden.", "Nothing found.").to_string() } else { format!("{} {}", found.len(), l.text("verbindingen", "connectors")) }));
+        // the connectors by where they are for
+        let mut place = None;
+        for entry in found {
+            if place != Some(entry.joint.place) {
+                place = Some(entry.joint.place);
+                let (nl, en) = entry.joint.place.names();
+                rows = rows.push(text(l.text(nl, en)).size(12).color(p.text_secondary));
+            }
+            let name = l.text2(&entry.nl, &entry.en);
+            let on = pick.wanted.as_deref() == Some(entry.key.as_str());
+            let n = entry.joint.members;
+            let about = format!("{n} {} · {}", if n == 1 { l.text("element", "element") } else { l.text("elementen", "elements") }, material(entry.joint.of, l).to_lowercase());
+            let content = row![picture(entry, 56.0), column![text(name).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(about)].spacing(2).width(Length::Fill)].spacing(8).align_y(Center);
+            rows = rows.push(a11y::named(button(content).width(Length::Fill).padding(4).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(send(ConnectorMessage::Pick(entry.key.clone(), l))), Role::Button, name));
+        }
+        Some(rows.into())
+    }
+
+    /// What the properties of a connector show: what it is, its members, its sizes, and the
+    /// list to pick another from.
+    fn connector_rows(&self, p: Palette, l: Language, c: &ConnectionDef, j: Joint) -> Column<'static, Message> {
+        let named = |label: &'static str, m: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(m), Role::Button, label);
+        let mut rows = Column::new().spacing(5);
+        let (form, place) = (j.form.names(), j.place.names());
+        rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), l.text(form.0, form.1).to_string())).push(prop_row(p, l.text("Plaats", "Place").to_string(), l.text(place.0, place.1).to_string()));
+        for (k, id) in c.members().take(usize::from(j.members)).enumerate() {
+            let label = match (j.members, k) {
+                (1, _) => l.text("Element", "Element").to_string(),
+                (_, 0) => l.text("Hoofdelement", "Primary").to_string(),
+                _ => format!("{} {k}", l.text("Aansluiting", "Branch")),
+            };
+            rows = rows.push(prop_row(p, label, self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone())));
+        }
+        let mut buttons = row![named(l.text("Andere verbinding…", "Another connector…"), Message::Connector(ConnectorMessage::Open(true)))].spacing(4);
+        if j.members == 2 {
+            buttons = buttons.push(named(l.text("Andere loopt door", "Other runs through"), Message::Connector(ConnectorMessage::Turn)));
+        }
+        rows = rows.push(buttons.wrap());
+        let Some(e) = self.defined() else { return rows };
+        // the bolts these sizes ask for
+        rows = self.bolt_rows(p, l, rows, e.id);
+        self.size_rows(p, l, rows, &j, |param| self.element_field_text(e, ElementField::Joint(param)))
+    }
+
+    /// The bolts connection `id` is made with: how many of which size, length and class, and what
+    /// one of them carries.
+    fn bolt_rows(&self, p: Palette, l: Language, mut rows: Column<'static, Message>, id: ElementId) -> Column<'static, Message> {
+        let Some(bolts) = self.modeller.kept.shown.get(&id).and_then(|s| s.as_ref()?.first()).map(|s| &s.bolts) else { return rows };
+        let mut kinds: Vec<(bim_library::bolt::Bolt, usize)> = Vec::new();
+        for b in bolts {
+            match kinds.iter_mut().find(|(k, _)| k == b) {
+                Some((_, n)) => *n += 1,
+                None => kinds.push((*b, 1)),
+            }
+        }
+        for (b, n) in &kinds {
+            let label = if b.kind == bim_library::bolt::Kind::Anchor { l.text("Ankers", "Anchors") } else { l.text("Bouten", "Bolts") };
+            rows = rows.push(prop_row(p, label.to_string(), format!("{n} × {} – {}", b.name(), b.grade.name())));
+        }
+        if let Some((b, _)) = kinds.first() {
+            rows = rows.push(prop_row(p, l.text("Per bout", "Per bolt").to_string(), format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", b.shear(), b.tension())));
+        }
+        rows
+    }
+
+    /// The sizes of connector `j` to type in, each showing what `value` says of it.
+    fn size_rows(&self, p: Palette, l: Language, mut rows: Column<'static, Message>, j: &Joint, value: impl Fn(Param) -> String) -> Column<'static, Message> {
+        for param in j.params().into_iter().filter(|q| !idle(j, *q)) {
+            let (nl, en) = param.names();
+            let (name, field) = (l.text(nl, en), ElementField::Joint(param));
+            rows = match param.unit() {
+                Unit::Switch => rows.push(a11y::node(
+                    checkbox(j.on(param)).label(name).on_toggle(move |on| Message::ElementField(field, if on { "1" } else { "0" }.into())).size(14).text_size(12),
+                    a11y::Node::new(a11y::Role::CheckBox, name).checked(j.on(param)),
+                )),
+                _ if !choices(j, param, l).is_empty() => {
+                    let (now, all) = (value(param), choices(j, param, l));
+                    let picked = all.iter().find(|c| c.0 == now).cloned();
+                    let pick = pick_list(all, picked, move |c: Choice| Message::ElementField(field, c.0)).placeholder(name).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                    rows.push(row![text(name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), pick].spacing(8).align_y(Center))
+                }
+                unit => {
+                    let label = match unit {
+                        Unit::Length => format!("{name} (mm)"),
+                        Unit::Degrees => format!("{name} (°)"),
+                        _ => name.to_string(),
+                    };
+                    rows.push(crate::element_props::field_row(p, &label, value(param), field))
+                }
+            };
+        }
+        rows
+    }
+}
+
+/// A size as a field shows it: millimetres to a tenth, degrees, a count.
+pub(crate) fn shown(j: &Joint, p: Param) -> String {
+    format!("{}", (j.shown(p) * 10.0).round() / 10.0)
+}
+
+/// The text of the catalogue in the language of the interface: Dutch, else English.
+trait Text2 {
+    fn text2<'a>(self, nl: &'a str, en: &'a str) -> &'a str;
+}
+
+impl Text2 for Language {
+    fn text2<'a>(self, nl: &'a str, en: &'a str) -> &'a str {
+        if self == Language::Dutch { nl } else { en }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preloaded_set_is_offered_only_in_the_sizes_it_is_made_in() {
+        let j = joint::entry("steel.end-plate.flush").unwrap().joint;
+        let told = |j: &Joint, p: Param| choices(j, p, Language::English).into_iter().map(|c| c.1).collect::<Vec<_>>();
+        assert_eq!((told(&j, Param::Bolt).len(), told(&j, Param::BoltGrade).len()), (20, 7));
+        let hv = j.with(Param::BoltGrade, bim_library::bolt::Grade::Hv.code());
+        assert_eq!(told(&hv, Param::Bolt), ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]);
+        assert!(told(&j.with(Param::Bolt, 0.010), Param::BoltGrade).iter().all(|c| !c.contains("HV")));
+        // each is typed as the number it stands for
+        for c in choices(&j, Param::BoltGrade, Language::English) {
+            assert!(c.1.contains(j.typed(Param::BoltGrade, c.0.parse().unwrap()).map(|j| bim_library::bolt::Grade::of_code(j.get(Param::BoltGrade)).unwrap().name()).unwrap()));
+        }
+    }
+
+    #[test]
+    fn the_sheet_holds_the_picture_of_every_connector() {
+        let sheet = image::load_from_memory(SHEET).unwrap().into_rgba8();
+        let all = joint::catalogue();
+        assert_eq!(sheet.dimensions(), (COLUMNS * PICTURE, (all.len() as u32).div_ceil(COLUMNS) * PICTURE));
+        assert_eq!(pictures().len(), all.len());
+        // some of them made again: the sheet is of the catalogue as it is now
+        for k in (0..all.len()).step_by(23) {
+            let now = bim_core::connector::picture(&all[k].joint, PICTURE as usize).unwrap();
+            let kept = image::imageops::crop_imm(&sheet, k as u32 % COLUMNS * PICTURE, k as u32 / COLUMNS * PICTURE, PICTURE, PICTURE).to_image().into_raw();
+            let off = now.iter().zip(&kept).filter(|(a, b)| a.abs_diff(**b) > 24).count();
+            assert!(off < now.len() / 100, "{}: {off} of {} differ: make the sheet again", all[k].key, now.len());
+        }
+    }
+}

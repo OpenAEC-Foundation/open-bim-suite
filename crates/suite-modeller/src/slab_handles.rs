@@ -171,7 +171,7 @@ pub impl App {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };
-        slab(&self.modeller.model.get(id)?.shape).map(|_| id)
+        slab(&self.modeller.model.get(id).filter(|e| e.tilt.is_none())?.shape).map(|_| id)
     }
 
     /// The ray under viewport point (x, y): a point of it and its direction (scene coordinates).
@@ -233,7 +233,7 @@ pub impl App {
         };
         let shown = self.slab_handles_shown(&shape);
         Some(EditOverlay {
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             mesh: None,
             selected_sketch_line: None,
             picked: shown.iter().map(|(h, _, _)| Some(*h) == dragged).collect(),

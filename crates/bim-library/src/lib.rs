@@ -23,6 +23,7 @@
 
 pub mod annotate;
 pub mod aspect;
+pub mod bolt;
 pub mod buildup;
 pub mod class;
 pub mod component;
@@ -38,6 +39,7 @@ pub mod house;
 pub mod ifcx;
 pub mod ils;
 pub mod inb;
+pub mod joint;
 pub mod kind;
 pub mod library;
 pub mod link;

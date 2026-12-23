@@ -6,10 +6,14 @@ pub mod hatching;
 pub mod sheet_layout;
 pub mod title_block;
 pub mod element_drawing;
+pub mod substructure;
+pub mod workshop;
+pub mod workshop_views;
 pub mod underlay;
 pub mod raster;
 pub mod typeface;
 pub mod colour_fill;
+pub mod bars;
 
 pub mod cut;
 pub use cut::*;

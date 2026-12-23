@@ -219,6 +219,10 @@ fn products(model: &Model) -> Vec<Product> {
             continue;
         }
         let name = base_layer_name(&layer.name);
+        // an opening of the Modeller is written with the wall it is in, not as a thing beside it
+        if name == "IfcOpeningElement" && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
+            continue;
+        }
         let loose = Key::Layer(name.to_string());
         let mut covered = 0u32;
         for &(id, first, count) in &layer.elements {
@@ -537,6 +541,13 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
             _ => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
         },
     };
+    // a building system says what kind of wall or covering it is
+    let predefined = match (class, get("PredefinedType")) {
+        ("IFCWALL", Some("STANDARD")) => "STANDARD",
+        ("IFCWALL", Some("ELEMENTEDWALL")) => "ELEMENTEDWALL",
+        ("IFCCOVERING", Some("CLADDING")) => "CLADDING",
+        _ => predefined,
+    };
     let name = match (get("family"), get("type")) {
         (Some(f), Some(t)) => format!("{f}:{t}"),
         (None, Some(t)) => t.to_string(),
@@ -768,7 +779,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         // the extrusion it is, when its definition is one and it is what its triangles show
         let swept = match (&product.key, &modelled) {
             (Key::Element(id), Some(m)) if !whole && !body.sets.is_empty() => m.extrusion(*id).filter(|e| {
-                let voided: f64 = voids.iter().filter(|v| v.host == *id).map(|v| v.width * v.height * v.thickness).sum();
+                let voided: f64 = voids.iter().filter(|v| v.host == *id).map(|v| v.volume).sum();
                 matches_triangles(e, voided, &body, scale)
             }),
             _ => None,
@@ -971,18 +982,41 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let along = f.add(format!("IFCDIRECTION(({},{},0.))", real(v.along.x), real(v.along.y)))?;
         let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},#{up},#{along})"))?;
         let placement = f.add(format!("IFCLOCALPLACEMENT(#{storey_placement},#{axes})"))?;
+        let tapered = v.own.as_ref().and_then(|o| o.tapered.as_ref());
+        let (kind, solid) = if let Some(body) = tapered {
+            // one with a draft has flat faces that are not square to each other: they are given
+            let across = glam::DVec2::new(-v.along.y, v.along.x);
+            let mut points = Vec::new();
+            for p in &body.positions {
+                let at = *p - v.origin;
+                points.push(f.add(format!("IFCCARTESIANPOINT(({},{},{}))", q(at.truncate().dot(v.along)), q(at.truncate().dot(across)), q(at.z)))?);
+            }
+            let mut faces = Vec::new();
+            for ring in body.faces.iter().flat_map(|face| face.rings.first()) {
+                let loop_of = f.add(format!("IFCPOLYLOOP({})", refs(&ring.iter().map(|i| points[*i as usize]).collect::<Vec<_>>())))?;
+                let bound = f.add(format!("IFCFACEOUTERBOUND(#{loop_of},.T.)"))?;
+                faces.push(f.add(format!("IFCFACE((#{bound}))"))?);
+            }
+            let shell = f.add(format!("IFCCLOSEDSHELL({})", refs(&faces)))?;
+            ("Brep", f.add(format!("IFCFACETEDBREP(#{shell})"))?)
+        } else {
         // a box from the middle of its bottom: its width along the wall, through the wall, up
         let centre = f.add("IFCCARTESIANPOINT((0.,0.))")?;
         let position = f.add(format!("IFCAXIS2PLACEMENT2D(#{centre},$)"))?;
         let profile = f.add(format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,#{position},{},{})", q(v.width), q(v.depth)))?;
         let solid_at = f.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"))?;
-        let solid = f.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{solid_at},#{up},{})", q(v.height)))?;
-        let representation = f.add(format!("IFCSHAPEREPRESENTATION(#{body_context},'Body','SweptSolid',(#{solid}))"))?;
+        ("SweptSolid", f.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{solid_at},#{up},{})", q(v.height)))?)
+        };
+        let representation = f.add(format!("IFCSHAPEREPRESENTATION(#{body_context},'Body','{kind}',(#{solid}))"))?;
         let shape = f.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{representation}))"))?;
         let opening = f.add(format!(
-            "IFCOPENINGELEMENT({},$,'Opening',$,$,#{placement},#{shape},$,.OPENING.)",
-            text(&ids.get(&format!("opening/{}/{k}", v.host)))
+            "IFCOPENINGELEMENT({},$,{},$,$,#{placement},#{shape},$,.OPENING.)",
+            text(&ids.get(&format!("opening/{}/{k}", v.host))),
+            text(v.own.as_ref().map_or("Opening", |o| o.name.as_str()))
         ))?;
+        if let Some(own) = &v.own {
+            property_set(&mut f, &ids, &format!("opening/{}/{k}", v.host), "OpenAEC_Opening", &own.properties, opening)?;
+        }
         f.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", text(&ids.get(&format!("voids/{}/{k}", v.host)))))?;
         if let Some(&(filler, _, _)) = v.filler.and_then(|id| written.get(&id)) {
             f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{}/{k}", v.host)))))?;

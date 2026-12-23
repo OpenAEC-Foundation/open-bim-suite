@@ -5,6 +5,7 @@
 //! to take back. Joins themselves are not transformed: they are found again where members meet.
 
 use crate::ext::modeller::*;
+use crate::groups::GroupsExt;
 use crate::app::App;
 use crate::selection::Pickable;
 use bim_core::element::{Opening, PlanarForm};
@@ -27,8 +28,11 @@ pub enum Map {
     Turn { about: DVec2, angle: f64 },
     /// Mirrored in the line through `on` along the unit vector `along`.
     Flip { on: DVec2, along: DVec2 },
+    /// `factor` times as far from `about`.
+    Scale { about: DVec2, factor: f64 },
     /// Turned `angle` radians about the line through `about` along the unit vector `axis`, which
-    /// is not the vertical: only linear elements take it.
+    /// is not the vertical. A linear element runs that way then, any other is tilted: see
+    /// [`tipped`].
     Spin { about: DVec3, axis: DVec3, angle: f64 },
 }
 
@@ -58,6 +62,11 @@ pub(crate) fn map_of(t: &Transform, points: &[DVec3]) -> Option<Map> {
 }
 
 impl Map {
+    /// A turn of `angle` radians about the line through `about` along the unit vector `axis`.
+    pub fn turn(axis: DVec3, about: DVec3, angle: f64) -> Map {
+        turn_map(Some(axis), about, angle)
+    }
+
     /// The map the clicked `points` of a `kind` make; none while they do not say one (the two
     /// points of an axis in one place).
     pub(crate) fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
@@ -66,6 +75,10 @@ impl Map {
             (TransformKind::Rotate | TransformKind::ArrayRadial, [about, from, to]) => {
                 let (a, b) = ((*from - *about).truncate(), (*to - *about).truncate());
                 (a.length() > 1e-9 && b.length() > 1e-9).then(|| Map::Turn { about: about.truncate(), angle: b.y.atan2(b.x) - a.y.atan2(a.x) })
+            }
+            (TransformKind::Scale, [about, from, to]) => {
+                let (was, becomes) = (from.truncate().distance(about.truncate()), to.truncate().distance(about.truncate()));
+                (was > 1e-9 && becomes > 1e-9).then(|| Map::Scale { about: about.truncate(), factor: becomes / was })
             }
             (TransformKind::Mirror, [a, b]) => (b.truncate() - a.truncate()).try_normalize().map(|along| Map::Flip { on: a.truncate(), along }),
             _ => None,
@@ -94,6 +107,7 @@ impl Map {
                 let v = p - on;
                 on + along * (2.0 * v.dot(along)) - v
             }
+            Map::Scale { about, factor } => about + (p - about) * factor,
             // (what lies in plan is not turned out of it: see [`transformed`])
             Map::Spin { .. } => p,
         }
@@ -124,6 +138,7 @@ impl Map {
             Map::Shift(_) | Map::Spin { .. } => angle,
             Map::Turn { angle: by, .. } => angle + by,
             Map::Flip { along, .. } => 2.0 * along.y.atan2(along.x) - angle,
+            Map::Scale { .. } => angle,
         }
     }
 }
@@ -133,6 +148,12 @@ impl Map {
 /// counted from the other end.
 fn run(map: &Map, start: DVec2, end: DVec2, openings: &mut [Opening]) -> (DVec2, DVec2) {
     let (a, b) = (map.plan(start), map.plan(end));
+    // scaled, an opening keeps its width and its middle goes along with the wall
+    if let Map::Scale { factor, .. } = map {
+        for o in openings.iter_mut() {
+            o.along = ((o.along + o.width / 2.0) * factor - o.width / 2.0).max(0.0);
+        }
+    }
     if !map.flips() {
         return (a, b);
     }
@@ -258,6 +279,18 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
         // openings are measured to its left, so mirrored it is laid from its far side
         Shape::System(s) if s.lies() => {
             let (a, b) = (map.plan(s.start), map.plan(s.end));
+            if map.flips() && s.pitch != 0.0 {
+                // a roof's plane rises to the left of its eave: mirrored, its eave runs the other way
+                let length = s.start.distance(s.end);
+                s.outline.iter_mut().for_each(|q| *q = map.plan(*q));
+                s.outline.reverse();
+                for o in s.openings.iter_mut() {
+                    o.along = length - o.along - o.width;
+                }
+                (s.start, s.end) = (b, a);
+                s.base += map.lift();
+                return Some(shape);
+            }
             if map.flips() {
                 if s.outline.is_empty() {
                     if let Some(dir) = (b - a).try_normalize() {
@@ -287,6 +320,42 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
     Some(shape)
 }
 
+/// The tilt of `e` once its definition has gone through `map`.
+pub(crate) fn carried(e: &bim_core::Element, map: &Map) -> Option<bim_core::tilt::Tilt> {
+    e.tilt.map(|t| t.carried(|p| map.point(p), map.flips()))
+}
+
+/// `e` turned about a line that is not the vertical: its definition stays as it is and its tilt
+/// turns on. When that brings it upright again, its definition says where it stands and the tilt
+/// goes.
+fn tipped(e: &bim_core::Element, grid: &bim_core::TileGrid, about: DVec3, axis: DVec3, angle: f64) -> bim_core::Element {
+    let tilt = e.tilt.unwrap_or_default().turned(about, axis, angle);
+    let mut out = e.clone();
+    let Some(round) = tilt.upright() else {
+        out.tilt = Some(tilt);
+        return out;
+    };
+    out.tilt = None;
+    let steps = [
+        (round.abs() > 1e-12).then_some(Map::Turn { about: DVec2::ZERO, angle: round }),
+        (tilt.shift.length() > 1e-9).then_some(Map::Shift(tilt.shift)),
+    ];
+    for map in steps.iter().flatten() {
+        let now = out.shape_in_project(grid);
+        let Some(mut shape) = transformed(&now, map) else { continue };
+        let surface = mapped_surface(&out, grid, &mut shape, map);
+        if let (Shape::Point(p), Shape::Point(was), Some(cast)) = (&mut shape, &now, &mut out.cast_in) {
+            let inward = crate::recesses::inward(was, cast, map);
+            cast.axis = (map.point(was.at + cast.axis) - map.point(was.at)).normalize_or_zero();
+            if cast.axis.z.abs() < 0.999 { p.rotation = was.rotation; }
+            if let Some(way) = inward { bim_core::recess::face(p, cast, way); }
+        }
+        out = out.reshaped(grid, shape);
+        out.surface = surface;
+    }
+    out
+}
+
 #[easy_ext::ext(TransformExt)]
 pub impl App {
     /// Starts a move, copy, turn or mirror of the selected modelled elements, or stops the one
@@ -297,8 +366,12 @@ pub impl App {
             return;
         }
         if self.editing_mesh() {
-            if kind == TransformKind::Move { self.edit_key('g'); }
+            if kind == TransformKind::Move && !self.edit_follows_cursor() { self.edit_key('g'); self.move_from_base(); }
             return;
+        }
+        if kind == TransformKind::Move && self.points_picked() {
+            self.edit_key('g');
+            return self.move_from_base();
         }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
@@ -314,21 +387,14 @@ pub impl App {
         let drawn = if elements.is_empty() { self.drawn_picked() } else { None };
         // a dimension, a text or a section line picked on the drawing, moved or turned
         let mark = if elements.is_empty() && drawn.is_none() && matches!(kind, TransformKind::Move | TransformKind::Rotate) { self.mark_to_transform() } else { None };
-        // a turn on a section or an elevation is in its plane, for what can be turned so
+        // a turn on a section or an elevation is in its plane
         let upright = if kind == TransformKind::Rotate { self.upright_axis() } else { None };
-        if upright.is_some() && mark.is_none() && elements.iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape, Shape::Linear(_)))) {
-            self.status = crate::app::Status::Error(crate::app::generated_language().text(
-                "In een doorsnede kantelen alleen balken, kolommen en staven. Draai dit element in de plattegrond of in 3D.",
-                "In a section only beams, columns and bars tilt. Turn this element on the floor plan or in 3D.",
-            ).to_string());
-            return;
-        }
         // the picked grid lines go along: moved, copied, turned or mirrored
         let grids = if drawn.is_none() && mark.is_none() && kind != TransformKind::Align { self.picked_modelled_grids() } else { Vec::new() };
         // Imported solids have no local parametric id. Reuse whole-mesh movement
         // so their file identity and undo history survive a move from a drawing.
         if kind == TransformKind::Move && drawn.is_none() && grids.is_empty() && elements.is_empty()
-            && mark.is_none() && self.selected.is_some() && self.grab_imported() { return; }
+            && mark.is_none() && self.selected.is_some() && self.grab_imported() { return self.move_from_base(); }
         let imported = kind == TransformKind::Rotate && upright.is_none() && drawn.is_none() && mark.is_none() && grids.is_empty() && elements.is_empty() && self.can_edit_mesh();
         // nothing selected: Align takes the element its second click is on, the others the one
         // their first click is on (which is their base point too)
@@ -361,9 +427,7 @@ pub impl App {
         } else {
             Vec::new()
         };
-        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, imported });
-        // a fresh 3D cursor is the base point of a move; copying takes an explicit base point
-        self.transform_from_cursor3d();
+        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, imported, origin: None });
     }
 
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan
@@ -410,8 +474,8 @@ pub impl App {
                 let at = |s: f64| [n.at[0] + n.angle.cos() * long * s, n.at[1] + n.angle.sin() * long * s];
                 vec![line(at(start), at(start + 1.0))]
             }
-            MarkPick::Section(k) => self.document.sections().get(k).map(|s| vec![line(s.from, s.to)]).unwrap_or_default(),
-            MarkPick::Line(_) => Vec::new(),
+            MarkPick::Section(k) => crate::drawing2d::plan_section_marks(&self.document, view).into_iter().find(|m| m.0 == k).map(|(_, _, from, to)| vec![line(from, to)]).unwrap_or_default(),
+            MarkPick::Line(_) | MarkPick::Image(_) => Vec::new(),
         }
     }
 
@@ -424,6 +488,14 @@ pub impl App {
         mesh.edges.iter().step_by(every).map(|&[a, b]| vec![vec![mesh.points[a].as_vec3(), mesh.points[b].as_vec3()]]).collect()
     }
 
+    /// The dimensions and texts picked on the view shown, but `done`, go through `map`.
+    fn transform_boxed_marks(&mut self, done: Option<crate::app::drawings::marks::MarkPick>, map: &Map) {
+        let Some(view) = self.shown_view().map(str::to_string) else { return };
+        for pick in self.marks_picked().into_iter().filter(|m| Some(*m) != done) {
+            self.transform_mark(&view, pick, map);
+        }
+    }
+
     /// The mark of `done` goes where its points say: one step to take back.
     fn transform_mark(&mut self, view: &str, pick: crate::app::drawings::marks::MarkPick, map: &Map) {
         use crate::app::drawings::marks::MarkPick;
@@ -434,6 +506,8 @@ pub impl App {
             [d.dot(frame.u.as_dvec3()), d.dot(frame.v.as_dvec3())]
         };
         match (pick, map) {
+            // (on an elevation the mark only says where the section is)
+            (MarkPick::Section(_), _) if self.document.plan(view).is_none() => {}
             (MarkPick::Section(k), _) => {
                 let Some((from, to)) = self.document.sections().get(k).map(|s| (onto(s.from), onto(s.to))) else { return };
                 self.set_section_line_at(k, from, to);
@@ -473,7 +547,7 @@ pub impl App {
             self.modeller.transform = None;
         }
         match self.modeller.transform.as_mut() {
-            Some(t) if !t.points.is_empty() => t.points.clear(),
+            Some(t) if !t.points.is_empty() && t.origin.is_none() => t.points.clear(),
             Some(_) => self.modeller.transform = None,
             None => return false,
         }
@@ -499,7 +573,7 @@ pub impl App {
         let p = if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) {
             let Some(p) = self.modeller.cursor else { return };
             p
-        } else if let Some(p) = self.upright_point(x, y, width, height) {
+        } else if let Some(p) = self.origin_corner(x, y, width.max(1.0), height.max(1.0)).or_else(|| self.upright_point(x, y, width, height)) {
             p
         } else {
             let Some(p) = self.plane_point(x, y, width, height, z) else { return };
@@ -541,6 +615,10 @@ pub impl App {
             Some(map) if done.mark.is_some() => {
                 let Some((view, pick)) = done.mark else { return };
                 self.transform_mark(&view, pick, &map);
+                self.transform_boxed_marks(Some(pick), &map);
+            }
+            Some(map) if done.origin.is_some() => {
+                if let Some(id) = done.origin { self.set_group_origin(id, done.points.first().map(|p| map.point(*p))); }
             }
             Some(map) if done.imported => self.turn_imported(&map),
             // an array has its points: it stays on for its number
@@ -551,10 +629,22 @@ pub impl App {
             // a floor plan's drawing has the model's x and y: its lines go through the same map
             Some(map) if done.drawn.is_some() => {
                 let Some((view, run)) = done.drawn else { return };
+                // what else a selection box took goes along; a copy is of the first alone
+                if !done.kind.copies() {
+                    for k in self.lines_picked().into_iter().filter(|k| *k != run.start) {
+                        let other = self.document.shape_of(&view, k).0;
+                        self.document.map_view_lines(&view, other, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
+                    }
+                    self.transform_boxed_marks(None, &map);
+                }
                 let moved = self.document.map_view_lines(&view, run, done.kind.copies(), &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
                 self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
             }
             Some(map) => {
+                // the dimensions and texts selected with the elements go along
+                if matches!(done.kind, TransformKind::Move | TransformKind::Rotate) {
+                    self.transform_boxed_marks(None, &map);
+                }
                 self.transform_picked(&done, &map);
                 // Copy goes on from the same base point: more copies of what was copied, the
                 // newest of them selected, until the right button or Esc ends it
@@ -598,6 +688,137 @@ pub impl App {
     /// points were to the second or to the last, Enter or a click makes it.
     fn array_counting(&self) -> bool {
         self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays() && t.points.len() >= t.kind.clicks())
+    }
+
+    /// A scaling with its base point in: a factor can be typed for it in place of its two other
+    /// points.
+    fn scale_typing(&self) -> bool {
+        self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Scale && !t.points.is_empty())
+    }
+
+    /// The factor typed for the scaling so far, when it is one: more than nothing, and no more
+    /// than a thousand times.
+    fn scale_typed(&self) -> Option<f64> {
+        self.modeller.length_typed.replace(',', ".").parse::<f64>().ok().filter(|f| f.is_finite() && *f >= 0.001 && *f <= 1000.0)
+    }
+
+    /// Enter with a factor typed: what is scaled comes that many times as far from the base
+    /// point. A factor that is none is typed again.
+    fn scale_by_typed(&mut self) {
+        let Some(factor) = self.scale_typed() else { return self.modeller.length_typed.clear() };
+        self.modeller.length_typed.clear();
+        let Some(done) = self.modeller.transform.take() else { return };
+        let Some(about) = done.points.first().map(|p| p.truncate()) else { return };
+        self.modeller.cursor = None;
+        self.modeller.snap_mark = None;
+        let map = Map::Scale { about, factor };
+        if let Some((view, run)) = done.drawn.clone() {
+            let moved = self.document.map_view_lines(&view, run, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
+            self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
+        } else {
+            self.transform_picked(&done, &map);
+        }
+    }
+
+    /// Split on, or off again: with it on a click on a wall, a beam or a column cuts it in two.
+    fn toggle_split(&mut self) {
+        let on = !self.modeller.split;
+        self.set_model_tool(None);
+        self.modeller.transform = None;
+        self.modeller.refusal = None;
+        self.modeller.split = on;
+    }
+
+    /// What Split waits for, said over the view while it is on.
+    fn split_hint(&self, l: openaec_ui::Language) -> Option<String> {
+        self.modeller.split.then(|| l.text("Splitsen · klik op een wand, ligger, kolom of getekende lijn waar hij in tweeën moet · Esc: stoppen", "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop").to_string())
+    }
+
+    /// A click at (x, y) while Split is on: the wall, beam, column or system under it is cut in
+    /// two there, each part with what the whole had; an opening goes with the part it is in.
+    /// The tool stays on. False when the tool is off, so the click is another's.
+    fn split_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if !self.modeller.split {
+            return false;
+        }
+        self.modeller.refusal = None;
+        let (z, ..) = self.work_plane();
+        let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
+        let p = self.snapped(p, x, y, width, height);
+        let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return true };
+        self.split_element(ElementId(anchor.element), p.truncate());
+        self.modeller.split = true;
+        true
+    }
+
+    /// Cuts element `id` in two at the point of its line nearest `at`: it keeps the part from
+    /// its start, and a new element like it is the part to its end. Gives the new one; none when
+    /// it has no line to cut, the point is at an end, or an opening stands on the cut.
+    fn split_element(&mut self, id: ElementId, at: DVec2) -> Option<ElementId> {
+        /// How near an end a cut makes no two elements (metres).
+        const END: f64 = 0.02;
+        let grid = self.modeller.model.grid;
+        let e = self.modeller.model.get(id).cloned()?;
+        let shape = e.shape_in_project(&grid);
+        // where along its line the cut comes, when that is between its ends
+        let along = |a: DVec2, b: DVec2| {
+            let length = a.distance(b);
+            let d = (at - a).dot((b - a) / length.max(1e-12));
+            (length > 2.0 * END && d > END && d < length - END).then_some((d, length))
+        };
+        // the openings of the two parts; none when one stands on the cut
+        let parted = |openings: &[Opening], d: f64| {
+            if openings.iter().any(|o| o.along < d && o.along + o.width > d) {
+                return None;
+            }
+            let (first, second): (Vec<Opening>, Vec<Opening>) = openings.iter().copied().partition(|o| o.along + o.width <= d);
+            Some((first, second.into_iter().map(|mut o| { o.along -= d; o }).collect::<Vec<_>>()))
+        };
+        let (mut first, mut second) = (shape.clone(), shape.clone());
+        match (&mut first, &mut second) {
+            (Shape::Linear(a), Shape::Linear(b)) => {
+                let (d, length) = along(a.start.truncate(), a.end.truncate())?;
+                let cut = a.start + (a.end - a.start) * (d / length);
+                (a.end, b.start) = (cut, cut);
+            }
+            (Shape::Planar(a), Shape::Planar(b)) => {
+                let (PlanarForm::Wall { start, end, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
+                let (d, length) = along(*start, *end)?;
+                let cut = *start + (*end - *start) * (d / length);
+                (a.openings, b.openings) = parted(&a.openings, d)?;
+                (*end, *from) = (cut, cut);
+            }
+            (Shape::System(a), Shape::System(b)) if !a.lies() => {
+                let (d, length) = along(a.start, a.end)?;
+                let cut = a.start + (a.end - a.start) * (d / length);
+                (a.openings, b.openings) = parted(&a.openings, d)?;
+                (a.end, b.start) = (cut, cut);
+            }
+            _ => return None,
+        }
+        let before = self.modeller.model.clone();
+        let mut kept = e.reshaped(&grid, first);
+        kept.id = e.id;
+        let mut made = e.reshaped(&grid, second);
+        let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
+        let number = self.modeller.model.iter().filter(|o| o.class() == made.class()).count() + 1;
+        made.name = format!("{base} {number}");
+        made.source = None;
+        made.reinforcement_areas.clear();
+        let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
+        match result {
+            Ok(new) => {
+                self.show_modelled();
+                self.keep_model_history();
+                self.select_modelled(new);
+                Some(new)
+            }
+            Err(refusal) => {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(refusal);
+                None
+            }
+        }
     }
 
     /// The number typed for the array so far, when it is one an array can have.
@@ -699,7 +920,8 @@ pub impl App {
         self.modeller
             .model
             .iter()
-            .filter(|e| ids.is_none_or(|ids| ids.contains(&e.id)))
+            // (what is tilted has its faces elsewhere than its definition says)
+            .filter(|e| e.tilt.is_none() && ids.is_none_or(|ids| ids.contains(&e.id)))
             .flat_map(|e| crate::align_faces::faces(e.id, &e.shape_in_project(&grid)))
             .collect()
     }
@@ -856,7 +1078,10 @@ pub impl App {
     fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
         let done = self.transform_elements_alone(elements, map, copy);
         if !copy && !done.is_empty() {
-            self.cast_ins_follow(elements, map);
+            if self.cast_ins_follow(elements, map) {
+                // (shown anew, nothing is selected any more)
+                self.select_modelled_all(&done);
+            }
         }
         done
     }
@@ -864,7 +1089,7 @@ pub impl App {
     /// What is cast into `hosts` (put through `map`) goes with them, and its axis turns or
     /// mirrors with them; an item that was among `hosts` itself has been put through already
     /// and only its axis is set.
-    fn cast_ins_follow(&mut self, hosts: &[ElementId], map: &Map) {
+    fn cast_ins_follow(&mut self, hosts: &[ElementId], map: &Map) -> bool {
         let grid = self.modeller.model.grid;
         let mut changed = false;
         let held: Vec<ElementId> = hosts.iter().flat_map(|h| self.modeller.model.cast_ins_of(*h)).chain(hosts.iter().copied()).collect();
@@ -875,6 +1100,11 @@ pub impl App {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
             let Some(cast) = e.cast_in.as_ref() else { continue };
             let own = hosts.contains(&id);
+            // turned over, an item is tilted with what holds it: its axis stays as defined
+            if let Map::Spin { about, axis, angle } = *map {
+                if !own { changed |= self.modeller.model.replace(tipped(&e, &grid, about, axis, angle)).is_ok(); }
+                continue;
+            }
             let now = e.shape_in_project(&grid);
             let Shape::Point(was) = &now else { continue };
             // where its axis points after the map (a map turns and mirrors directions the same
@@ -884,12 +1114,18 @@ pub impl App {
             if let Shape::Point(p) = &mut shape {
                 // a roll about a horizontal axis is not turned by the plan's turn
                 if axis.z.abs() < 0.999 { p.rotation = was.rotation; }
+                // a recess keeps opening at the edge it opened at
+                if let Some(way) = crate::recesses::inward(was, cast, map) {
+                    bim_core::recess::face(p, &bim_core::CastIn { axis, ..cast.clone() }, way);
+                }
             }
             let mut item = e.reshaped(&grid, shape);
+            if !own { item.tilt = carried(&e, map); }
             if let Some(c) = &mut item.cast_in { c.axis = axis; }
             changed |= self.modeller.model.replace(item).is_ok();
         }
         if changed { self.show_modelled(); }
+        changed
     }
 
     fn transform_elements_alone(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
@@ -904,7 +1140,9 @@ pub impl App {
                 if before.movable_node(id).is_some() {
                     nodes.push((id,*by));
                 } else if let Some(shape) = transformed(&e.shape_in_project(&grid),map) {
-                    changed.push(e.reshaped(&grid,shape));
+                    let mut moved = e.reshaped(&grid,shape);
+                    moved.tilt = carried(e, map);
+                    changed.push(moved);
                 } else {continue}
                 picked.push(id);
             }
@@ -912,6 +1150,7 @@ pub impl App {
             match self.modeller.model.edit_connected(changed,&nodes) {
                 Ok(moved) => {
                     self.modeller.refusal = None;
+                    self.modeller.model.group_origins_follow(&picked, |p| map.point(p));
                     self.joins_follow(&moved);
                     self.show_modelled();
                     self.select_modelled_all(&picked);
@@ -927,18 +1166,38 @@ pub impl App {
         let mut done = Vec::new();
         // each element copied with its copy: a group copied whole becomes a group of the copies
         let mut pairs = Vec::new();
-        if matches!(map, Map::Spin { .. }) && elements.iter().any(|id| before.get(*id).is_some_and(|e| !matches!(e.shape, Shape::Linear(_) | Shape::Connection(_)))) {
-            self.modeller.refusal = Some(bim_core::Refusal::NotLinear);
-            return Vec::new();
+        // beams, columns and bars turned over by themselves run another way; with anything else
+        // among them all are tilted, so what they are joined to stays joined
+        let tips = matches!(map, Map::Spin { .. }) && elements.iter().any(|id| before.get(*id).is_some_and(|e| e.tilt.is_some() || !matches!(e.shape, Shape::Linear(_) | Shape::Connection(_))) || !before.cast_ins_of(*id).is_empty());
+        // the doors and windows in a wall turned over go with it
+        let mut elements = elements.to_vec();
+        if tips && !copy {
+            for id in elements.clone() {
+                for door in before.standing_in(id) {
+                    if !elements.contains(&door) { elements.push(door); }
+                }
+            }
         }
-        for &id in elements {
+        for id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
-            let Some(mut shape) = transformed(&e.shape_in_project(&grid), map) else { continue };
-            let surface = mapped_surface(&e, &grid, &mut shape, map);
-            let mut changed = e.reshaped(&grid, shape);
-            changed.surface = surface;
+            let mut changed = match *map {
+                Map::Spin { about, axis, angle } if tips => {
+                    if matches!(e.shape, Shape::Connection(_)) { continue }
+                    tipped(&e, &grid, about, axis, angle)
+                }
+                _ => {
+                    let Some(mut shape) = transformed(&e.shape_in_project(&grid), map) else { continue };
+                    let surface = mapped_surface(&e, &grid, &mut shape, map);
+                    let mut changed = e.reshaped(&grid, shape);
+                    changed.surface = surface;
+                    changed.tilt = carried(&e, map);
+                    changed
+                }
+            };
             if map.flips() {
                 changed.cover = e.cover.clone().map(|c| flipped_cover(c, &e.shape_in_project(&grid), &changed.shape_in_project(&grid), map));
+                // mirrored, the other side of an opening is its left
+                if let Some(form) = &mut changed.void { form.left = !form.left; }
                 mirror_profile(&mut changed);
                 // what is drawn in a slab is mirrored with it
                 if let (Shape::Planar(was), Shape::Planar(now)) = (e.shape_in_project(&grid), changed.shape_in_project(&grid)) {
@@ -975,7 +1234,19 @@ pub impl App {
             return done;
         }
         if copy {
-            self.modeller.model.groups_copied(&pairs);
+            // the copy of an opening is made for the copy of its door or window, when that came along
+            for (_, made) in &pairs {
+                let Some(mut e) = self.modeller.model.get(*made).cloned() else { continue };
+                let Some(form) = &mut e.void else { continue };
+                form.around = form.around.and_then(|f| pairs.iter().find(|(was, _)| *was == f)).map(|(_, new)| *new);
+                let _ = self.modeller.model.replace(e);
+            }
+            for id in self.modeller.model.groups_copied(&pairs) {
+                let origin = self.modeller.model.group(id).and_then(|g| g.origin).map(|o| map.point(o));
+                let _ = self.modeller.model.set_group_origin(id, origin);
+            }
+        } else {
+            self.modeller.model.group_origins_follow(&done, |p| map.point(p));
         }
         self.modeller.refusal = None;
         self.joins_follow(&done);

@@ -41,12 +41,74 @@ pub struct Reinforcement {
     /// The stirrups' diameter, and how far apart they stand.
     pub stirrup: f64,
     pub spacing: f64,
+    /// The diameter of the bar in every corner of a stirrup that no other bar lies in: only a
+    /// stepped section, with a stirrup for each of its blocks, has them.
+    #[serde(default = "corner_bar")]
+    pub corner: f64,
+}
+
+fn corner_bar() -> f64 {
+    0.012
+}
+
+/// A block of a section, from its lower left to its upper right corner.
+pub type SectionBlock = (glam::DVec2, glam::DVec2);
+
+/// The blocks a stepped section is made of: every rectangle in it that cannot be made larger, the
+/// one that reaches lowest first (the widest of those). A rectangle is one block, an L or a T two,
+/// a beam with a nib three. `None` for a section with a hole, a slope or a round side.
+pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
+    const MOST: usize = 24;
+    let outer = profile.outer();
+    let level = |a: f64, b: f64| (a - b).abs() < 1e-7;
+    if !profile.holes().is_empty() || outer.len() < 4 || outer.len() > MOST {
+        return None;
+    }
+    let sides = (0..outer.len()).map(|i| (outer[i], outer[(i + 1) % outer.len()]));
+    if sides.clone().any(|(a, b)| !level(a.x, b.x) && !level(a.y, b.y)) {
+        return None;
+    }
+    let lines = |of: fn(&glam::DVec2) -> f64| {
+        let mut at: Vec<f64> = outer.iter().map(of).collect();
+        at.sort_by(f64::total_cmp);
+        at.dedup_by(|a, b| level(*a, *b));
+        at
+    };
+    let (xs, ys) = (lines(|p| p.x), lines(|p| p.y));
+    // whether the cell between two lines each way lies in the section
+    let upright: Vec<_> = sides.filter(|(a, b)| level(a.x, b.x)).collect();
+    let filled = |i: usize, j: usize| {
+        let (x, y) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
+        upright.iter().filter(|(a, b)| a.x > x && a.y.min(b.y) < y && a.y.max(b.y) > y).count() % 2 == 1
+    };
+    let all = |i0: usize, i1: usize, j0: usize, j1: usize| (i0..i1).all(|i| (j0..j1).all(|j| filled(i, j)));
+    let (nx, ny) = (xs.len() - 1, ys.len() - 1);
+    let mut blocks = Vec::new();
+    for i0 in 0..nx {
+        for i1 in i0 + 1..=nx {
+            for j0 in 0..ny {
+                for j1 in j0 + 1..=ny {
+                    let larger = (i0 > 0 && all(i0 - 1, i0, j0, j1)) || (i1 < nx && all(i1, i1 + 1, j0, j1)) || (j0 > 0 && all(i0, i1, j0 - 1, j0)) || (j1 < ny && all(i0, i1, j1, j1 + 1));
+                    if all(i0, i1, j0, j1) && !larger {
+                        blocks.push((glam::DVec2::new(xs[i0], ys[j0]), glam::DVec2::new(xs[i1], ys[j1])));
+                    }
+                }
+            }
+        }
+    }
+    blocks.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then((b.1.x - b.0.x).total_cmp(&(a.1.x - a.0.x))));
+    Some(blocks)
+}
+
+/// The block that reaches highest (the widest of those): the top bars lie in it.
+fn highest(blocks: &[SectionBlock]) -> SectionBlock {
+    *blocks.iter().max_by(|a, b| a.1.y.total_cmp(&b.1.y).then((a.1.x - a.0.x).total_cmp(&(b.1.x - b.0.x)))).unwrap_or(&blocks[0])
 }
 
 impl Default for Reinforcement {
     /// 30 mm cover, 2 Ø12 on top, 3 Ø16 below, stirrups Ø8 every 150 mm.
     fn default() -> Self {
-        Self { cover: 0.03, top: Bars { count: 2, diameter: 0.012 }, bottom: Bars { count: 3, diameter: 0.016 }, stirrup: 0.008, spacing: 0.15 }
+        Self { cover: 0.03, top: Bars { count: 2, diameter: 0.012 }, bottom: Bars { count: 3, diameter: 0.016 }, stirrup: 0.008, spacing: 0.15, corner: corner_bar() }
     }
 }
 
@@ -59,6 +121,10 @@ pub enum BarKind {
     /// A bar of the bottom net or of the top net of a slab or a wall.
     NetBottom,
     NetTop,
+    /// A bar along or up through the cages of a wall; along a stepped member, one in a corner of a
+    /// stirrup.
+    Lying,
+    Standing,
     /// A bar drawn besides the usual ones: see [`Extra`].
     Extra,
 }
@@ -265,55 +331,54 @@ impl BarRow {
 
 impl Reinforcement {
     /// The bars of a member `length` long with section `profile`: its top bars, its bottom bars
-    /// and its stirrups (a row with no bars is left out). Refused when the section is no
-    /// rectangle, a size is not positive, or the bars do not fit beside each other in it.
+    /// and its stirrups (a row with no bars is left out). A stepped section has a stirrup round
+    /// each of its blocks (see [`section_blocks`]) at every place, a row for each, and bars in
+    /// their corners. Refused when the section has a slope or is round, a size is not positive, or
+    /// the bars do not fit beside each other in it.
     pub fn bars(&self, profile: &Profile, length: f64) -> Result<Vec<BarRow>, Refusal> {
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
         if ![self.cover, self.stirrup, self.spacing, length].into_iter().all(positive) || [self.top, self.bottom].iter().any(|b| b.count > 0 && !positive(b.diameter)) {
             return Err(Refusal::NotPositive);
         }
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
-        let (width, height) = (hi.x - lo.x, hi.y - lo.y);
-        if outer.len() != 4 || !profile.holes().is_empty() || (profile.area() - width * height).abs() > 1e-9 {
-            return Err(Refusal::NotRectangular);
-        }
+        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
         // inside the stirrups
-        let (inner, tall) = (width - 2.0 * (self.cover + self.stirrup), height - 2.0 * (self.cover + self.stirrup));
+        let inside = |b: SectionBlock| b.1 - b.0 - glam::DVec2::splat(2.0 * (self.cover + self.stirrup));
         let straight = length - 2.0 * self.cover;
-        if !positive(straight) || !positive(inner) || !positive(tall) {
+        if !positive(straight) || blocks.iter().any(|b| !positive(inside(*b).min_element())) || (blocks.len() > 1 && !positive(self.corner)) {
             return Err(Refusal::BarsDoNotFit);
         }
         let mut rows = Vec::new();
-        for (kind, bars) in [(BarKind::Top, self.top), (BarKind::Bottom, self.bottom)] {
+        for (kind, bars, block) in [(BarKind::Top, self.top, highest(&blocks)), (BarKind::Bottom, self.bottom, blocks[0])] {
             if bars.count == 0 {
                 continue;
             }
+            let (inner, tall) = (inside(block).x, inside(block).y);
             let needed = f64::from(bars.count) * bars.diameter + f64::from(bars.count - 1) * bars.diameter.max(CLEAR);
             if needed > inner + 1e-9 || bars.diameter > tall {
                 return Err(Refusal::BarsDoNotFit);
             }
             rows.push(BarRow { kind, diameter: bars.diameter, count: bars.count, length: straight, shape: BarShape::Straight, extra: None, area: None });
         }
-        // a stirrup: round the section on its centre line, and its two hooks
-        let (w, h) = (width - 2.0 * self.cover - self.stirrup, height - 2.0 * self.cover - self.stirrup);
+        let corners = self.corner_bars(&blocks).len() as u32;
+        if corners > 0 {
+            rows.push(BarRow { kind: BarKind::Lying, diameter: self.corner, count: corners, length: straight, shape: BarShape::Straight, extra: None, area: None });
+        }
         let count = (straight / self.spacing + 1e-9).floor() as u32 + 1;
-        rows.push(BarRow { kind: BarKind::Stirrup, diameter: self.stirrup, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * self.stirrup, shape: BarShape::Stirrup(w, h), extra: None, area: None });
+        rows.extend(blocks.iter().map(|b| self.stirrup_row(*b, self.stirrup, count)));
         Ok(rows)
     }
 
-    /// Where the bars along the member lie in its section (the profile's own axes): the centre
-    /// and the diameter of each, the top row first, each row spread evenly between the
-    /// stirrup's legs (one bar alone in the middle). Refused as [`Reinforcement::bars`].
-    pub fn centres(&self, profile: &Profile) -> Result<Vec<(glam::DVec2, f64)>, Refusal> {
-        self.bars(profile, 1.0 + 2.0 * self.cover)?;
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
+    /// `count` stirrups round block `b`: each on its centre line, and its two hooks.
+    fn stirrup_row(&self, b: SectionBlock, diameter: f64, count: u32) -> BarRow {
+        let size = b.1 - b.0 - glam::DVec2::splat(2.0 * self.cover + diameter);
+        BarRow { kind: BarKind::Stirrup, diameter, count, length: 2.0 * (size.x + size.y) + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Stirrup(size.x, size.y), extra: None, area: None }
+    }
+
+    /// The bars of the top row and of the bottom row in their blocks.
+    fn usual_bars(&self, blocks: &[SectionBlock]) -> Vec<(glam::DVec2, f64)> {
         let inset = self.cover + self.stirrup;
         let mut centres = Vec::new();
-        for (bars, top) in [(self.top, true), (self.bottom, false)] {
+        for (bars, (lo, hi), top) in [(self.top, highest(blocks), true), (self.bottom, blocks[0], false)] {
             let half = bars.diameter / 2.0;
             let y = if top { hi.y - inset - half } else { lo.y + inset + half };
             let (first, last) = (lo.x + inset + half, hi.x - inset - half);
@@ -322,6 +387,64 @@ impl Reinforcement {
                 centres.push((glam::DVec2::new(x, y), bars.diameter));
             }
         }
+        centres
+    }
+
+    /// The corners of the stirrups of a stepped section without a bar of the top or the bottom
+    /// row beside them: a bar lies in each.
+    fn corner_bars(&self, blocks: &[SectionBlock]) -> Vec<glam::DVec2> {
+        if blocks.len() < 2 {
+            return Vec::new();
+        }
+        let mut have = self.usual_bars(blocks);
+        let from = have.len();
+        let inset = glam::DVec2::splat(self.cover + self.stirrup + self.corner / 2.0);
+        for (lo, hi) in blocks {
+            let (lo, hi) = (*lo + inset, *hi - inset);
+            for at in [lo, glam::DVec2::new(hi.x, lo.y), hi, glam::DVec2::new(lo.x, hi.y)] {
+                if have.iter().all(|(c, d)| c.distance(at) >= (d + self.corner) / 2.0 + CLEAR) {
+                    have.push((at, self.corner));
+                }
+            }
+        }
+        have.split_off(from).into_iter().map(|(at, _)| at).collect()
+    }
+
+    /// The stirrups along a member `length` long: each its place along it, its diameter, and the
+    /// ring its centre line makes. Those of a stepped section stand beside each other.
+    pub fn stirrup_rings(&self, profile: &Profile, length: f64, extras: &[Extra]) -> Vec<(f64, f64, Option<usize>, [glam::DVec2; 4])> {
+        self.rings(&section_blocks(profile).unwrap_or_default(), length, extras, &[]).into_iter().map(|(s, d, k, _, ring)| (s, d, k, ring)).collect()
+    }
+
+    /// As [`Reinforcement::stirrup_rings`], each with the block it is round (after the extra it is
+    /// of), and only as high as `tongues` leave.
+    fn rings(&self, blocks: &[SectionBlock], length: f64, extras: &[Extra], tongues: &[Tongue]) -> Vec<(f64, f64, Option<usize>, usize, [glam::DVec2; 4])> {
+        let ring = |(lo, hi): SectionBlock, diameter: f64| {
+            let inset = glam::DVec2::splat(self.cover + diameter / 2.0);
+            let (lo, hi) = (lo + inset, hi - inset);
+            [lo, glam::DVec2::new(hi.x, lo.y), hi, glam::DVec2::new(lo.x, hi.y)]
+        };
+        let middle = (blocks.len() as f64 - 1.0) / 2.0;
+        self.stirrups_in(length, extras).into_iter().flat_map(|(s, d, k)| {
+            let round = |(i, b): (usize, &SectionBlock)| {
+                let (at, [mut a, mut b, mut c, mut e]) = (s + (i as f64 - middle) * d, ring(*b, d));
+                let (lo, hi) = self.upright((at, d), (a.y, c.y), length, tongues)?;
+                (a.y, b.y, c.y, e.y) = (lo, lo, hi, hi);
+                Some((at, d, k, i, [a, b, c, e]))
+            };
+            blocks.iter().enumerate().filter_map(round).collect::<Vec<_>>()
+        }).collect()
+    }
+
+    /// Where the bars along the member lie in its section (the profile's own axes): the centre
+    /// and the diameter of each, the top row first, each row spread evenly between the
+    /// stirrup's legs (one bar alone in the middle); then those in the corners of a stepped
+    /// section. Refused as [`Reinforcement::bars`].
+    pub fn centres(&self, profile: &Profile) -> Result<Vec<(glam::DVec2, f64)>, Refusal> {
+        self.bars(profile, 1.0 + 2.0 * self.cover)?;
+        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
+        let mut centres = self.usual_bars(&blocks);
+        centres.extend(self.corner_bars(&blocks).into_iter().map(|at| (at, self.corner)));
         Ok(centres)
     }
 
@@ -354,9 +477,7 @@ impl Reinforcement {
     /// inside the usual bars, spread as they are), its diameter, where it starts and ends along
     /// the member (inside the cover), and the extra it is of.
     pub fn extra_bars(&self, profile: &Profile, length: f64, extras: &[Extra]) -> Vec<(usize, glam::DVec2, f64, f64, f64)> {
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
+        let Some(blocks) = section_blocks(profile) else { return Vec::new() };
         let inset = self.cover + self.stirrup;
         let mut bars = Vec::new();
         for (k, e) in extras.iter().enumerate() {
@@ -366,6 +487,7 @@ impl Reinforcement {
                 continue;
             }
             let usual = if top { self.top } else { self.bottom };
+            let (lo, hi) = if top { highest(&blocks) } else { blocks[0] };
             let inside = inset + if usual.count > 0 { usual.diameter + diameter.max(CLEAR) } else { 0.0 } + diameter / 2.0;
             let y = if top { hi.y - inside } else { lo.y + inside };
             let (first, last) = (lo.x + inset + diameter / 2.0, hi.x - inset - diameter / 2.0);
@@ -375,6 +497,116 @@ impl Reinforcement {
             }
         }
         bars
+    }
+
+    /// Where a bar of diameter `d` at height `y` of the section, from `start` to `end` along a
+    /// member `length` long, runs where only `tongues` are left at its ends: on into a tongue
+    /// that has room for it, else no further than the cover before the cut.
+    pub fn run(&self, (y, d): (f64, f64), (start, end): (f64, f64), length: f64, tongues: &[Tongue]) -> (f64, f64) {
+        let (mut a, mut b) = (start, end);
+        for t in tongues {
+            let fits = y - d / 2.0 >= t.lo + self.cover - 1e-6 && y + d / 2.0 <= t.hi - self.cover + 1e-6;
+            match (t.first(length), fits) {
+                (true, true) if start <= self.cover + 1e-9 => a = t.from + self.cover,
+                (true, false) => a = a.max(t.to + self.cover),
+                (false, true) if end >= length - self.cover - 1e-9 => b = t.to - self.cover,
+                (false, false) => b = b.min(t.from - self.cover),
+                _ => {}
+            }
+        }
+        (a, b)
+    }
+
+    /// The heights a stirrup of diameter `d` at `s` along the member reaches of `lo` to `hi` (its
+    /// centre line) where only `tongues` are left; `None` where no stirrup goes in.
+    pub fn upright(&self, (s, d): (f64, f64), (mut lo, mut hi): (f64, f64), length: f64, tongues: &[Tongue]) -> Option<(f64, f64)> {
+        let mut clipped = false;
+        for t in tongues {
+            let inside = if t.first(length) { s - d / 2.0 < t.to + self.cover } else { s + d / 2.0 > t.from - self.cover };
+            if inside {
+                clipped = true;
+                lo = lo.max(t.lo + self.cover + d / 2.0);
+                hi = hi.min(t.hi - self.cover - d / 2.0);
+            }
+        }
+        (!clipped || hi - lo >= LEAST_STIRRUP).then_some((lo, hi))
+    }
+
+    /// As [`Reinforcement::rows`], for a member of which only `tongues` are left at its ends:
+    /// bars that end before a cut are as short as they are made, and what is made in more than
+    /// one size has a row for each size after the usual rows.
+    pub fn rows_cut(&self, profile: &Profile, length: f64, extras: &[Extra], tongues: &[Tongue]) -> Result<Vec<BarRow>, Refusal> {
+        let mut rows = self.rows(profile, length, extras)?;
+        if tongues.is_empty() {
+            return Ok(rows);
+        }
+        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
+        let usual = self.usual_bars(&blocks);
+        let whole = (self.cover, length - self.cover);
+        let long = |y: f64, d: f64, run: (f64, f64)| {
+            let (a, b) = self.run((y, d), run, length, tongues);
+            (b - a).max(0.0)
+        };
+        // sizes that differ by less than a millimetre are one
+        fn into_sizes<T: Copy>(all: impl Iterator<Item = T>, same: impl Fn(T, T) -> bool) -> Vec<(T, u32)> {
+            let mut sizes: Vec<(T, u32)> = Vec::new();
+            for one in all {
+                match sizes.iter_mut().find(|(o, _)| same(*o, one)) {
+                    Some((_, n)) => *n += 1,
+                    None => sizes.push((one, 1)),
+                }
+            }
+            sizes
+        }
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+        let extra_bars = self.extra_bars(profile, length, extras);
+        let mut drawn = extras.iter().enumerate().filter(|(_, e)| matches!(e, Extra::Bars { .. })).map(|(k, _)| k);
+        let rings = self.rings(&blocks, length, extras, tongues);
+        // the rows of stirrups stand in this order: of a block at the usual places, then of a
+        // block in each stretch
+        let mut stands: Vec<Option<usize>> = Vec::new();
+        for ring in &rings {
+            if !stands.contains(&ring.2) {
+                stands.push(ring.2);
+            }
+        }
+        stands.sort_unstable();
+        let mut stirrups = stands.into_iter().flat_map(|k| (0..blocks.len()).map(move |i| (k, i)));
+        let mut more = Vec::new();
+        for row in &mut rows {
+            match row.kind {
+                BarKind::Top => row.length = usual.first().map_or(row.length, |(c, d)| long(c.y, *d, whole)),
+                BarKind::Bottom => row.length = usual.last().map_or(row.length, |(c, d)| long(c.y, *d, whole)),
+                BarKind::Lying => {
+                    let sizes = into_sizes(self.corner_bars(&blocks).iter().map(|c| long(c.y, self.corner, whole)), near);
+                    for (n, (length, count)) in sizes.into_iter().enumerate() {
+                        if n == 0 { (row.length, row.count) = (length, count) } else { more.push(BarRow { length, count, ..row.clone() }) }
+                    }
+                }
+                BarKind::Extra => {
+                    if let Some((_, c, d, from, to)) = drawn.next().and_then(|k| extra_bars.iter().find(|b| b.0 == k)) {
+                        row.length = long(c.y, *d, (*from, *to));
+                    }
+                }
+                BarKind::Stirrup => {
+                    let Some((k, i)) = stirrups.next() else { continue };
+                    let sizes = into_sizes(rings.iter().filter(|r| (r.2, r.3) == (k, i)).map(|r| (r.4[2].x - r.4[0].x, r.4[2].y - r.4[0].y)), |a, b| near(a.0, b.0) && near(a.1, b.1));
+                    let made = |(x, y): (f64, f64), count: u32| BarRow { count, length: 2.0 * (x + y) + 2.0 * HOOK_DIAMETERS * row.diameter, shape: BarShape::Stirrup(x, y), ..row.clone() };
+                    // the whole ones first
+                    let mut sizes: Vec<BarRow> = sizes.into_iter().map(|(size, count)| made(size, count)).collect();
+                    sizes.sort_by(|a, b| b.length.total_cmp(&a.length));
+                    let mut sizes = sizes.into_iter();
+                    if let Some(first) = sizes.next() {
+                        *row = first;
+                    }
+                    more.extend(sizes);
+                }
+                _ => {}
+            }
+        }
+        rows.extend(more);
+        rows.retain(|r| r.count > 0 && r.length > crate::LINEAR_TOLERANCE);
+        Ok(rows)
     }
 
     /// The bars of a member with `extras`, as its bar schedule lists them: those of
@@ -387,34 +619,28 @@ impl Reinforcement {
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
         let stirrups = self.stirrups_in(length, extras);
         let usual = stirrups.iter().filter(|s| s.2.is_none()).count() as u32;
-        match rows.last_mut() {
-            Some(row) if usual > 0 => row.count = usual,
-            _ => {
-                rows.pop();
-            }
-        }
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
+        rows.iter_mut().filter(|r| r.kind == BarKind::Stirrup).for_each(|r| r.count = usual);
+        rows.retain(|r| r.count > 0);
+        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
         let extra_bars = self.extra_bars(profile, length, extras);
         for (k, e) in extras.iter().enumerate() {
             match *e {
                 Extra::Stirrups { diameter, spacing, .. } => {
                     let count = stirrups.iter().filter(|s| s.2 == Some(k)).count() as u32;
-                    let (w, h) = (hi.x - lo.x - 2.0 * self.cover - diameter, hi.y - lo.y - 2.0 * self.cover - diameter);
                     if !positive(diameter) || !positive(spacing) || count == 0 {
                         return Err(Refusal::NotPositive);
                     }
-                    if !positive(w) || !positive(h) {
+                    if blocks.iter().any(|b| !positive((b.1 - b.0).min_element() - 2.0 * self.cover - diameter)) {
                         return Err(Refusal::BarsDoNotFit);
                     }
-                    rows.push(BarRow { kind: BarKind::Stirrup, diameter, count, length: 2.0 * (w + h) + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Stirrup(w, h), extra: Some(k), area: None });
+                    rows.extend(blocks.iter().map(|b| BarRow { extra: Some(k), ..self.stirrup_row(*b, diameter, count) }));
                 }
-                Extra::Bars { count, diameter, .. } => {
+                Extra::Bars { count, diameter, top, .. } => {
                     let Some(&(_, _, _, start, end)) = extra_bars.iter().find(|b| b.0 == k) else { return Err(Refusal::NotPositive) };
                     if !positive(diameter) {
                         return Err(Refusal::NotPositive);
                     }
+                    let (lo, hi) = if top { highest(&blocks) } else { blocks[0] };
                     let inner = hi.x - lo.x - 2.0 * (self.cover + self.stirrup);
                     if f64::from(count) * diameter + f64::from(count - 1) * diameter.max(CLEAR) > inner + 1e-9 {
                         return Err(Refusal::BarsDoNotFit);
@@ -432,69 +658,71 @@ impl Reinforcement {
     /// with its corners round the mandrel (its hooks are not made).
     /// Refused as [`Reinforcement::rows`].
     pub fn solids(&self, member: &crate::element::LinearDef, extras: &[Extra]) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
+        self.solids_cut(member, extras, &[])
+    }
+
+    /// As [`Reinforcement::solids`], for a member of which only `tongues` are left at its ends.
+    pub fn solids_cut(&self, member: &crate::element::LinearDef, extras: &[Extra], tongues: &[Tongue]) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
         use crate::solid::{Axes, Solid};
         let profile = member.profile.profile()?;
         let (axes, length) = crate::element::linear_axes(member)?;
         let centres = self.centres(&profile)?;
         self.rows(&profile, length, extras)?;
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
         let mut solids = Vec::new();
+        let blocks = section_blocks(&profile).unwrap_or_default();
         for (_, centre, diameter, start, end) in self.extra_bars(&profile, length, extras) {
+            let (start, end) = self.run((centre.y, diameter), (start, end), length, tongues);
+            if end - start < CLEAR {
+                continue;
+            }
             let at = Axes { origin: axes.point(centre) + axes.z * start, ..axes };
             solids.push((BarKind::Extra, Solid::extrude(&Profile::circle(diameter)?, &at, end - start)?));
         }
         for (i, (centre, diameter)) in centres.iter().enumerate() {
-            let at = Axes { origin: axes.point(*centre) + axes.z * self.cover, ..axes };
-            let kind = if i < self.top.count as usize { BarKind::Top } else { BarKind::Bottom };
-            solids.push((kind, Solid::extrude(&Profile::circle(*diameter)?, &at, length - 2.0 * self.cover)?));
+            let (start, end) = self.run((centre.y, *diameter), (self.cover, length - self.cover), length, tongues);
+            let at = Axes { origin: axes.point(*centre) + axes.z * start, ..axes };
+            let kind = self.kind_of(i);
+            solids.push((kind, Solid::extrude(&Profile::circle(*diameter)?, &at, end - start)?));
         }
-        let rectangle = |inset: f64| vec![glam::DVec2::new(lo.x + inset, lo.y + inset), glam::DVec2::new(hi.x - inset, lo.y + inset), glam::DVec2::new(hi.x - inset, hi.y - inset), glam::DVec2::new(lo.x + inset, hi.y - inset)];
-        let middle = (lo + hi) / 2.0;
-        for (s, diameter, _) in self.stirrups_in(length, extras) {
-            // a round rod bent round the section, its corners round the mandrel; one too small
-            // to bend so is drawn as a square ring
-            let (w, h) = (hi.x - lo.x - 2.0 * self.cover - diameter, hi.y - lo.y - 2.0 * self.cover - diameter);
-            let bent = super::detailing::stirrup_loop(w, h, diameter, 2).and_then(|line| {
-                let in_space: Vec<_> = line.iter().map(|(p, way)| (axes.point(middle + *p) + axes.z * s, axes.point(*way) - axes.origin)).collect();
-                super::detailing::rod(&in_space, axes.z, diameter, true).ok()
-            });
-            let solid = match bent {
-                Some(solid) => solid,
-                None => {
-                    let ring = Profile::new(rectangle(self.cover), vec![rectangle(self.cover + diameter)])?;
-                    Solid::extrude(&ring, &Axes { origin: axes.origin + axes.z * (s - diameter / 2.0), ..axes }, diameter)?
-                }
-            };
-            solids.push((BarKind::Stirrup, solid));
+        for (s, diameter, _, _, [lo, _, hi, _]) in self.rings(&blocks, length, extras, tongues) {
+            let at = Axes { origin: axes.point((lo + hi) / 2.0) + axes.z * s, ..axes };
+            solids.push((BarKind::Stirrup, stirrup_solid(&at, hi - lo, diameter)?));
         }
         Ok(solids)
+    }
+
+    /// What bar `i` of [`Reinforcement::centres`] is: the top ones first, the bottom ones, then
+    /// those in the corners of a stepped section's stirrups.
+    fn kind_of(&self, i: usize) -> BarKind {
+        match i as u32 {
+            i if i < self.top.count => BarKind::Top,
+            i if i < self.top.count + self.bottom.count => BarKind::Bottom,
+            _ => BarKind::Lying,
+        }
     }
 
     /// The centre lines of the bars [`Reinforcement::solids`] makes, in the member's own frame:
     /// a line for every bar along it, and four for every stirrup (the middle of its sides).
     /// For drawings that show bars by signs. Refused as [`Reinforcement::rows`].
-    pub fn lines(&self, member: &crate::element::LinearDef, extras: &[Extra]) -> Result<Vec<BarLine>, Refusal> {
+    /// Where only `tongues` are left of its ends, they stay in those.
+    pub fn lines(&self, member: &crate::element::LinearDef, extras: &[Extra], tongues: &[Tongue]) -> Result<Vec<BarLine>, Refusal> {
         let profile = member.profile.profile()?;
         let (axes, length) = crate::element::linear_axes(member)?;
         let centres = self.centres(&profile)?;
         self.rows(&profile, length, extras)?;
-        let outer = profile.outer();
-        let lo = outer.iter().fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(*p));
-        let hi = outer.iter().fold(glam::DVec2::splat(f64::NEG_INFINITY), |a, p| a.max(*p));
         let mut lines = Vec::new();
         for (_, centre, diameter, start, end) in self.extra_bars(&profile, length, extras) {
-            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false });
+            let (start, end) = self.run((centre.y, diameter), (start, end), length, tongues);
+            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind: BarKind::Extra });
         }
-        for (centre, diameter) in centres {
-            lines.push(BarLine { a: axes.point(centre) + axes.z * self.cover, b: axes.point(centre) + axes.z * (length - self.cover), diameter, stirrup: false });
+        for (i, (centre, diameter)) in centres.into_iter().enumerate() {
+            let kind = self.kind_of(i);
+            let (start, end) = self.run((centre.y, diameter), (self.cover, length - self.cover), length, tongues);
+            lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind });
         }
-        for (s, diameter, _) in self.stirrups_in(length, extras) {
-            let inset = self.cover + diameter / 2.0;
-            let ring = [glam::DVec2::new(lo.x + inset, lo.y + inset), glam::DVec2::new(hi.x - inset, lo.y + inset), glam::DVec2::new(hi.x - inset, hi.y - inset), glam::DVec2::new(lo.x + inset, hi.y - inset)];
+        for (s, diameter, _, _, ring) in self.rings(&section_blocks(&profile).unwrap_or_default(), length, extras, tongues) {
             for i in 0..4 {
-                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % 4]) + axes.z * s, diameter, stirrup: true });
+                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % 4]) + axes.z * s, diameter, stirrup: true, kind: BarKind::Stirrup });
             }
         }
         Ok(lines)
@@ -513,6 +741,29 @@ impl Reinforcement {
         (0..count).map(|i| first + f64::from(i) * self.spacing).collect()
     }
 }
+
+/// What a cut leaves of a member near one of its ends: from `from` to `to` along it (metres from
+/// its start; before the start or past the end where it reaches on there) only the concrete
+/// between the heights `lo` and `hi` of its section is left, as in beams halved onto each other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tongue {
+    pub from: f64,
+    pub to: f64,
+    pub lo: f64,
+    pub hi: f64,
+    /// Where the cut stops on the member's line: a cut askew reaches further at one side of it.
+    pub cut: f64,
+}
+
+impl Tongue {
+    /// Whether it is at the start of a member `length` long.
+    fn first(&self, length: f64) -> bool {
+        self.from + self.to < length
+    }
+}
+
+/// A stirrup clipped shorter than this is left out (metres).
+const LEAST_STIRRUP: f64 = 0.06;
 
 /// A net: bars of one diameter, `spacing` apart, both ways (metres).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -537,12 +788,15 @@ pub struct Nets {
     pub bottom: Net,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<Net>,
+    /// A wall with openings: cages round them instead of the nets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cages: Option<super::Cages>,
 }
 
 impl Default for Nets {
     /// Ø10 every 150 mm below and Ø8 every 150 mm on top, inside the cover of their element.
     fn default() -> Self {
-        Self { cover: None, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }) }
+        Self { cover: None, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }), cages: None }
     }
 }
 
@@ -554,6 +808,7 @@ pub struct BarLine {
     pub diameter: f64,
     /// A side of a stirrup, else (a piece of) a bar.
     pub stirrup: bool,
+    pub kind: BarKind,
 }
 
 /// A bar of a net, in the plane of its slab (in plan) or its wall (along it and up from its
@@ -573,13 +828,35 @@ pub struct NetBar {
     pub extra: Option<usize>,
     /// The area it is of (an entry of the element's bar areas).
     pub area: Option<usize>,
-    /// A hairpin: how far under this leg its other leg lies. 0: a straight bar.
+    /// A hairpin or a stirrup: how far under this leg its other leg lies. 0: a straight bar.
     pub drop: f64,
+    /// What it is in the cages of a wall; `None`: no part of them.
+    pub cage: Option<super::CagePart>,
 }
 
 impl NetBar {
-    /// The length it is cut to: a hairpin's two legs and what joins them.
+    pub fn kind(&self) -> BarKind {
+        match (self.cage, self.extra, self.top) {
+            (Some(c), ..) if c.is_stirrup() => BarKind::Stirrup,
+            (Some(super::CagePart::Pin), ..) | (None, Some(_), _) => BarKind::Extra,
+            (Some(super::CagePart::Lying), ..) => BarKind::Lying,
+            (Some(_), ..) => BarKind::Standing,
+            (None, None, true) => BarKind::NetTop,
+            (None, None, false) => BarKind::NetBottom,
+        }
+    }
+
+    /// Whether it goes round: a stirrup.
+    pub fn is_closed(&self) -> bool {
+        self.cage.is_some_and(|c| c.is_stirrup())
+    }
+
+    /// The length it is cut to: a hairpin's two legs and what joins them, a stirrup all round
+    /// and its two hooks.
     pub fn length(&self) -> f64 {
+        if self.is_closed() {
+            return 2.0 * (self.a.distance(self.b) + self.drop) + 2.0 * HOOK_DIAMETERS * self.diameter;
+        }
         if self.drop > 0.0 { 2.0 * self.a.distance(self.b) + self.drop } else { self.a.distance(self.b) }
     }
 }
@@ -614,7 +891,7 @@ type End = (f64, Option<usize>);
 pub(super) struct Plate {
     pub(super) outline: Vec<glam::DVec2>,
     sides: Vec<usize>,
-    holes: Vec<Vec<glam::DVec2>>,
+    pub(super) holes: Vec<Vec<glam::DVec2>>,
     pub(super) thickness: f64,
 }
 
@@ -646,6 +923,21 @@ impl Plate {
         let there = |p: glam::DVec2| (p.dot(v) - at).abs() < 1e-6;
         (0..n).filter(|&k| there(self.outline[k]) && there(self.outline[(k + 1) % n])).map(|k| cover.at_side(self.sides[k])).reduce(f64::max).unwrap_or(cover.side)
     }
+}
+
+/// The rectangles `openings` take of a wall, along it and up from its base: two that overlap (a
+/// window drawn over another) are one round both.
+fn united(openings: &[crate::element::Opening]) -> Vec<(glam::DVec2, glam::DVec2)> {
+    let mut all: Vec<(glam::DVec2, glam::DVec2)> = Vec::new();
+    for o in openings {
+        let mut one = (glam::DVec2::new(o.along, o.sill), glam::DVec2::new(o.along + o.width, o.sill + o.height));
+        while let Some(k) = all.iter().position(|h| h.0.cmplt(one.1 + 1e-9).all() && one.0.cmplt(h.1 + 1e-9).all()) {
+            let h = all.swap_remove(k);
+            one = (one.0.min(h.0), one.1.max(h.1));
+        }
+        all.push(one);
+    }
+    all
 }
 
 /// A bar shorter than this is not made (metres).
@@ -709,7 +1001,7 @@ impl Nets {
                     }
                     for (from, to) in room {
                         if to - from >= SHORTEST {
-                            bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, area: None, drop: 0.0 });
+                            bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, area: None, drop: 0.0, cage: None });
                         }
                     }
                 }
@@ -733,7 +1025,7 @@ impl Nets {
                 Ok(Plate { outline, sides, holes: holes.clone(), thickness })
             }
             PlanarForm::Wall { start, end, height, .. } => {
-                let holes = openings.iter().map(|o| rectangle(DVec2::new(o.along, o.sill), DVec2::new(o.along + o.width, o.sill + o.height))).collect();
+                let holes = united(openings).into_iter().map(|(lo, hi)| rectangle(lo, hi)).collect();
                 Ok(Plate { outline: rectangle(DVec2::ZERO, DVec2::new(start.distance(*end), *height)), sides: vec![0, 1, 2, 3], holes, thickness })
             }
             // a stair has no nets of its own
@@ -757,6 +1049,9 @@ impl Nets {
         use crate::element::PlanarForm;
         let plate = Self::plate(def, openings)?;
         let (cover, thickness) = (&self.covers(cover), plate.thickness);
+        if let (Some(cages), PlanarForm::Wall { .. }, false) = (&self.cages, &def.form, openings.is_empty()) {
+            return cages.bars(&plate, cover);
+        }
         let mut bars = self.within(&plate, cover, cuts)?;
         let PlanarForm::Slab { outline: corners, .. } = &def.form else { return Ok(bars) };
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
@@ -800,7 +1095,7 @@ impl Nets {
                     let shift = if form == LineForm::Hairpin && lo.0.abs() < 1e-6 { near - cover.side } else { 0.0 };
                     let (from, to) = ((from + shift).max(lo.0 + near), (to + shift).min(hi.0 - far));
                     if to - from >= SHORTEST {
-                        bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), area: None, drop });
+                        bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), area: None, drop, cage: None });
                     }
                 }
             }
@@ -813,7 +1108,6 @@ impl Nets {
 
     /// The bars of [`Nets::laid`] as round rods in the element's own frame; a hairpin as its
     /// two legs and a rod between them at its end (its bends are not made).
-
     pub fn solids(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], cover: &Cover) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
         rods(&self.laid(def, openings, extras, cover)?, def)
     }
@@ -825,28 +1119,53 @@ impl Nets {
     }
 }
 
+/// Where `p` of the plane of the bars of slab or wall `def` is in its own frame, `depth` under
+/// its top face (a wall: inside the face on its right).
+fn placed(def: &crate::element::PlanarDef, p: glam::DVec2, depth: f64) -> glam::DVec3 {
+    use crate::element::PlanarForm;
+    match &def.form {
+        PlanarForm::Slab { top, .. } => p.extend(top - depth),
+        PlanarForm::Wall { start, end, base, .. } => {
+            let along = (*end - *start).normalize_or_zero();
+            (*start + along * p.x - along.perp() * (def.total_thickness() / 2.0 - depth)).extend(base + p.y)
+        }
+        // (refused by `plate` before any bar is laid)
+        PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
+    }
+}
+
+/// A closed stirrup `diameter` thick round the origin of `at`, in its x-y plane, `size` on its
+/// centre line: a round rod with its corners round the mandrel (its hooks are not made). One too
+/// small to bend so is a square ring.
+fn stirrup_solid(at: &crate::solid::Axes, size: glam::DVec2, diameter: f64) -> Result<crate::Solid, Refusal> {
+    use crate::solid::{Axes, Solid};
+    let bent = super::detailing::stirrup_loop(size.x, size.y, diameter, 2).and_then(|line| {
+        let in_space: Vec<_> = line.iter().map(|(p, way)| (at.point(*p), at.point(*way) - at.origin)).collect();
+        super::detailing::rod(&in_space, at.z, diameter, true).ok()
+    });
+    if let Some(solid) = bent {
+        return Ok(solid);
+    }
+    let rectangle = |out: f64| super::cover::rectangle(-size / 2.0 - glam::DVec2::splat(out), size / 2.0 + glam::DVec2::splat(out));
+    let ring = Profile::new(rectangle(diameter / 2.0), vec![rectangle(-diameter / 2.0)])?;
+    Solid::extrude(&ring, &Axes { origin: at.origin - at.z * (diameter / 2.0), ..*at }, diameter)
+}
+
 /// `bars` of slab or wall `def` as round rods in its own frame: see [`Nets::solids`].
 pub(super) fn rods(bars: &[NetBar], def: &crate::element::PlanarDef) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
-    use crate::element::PlanarForm;
     use crate::solid::{Axes, Solid};
     use glam::DVec3;
-    let thickness = def.total_thickness();
     let mut solids = Vec::new();
     for bar in bars {
-        let place = |p: glam::DVec2, depth: f64| match &def.form {
-            PlanarForm::Slab { top, .. } => p.extend(top - depth),
-            PlanarForm::Wall { start, end, base, .. } => {
-                let along = (*end - *start).normalize_or_zero();
-                (*start + along * p.x - along.perp() * (thickness / 2.0 - depth)).extend(base + p.y)
-            }
-            // (refused by `plate` before any bar is laid)
-            PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
-        };
-        let kind = match (bar.extra, bar.top) {
-            (Some(_), _) => BarKind::Extra,
-            (None, true) => BarKind::NetTop,
-            (None, false) => BarKind::NetBottom,
-        };
+        let place = |p: glam::DVec2, depth: f64| placed(def, p, depth);
+        let kind = bar.kind();
+        if bar.is_closed() {
+            let (from, to) = (place(bar.a, bar.depth), place(bar.b, bar.depth + bar.drop));
+            let across = place(bar.a, bar.depth + bar.drop) - from;
+            let round = Axes::new((from + to) / 2.0, across, across.cross(place(bar.b, bar.depth) - from))?;
+            solids.push((kind, stirrup_solid(&round, glam::DVec2::new(bar.drop, bar.a.distance(bar.b)), bar.diameter)?));
+            continue;
+        }
         let mut rod = |a: DVec3, b: DVec3| -> Result<(), Refusal> {
             let way = b - a;
             let side = if way.cross(DVec3::Z).length_squared() > 1e-12 { DVec3::Z } else { DVec3::X };
@@ -864,21 +1183,14 @@ pub(super) fn rods(bars: &[NetBar], def: &crate::element::PlanarDef) -> Result<V
 
 /// The centre lines of `bars` of slab or wall `def`: see [`Nets::lines`].
 pub(super) fn centre_lines(bars: &[NetBar], def: &crate::element::PlanarDef) -> Vec<BarLine> {
-    use crate::element::PlanarForm;
-    let thickness = def.total_thickness();
     let mut lines = Vec::new();
     for bar in bars {
-        let place = |p: glam::DVec2, depth: f64| match &def.form {
-            PlanarForm::Slab { top, .. } => p.extend(top - depth),
-            PlanarForm::Wall { start, end, base, .. } => {
-                let along = (*end - *start).normalize_or_zero();
-                (*start + along * p.x - along.perp() * (thickness / 2.0 - depth)).extend(base + p.y)
-            }
-            // (refused by `plate` before any bar is laid)
-            PlanarForm::Stair { .. } => unreachable!("a stair has no nets"),
-        };
-        let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: false });
+        let place = |p: glam::DVec2, depth: f64| placed(def, p, depth);
+        let mut line = |a, b| lines.push(BarLine { a, b, diameter: bar.diameter, stirrup: bar.is_closed(), kind: bar.kind() });
         line(place(bar.a, bar.depth), place(bar.b, bar.depth));
+        if bar.is_closed() {
+            line(place(bar.b, bar.depth), place(bar.b, bar.depth + bar.drop));
+        }
         if bar.drop > 0.0 {
             line(place(bar.a, bar.depth + bar.drop), place(bar.b, bar.depth + bar.drop));
             line(place(bar.a, bar.depth + bar.drop), place(bar.a, bar.depth));
@@ -893,7 +1205,7 @@ pub fn net_groups(bars: &[NetBar]) -> Vec<Vec<NetBar>> {
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let mut rows: Vec<Vec<NetBar>> = Vec::new();
     for bar in bars {
-        let same = |row: &&mut Vec<NetBar>| row[0].extra == bar.extra && row[0].area == bar.area && row[0].top == bar.top && row[0].cross == bar.cross && row[0].diameter == bar.diameter && mm(row[0].length()) == mm(bar.length());
+        let same = |row: &&mut Vec<NetBar>| row[0].extra == bar.extra && row[0].area == bar.area && row[0].cage == bar.cage && row[0].top == bar.top && row[0].cross == bar.cross && row[0].diameter == bar.diameter && mm(row[0].length()) == mm(bar.length());
         match rows.iter_mut().find(same) {
             Some(row) => row.push(*bar),
             None => rows.push(vec![*bar]),
@@ -908,12 +1220,8 @@ pub fn net_rows(bars: &[NetBar]) -> Vec<BarRow> {
         .iter()
         .map(|row| {
             let bar = row[0];
-            let kind = match (bar.extra, bar.top) {
-                (Some(_), _) => BarKind::Extra,
-                (None, true) => BarKind::NetTop,
-                (None, false) => BarKind::NetBottom,
-            };
-            let shape = if bar.drop > 0.0 { BarShape::Hairpin(bar.a.distance(bar.b), bar.drop) } else { BarShape::Straight };
+            let kind = bar.kind();
+            let shape = if bar.is_closed() { BarShape::Stirrup(bar.drop, bar.a.distance(bar.b)) } else if bar.drop > 0.0 { BarShape::Hairpin(bar.a.distance(bar.b), bar.drop) } else { BarShape::Straight };
             BarRow { kind, diameter: bar.diameter, count: row.len() as u32, length: (bar.length() * 1000.0).round() / 1000.0, shape, extra: bar.extra, area: bar.area }
         })
         .collect()
@@ -933,6 +1241,12 @@ pub struct Footing {
     /// Which side of the wall the slab lies on: `Some(true)` its left, `Some(false)` its right
     /// (seen from its start to its end), `None` when it lies under it on both sides.
     pub inward_left: Option<bool>,
+}
+
+/// The side of the wall the lying leg of a starter goes to, `left` as it was given: a wall at the
+/// edge of its slab has concrete on one side only, and the leg lies there.
+pub fn starter_side(left: bool, footing: Option<&Footing>) -> bool {
+    footing.and_then(|f| f.inward_left).unwrap_or(left)
 }
 
 /// A bar bent in the cross section of a wall (a starter bar, a hairpin over its head), standing
@@ -958,7 +1272,7 @@ impl Nets {
     /// The bars of the starters and the head hairpins of the wall `def` (with `openings`) among
     /// `extras`, on the slab `footing` it stands on (none: the lying leg of a starter lies the
     /// cover under the wall's base). A starter's leg standing up lies inside the net of the face
-    /// its other leg points to, its lying leg under the top net of the slab; a hairpin's legs lie
+    /// its other leg points to (see [`starter_side`]), its lying leg under the top net of the slab; a hairpin's legs lie
     /// inside the nets of the two faces under the head. Bars that would stand in an opening are
     /// left out. A slab, or an element without these extras, has none. `cover` is that of the wall,
     /// which gives way to the nets' own. Refused when a size is not positive, a bar does not fit in the wall or the slab, or none of a line's bars is left.
@@ -989,6 +1303,7 @@ impl Nets {
             let top = height - head_cover - diameter / 2.0;
             let (z, make): (f64, Box<dyn Fn(f64) -> Vec<DVec2>>) = match *e {
                 Extra::Starters { up, into, left, .. } => {
+                    let left = starter_side(left, footing);
                     if inside(left) > thickness / 2.0 + 1e-9 {
                         return Err(Refusal::BarsDoNotFit);
                     }
@@ -1043,6 +1358,15 @@ impl Nets {
             }
         }
         Ok(bars)
+    }
+
+    /// The centre lines of the legs of the bars of [`Nets::bent`], in the element's own frame.
+    pub fn bent_lines(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], footing: Option<&Footing>, cover: &Cover) -> Result<Vec<BarLine>, Refusal> {
+        let crate::element::PlanarForm::Wall { start, end, base, .. } = &def.form else { return Ok(Vec::new()) };
+        let along = (*end - *start).normalize_or_zero();
+        let bars = self.bent(def, openings, extras, footing, cover)?;
+        let place = |bar: &BentBar, p: glam::DVec2| (*start + along * bar.along + along.perp() * p.x).extend(base + p.y);
+        Ok(bars.iter().flat_map(|bar| bar.path.windows(2).map(|leg| BarLine { a: place(bar, leg[0]), b: place(bar, leg[1]), diameter: bar.diameter, stirrup: false, kind: BarKind::Extra })).collect())
     }
 
     /// The bars of [`Nets::bent`] as round rods in the element's own frame, one for each leg of
@@ -1165,6 +1489,40 @@ mod tests {
         let (_, stirrup) = solids.iter().find(|(k, _)| *k == BarKind::Stirrup).unwrap();
         let size = stirrup.bounds().1 - stirrup.bounds().0;
         assert!((size - glam::DVec3::new(0.008, 0.24, 0.44)).abs().max_element() < 1e-9, "{size}");
+    }
+
+    #[test]
+    fn a_stepped_beam_has_a_stirrup_round_each_of_its_blocks_and_bars_in_their_corners() {
+        use crate::element::LinearDef;
+        use crate::profile::ProfileDef;
+        let blocks = |shape: &bim_library::ProfileShape| section_blocks(&ProfileDef::Catalogue { designation: String::new(), shape: shape.clone() }.profile().unwrap()).unwrap();
+        let l = bim_library::ProfileShape::Ledge { h: 0.6, b: 0.4, web: 0.25, left: 0.0, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 };
+        assert_eq!(blocks(&l).len(), 2, "an L: its foot and its web");
+        // a ring beam with a nib: block, web and nib
+        let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };
+        let sizes: Vec<_> = blocks(&ring).iter().map(|(lo, hi)| (*hi - *lo) * 1000.0).map(|s| (s.x.round(), s.y.round())).collect();
+        assert_eq!(sizes, [(500.0, 413.0), (400.0, 680.0), (250.0, 1030.0), (570.0, 150.0)]);
+        let r = Reinforcement { top: Bars { count: 2, diameter: 0.016 }, bottom: Bars { count: 6, diameter: 0.02 }, spacing: 0.3, ..Default::default() };
+        let beam = LinearDef { role: Default::default(), start: glam::DVec3::ZERO, end: glam::DVec3::new(7.17, 0.0, 0.0), profile: ProfileDef::Catalogue { designation: String::new(), shape: ring }, roll: 0.0 };
+        let profile = beam.profile.profile().unwrap();
+        let stretch = [Extra::Stirrups { from: 0.03, to: 1.2, diameter: 0.008, spacing: 0.15, sort: None }];
+        let rows = r.rows(&profile, 7.17, &stretch).unwrap();
+        assert_eq!(rows.iter().filter(|r| r.kind == BarKind::Stirrup).count(), 8, "a row per block, usual and in the stretch");
+        // every bar and every stirrup lies in the concrete
+        let concrete = crate::element::linear_solid(&beam, None, None).unwrap();
+        let solids = r.solids(&beam, &stretch).unwrap();
+        let listed: u32 = rows.iter().map(|r| r.count).sum();
+        assert_eq!(solids.len(), listed as usize);
+        for (kind, s) in solids.iter().filter(|(k, _)| *k != BarKind::Stirrup) {
+            let left = crate::boolean(s, &concrete, crate::BooleanOp::Difference);
+            assert_eq!(left.err(), Some(Refusal::Empty), "a {kind:?} bar sticks out");
+        }
+        // no two bars along it lie in each other
+        let centres = r.centres(&profile).unwrap();
+        for (i, a) in centres.iter().enumerate() {
+            assert!(centres[..i].iter().all(|b| a.0.distance(b.0) > (a.1 + b.1) / 2.0), "{a:?} in {centres:?}");
+        }
+        assert_eq!(r.lines(&beam, &stretch, &[]).unwrap().iter().filter(|l| l.stirrup).count(), 4 * solids.iter().filter(|(k, _)| *k == BarKind::Stirrup).count());
     }
 
     #[test]
@@ -1381,6 +1739,17 @@ mod tests {
         let right = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: false, sort: None };
         let bars = nets.bent(&wall, &[], &[right], None, &Cover::default()).unwrap();
         assert!(bars[0].path[2].x < bars[0].path[1].x && (bars[0].path[1].y + 0.034).abs() < 1e-9);
+        // at the edge of a slab it lies in the slab, whichever side it was given
+        for side in [true, false] {
+            let edge = Footing { inward_left: Some(side), ..footing };
+            for asked in [starters, right] {
+                let bars = nets.bent(&wall, &[], &[asked], Some(&edge), &Cover::default()).unwrap();
+                assert!(bars.iter().all(|b| (b.path[2].x > b.path[1].x) == side));
+            }
+        }
+        // with slab on both sides it goes where it was given
+        let both = Footing { inward_left: None, ..footing };
+        assert!(nets.bent(&wall, &[], &[right], Some(&both), &Cover::default()).unwrap().iter().all(|b| b.path[2].x < b.path[1].x));
         // a door in the wall takes the bars standing in it away
         let door = crate::element::Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None };
         assert_eq!(nets.bent(&wall, &[door], &[starters], Some(&footing), &Cover::default()).unwrap().len(), 40);

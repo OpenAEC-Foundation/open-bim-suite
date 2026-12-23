@@ -47,13 +47,14 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Mitre => ConnectionKind::Mitre,
         Recipe::Cut => ConnectionKind::Cut,
         Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
-        Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }),
-        Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
-        Recipe::Splice { thickness, margin, bolt, hole, rows } => ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, follows_profile: false }),
-        Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }),
+        Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile, weld: EndPlate::default().weld }),
+        Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows, weld: FinPlate::default().weld }),
+        Recipe::Splice { thickness, margin, bolt, hole, rows } => ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, follows_profile: false, weld: EndPlate::default().weld }),
+        Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length, weld: BasePlate::default().weld }),
         Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: bim_core::LinearRole::of_library(role) }),
+        // (a type of the library says nothing of welds: its plate is welded as the kernel's own)
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
         Recipe::LineJoin { finish: EdgeFinish::Square, .. } => ConnectionKind::Butt,
@@ -68,14 +69,16 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Mitre => Recipe::Mitre,
         ConnectionKind::Cut => Recipe::Cut,
         ConnectionKind::ButtToProfile => Recipe::ButtToProfile,
-        ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile },
-        ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
+        ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile, .. }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile },
+        ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows, .. }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
         ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, .. }) => Recipe::Splice { thickness, margin, bolt, hole, rows },
-        ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }) => Recipe::BasePlate { thickness, margin, grout, bolt, hole, length },
+        ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length, .. }) => Recipe::BasePlate { thickness, margin, grout, bolt, hole, length },
         ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: role.library_role()? },
         ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: role.library_role()? },
-        ConnectionKind::Apart => return None,
+        // (the library has no gusset plates yet: one keeps the sizes it was made with; a connector
+        // is of the catalogue, see `bim_library::joint`)
+        ConnectionKind::Apart | ConnectionKind::Gusset(_) | ConnectionKind::Joint(_) => return None,
     })
 }
 
@@ -87,8 +90,9 @@ pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
         EdgeFinish::Square => bim_core::EdgeFinish::Square,
         EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
         EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
+        EdgeFinish::Lap => bim_core::EdgeFinish::Lap,
     };
-    bim_core::LineJoin { finish: Some(finish), bevel }
+    bim_core::LineJoin { finish: Some(finish), bevel, ..Default::default() }
 }
 
 /// The recipe of a join of two planar elements: a line join with the finish it is made with, and
@@ -98,6 +102,7 @@ pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
         bim_core::EdgeFinish::Square => EdgeFinish::Square,
         bim_core::EdgeFinish::Mitre => EdgeFinish::Mitre,
         bim_core::EdgeFinish::Bevel => EdgeFinish::Bevel,
+        bim_core::EdgeFinish::Lap => EdgeFinish::Lap,
     };
     Recipe::LineJoin { finish, bevel: c.line.bevel }
 }
@@ -380,7 +385,7 @@ pub impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    fn join_type_picker_impl<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
+    fn join_type_picker_impl(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find

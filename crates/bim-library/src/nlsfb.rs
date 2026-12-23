@@ -214,11 +214,12 @@ impl SystemType {
     /// Its code by rule, from its group.
     pub fn rule_code(&self) -> &'static str {
         match self.group {
-            SystemGroup::CurtainWall | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::Masonry => "21",
+            SystemGroup::CurtainWall | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel => "21",
             SystemGroup::Frame => "31",
             SystemGroup::MetalStud => "22",
             SystemGroup::Cladding => "41",
             SystemGroup::Floor => "23",
+            SystemGroup::Roof => "27",
             SystemGroup::Ceiling => "45",
         }
     }

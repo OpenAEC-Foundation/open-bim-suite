@@ -85,6 +85,7 @@ pub struct Palette {
     pub text_muted: Color,
     pub accent: Color,
     pub accent_hover: Color,
+    /// Text and icons on the accent colour.
     pub accent_text: Color,
     pub hover: Color,
     pub active: Color,

@@ -227,7 +227,7 @@ fn geometric<'a>(model: &'a Model, me: &Framed<'_>, end: usize, tile: TileKey) -
 /// The connection (not a cut) the model has between elements `a` and `b`, either way round.
 fn connected(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
     model.iter().find_map(|e| match &e.shape {
-        Shape::Connection(c) if c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
+        Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
         _ => None,
     })
 }
@@ -486,7 +486,7 @@ pub(super) mod tests {
     pub(in crate::system) const BATTEN: f64 = 0.045;
 
     pub(in crate::system) fn def(a: (f64, f64), b: (f64, f64), height: f64, id: &str) -> SystemDef {
-        let s = SystemDef { start: DVec2::new(a.0, a.1), end: DVec2::new(b.0, b.1), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::new(a.0, a.1), end: DVec2::new(b.0, b.1), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         s.typed_from(&Library::starter(), id).unwrap()
     }
 

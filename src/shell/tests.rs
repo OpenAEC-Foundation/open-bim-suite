@@ -678,6 +678,23 @@ fn the_modellers_right_pane_shows_the_explorer_above_the_properties() {
 }
 
 #[test]
+fn a_long_model_explorer_leaves_the_properties_their_share_of_the_pane() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    studio.set_product(Product::Modeller);
+    for _ in 0..200 {
+        studio.app.modeller_insert_grid_for_test();
+    }
+    studio.app.modeller.explorer_open.insert("grids".into());
+    let mut ui = iced_test::simulator(studio.view());
+    assert!(ui.find("T3").is_ok(), "the grid lines are listed");
+    let explorer = ui.find("MODEL EXPLORER").unwrap().visible_bounds().expect("the explorer is seen");
+    let properties = ui.find("Properties").unwrap().visible_bounds().expect("the properties are seen under it");
+    assert!(properties.y > explorer.y && properties.y < 500.0, "{explorer:?} {properties:?}");
+}
+
+#[test]
 fn the_gis_and_geo_tabs_of_the_right_pane_are_only_in_gic() {
     let mut studio = Studio::new(App::default());
     studio.prefs.language = Language::English;
@@ -693,22 +710,131 @@ fn the_gis_and_geo_tabs_of_the_right_pane_are_only_in_gic() {
     assert!(iced_test::simulator(studio.view()).find("Properties").is_ok());
 }
 
+/// Key `c`, without anything held.
+fn letter(studio: &mut Studio, c: char) {
+    let _ = studio.update(Msg::Key(KeyPress { key: iced::keyboard::Key::Character(c.to_string().into()), modifiers: Default::default() }));
+}
+
 #[test]
-fn the_shortcuts_page_of_the_modeller_lists_its_keys() {
-    let mut studio = Studio::new(App::default());
+fn the_shortcuts_page_lists_every_function_and_finds_it_by_name_or_key() {
+    let mut studio = modeller();
     studio.dialog = Some(Dialog::Settings);
     studio.settings_page = SettingsPage::Shortcuts;
-    studio.prefs.language = Language::English;
-    assert!(iced_test::simulator(studio.view()).find("MV").is_err(), "not in the Viewer");
-    studio.set_product(Product::Modeller);
-    // the dialog scrolls: its first rows show, the list itself has them all
-    let mut ui = iced_test::simulator(studio.view());
-    for label in ["MODELLER", "MV", "Move", "Select"] {
-        assert!(ui.find(label).is_ok(), "{label}");
+    let seen = accessibility(&studio);
+    assert!(seen.unnamed.is_empty(), "{:?}", seen.unnamed);
+    let names = seen.summary();
+    for name in ["Button: Change: Wall", "Button: Take away WA: Wall", "Button: Add: Wall", "Button: Take away PgUp: Level up", "Button: Change: Terrain mesh", "Button: Take away LI: Line"] {
+        assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
     }
-    let mut list = iced_test::simulator(crate::app::modeller::key_actions::key_list::<Msg>(studio.look(), Language::English));
-    for label in ["S", "W", "CL", "FL", "PgUp", "PgDn", "Level up"] {
-        assert!(list.find(label).is_ok(), "{label}");
+    let shown = |studio: &Studio| accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Button: Change: ")).collect::<Vec<_>>();
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Search("mv".into())));
+    assert_eq!(shown(&studio), ["Button: Change: Move"]);
+    // those without a key, and those changed
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Search(String::new())));
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Show(2)));
+    assert!(!shown(&studio).is_empty() && shown(&studio).iter().all(|n| n != "Button: Change: Move"));
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Show(1)));
+    assert!(shown(&studio).is_empty());
+}
+
+#[test]
+fn no_two_functions_come_with_the_same_key() {
+    let studio = modeller();
+    let entries = studio.key_entries();
+    for (i, a) in entries.iter().enumerate() {
+        assert!(entries[..i].iter().all(|b| b.id != a.id), "{} twice", a.id);
+    }
+    // a set of keys read back as it was written is no change, so nothing was there twice
+    let (map, told) = Keymap::import(&Keymap::default().export(&entries), &entries, Language::English).unwrap();
+    assert_eq!((told.read, told.unknown, told.unread, told.double), (entries.len(), 0, 0, 0));
+    assert_eq!(map, Keymap::default());
+}
+
+#[test]
+fn a_function_of_the_modeller_takes_other_letters_and_a_key_with_ctrl() {
+    use crate::app::modeller::ModelTool;
+    let mut studio = modeller();
+    let record = |studio: &mut Studio, id: &'static str, add: bool| { let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record(id, add))); };
+    // the wall by QQ, and by Ctrl+Shift+W beside it
+    record(&mut studio, "model.wall", false);
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    record(&mut studio, "model.wall", true);
+    let ctrl_w = KeyPress { key: iced::keyboard::Key::Character("W".into()), modifiers: iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT };
+    let _ = studio.update(Msg::Key(ctrl_w.clone()));
+    let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
+    assert_eq!(tool(&studio), None, "recording runs nothing");
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    let _ = studio.update(Msg::Key(ctrl_w));
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    // WA draws no wall any more, the tooltip names the new letters
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!(tool(&studio), None);
+    let wall = studio.command("model.wall");
+    assert!(wall.description().contains("(QQ)") && wall.shortcut_label().is_some(), "{}", wall.description());
+    // and back to what it came with
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Reset("model.wall")));
+    studio.keys.clear();
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    assert_eq!(studio.keymap, Keymap::default());
+}
+
+#[test]
+fn a_key_another_function_has_is_asked_about_before_it_moves() {
+    let mut studio = modeller();
+    let keys = |studio: &Studio, id: &str| {
+        let entries = studio.key_entries();
+        studio.keymap.of(entries.iter().find(|e| e.id == id).unwrap()).iter().map(|k| k.label()).collect::<Vec<_>>()
+    };
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.roof", false)));
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!((keys(&studio, "model.roof"), keys(&studio, "model.wall")), (vec!["RF".to_string()], vec!["WA".to_string(), "W".to_string()]), "not yet");
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Take));
+    assert_eq!((keys(&studio, "model.roof"), keys(&studio, "model.wall")), (vec!["WA".to_string()], vec!["W".to_string()]));
+    // one letter alone, taken by the button
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.ramp", false)));
+    letter(&mut studio, 'u');
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Accept));
+    assert_eq!(keys(&studio, "model.ramp"), ["U"]);
+    // a key of the interface itself is refused
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.ramp", true)));
+    let _ = studio.update(Msg::Key(KeyPress { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Home), modifiers: Default::default() }));
+    assert!(studio.shortcuts.notice.is_some() && keys(&studio, "model.ramp") == ["U"]);
+}
+
+#[test]
+fn a_set_of_keys_goes_to_a_file_and_comes_back_on_another_computer() {
+    let mut studio = modeller();
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.wall", false)));
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Remove("view.grid", 0)));
+    let file = studio.keymap.export(&studio.key_entries());
+    assert!(file.contains("\"Wall\"") && file.contains("\"qq\""), "a person can read it");
+    let dir = std::env::temp_dir().join(format!("o3v-keys-{}", std::process::id()));
+    let mut other = Studio::new(App::default()).with_settings_in(dir.clone());
+    let _ = other.update(Msg::Shortcuts(ShortcutsMsg::Imported(Some(Ok(file)))));
+    assert_eq!(other.keymap, studio.keymap);
+    // it is kept for the next time
+    assert_eq!(Studio::new(App::default()).with_settings_in(dir.clone()).keymap, studio.keymap);
+    let _ = std::fs::remove_dir_all(&dir);
+    // what cannot be used is left out and counted; a file of something else changes nothing
+    let entries = studio.key_entries();
+    let odd = r#"{"model.wall": ["zz", "home"], "model.slab": "zz", "no.such": "f9"}"#;
+    let (_, told) = Keymap::import(odd, &entries, Language::English).unwrap();
+    assert_eq!((told.read, told.unknown, told.unread, told.double), (2, 1, 1, 1));
+    let kept = studio.keymap.clone();
+    for wrong in ["", "[1]", r#"{"a": 1}"#] {
+        let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Imported(Some(Ok(wrong.into())))));
+        assert!(studio.keymap == kept && studio.shortcuts.notice.is_some(), "{wrong}");
     }
 }
 
@@ -828,10 +954,7 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     let ids: Vec<&str> = groups
         .iter()
         .flat_map(|g| &g.1)
-        .flat_map(|part| match part {
-            RibbonPart::Large(id) => vec![*id],
-            RibbonPart::Smalls(ids) => ids.clone(),
-        })
+        .flat_map(RibbonPart::ids)
         .collect();
     for kind in crate::app::DrawKind::ALL {
         assert!(ids.contains(&kind.command()) && studio.command(kind.command()).enabled, "{kind:?}");
@@ -850,13 +973,9 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
 
 /// The command ids of the ribbon group of the Model tab that holds `id`.
 fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
-    let part_ids = |part: &RibbonPart| match part {
-        RibbonPart::Large(id) => vec![*id],
-        RibbonPart::Smalls(ids) => ids.clone(),
-    };
     let groups = studio.ribbon_groups_of(RibbonPage::Model);
-    let group = groups.iter().find(|(_, parts)| parts.iter().flat_map(part_ids).any(|c| c == id)).unwrap_or_else(|| panic!("{id} is on no group of the Model tab"));
-    group.1.iter().flat_map(part_ids).collect()
+    let group = groups.iter().find(|(_, parts)| parts.iter().flat_map(RibbonPart::ids).any(|c| c == id)).unwrap_or_else(|| panic!("{id} is on no group of the Model tab"));
+    group.1.iter().flat_map(RibbonPart::ids).collect()
 }
 
 #[test]
@@ -881,10 +1000,10 @@ fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level", "project.trace"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
-    let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    let ids: Vec<&str> = group.1.iter().flat_map(RibbonPart::ids).collect();
     assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock"]);
     // no grid lines: nothing to pick or lock
     assert!(!studio.command("grid.select-all").enabled && !studio.command("grid.lock").enabled);
@@ -912,10 +1031,10 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     assert!(studio.command("model.frame").enabled);
-    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof"]);
-    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
+    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof", "model.ceiling", "model.ceiling-room", "model.ramp"]);
+    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "model.point", "mep.appliance", "model.void", "model.recess", "model.cast-in", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
     // the door and window have no buttons of their own; their tools stay for the keys
-    let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect();
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
     assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
     assert!(on_ribbon.contains(&"studio.quick-frame") && on_ribbon.contains(&"studio.quick-stair"));
@@ -1185,10 +1304,7 @@ fn ribbon_ids(studio: &Studio, page: RibbonPage) -> Vec<&'static str> {
         .ribbon_groups_of(page)
         .into_iter()
         .flat_map(|(_, parts)| parts)
-        .flat_map(|part| match part {
-            RibbonPart::Large(id) => vec![id],
-            RibbonPart::Smalls(ids) => ids,
-        })
+        .flat_map(|part| part.ids())
         .collect()
 }
 
@@ -1536,6 +1652,37 @@ fn held_wasd_moves_in_3d_and_tapping_wa_still_draws_a_wall() {
 }
 
 #[test]
+fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
+    let mut studio = modeller();
+    for on in [true, false] {
+        letter(&mut studio, 't');
+        letter(&mut studio, 'l');
+        let _ = studio.view();
+        assert_eq!((studio.app.thin_lines, studio.prefs.thin_lines, suite_app::pen::is_thin()), (on, on, on));
+    }
+    assert!(studio.command("view.thin-lines").description().contains("(TL)"));
+}
+
+#[test]
+fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let down = |key: &str, modifiers| Msg::KeyDown(KeyPress { key: Key::Character(key.into()), modifiers });
+    let _ = studio.update(down("W", Modifiers::SHIFT));
+    assert!(studio.app.is_walking() && studio.app.walking.fast, "no waiting for a second letter");
+    // Shift let go: it walks on; pressed again: it runs
+    let _ = studio.update(Msg::App(Message::Modifiers(Modifiers::empty())));
+    assert!(studio.app.is_walking() && !studio.app.walking.fast);
+    let _ = studio.update(Msg::App(Message::Modifiers(Modifiers::SHIFT)));
+    assert!(studio.app.walking.fast);
+    let _ = studio.update(Msg::App(Message::walk('W', false, true).unwrap()));
+    assert!(!studio.app.is_walking() && studio.app.modeller.tool.is_none());
+}
+
+#[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());
     let start = studio.prefs.left_width;
@@ -1645,14 +1792,7 @@ fn every_defined_command_is_reachable() {
         studio.set_product(product);
         for page in product.pages() {
             for (_, parts) in studio.ribbon_groups_of(*page) {
-                for part in parts {
-                    match part {
-                        RibbonPart::Large(id) => {
-                            on_ribbon.insert(id);
-                        }
-                        RibbonPart::Smalls(ids) => on_ribbon.extend(ids),
-                    }
-                }
+                on_ribbon.extend(parts.iter().flat_map(RibbonPart::ids));
             }
         }
     }
@@ -1771,8 +1911,8 @@ fn the_foundation_group_draws_a_driving_zone() {
     app.new_model("Ground");
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone", "model.assign-zone"]);
-    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("model.zone")))).unwrap().0;
+    assert_eq!(model_group_with(&studio, "model.zone"), ["model.pile", "model.zone", "model.assign-zone"]);
+    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| p.ids().contains(&"model.zone"))).unwrap().0;
     assert_eq!(group, studio.l().text("Fundering", "Foundation"));
     assert!(studio.command("model.zone").enabled);
     // the button opens the zone's sketch, with no tool strip; pressed again it closes it
@@ -1808,7 +1948,7 @@ fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_grou
     app.settle_modelled();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.zone", "model.assign-zone"]);
+    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.pile", "model.zone", "model.assign-zone"]);
     // (the buttons are made again after a change of the selection)
     let fresh = |studio: &mut Studio| *studio.commands_kept.lock().unwrap() = None;
     // piles alone, or a zone alone, have nothing to assign
@@ -2020,7 +2160,7 @@ fn the_sketch_tools_are_a_ribbon_tab_of_their_own_while_a_sketch_is_open() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     let ids_of = |studio: &Studio, page: RibbonPage| -> Vec<&'static str> {
-        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     // no sketch: no tab, and the tools are off
     assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
@@ -2080,10 +2220,10 @@ fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     let group_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Wijzigen", "Modify")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Wijzigen", "Modify")).flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     let tab_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     // nothing selected: no such button, and the command is off
     assert!(!group_of(&studio).contains(&"sketch.edit") && !studio.command("sketch.edit").enabled);
@@ -2307,6 +2447,46 @@ fn the_model_tab_begins_with_what_is_built_and_ends_with_the_changes() {
     }
 }
 
+/// The Model tab has a few large buttons for each kind of element and one list for the rest.
+#[test]
+fn the_model_tab_has_few_buttons_and_lists_the_rest_under_one() {
+    let mut studio = modeller();
+    let groups = studio.ribbon_groups_of(RibbonPage::Model);
+    for group in groups.iter().filter(|g| !is_modify(g)) {
+        assert!(group.1.len() <= 4 && group.1.iter().all(|p| !matches!(p, RibbonPart::Smalls(_))), "{}", group.0);
+    }
+    assert_eq!(model_group_with(&studio, "model.beam")[..3], ["model.beam", "model.column", "mep.duct"]);
+    // joining is the same tool for members, walls and the runs of the services
+    let joins = |page| studio.ribbon_groups_of(page).into_iter().find(|g| group_key(g) == "model.connector").map(|g| (g.0, g.1.iter().flat_map(RibbonPart::ids).collect::<Vec<_>>())).expect("a connection button");
+    assert_eq!(joins(RibbonPage::Model), joins(RibbonPage::Mep));
+    // a press on the button opens its list, and a tool chosen in it starts and closes the list
+    studio.width = 2560.0;
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n.contains("Mass timber")), "{names:?}");
+    let _ = studio.update(Msg::RibbonFold(Some("systems.more")));
+    assert_eq!(studio.ribbon_open, Some("systems.more"));
+    let _ = studio.update(Msg::RibbonRun(Box::new(studio.command("system.mass-timber").message)));
+    assert!(studio.ribbon_open.is_none() && studio.command("system.mass-timber").kind.is_on());
+}
+
+#[test]
+fn the_numbering_is_a_window_of_its_own() {
+    let mut studio = modeller();
+    let _ = studio.update(studio.command("model.number").message);
+    assert_eq!(studio.dialog, Some(Dialog::Numbering));
+    let seen = accessibility(&studio);
+    assert!(seen.unnamed.is_empty(), "{:?}", seen.unnamed);
+    assert!(seen.summary().iter().any(|n| n == "Button: Apply"), "{:?}", seen.summary());
+    // closed by its cross or Esc it is gone from the app too
+    let _ = studio.update(Msg::Dialog(None));
+    assert!(studio.dialog.is_none() && studio.app.modeller.numbering.is_none());
+    // and closed by its own button the window goes along
+    let _ = studio.update(studio.command("model.number").message);
+    use crate::app::kinds::modeller::{explorer::ExplorerMessage, numbering::NumberingMessage};
+    let _ = studio.update(Msg::App(Message::Explorer(ExplorerMessage::Numbering(NumberingMessage::Close))));
+    assert!(studio.dialog.is_none());
+}
+
 #[test]
 fn a_group_and_a_tab_are_dragged_to_another_place_and_put_back() {
     let mut studio = modeller();
@@ -2353,4 +2533,51 @@ fn a_dimension_picked_on_a_drawing_can_be_turned_and_moved() {
     studio.app.mark_pick = Some(crate::app::drawings::marks::MarkPick::Dimension(0));
     let _ = studio.update(Msg::RibbonFold(None));
     assert!(studio.command("model.rotate").enabled && studio.command("model.move").enabled && !studio.command("model.mirror").enabled);
+}
+
+/// The panels are kept between frames ([`Studio::kept`]): the wheel still scrolls them, and
+/// where a panel was scrolled to stays, through a move of the camera and through a change.
+#[test]
+fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
+    use iced_test::core::widget::operation::{Operation, Scrollable};
+    use iced_test::runtime::{user_interface::Cache, UserInterface};
+    struct Scrolled(Vec<(iced::Rectangle, f32)>);
+    impl Operation for Scrolled {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(&mut self, _: Option<&iced::widget::Id>, bounds: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn Scrollable) {
+            self.0.push((bounds, by.y));
+        }
+    }
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0".into())));
+    let size = iced::Size::new(1280.0, 800.0);
+    let at = iced::Point::new(1130.0, 700.0);
+    let mut renderer = crate::ui_control::renderer();
+    // a frame of the window as `cache` left it, with the wheel turned `lines` over the panel
+    let mut frame = |studio: &Studio, cache: Cache, lines: f32| {
+        let mut ui = UserInterface::build(studio.view(), size, cache, &mut renderer);
+        if lines != 0.0 {
+            let wheel = iced::mouse::Event::WheelScrolled { delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: lines } };
+            let _ = ui.update(&[iced::Event::Mouse(wheel)], iced::mouse::Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut Vec::new());
+        }
+        let mut found = Scrolled(Vec::new());
+        ui.operate(&renderer, &mut found);
+        let by = found.0.iter().filter(|(b, _)| b.contains(at)).map(|(_, y)| *y).fold(0.0, f32::max);
+        (ui.into_cache(), by)
+    };
+    let (cache, by) = frame(&studio, Cache::default(), 0.0);
+    assert_eq!(by, 0.0);
+    let (cache, by) = frame(&studio, cache, -2.0);
+    assert!(by > 20.0, "the wheel moved the panel {by}");
+    let made = studio.panels_made;
+    let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Orbit { dx: 10.0, dy: 0.0 })));
+    assert_eq!(studio.panels_made, made, "a move of the camera makes no panel again");
+    let (cache, after) = frame(&studio, cache, 0.0);
+    assert_eq!(after, by);
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    assert!(studio.panels_made > made);
+    assert_eq!(frame(&studio, cache, 0.0).1, by);
 }

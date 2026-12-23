@@ -15,6 +15,7 @@ pub use ui::b2;
 pub mod app;
 pub use view3d::build_film;
 pub use ui::kept_canvas;
+pub use ui::pen;
 pub use ui::i18n;
 pub use ui::icons;
 pub use view3d::measure;

@@ -33,7 +33,7 @@ use super::*;
 #[easy_ext::ext(ComposedExt)]
 pub impl App {
     /// The explorer pane: its tabs, then the tab shown.
-    fn explorer_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn explorer_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let tab = |label: &'static str, t: ExplorerTab| {
             let active = self.explorer_tab == t;
             // named, so a remote client (ui_controls, ui_press) finds the tabs
@@ -69,7 +69,7 @@ pub impl App {
     }
 
     /// The Levels tab.
-    fn levels_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn levels_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -186,7 +186,7 @@ pub impl App {
     }
 
     /// Where the project's zero level lies above NAP, and what the levels are shown against.
-    fn reference_height_section(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn reference_height_section(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
         let typed = match &self.reference_draft {
             Some(draft) => draft.clone(),
@@ -218,13 +218,13 @@ pub impl App {
     }
 
     /// The right pane: its tabs, then the tab shown.
-    fn properties_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn properties_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         self.properties_body_for(p, l, true)
     }
 
     /// The right pane, with the GIS and Geo tabs only where `geo` (the GIC product): elsewhere
     /// they are not there, and a GIS or Geo tab opened by something else shows the properties.
-    fn properties_body_for(&self, p: Palette, l: Language, geo: bool) -> Element<'_, Message> {
+    fn properties_body_for(&self, p: Palette, l: Language, geo: bool) -> Element<'static, Message> {
         let shown = match self.side_tab {
             SideTab::Gis | SideTab::Geo if !geo => SideTab::Properties,
             t => t,
@@ -296,7 +296,7 @@ pub impl App {
     /// The properties of the view whose layers the right pane shows: its name and kind, a floor
     /// plan's level, cut height and view depth, a section's length and depth, and how many
     /// layers it shows otherwise than the model. The name, heights and depths can be typed.
-    fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let of = self.layers_of()?;
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let Some(path) = self.properties_view() else {
@@ -391,12 +391,37 @@ pub impl App {
                 rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
                 rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
             }
+        } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {
+            // seen from which corner
+            let corners = [l.text("Zuidwest", "South-west"), l.text("Zuidoost", "South-east"), l.text("Noordoost", "North-east"), l.text("Noordwest", "North-west")];
+            let choices: Vec<Choice> = corners.iter().enumerate().map(|(k, c)| Choice { key: k.to_string(), label: c.to_string() }).collect();
+            let now = crate::app::drawings::isometric::isometric_corner(s).and_then(|k| choices.get(k).cloned());
+            let at: Arc<str> = Arc::from(path.as_str());
+            let picked = pick_list(choices, now, move |c: Choice| Message::IsometricFrom(at.clone(), c.key.parse().unwrap_or(0))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(row(l.text("Soort", "Kind"), l.text("Isometrie", "Isometric view").into())).push(pick_row(p, l.text("Gezien uit", "Seen from"), picked.into()));
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows
                 .push(row(l.text("Soort", "Kind"), if s.kind == crate::document::SectionKind::Elevation { l.text("Aanzicht", "Elevation view") } else { l.text("Doorsnede", "Section") }.into()))
-                .push(row(l.text("Lengte", "Length"), format!("{length:.3} m")))
-                .push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
+                .push(row(l.text("Lengte", "Length"), format!("{length:.3} m")));
+            if s.level().is_some() {
+                rows = rows.push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut));
+            }
+            rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
+            // the bars of an element drawing: as lines or as thick as they are, and their colours
+            if self.document.view_presentation(&path)["bars"] == true {
+                let fields = [
+                    (ViewField::BarLook, l.text("Staven als", "Bars as"), vec![("lines", l.text("Lijnen", "Lines")), ("thick", l.text("Werkelijke dikte", "Real thickness"))]),
+                    (ViewField::BarColours, l.text("Kleur staven", "Colour bars by"), vec![("", l.text("Geen", "None")), ("diameter", l.text("Diameter", "Diameter")), ("kind", l.text("Soort", "Kind"))]),
+                ];
+                for (field, label, choices) in fields {
+                    let choices: Vec<Choice> = choices.into_iter().map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).collect();
+                    let now = self.view_field_text(&path, field);
+                    let now = choices.iter().find(|c| c.key == now).cloned();
+                    let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, move |c: Choice| Message::ViewField(field, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                    rows = rows.push(pick_row(p, label, picked.into()));
+                }
+            }
         } else if let Some(v) = self.document.view_3d(&path) {
             // the projection shown now in its tab, else as it was left
             let perspective = if self.active_plan.as_deref() == Some(path.as_str()) { !self.camera.ortho } else { v.camera.perspective };
@@ -410,8 +435,9 @@ pub impl App {
             let mut templates: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
             templates.extend(self.view_template_choices(&path, lang).into_iter().map(|(key, label)| Choice { key, label }));
             let now = templates.iter().find(|c| Some(c.key.as_str()) == self.view_template_of(&path)).cloned().or_else(|| templates.first().cloned());
-            let picked = pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Tekeningtemplate", "Drawing template"), picked.into()));
+            let label = l.text("Tekeningtemplate", "Drawing template");
+            let picked = openaec_ui::design::a11y::menu::pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
         }
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it
@@ -419,8 +445,9 @@ pub impl App {
             let lang = crate::app::kinds::library::explorer_tab::lang(l);
             let kinds: Vec<Choice> = self.view_kinds(&path).iter().map(|k| Choice { key: k.key.clone(), label: k.names.get(lang).to_string() }).collect();
             let now = kinds.iter().find(|c| c.key == kind.key).cloned();
-            let picked = pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Tekeningsoort", "Kind of drawing"), picked.into()));
+            let label = l.text("Tekeningsoort", "Kind of drawing");
+            let picked = openaec_ui::design::a11y::menu::pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
             let scale = self.document.view_scale(&path).unwrap_or(crate::document::SHEET_SCALE).round() as u32;
             let mut scales = kind.scales.clone();
             if !scales.contains(&scale) {
@@ -428,8 +455,9 @@ pub impl App {
             }
             let scales: Vec<Choice> = scales.iter().map(|s| Choice { key: s.to_string(), label: bim_library::drawing::scale_text(*s) }).collect();
             let now = scales.iter().find(|c| c.key == scale.to_string()).cloned();
-            let picked = pick_list(scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Schaal", "Scale"), picked.into()));
+            let label = l.text("Schaal", "Scale");
+            let picked = openaec_ui::design::a11y::menu::pick_list(scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
             let rules = self.view_rules(&path);
             rows = rows.push(row(l.text("Lijndiktes", "Line weights"), format!("{} / {} mm", rules.cut.width, rules.beyond.width)));
             // the kind's own fields open under the view's: what is set there holds for every

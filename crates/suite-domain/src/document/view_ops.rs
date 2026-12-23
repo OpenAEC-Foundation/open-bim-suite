@@ -30,9 +30,8 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("plan/{}/{level}", self.added));
-        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        let path = self.new_path("plan", level);
+        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -52,12 +51,72 @@ impl Document {
         }
     }
 
+    /// Keeps the view at `path`, about to be removed, when it stands on a sheet.
+    fn set_aside(&mut self, path: &str) {
+        if self.sheets.iter().any(|s| s.views.iter().any(|v| v.plan == path)) {
+            self.aside.0.extend(self.plans.iter().find(|p| p.path == path).cloned());
+            self.aside.1.extend(self.sections.iter().find(|s| s.path == path).cloned());
+        }
+    }
+
+    /// Before the sheets are as they were `then`: the views they had that were removed with a
+    /// drawing made again are in the project again, and those a drawing made since brought (each
+    /// says which drawing it is of: `drawing` in its presentation) leave it with their sheet.
+    pub(super) fn swap_views(&mut self, then: &[super::Sheet]) {
+        for view in then.iter().flat_map(|s| &s.views).filter(|v| self.view_name(&v.plan).is_none()).map(|v| v.plan.clone()).collect::<Vec<_>>() {
+            if let Some(i) = self.aside.0.iter().position(|p| p.path == view) {
+                let plan = self.aside.0.remove(i);
+                self.plans.push(plan);
+            } else if let Some(i) = self.aside.1.iter().position(|s| s.path == view) {
+                let section = self.aside.1.remove(i);
+                self.sections.push(section);
+            }
+        }
+        let drawing = |path: &str| self.view_presentation(path)["drawing"].as_str().map(str::to_string);
+        let placed = |sheets: &[super::Sheet]| sheets.iter().flat_map(|s| &s.views).map(|v| v.plan.clone()).collect::<Vec<_>>();
+        let still: Vec<String> = placed(then).iter().filter_map(|v| drawing(v)).collect();
+        let gone: Vec<String> = placed(&self.sheets).into_iter().filter(|v| drawing(v).is_some_and(|d| !still.contains(&d))).collect();
+        for view in gone {
+            if !self.remove_section(&view) {
+                self.remove_plan(&view);
+            }
+        }
+    }
+
     /// Removes the floor plan at `path`, and it from the sheets.
     pub fn remove_plan(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.plans.len();
         self.plans.retain(|p| p.path != path);
         self.drop_orphan_plans();
         self.plans.len() < before
+    }
+
+    /// The paths of the plans, sections and sheets there are.
+    pub fn page_paths(&self) -> std::collections::HashSet<String> {
+        self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).chain(self.sheets.iter().map(|s| &s.path)).cloned().collect()
+    }
+
+    /// Takes the plans, sections and sheets named in `paths` out of the document.
+    pub fn take_pages(&mut self, paths: &std::collections::HashSet<String>) -> Pages {
+        fn split<T>(all: &mut Vec<T>, out: impl Fn(&T) -> bool) -> Vec<T> {
+            let (gone, kept) = std::mem::take(all).into_iter().partition(out);
+            *all = kept;
+            gone
+        }
+        Pages {
+            plans: split(&mut self.plans, |p| paths.contains(&p.path)),
+            sections: split(&mut self.sections, |s| paths.contains(&s.path)),
+            sheets: split(&mut self.sheets, |s| paths.contains(&s.path)),
+        }
+    }
+
+    /// Puts plans, sections and sheets taken out with [`Document::take_pages`] back, after the
+    /// others.
+    pub fn put_pages(&mut self, pages: &Pages) {
+        self.plans.extend(pages.plans.iter().cloned());
+        self.sections.extend(pages.sections.iter().cloned());
+        self.sheets.extend(pages.sheets.iter().cloned());
     }
 
     /// The sections and elevations, in the order they were made.
@@ -83,9 +142,8 @@ impl Document {
         if !finite || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 || depth <= 0.0 {
             return None;
         }
-        self.added += 1;
-        let path = uuid(&format!("section/{}/{name}", self.added));
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        let path = self.new_path("section", name);
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default(), own: OwnMarks::default() });
         Some(path)
     }
 
@@ -98,6 +156,20 @@ impl Document {
         }
         let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
         (s.from, s.to) = (from, to);
+        true
+    }
+
+    /// Makes section `path` a level one, cut at height `z` (the model's) and looking down; false for
+    /// a height that is no number, no change, and what is no section.
+    pub fn set_section_level(&mut self, path: &str, z: f64) -> bool {
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path && s.kind == SectionKind::Section) else { return false };
+        if !z.is_finite() || s.level() == Some(z) {
+            return false;
+        }
+        if !s.presentation.is_object() {
+            s.presentation = serde_json::json!({});
+        }
+        s.presentation["cut_level"] = z.into();
         true
     }
 
@@ -146,6 +218,7 @@ impl Document {
 
     /// Removes a section or elevation, and it from the sheets.
     pub fn remove_section(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.sections.len();
         self.sections.retain(|s| s.path != path);
         self.drop_orphan_plans();
@@ -176,8 +249,7 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("view3d/{}/{name}", self.added));
+        let path = self.new_path("view3d", &name);
         self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, discipline: None, analysis: None });
         path
     }
@@ -382,6 +454,7 @@ impl Document {
             p.symbol_fills.clear();
             p.corner_labels = false;
             p.office_symbol_lines = 0;
+            p.symbol_pens.clear();
             (p.tags, p.symbols) = of(p);
             // what its colour scheme says stays
             let legend = p.scheme_notes.clone();
@@ -390,11 +463,60 @@ impl Document {
         }
     }
 
+    /// The images laid on a floor plan by hand, the first under the others.
+    pub fn view_images(&self, path: &str) -> &[crate::raster::PlacedImage] {
+        self.plan(path).map_or(&[], |p| &p.images[..])
+    }
+
+    /// Lays an image on a floor plan, over the ones it has; gives its place among them. None
+    /// when the view is no floor plan.
+    pub fn add_view_image(&mut self, path: &str, image: crate::raster::PlacedImage) -> Option<usize> {
+        let plan = self.plans.iter_mut().find(|p| p.path == path)?;
+        plan.images.push(image);
+        Some(plan.images.len() - 1)
+    }
+
+    /// Gives image `k` of a floor plan the rectangle it lies in (its lower left and upper right
+    /// corners); false when there is none or the rectangle is none.
+    pub fn place_view_image(&mut self, path: &str, k: usize, bounds: [[f64; 2]; 2]) -> bool {
+        let [lo, hi] = bounds;
+        if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.01 && hi[1] - lo[1] >= 0.01) {
+            return false;
+        }
+        let Some(image) = self.plans.iter_mut().find(|p| p.path == path).and_then(|p| p.images.get_mut(k)) else { return false };
+        (image.bounds, image.clip) = (bounds, bounds);
+        true
+    }
+
+    /// Takes image `k` off a floor plan; false when there is none.
+    pub fn remove_view_image(&mut self, path: &str, k: usize) -> bool {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path).filter(|p| k < p.images.len()) else { return false };
+        plan.images.remove(k);
+        true
+    }
+
+    /// Gives every section and elevation what it says and draws by itself: `of` makes it.
+    pub fn set_section_marks(&mut self, of: impl Fn(&SectionView) -> OwnMarks) {
+        for s in &mut self.sections {
+            s.own = of(s);
+        }
+    }
+
+    /// How far the texts and lines of a view reach: its crop, and for a detail the room round it
+    /// where its dimensions and texts stand.
+    pub fn marks_crop(&self, path: &str) -> Option<([f64; 2], [f64; 2])> {
+        let (lo, hi) = self.view_marks(path)?.1?;
+        let room = &self.view_presentation(path)["workshop"]["room"];
+        let by = |i: usize| room[i].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        Some(([lo[0] - by(0), lo[1] - by(1)], [hi[0] + by(2), hi[1] + by(3)]))
+    }
+
     /// The regions of a view filled in one colour that are no model, drawn under its lines.
     pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
-        authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+        let own = self.section(path).map(|s| s.own.fills.as_slice()).unwrap_or_default();
+        authored.iter().chain(own).chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
     }
 
     /// The colour scheme of a floor plan: what its rooms or areas are filled by.
@@ -462,6 +584,12 @@ impl Document {
         let mut pens: Vec<_> = starts.iter().enumerate().map(|(i, &(at, rgb, width))| (at..starts.get(i+1).map_or(count, |p| p.0), rgb, width)).collect();
         if let Some(plan) = self.plan(path).filter(|p| p.office_symbol_lines > 0) {
             pens.push((count..count + plan.office_symbol_lines, [0,0,0], 0.18));
+        } else if let Some(own) = self.plan(path).map(|p| &p.symbol_pens).or_else(|| self.section(path).map(|s| &s.own.pens)) {
+            let mut from = count;
+            for &(lines, colour, width) in own {
+                pens.push((from..from + lines, colour, width));
+                from += lines;
+            }
         }
         pens
     }

@@ -21,6 +21,7 @@
 //! follows the strip, so what shows is what a click places.
 
 use crate::{TakeOverExt, SelectExt, SketchExt};
+use crate::transform::TransformExt;
 use crate::type_select::TypeSelectExt;
 use crate::{reference, LinearPreset, ModelTool, Reference};
 use crate::app::{App, Message};
@@ -49,8 +50,25 @@ pub use crate::app::kinds::modeller::placement::PlaceMessage;
 
 #[easy_ext::ext(PlacementExt)]
 pub impl App {
-    /// Create similar: the tool that makes the one element selected, with its type and sizes, so
-    /// the next one drawn is like it.
+    /// Whether something is picked that [`Self::create_similar`] can make more of.
+    fn can_create_similar(&self) -> bool {
+        self.modeller.in_modeller && (!self.sel.is_empty() || self.mark_pick.is_some() || self.picked_grid.is_some() || self.picked_level.is_some())
+    }
+
+    /// What is selected has no tool that draws its like: a copy of it follows the cursor.
+    fn copy_as_similar(&mut self) {
+        self.select_tool();
+        self.begin_transform(crate::transform::TransformKind::Copy);
+    }
+
+    /// Nothing can be made like what is picked: that is said, and how to go on.
+    fn no_similar(&mut self, l: Language) {
+        self.status = crate::app::Status::Error(l.text("Hiervan is geen vergelijkbaar object te maken. Selecteer een object van het model.", "Nothing similar can be made of this. Select an object of the model.").to_string());
+    }
+
+    /// Create similar: the tool that makes the element selected, with its type and sizes, so the
+    /// next one drawn is like it. Of several of one kind the last says how; what no tool draws (a
+    /// group, a selection of different things, a bar) is copied; a join takes the tool that joins.
     fn create_similar(&mut self, l: Language) {
         // what is picked on the drawing shown is no element, yet it has a tool that makes its
         // like: a dimension, a text, a level mark, a line, a section; and a grid line its own
@@ -64,16 +82,34 @@ pub impl App {
                 MarkPick::Note(_) => ModelKey::Text,
                 MarkPick::Line(_) => ModelKey::DrawLine,
                 MarkPick::Section(_) => ModelKey::Section,
+                // an image has no tool that draws one like it: it is laid from a file
+                MarkPick::Image(_) => return self.no_similar(l),
             };
             return crate::key_actions::KeyActionsExt::model_key(self, key, l);
         }
         if self.picked_grid.is_some() && self.selected_modelled().is_empty() {
             return crate::key_actions::KeyActionsExt::model_key(self, crate::app::kinds::modeller::keys::ModelKey::Grid, l);
         }
-        let Some(e) = self.defined().cloned().or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
+        let chosen = self.selected_modelled();
+        if chosen.is_empty() && self.sel.is_empty() && self.picked_level.is_some() {
+            return self.copy_as_similar();
+        }
+        let mut one = None;
+        if chosen.len() > 1 {
+            let kind = |id: &bim_core::ElementId| self.modeller.model.get(*id).map(|e| (std::mem::discriminant(&e.shape), e.linear_kind(), matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Wall { .. }))));
+            if crate::groups::GroupsExt::selected_group(self).is_some() || !chosen.iter().all(|id| kind(id) == kind(&chosen[0])) {
+                return self.copy_as_similar();
+            }
+            one = chosen.last().and_then(|id| self.modeller.model.get(*id)).cloned();
+        }
+        let Some(e) = one.or_else(|| self.defined().cloned()).or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
             let shape = self.reference_wall_shape()?;
             Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))
-        }) else { return };
+        }) else { return self.no_similar(l) };
+        // (a bar by itself has no tool of one line)
+        if e.linear_kind() == Some(bim_core::LinearKind::ReinforcingBar) {
+            return self.copy_as_similar();
+        }
         let level = e.level.as_deref().and_then(|path| self.document.level(path));
         let base_level = level.map(|l| l.elevation);
         let of = |tool: ModelTool| self.modeller.placement.of(tool);
@@ -129,7 +165,9 @@ pub impl App {
                     _ => {}
                 }
                 if kind.is_pile_candidate() {
-                    s.offset = d.start.z.min(d.end.z) - self.work_plane().0;
+                    // (of a pile the height of its head counts, of a column that of its foot)
+                    let from = if reference(kind) == Reference::Hangs { d.start.z.max(d.end.z) } else { d.start.z.min(d.end.z) };
+                    s.offset = from - self.work_plane().0;
                     s.height = Some((d.end.z-d.start.z).abs());
                 } else if (d.end.z-d.start.z).abs() < 1e-6 {
                     if let Ok(section) = d.profile.profile() {
@@ -145,23 +183,37 @@ pub impl App {
                 let tool = match d.opening {
                     Some(bim_core::OpeningKind::Door) => ModelTool::Door,
                     Some(bim_core::OpeningKind::Window) => ModelTool::Window,
+                    Some(bim_core::OpeningKind::Void) => ModelTool::Void,
                     None if d.role.is_object() => ModelTool::Point,
+                    None if e.cast_in.as_ref().is_some_and(|c| c.kind.recess()) => ModelTool::Recess,
                     None if e.cast_in.is_some() => ModelTool::CastIn,
                     None => ModelTool::Appliance,
                 };
                 let mut s = Settings { kind:e.object_type.clone(), width: d.size.x, height: Some(d.size.z), ..of(tool) };
-                if matches!(tool, ModelTool::Point | ModelTool::Appliance) {
+                if matches!(tool, ModelTool::Point | ModelTool::Appliance | ModelTool::Recess) {
                     s.depth = d.size.y;
+                }
+                if let Some(form) = e.void_form() {
+                    (s.depth, s.mirrored) = (form.draft, form.left);
                 }
                 if tool == ModelTool::Appliance {
                     (s.appliance, s.service) = (d.role, e.service);
                 }
-                if let Some(cast) = e.cast_in.as_ref().filter(|_| tool == ModelTool::CastIn) {
-                    s = Settings { cast_in: cast.kind, round: cast.kind.round(), ..s };
+                if let Some(cast) = e.cast_in.as_ref().filter(|_| tool.on_face()) {
+                    s = Settings { cast_in: cast.kind, round: cast.kind.round(), neck: cast.neck.unwrap_or_default(), ..s };
                 }
                 (tool, s)
             }
-            Shape::Connection(_) => return,
+            Shape::Connection(_) => {
+                self.select_tool();
+                self.sel.clear();
+                self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+                // the tool works over a floor plan
+                if self.modeller.pair_edit.is_none() {
+                    self.status = crate::app::Status::Error(l.text("Open eerst een plattegrond: daar maak je zo'n verbinding met twee klikken.", "Open a floor plan first: there two clicks make such a join.").to_string());
+                }
+                return;
+            }
         };
         self.modeller.placement.set(tool, settings);
         // Start a fresh placement, including when a previous wall chain is still active.
@@ -274,8 +326,9 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         ModelTool::Slab => vec![thickness, (F::Offset, l.text("Bovenkant", "Top height"))],
         ModelTool::Stair => vec![width, height, (F::Sill, l.text("Aantal optreden", "Risers")), (F::Depth, l.text("Aantrede", "Going")), base],
         ModelTool::Linear(kind) => match reference(kind) {
-            Reference::Stands => vec![width, depth, height, base],
-            Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height"))],
+            Reference::Stands => vec![width, depth, height, base, (F::Sill, l.text("Draaiing (°)", "Turn (°)"))],
+            Reference::Hangs => vec![width, depth, (F::Height, l.text("Lengte", "Length")), (F::Offset, l.text("Kop boven niveau", "Head above level")), (F::Sill, l.text("Draaiing (°)", "Turn (°)"))],
+            Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height")), (F::Offset, l.text("Stijging", "Rise"))],
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
                 let mut rows = if kind.is_round(round) { vec![(F::Width, l.text("Diameter", "Diameter"))] } else { vec![width, (F::Depth, l.text("Hoogte", "Height"))] };
@@ -294,21 +347,34 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
             rows.extend([(F::Height, l.text("Lengte", "Length")), (F::Offset, l.text("Hoogte in wand (plattegrond)", "Height in wall (plan)"))]);
             rows
         }
+        ModelTool::Recess => vec![
+            (F::Width, l.text("Breedte (mm)", "Width (mm)")),
+            (F::Depth, l.text("Vanaf de rand (mm)", "In from the edge (mm)")),
+            (F::Height, l.text("Diepte (mm)", "Depth (mm)")),
+            (F::NeckWidth, l.text("Halsbreedte (mm)", "Neck width (mm)")),
+            (F::NeckLength, l.text("Halslengte (mm)", "Neck length (mm)")),
+        ],
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
+        ModelTool::Void => vec![width, height, (F::Sill, l.text("Borstwering", "Sill")), (F::Depth, l.text("Lossing", "Draft"))],
     }
 }
 
 /// A field's value in `s`, as the strip shows it.
 fn shown(s: &Settings, field: PlaceField) -> String {
-    let m = |v: f64| format!("{v:.3}");
+    // (a recess in millimetres)
+    let recess = s.cast_in.recess();
+    let m = |v: f64| if recess { crate::recesses::mm(v) } else { format!("{v:.3}") };
     match field {
+        PlaceField::NeckWidth => m(s.neck.width),
+        PlaceField::NeckLength => m(s.neck.length),
         PlaceField::Width => m(s.width),
         PlaceField::Depth => m(s.depth),
         PlaceField::Height => s.height.map(m).unwrap_or_default(),
         PlaceField::Offset => m(s.offset),
         // a stair's steps are counted; none typed: as many as its height asks
         PlaceField::Sill if s.sill >= 2.0 && s.sill.fract() == 0.0 => format!("{}", s.sill as u64),
+        PlaceField::Sill if s.sill >= 2.0 => format!("{}", (s.sill * 1000.0).round() / 1000.0),
         PlaceField::Sill => m(s.sill),
     }
 }
@@ -323,12 +389,20 @@ pub(crate) fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
         bim_core::SlabRole::Floor => bim_library::Role::Floor,
         bim_core::SlabRole::Roof => bim_library::Role::Roof,
         bim_core::SlabRole::Ceiling => bim_library::Role::Ceiling,
+        // a ramp is built up as a floor is
+        bim_core::SlabRole::Ramp => bim_library::Role::Floor,
     }
 }
 
 /// The role of the build-ups `tool` draws with settings `s`.
 fn buildup_role(tool: ModelTool, s: &Settings) -> bim_library::Role {
     if tool == ModelTool::Wall { bim_library::Role::Wall } else { slab_role(s.role) }
+}
+
+/// The building system the Slab tool makes a roof of with `s`: its type, where that is one.
+pub(crate) fn roof_system<'a>(library: &'a bim_library::Library, s: &Settings) -> Option<&'a bim_library::SystemType> {
+    let id = s.kind.as_deref().filter(|_| s.role == bim_core::SlabRole::Roof)?;
+    library.system_type(id).filter(|t| t.group == bim_library::SystemGroup::Roof)
 }
 
 /// The material and the thickness of the type of `s` when `tool` draws walls, floors or roofs
@@ -358,12 +432,17 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
     // a pipe's fall is typed as 50 or as 1:50
     let typed = if tool.linear_kind().is_some_and(bim_core::LinearKind::takes_fall) && field == PlaceField::Sill { typed.strip_prefix("1:").unwrap_or(typed).trim() } else { typed };
     let v = parse_elevation(typed)?;
+    let v = if s.cast_in.recess() { v / 1000.0 } else { v };
     match field {
+        PlaceField::NeckWidth if v > 0.0 => s.neck.width = v,
+        PlaceField::NeckLength if v > 0.0 => s.neck.length = v,
         PlaceField::Width if v > 0.0 => s.width = v,
         PlaceField::Depth if v > 0.0 => s.depth = v,
         // a stair with no going runs from click to click
         PlaceField::Depth if v == 0.0 && tool == ModelTool::Stair => s.depth = 0.0,
-        PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| reference(k) != Reference::Stands) => s.height = Some(v),
+        // an opening with no draft goes straight through
+        PlaceField::Depth if v == 0.0 && tool == ModelTool::Void => s.depth = 0.0,
+        PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| !reference(k).plumb()) => s.height = Some(v),
         PlaceField::Offset => s.offset = v,
         PlaceField::Sill if v >= 0.0 => s.sill = v,
         _ => return None,
@@ -430,6 +509,10 @@ pub impl App {
                 if let Some((_, thickness)) = one_layer_of(&self.library, tool, &s) {
                     s.width = thickness;
                 }
+                // a roof system: the pitch it is usually laid at
+                if let Some(t) = roof_system(&self.library, &s).filter(|_| tool == ModelTool::Slab) {
+                    s.sill = t.pitch.unwrap_or(0.0);
+                }
             }
             PlaceMessage::Material(material) => {
                 s.kind = material.and_then(|key| {
@@ -493,6 +576,67 @@ pub impl App {
             }
         }
         placement.set(tool, s);
+    }
+
+    /// The group of building systems the System tool places: its type's, and without a type the
+    /// curtain wall's.
+    fn system_group(&self) -> bim_library::SystemGroup {
+        let kind = self.modeller.placement.of(ModelTool::System).kind;
+        kind.as_deref().and_then(|id| self.library.system_type(id)).map_or(bim_library::SystemGroup::CurtainWall, |t| t.group)
+    }
+
+    /// The button of a group of building systems: the System tool (named `name`) with the first
+    /// type of the group, or off when it is on with that group. The type picked of a group stays
+    /// while the group does.
+    fn start_system_tool(&mut self, group: bim_library::SystemGroup, name: &'static str) {
+        if group == bim_library::SystemGroup::Roof {
+            return self.start_roof_system(name);
+        }
+        let on = self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::System);
+        if self.system_group() != group {
+            // the generic curtain wall stays the curtain wall's own start
+            let first = self.library.system_types_of(group).next().map(|t| t.id.clone());
+            if group != bim_library::SystemGroup::CurtainWall && first.is_none() {
+                return;
+            }
+            if on {
+                self.set_model_tool(None);
+            }
+            let mut s = self.modeller.placement.of(ModelTool::System);
+            s.kind = first.filter(|_| group != bim_library::SystemGroup::CurtainWall);
+            self.modeller.placement.set(ModelTool::System, s);
+        }
+        self.set_model_tool(Some((ModelTool::System, name)));
+    }
+
+    /// Whether the Slab tool is on, making a roof of a building system.
+    fn roof_system_on(&self) -> bool {
+        self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::Slab) && roof_system(&self.library, &self.modeller.placement.of(ModelTool::Slab)).is_some()
+    }
+
+    /// The button of the roof systems: the sketch of a roof, as the Roof tool opens it, with a
+    /// roof system for its type (the one used last, else the first) at its usual pitch; or off
+    /// when it is on.
+    fn start_roof_system(&mut self, name: &'static str) {
+        use crate::sketch::SketchExt;
+        if self.roof_system_on() {
+            return self.set_model_tool(None);
+        }
+        let mut s = self.modeller.placement.of(ModelTool::Slab);
+        if roof_system(&self.library, &s).is_none() {
+            let Some(first) = self.library.system_types_of(bim_library::SystemGroup::Roof).next() else { return };
+            s.kind = Some(first.id.clone());
+            s.sill = first.pitch.unwrap_or(0.0);
+        }
+        s.role = bim_core::SlabRole::Roof;
+        self.modeller.placement.set(ModelTool::Slab, s);
+        // from the plain floor or roof straight to this one: its sketch starts afresh
+        if self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::Slab) {
+            self.set_model_tool(None);
+        }
+        let language = Language::ALL.into_iter().find(|&l| ModelTool::System.label(l) == name);
+        let name = language.map_or(name, |l| bim_library::SystemGroup::Roof.name(crate::app::kinds::library::explorer_tab::lang(l)));
+        self.start_model_tool(Some((ModelTool::Slab, name)));
     }
 
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
@@ -584,8 +728,8 @@ pub impl App {
             let kinds = bim_core::PointRole::APPLIANCES.into_iter().map(|r| (appliance_label(r, Language::English).to_string(), appliance_label(r, l).to_string())).collect();
             lists.push(("kind", kinds, appliance_label(s.appliance, Language::English).to_string()));
         }
-        if tool == ModelTool::CastIn {
-            let kinds = bim_core::CastInKind::ALL.into_iter().map(|k| (k.name(false).to_string(), cast_in_label(k, l).to_string())).collect();
+        if tool.on_face() {
+            let kinds = crate::recesses::kinds(tool).iter().copied().map(|k| (k.name(false).to_string(), cast_in_label(k, l).to_string())).collect();
             lists.push(("kind", kinds, s.cast_in.name(false).to_string()));
         }
         if tool.service().is_some() || tool == ModelTool::Appliance {
@@ -615,7 +759,7 @@ pub impl App {
         let message = match list {
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
-            "kind" if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) => bim_core::CastInKind::ALL.into_iter().find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
+            "kind" if self.modeller.tool.is_some_and(|t| t.0.on_face()) => bim_core::CastInKind::ALL.into_iter().chain(bim_core::CastInKind::RECESSES).find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -631,9 +775,10 @@ pub impl App {
 
     /// The strip over the view while a tool is on: the tool's name, its type, its sizes, then
     /// what goes with the tool (location line, chain).
-    fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let (tool, s) = self.tool_settings()?;
-        let label = |t: &'static str| text(t).size(12).color(p.text_secondary).wrapping(iced::widget::text::Wrapping::None);
+        // (a long name goes on under itself, not over its value)
+        let label = |t: &'static str| text(t).size(12).color(p.text_secondary);
         // each value with its name, one under the other: the right pane is narrow
         fn pair<'a>(name: impl Into<Element<'a, Message>>, value: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
             Row::new().spacing(8).align_y(Center).push(container(name).width(iced::Length::FillPortion(2))).push(container(value).width(iced::Length::FillPortion(3))).into()
@@ -661,6 +806,9 @@ pub impl App {
         let typing = self.modeller.placement.typing.clone();
         let linked = matches!(self.modeller.placement.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
         let mut listed = fields(tool, s.round, l);
+        if s.cast_in == bim_core::CastInKind::Slot {
+            listed.retain(|(f, _)| !matches!(f, PlaceField::NeckWidth | PlaceField::NeckLength));
+        }
         if linked {
             listed.retain(|(f,_)| *f==PlaceField::Offset || (tool==ModelTool::Window && *f==PlaceField::Sill));
             bar=bar.push(text(l.text("Na plaatsing bewerken met Tab","Edit in Studio with Tab after placement")).size(12));
@@ -668,6 +816,10 @@ pub impl App {
         // a roof: the angle its eaves rise at (0: flat)
         if tool == ModelTool::Slab && s.role == bim_core::SlabRole::Roof {
             listed.push((PlaceField::Sill, l.text("Helling (°)", "Slope (°)")));
+            // a system is as thick as its layers
+            if roof_system(&self.library, &s).is_some() {
+                listed.retain(|(f, _)| *f != PlaceField::Width);
+            }
         }
         for (field, name) in listed {
             // a typed element's thickness is its type's
@@ -683,6 +835,9 @@ pub impl App {
                 // says that, not what was typed before the type was picked
                 _ if fixed && matches!(tool, ModelTool::Wall | ModelTool::Slab) => match s.kind.as_deref().and_then(|id| bim_core::BuildUpDef::from_library(&self.library, id)) {
                     Some(build_up) => format!("{:.3}", build_up.layers.iter().map(|layer| layer.thickness).sum::<f64>()),
+                    None if tool == ModelTool::Slab && self.library.system_type(s.kind.as_deref().unwrap_or_default()).is_some() => {
+                        self.library.system_type(s.kind.as_deref().unwrap_or_default()).map(|t| format!("{:.3}", t.panels.thickness)).unwrap_or_default()
+                    }
                     None => shown(&s, field),
                 },
                 _ => shown(&s, field),
@@ -713,8 +868,8 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Appliance| Message::Place(PlaceMessage::Appliance(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
         }
-        if tool == ModelTool::CastIn {
-            let options: Vec<CastInChoice> = bim_core::CastInKind::ALL.into_iter().map(|k| CastInChoice(k, cast_in_label(k, l))).collect();
+        if tool.on_face() {
+            let options: Vec<CastInChoice> = crate::recesses::kinds(tool).iter().map(|&k| CastInChoice(k, cast_in_label(k, l))).collect();
             let picked = options.iter().find(|o| o.0 == s.cast_in).copied();
             let pick = pick_list(options, picked, |o: CastInChoice| Message::Place(PlaceMessage::CastIn(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
@@ -741,7 +896,13 @@ pub impl App {
             let railing = button(text(l.text("Leuning", "Railing")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(railed, st)).on_press(Message::Place(PlaceMessage::Railing(!railed)));
             bar = bar.push(sketch).push(railing);
         }
-        if tool.opens() && !linked {
+        if tool == ModelTool::Void {
+            // which face of the wall it is widest at
+            let on = s.mirrored;
+            let wide = button(text(l.text("Wijde kant binnen", "Wide side inside")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(PlaceMessage::Mirrored(!on)));
+            bar = bar.push(wide);
+        }
+        if ModelTool::OPENINGS.contains(&tool) && !linked {
             // one Frame button on the ribbon: a door or a window is chosen here
             for kind in ModelTool::OPENINGS {
                 let on = kind == tool;
@@ -784,15 +945,36 @@ pub impl App {
                     (_, bim_core::SlabRole::Floor) => bim_library::Role::Floor,
                     (_, bim_core::SlabRole::Roof) => bim_library::Role::Roof,
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
+                    (_, bim_core::SlabRole::Ramp) => bim_library::Role::Floor,
                 };
                 choices.extend(self.buildup_choices(role, l));
+                // a floor of slabs, a ceiling of tiles: systems laid in the outline sketched
+                let group = match role {
+                    bim_library::Role::Floor => Some(bim_library::SystemGroup::Floor),
+                    bim_library::Role::Ceiling => Some(bim_library::SystemGroup::Ceiling),
+                    _ => None,
+                };
+                let laid = |c: &Choice| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_some_and(|t| Some(t.group) == group);
+                choices.extend(self.system_choices(Some(true), l).into_iter().filter(laid));
+                // a roof can be made of a building system too: those go first when one is picked
+                if role == bim_library::Role::Roof {
+                    let systems = self.library.system_types_of(bim_library::SystemGroup::Roof).map(|t| Choice { id: Some(t.id.clone()), name: self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone()) }).collect::<Vec<_>>();
+                    let at = if roof_system(&self.library, &self.modeller.placement.of(tool)).is_some() { 1 } else { choices.len() };
+                    choices.splice(at..at, systems);
+                }
             }
             ModelTool::Linear(kind) if kind.is_member() || kind == bim_core::LinearKind::Pile => {
                 // the library's own types of the kind (a catalogue's among them), then the steel table
                 let role = kind.library_role()?;
                 choices.extend(self.linear_choices(role, l));
             }
-            ModelTool::System => choices.extend(self.system_choices(None, l)),
+            ModelTool::System => {
+                // the types of the group the tool was started with go first
+                let group = self.system_group();
+                let mut systems = self.system_choices(None, l);
+                systems.sort_by_key(|c| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_none_or(|t| t.group != group));
+                choices.extend(systems);
+            }
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = kind.carrier().unwrap_or(Carrier::Duct);
@@ -800,7 +982,7 @@ pub impl App {
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Stair | ModelTool::Door | ModelTool::Window => return None,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
     }

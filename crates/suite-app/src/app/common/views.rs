@@ -243,11 +243,11 @@ impl App {
         }
         let section = self.document.section(path)?;
         let world = self.world_bounds()?;
-        let (_, n) = section.axes();
+        let looks = section.looks().map(|v| v as f32);
         let middle = [(section.from[0] + section.to[0]) / 2.0, (section.from[1] + section.to[1]) / 2.0];
         let camera = crate::model::ViewCamera {
-            eye: [(middle[0] - n[0]) as f32, (middle[1] - n[1]) as f32, (world.min[2] + world.max[2]) / 2.0],
-            forward: [n[0] as f32, n[1] as f32, 0.0],
+            eye: [middle[0] as f32 - looks[0], middle[1] as f32 - looks[1], section.level().map_or((world.min[2] + world.max[2]) / 2.0, |z| z as f32 + 1.0)],
+            forward: looks,
             perspective: false,
             fov_y: None,
         };
@@ -257,15 +257,17 @@ impl App {
     /// The box a section or elevation shows: beyond its line up to its depth, within its crop
     /// (u along the line, v up), else the model's height.
     pub(crate) fn section_box(&self, path: &str) -> Option<SectionBox> {
-        let section = self.document.section(path)?;
+        // (an isometric view sees all of the model)
+        let section = self.document.section(path).filter(|s| !s.is_isometric())?;
         let world = self.world_bounds()?;
-        let (d, n) = section.axes();
         let (u, v) = match section.crop {
             Some((lo, hi)) => ([lo[0] as f32, hi[0] as f32], [lo[1] as f32, hi[1] as f32]),
+            None if section.level().is_some() => ([-1.0e5, 1.0e5], [-1.0e5, 1.0e5]),
             None => ([-1.0e5, 1.0e5], [world.min[2] - 0.01, world.max[2] + 0.01]),
         };
-        let origin = glam::Vec3::new(section.from[0] as f32, section.from[1] as f32, 0.0);
-        let basis = [glam::Vec3::new(d[0] as f32, d[1] as f32, 0.0), glam::Vec3::new(n[0] as f32, n[1] as f32, 0.0), glam::Vec3::Z];
+        let model = |p: [f64; 3]| glam::Vec3::from(p.map(|x| x as f32));
+        let [origin, along, up] = section.frame().map(model);
+        let basis = [along, model(section.looks()), up];
         SectionBox::from_frame(origin, basis, glam::Vec3::new(u[0], 0.0, v[0]), glam::Vec3::new(u[1], section.depth as f32, v[1]))
     }
 
@@ -499,7 +501,7 @@ impl App {
             .on_press(Message::ToggleViewGroup(key)).into()
     }
 
-    pub fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn views_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -529,7 +531,7 @@ impl App {
             }
             let mut any = false;
             for level in document.levels().iter().rev() {
-                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && self.assembly_of_view(&plan.path).is_none()) {
+                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && !self.is_workshop_view(&plan.path) && self.assembly_of_view(&plan.path).is_none()) {
                     any = true;
                     let active = self.active_plan.as_deref() == Some(plan.path.as_str());
                     let name = text(plan.name.clone())
@@ -591,10 +593,11 @@ impl App {
         }
 
         // sections, drawn on a sheet; elevations, the four at once
-        for kind in [SectionKind::Section, SectionKind::Elevation] {
+        for kind in [SectionKind::Section, SectionKind::Elevation, SectionKind::Isometric] {
             body = body.push(match kind {
                 SectionKind::Section => self.view_group_header(p, kind.key(), l.text("Doorsneden", "Sections")),
                 SectionKind::Elevation => self.view_group_header(p, kind.key(), l.text("Aanzichten", "Elevations")),
+                SectionKind::Isometric => self.view_group_header(p, kind.key(), l.text("Isometrieën", "Isometric views")),
             });
             if self.collapsed_view_groups.contains(kind.key()) { continue; }
             body = self.section_rows(p, body, kind);
@@ -602,6 +605,16 @@ impl App {
                 SectionKind::Section => {
                     let hint = l.text("Een doorsnede teken je op een blad: Doorsnede, dan twee punten op een plattegrond.", "Draw a section on a sheet: Section, then two points on a floor plan.");
                     container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]).into()
+                }
+                SectionKind::Isometric => {
+                    let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
+                    Element::from(
+                        button(row![plus, text(l.text("Isometrie maken", "Make an isometric view")).size(12).color(p.text)].spacing(6).align_y(Center))
+                            .padding([4, 8])
+                            .width(Fill)
+                            .style(move |_, s| p.row_button(s))
+                            .on_press(Message::NewIsometric(l.text("Isometrie", "Isometric"))),
+                    )
                 }
                 SectionKind::Elevation => {
                     let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
@@ -647,7 +660,7 @@ impl App {
 
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
-    pub(crate) fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
+    pub(crate) fn section_rows<'a>(&self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
         for section in self.document.sections().iter().filter(|s| s.kind == kind && self.assembly_of_view(&s.path).is_none()) {
             let active = self.active_plan.as_deref() == Some(section.path.as_str());
             let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
@@ -673,7 +686,7 @@ impl App {
     }
 
     /// The levels to make a plan of `kind` of, high to low, under its kind's header.
-    pub(crate) fn level_picker<'a>(&'a self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
+    pub(crate) fn level_picker<'a>(&self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
         let levels = self.document.levels();
         let hint = if levels.is_empty() { l.text("Dit model heeft geen niveaus. Voeg er een toe in het tabblad Niveaus.", "This model has no levels. Add one in the Levels tab.") } else { l.text("Van niveau", "Of level") };
         body = body.push(container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));

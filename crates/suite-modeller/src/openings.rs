@@ -20,7 +20,9 @@ use bim_core::{FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
-const LEAF: f64 = 0.04;
+pub(crate) const LEAF: f64 = 0.04;
+/// How deep an opening is that stands in no wall (metres).
+const FREE: f64 = 0.2;
 /// Openings are placed to this (metres).
 const ROUND: f64 = 0.01;
 /// The wall an opening keeps beside it at the wall's ends (metres): the kernel makes an opening
@@ -28,6 +30,15 @@ const ROUND: f64 = 0.01;
 pub const JAMB: f64 = 0.1;
 
 pub use crate::app::kinds::modeller::openings::Aim;
+
+/// What an opening tool places.
+pub(crate) fn opening_kind(tool: ModelTool) -> OpeningKind {
+    match tool {
+        ModelTool::Door => OpeningKind::Door,
+        ModelTool::Void => OpeningKind::Void,
+        _ => OpeningKind::Window,
+    }
+}
 
 #[easy_ext::ext(OpeningsExt)]
 pub impl App {
@@ -75,20 +86,20 @@ pub impl App {
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
     fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
-        let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
+        let kind = opening_kind(tool);
         let (z, _, level) = self.work_plane();
         let def = match self.opening_at(tool, x, y, width, height) {
             Some(aim) => {
                 let o = aim.opening;
                 let foot = (aim.start + aim.along * (o.along + o.width / 2.0)).extend(aim.base + o.sill);
-                PointDef { at: foot, rotation: aim.along.y.atan2(aim.along.x), size: DVec3::new(o.width, LEAF, o.height), opening: Some(kind), mirrored: tool == ModelTool::Door && self.modeller.placement.of(tool).mirrored, role: Default::default() }
+                PointDef { at: foot, rotation: aim.along.y.atan2(aim.along.x), size: DVec3::new(o.width, if kind == OpeningKind::Void { aim.thickness } else { LEAF }, o.height), opening: Some(kind), mirrored: tool == ModelTool::Door && self.modeller.placement.of(tool).mirrored, role: Default::default() }
             }
             None => {
                 let s = self.modeller.placement.of(tool);
                 let (h, sill) = (s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
                 let Some(p) = self.plane_point(x, y, width, height, z) else { return };
                 let p = self.snapped(p, x, y, width, height);
-                PointDef { at: DVec3::new(p.x, p.y, z + sill), rotation: 0.0, size: DVec3::new(s.width, LEAF, h), opening: Some(kind), mirrored: tool == ModelTool::Door && s.mirrored, role: Default::default() }
+                PointDef { at: DVec3::new(p.x, p.y, z + sill), rotation: 0.0, size: DVec3::new(s.width, if kind == OpeningKind::Void { FREE } else { LEAF }, h), opening: Some(kind), mirrored: tool == ModelTool::Door && s.mirrored, role: Default::default() }
             }
         };
         let name = self.modeller.tool.map_or("Door", |(_, name)| name);
@@ -117,7 +128,7 @@ pub impl App {
     /// at the height typed in the strip above the level worked on; of a slab, its top.
     fn cast_in_plan_hit(&self, at: DVec2) -> Option<FaceHit> {
         let model = &self.modeller.model;
-        let top = model.face_hit(at.extend(1.0e4), -DVec3::Z)?;
+        let top = self.under_in_storey(at)?;
         let Shape::Planar(wall @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = model.get(top.host)?.shape_in_project(&model.grid) else { return Some(top) };
         let across = (end - start).try_normalize()?.perp();
         let out = if (at - start).dot(across) >= 0.0 { across } else { -across };
@@ -127,19 +138,68 @@ pub impl App {
         model.face_hit((at + out * wall.total_thickness()).extend(level), -out.extend(0.0))
     }
 
+    /// What lies under `at` in the storey worked on: a wall of it or its floor. The floor over it,
+    /// whose top may lie a little under the next level (a finish goes on it), is passed through.
+    fn under_in_storey(&self, at: DVec2) -> Option<FaceHit> {
+        let model = &self.modeller.model;
+        let (z, storey, _) = self.work_plane();
+        let (mut from, mut passed) = (z + storey - 1e-3, false);
+        // (a floor with cores is met more than once on the way through)
+        for _ in 0..16 {
+            let Some(hit) = model.face_hit(at.extend(from), -DVec3::Z) else { break };
+            let wall = matches!(model.get(hit.host).map(|e| &e.shape), Some(Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
+            if wall || hit.point.z <= z + storey / 2.0 {
+                return Some(hit);
+            }
+            (from, passed) = (hit.point.z - 1e-3, true);
+        }
+        // nothing in the storey: what stands higher, but not the floor over an opening
+        if passed { None } else { model.face_hit(at.extend(1.0e4), -DVec3::Z) }
+    }
+
     /// A click of the Cast-in tool: its item goes on the face the click lands on (see
     /// [`OpeningsExt::cast_in_hit`]), held by the element that has it.
     fn place_cast_in(&mut self, x: f32, y: f32, width: f32, height: f32) {
         match self.cast_in_hit(x, y, width, height) {
-            Some(hit) => self.place_cast_in_on(hit),
+            Some(hit) => self.place_on(hit),
             None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
+        }
+    }
+
+    /// What the tool on puts on the face `hit`: a cast-in item or a recess.
+    fn place_on(&mut self, hit: FaceHit) {
+        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::Recess) {
+            self.place_recess_on(hit);
+        } else {
+            self.place_cast_in_on(hit);
+        }
+    }
+
+    /// The recess a click on `hit` makes, in the kind and sizes of the right pane.
+    fn recess_on(&self, hit: &FaceHit) -> Result<bim_core::Element, bim_core::Refusal> {
+        let s = self.modeller.placement.of(ModelTool::Recess);
+        let size = DVec3::new(s.width, s.depth, s.height.unwrap_or(s.cast_in.usual().z));
+        let model = &self.modeller.model;
+        let level = model.get(hit.host).and_then(|h| h.level.clone());
+        let word = crate::placement::cast_in_label(s.cast_in, crate::app::generated_language());
+        let number = model.iter().filter(|e| e.cast_in.as_ref().is_some_and(|c| c.kind == s.cast_in)).count() + 1;
+        model.recess_at(&model.grid, s.cast_in, size, s.neck, hit, &format!("{word} {number}"), level)
+    }
+
+    fn place_recess_on(&mut self, hit: FaceHit) {
+        match self.recess_on(&hit).and_then(|e| self.modeller.model.add(e)) {
+            Ok(_) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }
 
     /// The Cast-in tool on the wall or slab under the point (x, y) of a plan.
     fn place_cast_in_plan(&mut self, at: DVec2) {
         match self.cast_in_plan_hit(at) {
-            Some(hit) => self.place_cast_in_on(hit),
+            Some(hit) => self.place_on(hit),
             None => self.modeller.refusal = Some(bim_core::Refusal::NotTouching),
         }
     }
@@ -175,11 +235,11 @@ pub impl App {
     /// way with `mirrored` (as the strip says when not given). It cuts the walls it stands in, as
     /// one clicked does.
     fn place_opening_at(&mut self, tool: ModelTool, x: f64, y: f64, rotation: f64, mirrored: Option<bool>) {
-        let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
+        let kind = opening_kind(tool);
         let (z, _, level) = self.work_plane();
         let s = self.modeller.placement.of(tool);
         let (h, sill) = (s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
-        let def = PointDef { at: DVec3::new(x, y, z + sill), rotation, size: DVec3::new(s.width, LEAF, h), opening: Some(kind), mirrored: tool == ModelTool::Door && mirrored.unwrap_or(s.mirrored), role: Default::default() };
+        let def = PointDef { at: DVec3::new(x, y, z + sill), rotation, size: DVec3::new(s.width, if kind == OpeningKind::Void { FREE } else { LEAF }, h), opening: Some(kind), mirrored: tool == ModelTool::Door && mirrored.unwrap_or(s.mirrored), role: Default::default() };
         let name = self.modeller.tool.map_or("Door", |(_, name)| name);
         match self.add_element(name, level, Shape::Point(def)) {
             Ok(_) => self.modeller.refusal = None,

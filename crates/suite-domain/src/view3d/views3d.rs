@@ -70,11 +70,11 @@ pub fn document_views(doc: &Document, cut: &dyn Fn(&str) -> Option<Arc<Cut>>, bo
         out.frame([world([lo[0], lo[1], z]), world([hi[0], lo[1], z]), world([hi[0], hi[1], z]), world([lo[0], hi[1], z])]);
         out.labels.push((plan.name.clone(), world([lo[0], hi[1], z])));
     }
-    for section in doc.sections() {
-        let (along, _) = section.axes();
+    // (an isometric view is a picture of the model, not a plane in it)
+    for section in doc.sections().iter().filter(|s| !s.is_isometric()) {
         let run = (section.to[0] - section.from[0]).hypot(section.to[1] - section.from[1]);
-        let at = |u: f64, v: f64| world([section.from[0] + along[0] * u, section.from[1] + along[1] * u, v]);
-        let (low, high) = model.map_or((0.0, 3.0), |(lo, hi)| (lo[2] - PAD, hi[2] + PAD));
+        let at = |u: f64, v: f64| world(section.place([u, v]));
+        let (low, high) = if section.level().is_some() { (-PAD, PAD) } else { model.map_or((0.0, 3.0), |(lo, hi)| (lo[2] - PAD, hi[2] + PAD)) };
         let ((u0, v0), (u1, v1)) = match section.crop {
             Some((lo, hi)) => ((lo[0], lo[1]), (hi[0], hi[1])),
             None => ((0.0, low), (run, high)),
@@ -85,6 +85,9 @@ pub fn document_views(doc: &Document, cut: &dyn Fn(&str) -> Option<Arc<Cut>>, bo
                 if let Some((a, b)) = clip(a, b, [u0, v0], [u1, v1]) {
                     out.lines.push(([at(a[0], a[1]), at(b[0], b[1])], CUT));
                 }
+            }
+            for [a, b] in c.rounds.iter().filter(|r| r.within(Some(([u0, v0], [u1, v1])))).flat_map(|r| r.lines()) {
+                out.lines.push(([at(a[0], a[1]), at(b[0], b[1])], CUT));
             }
         }
         out.frame([at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]);
@@ -132,6 +135,9 @@ pub fn projected(doc: &Document, path: &str, cut: Option<&Cut>) -> Views3d {
                 line(wide(*a), wide(*b), color);
             }
         }
+        for [a, b] in cut.iter().flat_map(|c| &c.rounds).filter(|r| r.within(crop)).flat_map(|r| r.lines()) {
+            line(a, b, CUT);
+        }
         // the lines the view's filters give a pen of their own, in its colour
         for inked in cut.iter().flat_map(|c| &c.inked) {
             let color = inked.ink.color.map_or(if inked.cut { CUT } else { BEYOND }, |c| [c[0], c[1], c[2], 255]);
@@ -168,8 +174,7 @@ pub fn projected(doc: &Document, path: &str, cut: Option<&Cut>) -> Views3d {
         let Some(z) = doc.level(&plan.level).map(|l| l.elevation) else { return out };
         lay(plan.crop, &plan.lines, &plan.notes, &plan.dimensions, &|p| world([p[0], p[1], z]));
     } else if let Some(section) = doc.sections().iter().find(|s| s.path == path) {
-        let (along, _) = section.axes();
-        lay(section.crop, &section.lines, &section.notes, &section.dimensions, &|p| world([section.from[0] + along[0] * p[0], section.from[1] + along[1] * p[0], p[1]]));
+        lay(section.crop, &section.lines, &section.notes, &section.dimensions, &|p| world(section.place(p)));
     }
     out
 }

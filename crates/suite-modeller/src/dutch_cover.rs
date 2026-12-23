@@ -76,7 +76,7 @@ pub impl App {
     }
 
     /// The rows of the properties: of every face that names a class, what it asks.
-    fn dutch_cover_rows<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+    fn dutch_cover_rows(&self, e: &Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'static, Message> {
         use iced::widget::{column, text};
         use openaec_ui::design::a11y::{self, action::button};
         let mut rows = column![].spacing(5);
@@ -101,7 +101,7 @@ pub impl App {
 
     /// The Dutch part of the Cover tool's choice: an exposure class, which gives the face that
     /// is clicked the cover it asks, and what the structural class goes by in this project.
-    fn dutch_cover_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, Message>> {
+    fn dutch_cover_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, Message>> {
         use iced::widget::{column, row, text};
         use openaec_ui::design::a11y::action::button;
         if !self.modeller.netherlands {

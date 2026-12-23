@@ -1,18 +1,6 @@
 use crate::app::ext::*;
 use super::*;
 
-/// The own shortcuts in `path`; one kept under the id a command had before it moved to another
-/// tab goes to its id now.
-fn read_keymap(path: &std::path::Path) -> Keymap {
-    let moved = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<std::collections::BTreeMap<String, Option<String>>>(&bytes).ok())
-        .map(|map| map.into_iter().map(|(id, shortcut)| (crate::product::current_command_id(&id).to_string(), shortcut)).collect::<std::collections::BTreeMap<_, _>>())
-        .and_then(|map| serde_json::to_string(&map).ok())
-        .and_then(|json| Keymap::from_json(&json).ok());
-    moved.unwrap_or_else(|| Keymap::load(path))
-}
-
 impl Studio {
     /// The product shown: the one chosen last, when this build offers it.
     pub fn product(&self) -> Product {
@@ -219,12 +207,15 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.thin_lines = self.prefs.thin_lines;
+        self.app.gizmo_parts = self.prefs.gizmo;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
         let keymap = dir.join("shortcuts.json");
-        self.keymap = read_keymap(&keymap);
+        self.keymap = Keymap::load(&keymap);
         self.keymap_path = Some(keymap);
+        self.keys_changed();
         // groups switched off under the id of a command that has moved to another tab
         for key in &mut self.prefs.ribbon_hidden {
             *key = crate::product::current_command_id(key).to_string();
@@ -415,6 +406,12 @@ impl Studio {
         }
         #[cfg(not(all(feature = "planner", windows)))]
         task
+    }
+
+    /// The colours the window is drawn in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn window_theme(&self) -> iced::Theme {
+        self.prefs.theme().iced()
     }
 
     /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.

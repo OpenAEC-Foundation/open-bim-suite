@@ -91,23 +91,12 @@ pub impl App {
         }
     }
 
-    /// A move began: a fresh 3D cursor is its base point.
-    fn transform_from_cursor3d(&mut self) {
-        let moves = self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Move && t.points.is_empty());
-        if !moves {
-            return;
-        }
-        if let (Some(p), Some(t)) = (self.fresh_cursor3d(), self.modeller.transform.as_mut()) {
-            t.points.push(p);
-        }
-    }
-
-    /// Enter while Rotate waits for its centre: it turns about the 3D cursor. False when no
-    /// rotate waits for one.
+    /// Enter while Rotate waits for its centre, or Move for its base point: it is the 3D cursor.
+    /// False when neither waits for one.
     fn rotate_about_cursor3d(&mut self) -> bool {
         let at = self.modeller.cursor3d.at;
         let (z, ..) = self.work_plane();
-        let Some(t) = self.modeller.transform.as_mut().filter(|t| t.kind == TransformKind::Rotate && t.points.is_empty()) else { return false };
+        let Some(t) = self.modeller.transform.as_mut().filter(|t| matches!(t.kind, TransformKind::Rotate | TransformKind::Move) && t.points.is_empty()) else { return false };
         t.points.push(DVec3::new(at.x, at.y, z));
         self.modeller.cursor3d.fresh = false;
         true

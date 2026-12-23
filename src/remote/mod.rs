@@ -9,6 +9,7 @@ pub mod structural;
 pub mod drawings;
 pub mod aids;
 pub mod groups;
+pub mod openings;
 pub mod numbering;
 pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,7 +114,7 @@ fn start_mcp_http(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>
     let tx = Mutex::new(tx.clone());
     let served = config.serve(move |body| {
         let tx = tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        crate::mcp::handle_text(body, true, &mut |cmd: &str, args: &Value, timeout| {
+        crate::mcp::handle_text(body, crate::mcp::Names::Prefixed, &mut |cmd: &str, args: &Value, timeout| {
             let (call, rx) = RemoteCall::new(cmd, args.clone());
             tx.unbounded_send(call).map_err(|_| "the viewer is closing".to_string())?;
             rx.recv_timeout(timeout).unwrap_or_else(|e| match e {
@@ -161,6 +162,8 @@ fn connection(stream: TcpStream, tx: &iced::futures::channel::mpsc::UnboundedSen
 }
 
 fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>, token: &str) {
+    // an answer goes at once, whole: not in as many pieces as it has values, each waited for
+    let _ = stream.set_nodelay(true);
     let mut write = stream;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
@@ -183,14 +186,14 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
             Ok(result) => json!({ "ok": true, "result": result }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
-        if writeln!(write, "{out}").and_then(|_| write.flush()).is_err() || close {
+        if write.write_all(format!("{out}\n").as_bytes()).is_err() || close {
             break;
         }
     }
 }
 
 /// 128 random bits from the standard library's hasher keys.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     (0..2u64)
@@ -236,6 +239,18 @@ fn confine(path: &str) -> Result<PathBuf, String> {
 
 /// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
 /// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
+/// Where a film is written: an .mp4 in the folder this window may write in.
+pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
+    let path = confine(path)?;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+        return Err(format!("film {}: a film is saved as .mp4", path.display()));
+    }
+    if path.exists() && !overwrite {
+        return Err(format!("{} exists: pass overwrite: true to replace it", path.display()));
+    }
+    Ok(path)
+}
+
 fn shot_target(path: &Value, a: &Value) -> Result<PathBuf, String> {
     let path = confine(path.as_str().ok_or("save_to must be a path")?)?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
@@ -319,7 +334,7 @@ pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
     fn remote(&mut self, call: RemoteCall) -> Task<Message> {
-        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_service_points" | "place_service_runs" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
+        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "new_project" | "place_service_points" | "place_service_runs" | "model_run" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
         }
@@ -487,6 +502,15 @@ pub impl App {
             "modeller_options" => self.options_command(a),
             "place_service_points" => self.place_service_points(a),
             "place_service_runs" => self.place_service_runs(a),
+            "new_project" => {
+                if self.unsaved() && !flag(a, "discard").unwrap_or(false) {
+                    return Err("The open project has changes that are not saved: save it (file.save), or pass discard: true if the user says they may go".into());
+                }
+                let level = a.get("level").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(crate::app::generated_language().text("Niveau 0", "Level 0")).to_string();
+                self.new_model(&level);
+                Ok(json!({ "levels": self.document.levels().iter().map(|l| json!([l.name, l.elevation])).collect::<Vec<_>>() }))
+            }
+            "model_run" => self.run_model_commands(&a["commands"]),
             "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
@@ -617,6 +641,20 @@ pub impl App {
                 Ok(json!({ "lists": lists }))
             }
             #[cfg(not(target_arch = "wasm32"))]
+            "element_drawings" if a.get("sheets").and_then(|v| v.as_bool()).unwrap_or(false) => {
+                let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
+                let selection = a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false);
+                let only = if selection { self.selected_modelled() } else { Vec::new() };
+                if selection && only.is_empty() {
+                    return Err("nothing modelled is selected".into());
+                }
+                let whole = a.get("set").and_then(|v| v.as_bool()).unwrap_or(false);
+                let sheets = if whole { self.framed_set(language) } else { self.element_sheets(&only, language) };
+                if sheets.is_empty() {
+                    return Err("nothing to draw: element drawings are of framed systems, systems on a grid, floors, ceilings and roofs".into());
+                }
+                Ok(json!({ "sheets": sheets.iter().filter_map(|s| self.document.sheet(s)).map(|s| format!("{} {}", s.number, s.name)).collect::<Vec<_>>() }))
+            }
             "element_drawings" => {
                 let folder = a.get("folder").and_then(|v| v.as_str()).ok_or("folder is required")?;
                 let wanted = a.get("format").and_then(|v| v.as_str()).unwrap_or("pdf").to_ascii_lowercase();
@@ -677,6 +715,7 @@ pub impl App {
             "surface_patterns" => crate::remote::patterns::command(self, a),
             "construction_aids" => crate::remote::aids::command(self, a),
             "groups" => crate::remote::groups::groups(self, a),
+            "openings" => crate::remote::openings::openings(self, a),
             "reinforce" => crate::remote::groups::reinforce(self, a),
             "numbering" => crate::remote::numbering::numbering(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),
@@ -889,18 +928,23 @@ pub impl App {
         }
     }
 
+    /// The captured window, or its viewport alone: the size and the pixels.
+    fn shot_area(&self, shot: &window::Screenshot, viewport: bool) -> (u32, u32, Vec<u8>) {
+        let s = shot.scale_factor;
+        let (w, h) = (shot.size.width, shot.size.height);
+        if !viewport {
+            return (w, h, shot.rgba.to_vec());
+        }
+        let x = ((self.viewport_origin.0 * s).round().max(0.0) as u32).min(w.saturating_sub(1));
+        let y = ((self.viewport_origin.1 * s).round().max(0.0) as u32).min(h.saturating_sub(1));
+        let cw = ((self.viewport_size.0 * s).round() as u32).clamp(1, w - x);
+        let ch = ((self.viewport_size.1 * s).round() as u32).clamp(1, h - y);
+        (cw, ch, crop(&shot.rgba, w, x, y, cw, ch))
+    }
+
     fn shot_answer(&mut self, shot: &window::Screenshot, a: &Value) -> Answer {
         let viewport = a.get("area").and_then(Value::as_str).unwrap_or("viewport") != "window";
-        let s = shot.scale_factor;
-        let (mut w, mut h, mut rgba) = (shot.size.width, shot.size.height, shot.rgba.to_vec());
-        if viewport {
-            let x = ((self.viewport_origin.0 * s).round().max(0.0) as u32).min(w.saturating_sub(1));
-            let y = ((self.viewport_origin.1 * s).round().max(0.0) as u32).min(h.saturating_sub(1));
-            let cw = ((self.viewport_size.0 * s).round() as u32).clamp(1, w - x);
-            let ch = ((self.viewport_size.1 * s).round() as u32).clamp(1, h - y);
-            rgba = crop(&rgba, w, x, y, cw, ch);
-            (w, h) = (cw, ch);
-        }
+        let (mut w, mut h, mut rgba) = self.shot_area(shot, viewport);
         let max = a.get("max_size").and_then(Value::as_u64).unwrap_or(1600).clamp(64, 8192) as u32;
         if w.max(h) > max {
             let f = max as f32 / w.max(h) as f32;
@@ -1937,6 +1981,18 @@ pub impl App {
         if let Some(v) = a.get("grid_extension").and_then(Value::as_f64) {
             crate::annotations::set_grid_extension(v as f32);
         }
+        if let Some(v) = flag(a, "gizmo") {
+            self.gizmo_parts.shown = v;
+        }
+        if let Some(parts) = a.get("gizmo_parts") {
+            let g = &mut self.gizmo_parts;
+            let [x, y, z] = &mut g.rings;
+            for (key, on) in [("arrows", &mut g.arrows), ("square", &mut g.square), ("ring_x", x), ("ring_y", y), ("ring_z", z)] {
+                if let Some(v) = flag(parts, key) {
+                    *on = v;
+                }
+            }
+        }
         if let Some(v) = flag(a, "grid_heads_hidden") {
             self.grid_heads_hidden = v;
         }
@@ -2910,7 +2966,7 @@ mod tests {
         assert_eq!((hit["start"].clone(), hit["end"].clone()), (json!([-5.0, 0.0, 0.0]), json!([5.0, 0.0, 0.0])));
         assert_eq!(app.picked_grid, None);
         app.modeller.pair_edit = Some(crate::app::drawn_edit::PairEdit {
-            kind: crate::app::drawn_edit::PairKind::Trim, first: None, size: String::new(),
+            kind: crate::app::drawn_edit::PairKind::Trim, first: None, element: None, size: String::new(),
         });
         run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
         assert_eq!(app.picked_grid, None, "a trim click goes to the drawing");

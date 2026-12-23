@@ -11,6 +11,7 @@
 use crate::element::Element;
 use crate::model::Model;
 use crate::{ElementId, Refusal};
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 /// A group of elements of a model.
@@ -26,6 +27,10 @@ pub struct Group {
     pub assembly: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// The point it is moved and turned by (project coordinates, metres), when it was set by
+    /// hand; none: its middle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<DVec3>,
 }
 
 impl Model {
@@ -64,7 +69,7 @@ impl Model {
         self.groups.retain(|g| !g.members.is_empty());
         let id = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
         let name = if name.trim().is_empty() { self.next_group_name() } else { name.trim().to_string() };
-        self.groups.push(Group { id, name, members, assembly: false, mark: None });
+        self.groups.push(Group { id, name, members, assembly: false, mark: None, origin: None });
         Ok(id)
     }
 
@@ -112,6 +117,23 @@ impl Model {
         Ok(())
     }
 
+    /// Puts the origin of group `id` at `origin` (project coordinates), or back at its middle.
+    pub fn set_group_origin(&mut self, id: u64, origin: Option<DVec3>) -> Result<(), Refusal> {
+        let group = self.groups.iter_mut().find(|g| g.id == id).ok_or(Refusal::Missing)?;
+        group.origin = origin.filter(|o| o.is_finite());
+        Ok(())
+    }
+
+    /// After `moved` went through `map`: the origin of every group that moved whole goes along.
+    /// (Its connections are not moved but found again, so they do not count.)
+    pub fn group_origins_follow(&mut self, moved: &[ElementId], map: impl Fn(DVec3) -> DVec3) {
+        let joint = |m: &ElementId| self.get(*m).is_some_and(|e| matches!(e.shape, crate::element::Shape::Connection(_)));
+        let whole: Vec<u64> = self.groups.iter().filter(|g| g.origin.is_some() && g.members.iter().all(|m| moved.contains(m) || joint(m))).map(|g| g.id).collect();
+        for group in self.groups.iter_mut().filter(|g| whole.contains(&g.id)) {
+            group.origin = group.origin.map(&map);
+        }
+    }
+
     /// The mark the next assembly gets: the first of A1, A2, ... no assembly has.
     pub fn next_assembly_mark(&self) -> String {
         let taken = |mark: &str| self.groups.iter().any(|g| g.mark.as_deref() == Some(mark));
@@ -143,17 +165,19 @@ impl Model {
 
     /// After elements were copied (`copies`: each source with its copy): every group all of
     /// whose members were copied gets a twin of the copies, under its name; an assembly's twin
-    /// is an assembly with the next mark. The new groups.
+    /// is an assembly with the next mark. Its origin is still where the source has it. The new
+    /// groups.
     pub fn groups_copied(&mut self, copies: &[(ElementId, ElementId)]) -> Vec<u64> {
         let copy_of = |id: &ElementId| copies.iter().find(|(from, _)| from == id).map(|(_, to)| *to);
-        let twins: Vec<(String, bool, Vec<ElementId>)> = self
+        let twins: Vec<(String, bool, Option<DVec3>, Vec<ElementId>)> = self
             .groups
             .iter()
-            .filter_map(|g| Some((g.name.clone(), g.assembly, g.members.iter().map(copy_of).collect::<Option<Vec<_>>>()?)))
+            .filter_map(|g| Some((g.name.clone(), g.assembly, g.origin, g.members.iter().map(copy_of).collect::<Option<Vec<_>>>()?)))
             .collect();
         let mut made = Vec::new();
-        for (name, assembly, members) in twins {
+        for (name, assembly, origin, members) in twins {
             let Ok(id) = self.add_group(&name, &members) else { continue };
+            let _ = self.set_group_origin(id, origin);
             if assembly {
                 let _ = self.set_assembly(id, true);
             }
@@ -280,10 +304,10 @@ mod tests {
     fn a_group_read_from_a_file_keeps_what_the_model_has_of_it() {
         let mut m = Model::new(TileGrid::default());
         let (a, b) = (wall(&mut m, 0.0), wall(&mut m, 2.0));
-        m.insert_group(Group { id: 7, name: "Hull".into(), members: vec![a, ElementId(50)], assembly: true, mark: Some("A1".into()) });
+        m.insert_group(Group { id: 7, name: "Hull".into(), members: vec![a, ElementId(50)], assembly: true, mark: Some("A1".into()), origin: None });
         // the same id and the same mark again: it gets its own
-        m.insert_group(Group { id: 7, name: "Deck".into(), members: vec![b], assembly: true, mark: Some("A1".into()) });
-        m.insert_group(Group { id: 9, name: "Nothing".into(), members: vec![ElementId(51)], assembly: false, mark: None });
+        m.insert_group(Group { id: 7, name: "Deck".into(), members: vec![b], assembly: true, mark: Some("A1".into()), origin: None });
+        m.insert_group(Group { id: 9, name: "Nothing".into(), members: vec![ElementId(51)], assembly: false, mark: None, origin: None });
         let said: Vec<_> = m.groups().iter().map(|g| (g.id, g.name.as_str(), g.members.clone(), g.mark.as_deref())).collect();
         assert_eq!(said, [(7, "Hull", vec![a], Some("A1")), (8, "Deck", vec![b], Some("A2"))]);
         // written and read again it is the same model

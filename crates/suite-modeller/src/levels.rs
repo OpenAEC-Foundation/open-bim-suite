@@ -18,6 +18,7 @@ use bim_core::element::PlanarForm;
 use bim_core::{Element, Shape};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::a11y::{self, Node, Role};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Color, Element as Widget, Fill};
 use openaec_ui::Language;
@@ -122,6 +123,7 @@ pub impl App {
                     services.push(lifted);
                     continue;
                 }
+                lifted.tilt = crate::transform::carried(&e, &crate::transform::Map::Shift(glam::DVec3::Z * dz));
                 lifted.id = e.id;
                 model.replace(lifted).map_err(LevelEditError::Element)?;
                 moved.push(e.id);
@@ -167,16 +169,16 @@ pub impl App {
     }
 
     /// The form of the level at `path` when it is the one being edited.
-    fn level_edit_form(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn level_edit_form(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let form = self.modeller.level_edit.as_ref().filter(|f| f.level == path && self.levels_editable())?;
         let send = |m: LevelEditMessage| Message::LevelEdit(m);
         let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
         let mut fields = column![
             text(l.text("Niveau bewerken", "Edit level")).size(12).font(FONT_BOLD),
             label(l.text("Naam", "Name")),
-            text_input("", &form.name).on_input(move |s| send(LevelEditMessage::Name(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]),
+            a11y::node(text_input("", &form.name).on_input(move |s| send(LevelEditMessage::Name(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Naam bouwlaag", "Level name")).value(form.name.clone())),
             label(l.text("Hoogte (m)", "Elevation (m)")),
-            text_input("0.000", &form.elevation).on_input(move |s| send(LevelEditMessage::Elevation(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]),
+            a11y::node(text_input("0.000", &form.elevation).on_input(move |s| send(LevelEditMessage::Elevation(s))).on_submit(send(LevelEditMessage::Apply)).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Bouwlaaghoogte", "Level elevation")).value(form.elevation.clone())),
         ]
         .spacing(4);
         if let Some(error) = form.error {

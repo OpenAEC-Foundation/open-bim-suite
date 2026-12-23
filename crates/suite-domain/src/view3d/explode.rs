@@ -135,8 +135,9 @@ impl ExplodeIndex {
         Self::rebuild(model, None)
     }
 
-    /// Reuse each unchanged layer independently. Reassign its vertices if
-    /// an earlier edit shifted the unit numbers, keeping the run bounds.
+    /// Reuse each unchanged layer independently, keeping its run bounds. A unit that stays keeps
+    /// its number, so an element more or less leaves the vertices of the other layers as they are
+    /// (the numbers of what went are given out again).
     pub fn rebuild(model: &Model, previous: Option<(&Model, &Self)>) -> Self {
         let previous = previous.filter(|(old,index)| old.id == index.model_id);
         let mut run_bounds = Vec::with_capacity(model.layers.len());
@@ -149,6 +150,32 @@ impl ExplodeIndex {
         let mut vertex_units = Vec::with_capacity(model.layers.len());
         let mut owners: Vec<Option<UnitOwner>> = vec![None];
         let mut rest_units = Vec::with_capacity(model.layers.len());
+        // the numbers of what is still there; those left over, lowest last
+        let mut spare: Vec<u32> = Vec::new();
+        let numbered = previous.filter(|(old, _)| old.structural.is_empty() && model.structural.is_empty()).map(|(_, index)| index);
+        if let Some(index) = numbered {
+            elements.resize(index.owners.len(), None);
+            owners.resize(index.owners.len(), None);
+            for &(id, _, count) in model.layers.iter().flat_map(|l| &l.elements) {
+                if let Some(&unit) = index.element_units.get(&id).filter(|_| count > 0) {
+                    elements[unit as usize] = Some(id);
+                    owners[unit as usize] = Some(UnitOwner::Element(id));
+                    element_units.insert(id, unit);
+                }
+            }
+            let kept_rest: Vec<u32> = index.rest_units.iter().take(model.layers.len()).flatten().copied().collect();
+            spare.extend((1..index.owners.len() as u32).rev().filter(|u| owners[*u as usize].is_none() && !kept_rest.contains(u)));
+        }
+        let mut new_unit = |elements: &mut Vec<Option<u64>>, owners: &mut Vec<Option<UnitOwner>>, id: Option<u64>, owner: UnitOwner| {
+            let unit = spare.pop().unwrap_or(elements.len() as u32);
+            if unit as usize == elements.len() {
+                elements.push(None);
+                owners.push(None);
+            }
+            elements[unit as usize] = id;
+            owners[unit as usize] = Some(owner);
+            unit
+        };
         for (l, layer) in model.layers.iter().enumerate() {
             let cached = previous.filter(|(old,_)| old.layers.get(l).is_some_and(|other| {
                 old.layers.shared_with(l, &model.layers) || other.elements == layer.elements && other.indices == layer.indices
@@ -177,15 +204,13 @@ impl ExplodeIndex {
                     continue;
                 };
                 let unit = match element {
-                    Some(id) => *element_units.entry(id).or_insert_with(|| {
-                        elements.push(Some(id));
-                        owners.push(Some(UnitOwner::Element(id)));
-                        elements.len() as u32 - 1
-                    }),
-                    None => *rest.get_or_insert_with(|| {
-                        elements.push(None);
-                        owners.push(Some(UnitOwner::LayerRest(l)));
-                        elements.len() as u32 - 1
+                    Some(id) => *element_units.entry(id).or_insert_with(|| new_unit(&mut elements, &mut owners, Some(id), UnitOwner::Element(id))),
+                    None => *rest.get_or_insert_with(|| match numbered.and_then(|i| i.rest_units.get(l).copied().flatten()) {
+                        Some(unit) => {
+                            owners[unit as usize] = Some(UnitOwner::LayerRest(l));
+                            unit
+                        }
+                        None => new_unit(&mut elements, &mut owners, None, UnitOwner::LayerRest(l)),
                     }),
                 };
                 bounds.resize(elements.len(), Bounds::empty());
@@ -224,6 +249,7 @@ impl ExplodeIndex {
             vertex_units.push(units);
             rest_units.push(rest);
         }
+        bounds.resize(elements.len(), Bounds::empty());
         // structural units, after the layers: a member drawn as a solid keeps its triangles' unit
         let mut structural = HashMap::new();
         for (id, b) in model.structural_index.unit_bounds(&model.structural, &model.origins) {

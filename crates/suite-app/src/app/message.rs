@@ -205,6 +205,13 @@ pub enum Message {
     PlaceOnSheet(Arc<str>, Arc<str>),
     /// Move a placed view: sheet, its index on the sheet, its new middle (paper metres).
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
+    /// The same while it is dragged: one for every move of the pointer, one step together.
+    DragOnSheet(Arc<str>, usize, [f64; 2]),
+    /// Move the title of a placed view: sheet, the view's index on it, how far from its place
+    /// under the view (paper metres).
+    MoveTitle(Arc<str>, usize, [f64; 2]),
+    /// Give the title of a placed view a type, by name.
+    SetTitleType(Arc<str>, usize, String),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
     /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
@@ -262,6 +269,10 @@ pub enum Message {
     LevelCopyCancel,
     /// The wording typed for the next text, or for the picked one.
     NoteText(String),
+    /// Type into a text of the view shown where it stands (its index): a double click on it.
+    EditNote(usize),
+    /// The text typed into where it stands is done: Enter.
+    NoteEditDone,
     /// Put a text on a view: the view, the point of its drawing, the wording.
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.
@@ -287,6 +298,12 @@ pub enum Message {
     PairSize(String),
     /// Put the picked dimension on the other side of what it measures.
     FlipDimension,
+    /// The line of a dimension of a view moves by this; what it measures stays.
+    ShiftDimensionLine(Arc<str>, usize, [f64; 2]),
+    /// A point a dimension of a view measures (its place among them) goes there.
+    MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
+    /// A dimension of a view holds on to the model where its points lie, or lets go of it.
+    HoldDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
@@ -300,6 +317,12 @@ pub enum Message {
     StandardDimensions(Arc<str>),
     /// Lay a drawing on a level (its path): asks for the file.
     AddUnderlay(Arc<str>),
+    /// Insert: ask for an image to lay on the floor plan shown, or a drawing for under its level.
+    InsertImage,
+    /// The image picked was read: the floor plan it goes on and its bytes.
+    ImageRead(Arc<str>, Vec<u8>),
+    /// Image `k` of a floor plan lies in this rectangle now: dragged, or sized by a corner.
+    PlaceImage(Arc<str>, usize, [[f64; 2]; 2]),
     /// A drawing (its name) read to lay on a level (its path): its lines and how many entities it
     /// left out, or why not.
     UnderlayRead(Arc<str>, String, underlays::UnderlayRead),
@@ -330,7 +353,15 @@ pub enum Message {
     AnalysisScaleDone,
     ToggleGridHeadsHidden,
     ToggleGridDims,
+    /// Crop the view shown to its frame, or show all of it again.
+    ToggleCropView,
+    /// The frame of the view's crop stands in its tab, or not.
+    ToggleCropShown,
     ToggleLevels3d,
+    /// The drawings show with thin lines, or with the widths they have on paper.
+    ToggleThinLines,
+    /// The gizmo of a selection, or a part of it, shows or not.
+    ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
     /// A parallel view cuts the model at the eye, or not.
     ToggleFrontCut,
     /// Open or close the bar's Export button.
@@ -368,6 +399,10 @@ pub enum Message {
     RemoveSection(Arc<str>),
     /// Make the four elevations of the model, named so (north, east, south, west).
     MakeElevations([&'static str; 4]),
+    /// Makes an isometric view of the model, named with this word, and opens it.
+    NewIsometric(&'static str),
+    /// Turns an isometric view (its path) so that it looks from this corner (0 to 3).
+    IsometricFrom(Arc<str>, usize),
     /// Make a section along a line drawn on a floor plan (plan x, y), named after this word.
     NewSection([f64; 2], [f64; 2], &'static str),
     /// Switch the section tool of the sheets on or off.
@@ -475,6 +510,10 @@ pub enum Message {
     IsolateSelection,
     /// Show every element that Hide or Isolate hid.
     ShowAllElements,
+    /// Reveal hidden elements on or off: what is hidden shows in one colour, the rest faint.
+    ToggleRevealHidden,
+    /// The selected elements show again in the view (while hidden ones are revealed).
+    UnhideSelection,
     /// An item of the right-click menu; the menu closes.
     ContextMenu(MenuItem),
     /// A click beside the right-click menu: it closes.
@@ -499,6 +538,11 @@ pub enum Message {
     LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
+    /// Join the whole steel frame: the connection that fits wherever its steel members meet and
+    /// none joins them yet (see `bim_core::frame_joints`).
+    ConnectFrame,
+    /// The connectors of the catalogue: their list, and one picked from it.
+    Connector(crate::app::kinds::modeller::connectors::ConnectorMessage),
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.
     Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.
@@ -531,6 +575,8 @@ pub enum Message {
     DimensionReference(crate::app::kinds::modeller::base::DimensionReference),
     /// Enter or the right button: the chain being made is done.
     EndDimensionChain,
+    /// The dimension tool measures along the line between its points (aligned), or level and plumb (linear).
+    DimensionAligned(bool),
     /// A field of a temporary dimension in the Modeller.
     TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.
@@ -576,6 +622,19 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The System tool (named) with the types of a group of building systems, or off when it is
+    /// on with that group. The curtain wall is a group as the others are.
+    SystemTool(bim_library::SystemGroup, &'static str),
+    /// The Ramp button: two clicks draw a ramp from the level worked on up to the next.
+    RampTool,
+    /// The Ceiling button: the sketch of a new ceiling, named this.
+    CeilingTool(&'static str),
+    /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.
+    CeilingRoomTool,
+    /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
+    SplitTool,
+    /// Cut line `k` drawn on a view in two at this point of its drawing.
+    SplitLine(Arc<str>, usize, [f64; 2]),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// Draws the face of a free body on the work plane with this tool, or stops it when it is on.
@@ -623,8 +682,16 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Makes the element's drawing on this sheet again from the model.
+    RemakeDrawing(Arc<str>, Language),
+    /// Something the properties of an opening, or of the door or window it is made for, send.
+    Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
+    /// Give the selected wall cages round its openings instead of nets (true), or nets again.
+    Cages(bool),
+    /// Give every wall as the selected one the reinforcement it has.
+    ReinforceEqual,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.
@@ -640,6 +707,10 @@ pub enum Message {
     SetDivision(bim_core::Division),
     /// The element drawings of the selected system: ask for a folder, then write them there.
     ElementDrawings(openaec_ui::Language),
+    /// The same drawings on sheets of the project.
+    ElementSheets(openaec_ui::Language),
+    /// The whole drawing set of the project's framed building on sheets.
+    FramedSet(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
     Top(crate::app::kinds::modeller::tops::TopMessage),
@@ -687,6 +758,12 @@ pub enum Message {
     SwapJoin,
     /// Give the selected join of planar elements (walls, slabs) another edge finish.
     JoinFinish(bim_core::EdgeFinish),
+    /// Give the selected join of walls a gap of this width, or none.
+    JoinGap(Option<f64>),
+    /// Whether the end that stops at a gap is square to its own wall.
+    JoinSquareEnd(bool),
+    /// Whether the gap of the selected join is filled.
+    JoinFilled(bool),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
     JoinPlanes(&'static str),
     /// Join the three or more walls selected where they meet: the first picked runs through, the
@@ -710,6 +787,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// The agents seen at work.
+    Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,
 }
 

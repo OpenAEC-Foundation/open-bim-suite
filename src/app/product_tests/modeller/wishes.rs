@@ -39,6 +39,16 @@ fn grouped() -> App {
     app
 }
 
+/// The project written to a file and read again.
+pub(super) fn round_trip(app: &App) -> App {
+    let scene = app.model.clone().unwrap();
+    let bytes = crate::export::to_bytes(&scene, &app.document, "walls.ifcx").expect("IFCX");
+    let source = crate::loaders::Source::Bytes { name: "walls.ifcx".into(), data: std::sync::Arc::new(bytes) };
+    let mut back = App::default();
+    back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back")));
+    back
+}
+
 fn starts(app: &App) -> Vec<DVec3> {
     WALLS.iter().map(|id| app.modeller.model.get(*id).unwrap().shape_in_project(&app.modeller.model.grid).placement().unwrap()).collect()
 }
@@ -61,7 +71,7 @@ fn number(app: &mut App, message: NumberingMessage) {
 fn the_bars_are_a_layer_of_their_own_apart_from_the_concrete() {
     let mut app = two_walls();
     let mut wall = app.modeller.model.get(WALLS[0]).unwrap().clone();
-    wall.nets = Some(Nets { cover: None, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None });
+    wall.nets = Some(Nets { cover: None, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
     app.modeller.model.replace(wall).unwrap();
     app.show_modelled();
     let (bars, walls) = (layer(&app, "IfcReinforcingBar"), layer(&app, "IfcWall"));
@@ -143,9 +153,12 @@ fn the_drawings_of_an_assembly_stand_apart_and_the_model_in_3d_is_always_listed(
     let (views, assemblies) = (at("Views and sheets"), at("Assemblies"));
     assert!(rows[views..assemblies].iter().any(|r| r.label == "Model in 3D"));
     let paths = |rows: &[suite_modeller::explorer::ExplorerRow]| rows.iter().filter(|r| matches!(r.on_click, ExplorerMessage::View(_) | ExplorerMessage::Sheet(_))).count();
-    // a plan, two sections and the sheet of it, and none of them among the views of the model
-    assert_eq!(paths(&rows[assemblies..]), 4);
-    assert_eq!(paths(&rows[views..assemblies]), app.document.plans().len() - 1);
+    // the views, tables and two sheets of it, and none of them among the views of the model
+    let (plans, sections, sheets) = (app.document.plans(), app.document.sections(), app.document.sheets());
+    let own = |path: &str| app.document.view_presentation(path)["assembly"].as_u64() == Some(id);
+    let of_it = plans.iter().filter(|v| own(&v.path)).count() + sections.iter().filter(|s| own(&s.path)).count() + sheets.len();
+    assert_eq!((paths(&rows[assemblies..]), sheets.len()), (of_it, 2));
+    assert_eq!(paths(&rows[views..assemblies]), plans.iter().filter(|v| !own(&v.path)).count());
 }
 
 #[test]
@@ -199,11 +212,7 @@ fn walls_are_numbered_from_the_pane_after_a_preview_and_the_numbering_is_kept() 
     let _ = app.update(Message::Redo);
     number(&mut app, NumberingMessage::Save);
     // the file has the marks and the numbering
-    let scene = app.model.clone().unwrap();
-    let bytes = crate::export::to_bytes(&scene, &app.document, "walls.ifcx").expect("IFCX");
-    let source = crate::loaders::Source::Bytes { name: "walls.ifcx".into(), data: std::sync::Arc::new(bytes) };
-    let mut back = App::default();
-    back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back")));
+    let back = round_trip(&app);
     assert_eq!(marks(&back), marks(&app));
     assert_eq!(back.modeller.model.numberings(), app.modeller.model.numberings());
     assert_eq!(back.modeller.model.numberings().len(), 1);
@@ -389,4 +398,162 @@ fn the_mouse_drags_the_grip_at_an_end_of_the_level_picked() {
     assert!(right(&app) > before + 0.5, "{before} {}", right(&app));
     let _ = app.update(Message::Undo);
     assert_eq!(right(&app), before);
+}
+
+/// Every corner of what the kernel makes of `ids`, in the project.
+fn corners(app: &App, ids: &[ElementId]) -> Vec<DVec3> {
+    let model = &app.modeller.model;
+    ids.iter().flat_map(|id| model.evaluate(*id).unwrap()).flat_map(|part| {
+        let origin = model.grid.origin(part.tile);
+        part.solid.positions.into_iter().map(move |p| p + origin)
+    }).collect()
+}
+
+fn alike(a: &[DVec3], b: &[DVec3]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.distance(*b) < 1e-6)
+}
+
+fn turn_group(app: &mut App, axis: &str, degrees: f64) {
+    crate::remote::groups::groups(app, &serde_json::json!({ "action": "turn", "group": 1, "axis": axis, "degrees": degrees })).unwrap();
+    let picked = app.selected_modelled();
+    assert!(WALLS.iter().all(|w| picked.contains(w)), "still picked: {picked:?}");
+    app.keep_model_history();
+}
+
+#[test]
+fn a_group_turns_about_x_and_y_by_the_rings() {
+    use crate::app::kinds::modeller::gizmo::Part;
+    for (k, u, v) in [(0, DVec3::Y, DVec3::Z), (1, DVec3::Z, DVec3::X)] {
+        let mut app = grouped();
+        // (from above the rings about x and y are seen as lines)
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Iso);
+        let before = corners(&app, &WALLS);
+        let middle = app.gizmo_at().expect("a gizmo");
+        assert_eq!(app.gizmo_overlay(iced::Color::BLACK).unwrap().rings, [true; 3]);
+        let _ = app.update(Message::Gizmo(GizmoEvent::Press(Part::Ring(k))));
+        for at in [middle + u, middle + v] {
+            let (x, y) = app.on_screen(at, 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Gizmo(GizmoEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
+        }
+        let _ = app.update(Message::Gizmo(GizmoEvent::Release));
+        let turned = corners(&app, &WALLS);
+        let quarter = glam::DQuat::from_axis_angle([DVec3::X, DVec3::Y][k], std::f64::consts::FRAC_PI_2);
+        let expected: Vec<DVec3> = before.iter().map(|p| middle + quarter * (*p - middle)).collect();
+        assert!(turned.iter().zip(&expected).all(|(a, b)| a.distance(*b) < 1e-3), "about axis {k}: {:?} {:?}", turned[0], expected[0]);
+        // the group stands elsewhere now: a move and a turn about z bring it along as it lies
+        app.transform_elements(&WALLS, &suite_modeller::transform::Map::Shift(DVec3::new(1.0, 2.0, 3.0)), false);
+        app.keep_model_history();
+        let shifted: Vec<DVec3> = turned.iter().map(|p| *p + DVec3::new(1.0, 2.0, 3.0)).collect();
+        assert!(alike(&corners(&app, &WALLS), &shifted));
+        app.transform_elements(&WALLS, &suite_modeller::transform::Map::turn(DVec3::Z, DVec3::ZERO, 0.5), false);
+        app.keep_model_history();
+        let round: Vec<DVec3> = shifted.iter().map(|p| glam::DQuat::from_rotation_z(0.5) * *p).collect();
+        assert!(alike(&corners(&app, &WALLS), &round));
+        for _ in 0..3 {
+            let _ = app.update(Message::Undo);
+        }
+        assert_eq!(corners(&app, &WALLS), before, "each one step back");
+    }
+}
+
+#[test]
+fn a_tilted_group_is_kept_in_the_file_copied_and_brought_back_upright() {
+    let mut app = grouped();
+    let before = corners(&app, &WALLS);
+    turn_group(&mut app, "x", 90.0);
+    let tilted = corners(&app, &WALLS);
+    let mut back = round_trip(&app);
+    back.modeller.in_modeller = true;
+    assert!(alike(&corners(&back, &WALLS), &tilted), "as saved");
+    let by = DVec3::new(10.0, 0.0, 0.0);
+    let copies = app.transform_elements(&WALLS, &suite_modeller::transform::Map::Shift(by), true);
+    assert!(alike(&corners(&app, &copies), &tilted.iter().map(|p| *p + by).collect::<Vec<_>>()));
+    turn_group(&mut app, "x", -90.0);
+    assert!(alike(&corners(&app, &WALLS), &before), "back upright");
+    assert!(WALLS.iter().all(|id| app.modeller.model.get(*id).unwrap().tilt.is_none()));
+}
+
+#[test]
+fn what_is_joined_and_cast_in_tilts_along() {
+    let mut app = grouped();
+    let door = {
+        let shape = bim_core::Shape::Point(bim_core::PointDef { at: DVec3::new(2.0, 0.0, 0.0), rotation: 0.0, size: DVec3::new(0.9, 0.1, 2.1), opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() });
+        app.add_element("Door", None, shape).unwrap()
+    };
+    app.keep_model_history();
+    let volume = |app: &App| app.modeller.model.evaluate(WALLS[0]).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    let with_hole = volume(&app);
+    turn_group(&mut app, "y", 30.0);
+    assert!((volume(&app) - with_hole).abs() < 1e-9, "the hole stays in the wall");
+    let model = &app.modeller.model;
+    assert_eq!(model.get(door).unwrap().tilt, model.get(WALLS[0]).unwrap().tilt, "the door went with its wall");
+    // a column among walls is tilted with them, by itself it runs another way
+    let id = column(&mut app);
+    app.transform_elements(&[id], &suite_modeller::transform::Map::turn(DVec3::X, DVec3::ZERO, 0.4), false);
+    assert!(app.modeller.model.get(id).unwrap().tilt.is_none());
+    app.transform_elements(&[id, WALLS[1]], &suite_modeller::transform::Map::turn(DVec3::X, DVec3::ZERO, 0.4), false);
+    assert!(app.modeller.model.get(id).unwrap().tilt.is_some());
+}
+
+#[test]
+fn the_parts_of_the_gizmo_are_switched() {
+    use crate::app::kinds::modeller::gizmo::GizmoSwitch;
+    let mut app = grouped();
+    let size = iced::Size::new(1000.0, 800.0);
+    let _ = app.update(Message::ToggleGizmo(GizmoSwitch::Ring(0)));
+    let _ = app.update(Message::ToggleGizmo(GizmoSwitch::Arrows));
+    let shown = app.gizmo_overlay(iced::Color::BLACK).unwrap();
+    assert_eq!((shown.rings, shown.square), ([false, true, true], true));
+    assert!(shown.ring(size, 0).is_empty() && !shown.ring(size, 2).is_empty());
+    assert!(shown.tips(size).unwrap().1.iter().all(Option::is_none));
+    // set for the program: another project has it too
+    assert_eq!(app.new_project().gizmo_parts, app.gizmo_parts);
+    let _ = app.update(Message::ToggleGizmo(GizmoSwitch::Shown));
+    assert!(app.gizmo_overlay(iced::Color::BLACK).is_none());
+}
+
+#[test]
+fn the_origin_of_a_group_is_moved_and_goes_along() {
+    use crate::app::kinds::modeller::explorer::{ExplorerMessage, GroupMessage};
+    use crate::app::kinds::modeller::gizmo::Part;
+    let mut app = grouped();
+    let before = corners(&app, &WALLS);
+    let middle = app.gizmo_at().unwrap();
+    let start = |app: &mut App| { let _ = app.update(Message::Explorer(ExplorerMessage::Group(GroupMessage::MoveOrigin(1)))); };
+    // a click on a corner of the group
+    start(&mut app);
+    let corner = *before.iter().max_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+    let (x, y) = app.on_screen(corner, 1000.0, 800.0).unwrap();
+    let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+    let origin = |app: &App| app.modeller.model.group(1).unwrap().origin;
+    let set = origin(&app).expect("an origin");
+    assert!(before.iter().any(|p| p.distance(set) < 1e-4), "on a corner: {set}");
+    assert_eq!(app.gizmo_at(), Some(set));
+    assert_eq!(corners(&app, &WALLS), before, "the group stays");
+    let _ = app.update(Message::Undo);
+    assert_eq!(origin(&app), None, "one step back");
+    let _ = app.update(Message::Redo);
+    // an arrow takes it along its axis
+    app.select_modelled_group(&WALLS);
+    start(&mut app);
+    let _ = app.update(Message::Gizmo(GizmoEvent::Press(Part::Arrow(0))));
+    for at in [set, set + DVec3::X] {
+        let (x, y) = app.on_screen(at, 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Gizmo(GizmoEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
+    }
+    let _ = app.update(Message::Gizmo(GizmoEvent::Release));
+    let along = origin(&app).unwrap();
+    assert!((along - set - DVec3::X).length() < 0.02, "{along} {set}");
+    assert_eq!(corners(&app, &WALLS), before);
+    // the group moved takes it along, turned it stands still; a copy has its own; it is saved
+    app.transform_elements(&WALLS, &suite_modeller::transform::Map::Shift(DVec3::Y), false);
+    assert!(origin(&app).unwrap().distance(along + DVec3::Y) < 1e-9);
+    turn_group(&mut app, "x", 90.0);
+    assert!(origin(&app).unwrap().distance(along + DVec3::Y) < 1e-9);
+    assert_eq!(round_trip(&app).modeller.model.group(1).unwrap().origin, origin(&app));
+    app.transform_elements(&WALLS, &suite_modeller::transform::Map::Shift(DVec3::Z), true);
+    assert!(app.modeller.model.groups()[1].origin.unwrap().distance(along + DVec3::Y + DVec3::Z) < 1e-9);
+    let _ = app.update(Message::Explorer(ExplorerMessage::Group(GroupMessage::ResetOrigin(1))));
+    assert_eq!(origin(&app), None);
+    let _ = middle;
 }

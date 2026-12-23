@@ -13,7 +13,8 @@
 //! at once. A template of another library is taken into the project as a copy.
 //!
 //! A rule is added (it is tried last, so it changes nothing until it is set and moved up) and
-//! the IFC classes it takes are typed between commas.
+//! the IFC classes it takes are typed between commas, with a property they must have: so bars of
+//! one diameter or kind get a colour of their own ("Diameter = 16", "Kind = stirrup").
 //!
 //! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
 //! of the Modeller that follows one.
@@ -66,6 +67,11 @@ fn own_of<'a>(app: &'a mut App, picked: Option<&str>) -> Option<&'a mut ViewTemp
 
 /// The classes a pane shows the look of: what a Dutch plan has, and what a phase adds.
 const SAMPLES: [&str; 8] = ["IfcWall", "IfcSlab", "IfcDoor", "IfcSpace", "IfcMember", "IfcFurniture", "IfcDuctSegment", "IfcGridAxis"];
+
+/// The property a rule asks, as it is typed.
+fn asked((key, value): &(String, String)) -> String {
+    if value.is_empty() { key.clone() } else { format!("{key} = {value}") }
+}
 
 fn detail_name(detail: Detail, l: Language) -> &'static str {
     match detail {
@@ -138,6 +144,19 @@ pub impl App {
                                 template.scale = scale;
                             }
                         }
+                        Field::Address => {
+                            if let Some(sheet) = &mut template.sheet {
+                                sheet.address = typed.trim().to_string();
+                            }
+                        }
+                        // taken once every word is a part; until then it stays as typed
+                        Field::Sheet if typed.trim().is_empty() => template.sheet = None,
+                        Field::Sheet => {
+                            if let Some(rows) = bim_library::template::SheetLayout::rows_of(&typed) {
+                                let usual = bim_library::template::SheetLayout { chains: true, ..Default::default() };
+                                template.sheet.get_or_insert(usual).rows = rows;
+                            }
+                        }
                     }
                     self.view_template_view.typing = Some((field, typed));
                 }
@@ -153,6 +172,15 @@ pub impl App {
                         Flag::Dimensions => template.dimensions = on,
                         Flag::Levels => template.levels = on,
                         Flag::Hatched => template.otherwise.hatched = Some(on),
+                        Flag::Chains | Flag::LabelBars | Flag::LabelCastIn => {
+                            if let Some(sheet) = &mut template.sheet {
+                                match flag {
+                                    Flag::Chains => sheet.chains = on,
+                                    Flag::LabelBars => sheet.label_bars = on,
+                                    _ => sheet.label_cast_in = on,
+                                }
+                            }
+                        }
                         Flag::Shown(rule) => {
                             if let Some(rule) = template.rules.iter_mut().find(|r| r.key == rule) {
                                 rule.look.hidden = !on;
@@ -226,6 +254,13 @@ pub impl App {
                 if let Some(of) = own_of(self, picked).and_then(|template| template.rules.iter_mut().find(|r| r.key == rule)) {
                     of.filter.classes = bim_library::annotate::list(&typed);
                     self.view_template_view.classes = Some((rule, typed));
+                }
+            }
+            ViewTemplateMessage::Property(rule, typed) => {
+                if let Some(of) = own_of(self, picked).and_then(|template| template.rules.iter_mut().find(|r| r.key == rule)) {
+                    let (key, value) = typed.split_once('=').unwrap_or((&typed, ""));
+                    of.filter.property = Some((key.trim().to_string(), value.trim().to_string())).filter(|(key, _)| !key.is_empty());
+                    self.view_template_view.property = Some((rule, typed));
                 }
             }
         }
@@ -323,9 +358,27 @@ pub impl App {
             let copy = l.text("Kopieer naar het project", "Copy to the project");
             pane = pane.push(button(text(copy).size(12)).padding([5, 10]).style(move |_, s| p.primary_button(s)).on_press(message(ViewTemplateMessage::Copy(template.key.clone()))));
         }
+        // the sheet of a piece drawn by it: what stands on it, in rows from the top down
+        let words = template.sheet.as_ref().map(|s| s.text(lang)).unwrap_or_default();
+        if project {
+            pane = pane.push(caption(l.text("Blad van een element (rijen met /)", "Sheet of a piece (rows with /)")));
+            let typed = self.view_template_view.typing.as_ref().filter(|(f, _)| *f == Field::Sheet).map_or(words, |(_, typed)| typed.clone());
+            pane = pane.push(text_input(l.text("plattegrond, isometrie / langsdoorsnede", "plan, isometric view / long section"), &typed).on_input(|typed| Message::ViewTemplate(ViewTemplateMessage::Typed(Field::Sheet, typed))).size(12).padding([3, 6]));
+            if let Some(sheet) = &template.sheet {
+                if sheet.rows.iter().flatten().any(|p| *p == bim_library::template::SheetPart::Code) {
+                    pane = pane.push(caption(l.text("QR-code opent (leeg: de gegevens zelf)", "QR code opens (empty: the data itself)")));
+                    pane = pane.push(text_input("https://…/{project}/{element}", &sheet.address).on_input(|typed| Message::ViewTemplate(ViewTemplateMessage::Typed(Field::Address, typed))).size(12).padding([3, 6]));
+                }
+                pane = pane.push(tick(l.text("maatketens", "chains of dimensions"), sheet.chains, Flag::Chains));
+                pane = pane.push(tick(l.text("wapening labelen", "label the reinforcement"), sheet.label_bars, Flag::LabelBars));
+                pane = pane.push(tick(l.text("instortvoorzieningen labelen", "label what is cast in"), sheet.label_cast_in, Flag::LabelCastIn));
+            }
+        } else if template.sheet.is_some() {
+            pane = pane.push(line(format!("{}: {words}", l.text("Blad van een element", "Sheet of a piece"))));
+        }
         pane = pane.push(caption(l.text("Regels, in volgorde", "Rules, in order")));
         for (k, rule) in template.rules.iter().enumerate() {
-            pane = pane.push(named(format!("{}. {}", k + 1, rule.names.get(lang)))).push(line(format!("{} → {}", rule.filter.classes.join(", "), look_line(&rule.look, l))));
+            pane = pane.push(named(format!("{}. {}", k + 1, rule.names.get(lang)))).push(line(format!("{} → {}", rule.filter.classes.iter().cloned().chain(rule.filter.property.as_ref().map(asked)).collect::<Vec<_>>().join(", "), look_line(&rule.look, l))));
             if project {
                 let key = rule.key.clone();
                 let choices = details(l.text("detail volgens schaal", "detail by the scale"));
@@ -335,6 +388,9 @@ pub impl App {
                 let typed = self.view_template_view.classes.as_ref().filter(|(of, _)| *of == key).map_or_else(|| rule.filter.classes.join(", "), |(_, typed)| typed.clone());
                 let classes_key = key.clone();
                 pane = pane.push(text_input("IfcWall, IfcSlab", &typed).on_input(move |typed| Message::ViewTemplate(ViewTemplateMessage::Classes(classes_key.clone(), typed))).size(12).padding([2, 6]));
+                let typed = self.view_template_view.property.as_ref().filter(|(of, _)| *of == key).map_or_else(|| rule.filter.property.as_ref().map(asked).unwrap_or_default(), |(_, typed)| typed.clone());
+                let property_key = key.clone();
+                pane = pane.push(caption(l.text("Met eigenschap", "With property"))).push(text_input(l.text("Diameter = 16, of Soort = beugel", "Diameter = 16, or Kind = stirrup"), &typed).on_input(move |typed| Message::ViewTemplate(ViewTemplateMessage::Property(property_key.clone(), typed))).size(12).padding([2, 6]));
                 // the pens of the drawing standard for what is cut and what is seen, and a colour of its own
                 let pens = |slot: PenSlot, now: &Option<String>, label: &'static str| {
                     let choices: Vec<Choice<Option<String>>> = std::iter::once(Choice { value: None, label: l.text("pen van de tekeningsoort", "pen of the kind of drawing").to_string() }).chain(self.standard.pens.iter().map(|pen| Choice { value: Some(pen.key.clone()), label: format!("{} · {} mm", pen.names.get(lang), pen.width) })).collect();

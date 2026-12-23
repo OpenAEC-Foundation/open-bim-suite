@@ -34,6 +34,7 @@ impl App {
         Some(match self.document.section(path)?.kind {
             SectionKind::Section => (View::Section, "section"),
             SectionKind::Elevation => (View::Elevation, "elevation"),
+            SectionKind::Isometric => (View::Model, "model"),
         })
     }
 
@@ -73,6 +74,10 @@ impl App {
         rules.cut.width = width("cut_mm", rules.cut.width);
         rules.beyond.width = width("beyond_mm", rules.beyond.width);
         rules.hatched = style["hatched"].as_bool().unwrap_or(rules.hatched);
+        // in the office's layout grid lines and levels are blue
+        if self.document.view_presentation(path)["workshop"].is_object() {
+            rules.grid.colour = Some([0, 96, 190]);
+        }
         rules
     }
 

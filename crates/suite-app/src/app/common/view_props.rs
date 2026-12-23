@@ -24,6 +24,10 @@ pub enum ViewField {
     ColourScheme,
     /// What the scheme colours: `areas` or anything else for the rooms.
     ColourSchemeOf,
+    /// How an element drawing shows its bars: `lines`, or `thick` as they are.
+    BarLook,
+    /// What it colours them by: `diameter`, `kind`, or nothing.
+    BarColours,
 }
 
 impl App {
@@ -45,9 +49,14 @@ impl App {
         }
         match field {
             ViewField::Name => self.document.view_name(path).unwrap_or_default().to_string(),
-            ViewField::Cut => self.document.plan(path).map_or(String::new(), |p| format!("{:.3}", p.cut)),
+            ViewField::Cut => {
+                let cut = self.document.plan(path).map(|p| p.cut).or_else(|| self.document.section(path)?.level());
+                cut.map_or(String::new(), |c| format!("{c:.3}"))
+            }
             ViewField::ColourScheme => self.document.colour_scheme(path).map_or(String::new(), |s| s.by),
             ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
+            ViewField::BarLook => if self.bars_as_lines(path) { "lines" } else { "thick" }.to_string(),
+            ViewField::BarColours => self.document.view_presentation(path)["bar_colours"].as_str().unwrap_or_default().to_string(),
             ViewField::Depth => {
                 let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
                 depth.map_or(String::new(), |d| format!("{d:.3}"))
@@ -62,6 +71,8 @@ impl App {
         match field {
             ViewField::ColourScheme => return self.set_view_colour_by(&path, &typed),
             ViewField::ColourSchemeOf => return self.set_view_colour_of(&path, typed == "areas"),
+            ViewField::BarLook => return self.set_bar_look(&path, "bar_look", &typed),
+            ViewField::BarColours => return self.set_bar_look(&path, "bar_colours", &typed),
             _ => {}
         }
         let drawn_again = match field {
@@ -70,10 +81,14 @@ impl App {
                 false
             }
             ViewField::Cut => parse_elevation(&typed).is_some_and(|cut| {
-                self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
+                if self.document.section(&path).is_some_and(|s| s.level().is_some()) {
+                    self.document.set_section_level(&path, cut)
+                } else {
+                    self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
+                }
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
-            ViewField::ColourScheme | ViewField::ColourSchemeOf => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours => false,
         };
         if drawn_again {
             self.view_changed(&path);

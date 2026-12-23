@@ -190,7 +190,7 @@ pub mod tests {
                 assert!((p[0] + 0.348 - q[0]).abs()<1e-9 && (p[1]-q[1]).abs()<1e-9);
             }
         }
-        for name in ["Sheet", "Tekeningnr:", "A.", "F."] {
+        for name in ["Sheet", "Tekeningnr:", "Opdrachtgever:"] {
             let positions = [&a1,&a0].map(|s| s.texts.iter().find(|t| t.text == name).unwrap());
             assert_eq!(positions[0].height, positions[1].height);
             assert!((positions[0].at[0]+0.348-positions[1].at[0]).abs()<1e-9);
@@ -213,10 +213,18 @@ pub mod tests {
         let block = crate::title_block::title_block(&doc,sheet,&style);
         assert!(block.owns_frame);
         let text_at = |value: &str| block.texts.iter().find(|t| t.text == value).unwrap().at;
-        for (value, dx, y) in [("Projectadres",-0.19075,0.06607), ("A.",-0.20622,0.09224), ("F.",-0.20622,0.01724),
+        for (value, dx, y) in [("Projectadres",-0.19065,0.06626), ("A.",-0.20622,0.09224),
                 ("20-11-2026",-0.2085,0.09224), ("Paalnummers gewijzigd",-0.2085,0.08754)] {
             let p = text_at(value);
             assert!((p[0]-sheet.paper[0]-dx).abs()<1e-8 && (p[1]-y).abs()<1e-8, "{value}: {p:?}");
+        }
+        // no letters for the revisions that are not there
+        assert!(!block.texts.iter().any(|t| t.text == "B." || t.text == "F."));
+        // the office with where it is, and that this is no sheet to build from
+        style.company = bim_library::house::Company { name: "Bureau".into(), address: "Straat 1".into(), postcode: "1234 AB".into(), city: "Plaats".into(), phone: "010 1234567".into(), slogan: "Wij tekenen".into(), ..Default::default() };
+        let block = crate::title_block::title_block(&doc, sheet, &style);
+        for (value, bold) in [("Bureau", true), ("Straat 1", false), ("1234 AB Plaats", false), ("T. 010 1234567", false), ("Wij tekenen", false), ("Tekening ongeschikt voor uitvoeringsfase", true)] {
+            assert_eq!(block.texts.iter().find(|t| t.text == value).map(|t| t.bold), Some(bold), "{value}");
         }
     }
 
@@ -702,6 +710,49 @@ pub mod tests {
     }
 
     #[test]
+    fn a_title_is_picked_and_dragged_by_itself_and_goes_along_with_its_view() {
+        let (mut app, sheet, _, drawing) = sheet_with_plan(false);
+        let bounds = Rectangle::with_size(Size::new(1000.0, 800.0));
+        let fit = Fit::of(drawing.sheet.paper, bounds.size());
+        let title = drawing.title(0).expect("a title under the view");
+        let on = [title.rows[0].0[0] + 0.004, title.rows[0].0[1] + 0.001];
+        let screen = |p: [f64; 2]| mouse::Cursor::Available(fit.point(p));
+        let mut state = PaperState::default();
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let send = |drawing: &PaperDrawing, state: &mut PaperState, event: &iced::Event, at: [f64; 2]| canvas::Program::update(drawing, state, event, bounds, screen(at)).and_then(|a| a.into_inner().0);
+        let picked = send(&drawing, &mut state, &press, on).unwrap();
+        assert!(matches!(picked, Message::PickOnSheet(Some(SheetPick::Title(0)))), "{picked:?}");
+        let _ = app.update(picked);
+        // dragged in two moves: the title goes, the view stays, and it is one step to take back
+        let view_at = app.document.sheet(&sheet).unwrap().views[0].at;
+        for by in [0.01, 0.03] {
+            let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: fit.point(on) });
+            let message = send(&drawing, &mut state, &moved, [on[0] + by, on[1] - by]).unwrap();
+            assert!(matches!(message, Message::MoveTitle(..)), "{message:?}");
+            let _ = app.update(message);
+        }
+        let offset = |app: &App| app.document.sheet(&sheet).unwrap().views[0].title_offset;
+        assert!((offset(&app)[0] - 0.03).abs() < 1e-6 && (offset(&app)[1] + 0.03).abs() < 1e-6, "{:?}", offset(&app));
+        assert_eq!(app.document.sheet(&sheet).unwrap().views[0].at, view_at);
+        let place = |app: &App| app.paper_drawing(app.theme.palette(), Language::English).unwrap().title(0).unwrap().rows[0].0;
+        let before = place(&app);
+        // the view moved: the title goes along
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [view_at[0] - 0.05, view_at[1] + 0.02]));
+        assert!((place(&app)[0] - before[0] + 0.05).abs() < 1e-6 && (place(&app)[1] - before[1] - 0.02).abs() < 1e-6);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.sheet(&sheet).unwrap().views[0].at, view_at);
+        let _ = app.update(Message::Undo);
+        assert_eq!(offset(&app), [0.0; 2]);
+        let _ = app.update(Message::Redo);
+        assert!((offset(&app)[0] - 0.03).abs() < 1e-6);
+        // taken away, the view stays without a title
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::Title(0))));
+        let _ = app.update(Message::RemovePicked);
+        assert_eq!(app.document.sheet(&sheet).unwrap().views.len(), 1);
+        assert!(app.paper_drawing(app.theme.palette(), Language::English).unwrap().title(0).is_none());
+    }
+
+    #[test]
     fn caption_tracks_placement_and_schedule_opens_as_a_table() {
         let (mut app, sheet, plan, _) = sheet_with_plan(false);
         app.document.set_view_presentation(&plan,serde_json::json!({"caption":{"offset":[-0.01,-0.05]}}));
@@ -719,7 +770,7 @@ pub mod tests {
     }
 
     #[test]
-    fn drawing_move_keeps_round_shapes_together_and_dimensions_anchored() {
+    fn drawing_move_keeps_round_shapes_together_and_takes_a_loose_dimension_whole() {
         use suite_app::app::drawings::marks::MarkPick;
         let (mut app,plan)=app_with_plan();
         let circle=crate::document::Circular { center:[1.,2.],radius:0.2,start:0.,sweep:std::f64::consts::TAU };
@@ -735,8 +786,7 @@ pub mod tests {
         app.shift_mark(&plan,MarkPick::Dimension(0),[0.,0.5]);
         let d=app.document.dimension_mut(&plan,0).unwrap();
         assert_eq!(d.measured_ends(),[[0.,0.5],[1.,0.5]]);
-        assert_eq!(d.from,[0.,0.]);
-        assert_eq!(d.to,[1.,0.]);
+        assert_eq!((d.from,d.to),([0.,0.5],[1.,0.5]));
     }
 
     #[test]
@@ -769,6 +819,45 @@ pub mod tests {
     }
 
     #[test]
+    fn a_change_of_a_sheet_is_one_step_to_take_back() {
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        app.annotates = true;
+        let at = |app: &App| app.document.sheet(&sheet).unwrap().views[0].at;
+        let start = at(&app);
+        // dragged twice: every drag is a step, however many moves of the pointer it had
+        for to in [0.10, 0.25] {
+            let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(0))));
+            for k in 0..5 {
+                let _ = app.update(Message::DragOnSheet(sheet.clone(), 0, [to + 0.002 * k as f64, 0.1]));
+            }
+        }
+        let second = at(&app);
+        let _ = app.update(Message::Undo);
+        let first = at(&app);
+        assert!((first[0] - 0.108).abs() < 0.01 && first != second, "{first:?} {second:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(at(&app), start);
+        let _ = app.update(Message::Redo);
+        let _ = app.update(Message::Redo);
+        assert_eq!(at(&app), second);
+        // moved by the keyboard twice in a row: two steps
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.30, 0.2]));
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.33, 0.2]));
+        let _ = app.update(Message::Undo);
+        assert!((at(&app)[0] - 0.30).abs() < 0.01);
+        // the sheet itself removed, and back
+        let _ = app.update(Message::RemoveSheet(sheet.clone()));
+        assert!(app.document.sheet(&sheet).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.sheet(&sheet).unwrap().views.len(), 1);
+        // a sheet just made and taken back: its tab closes
+        let _ = app.update(Message::NewSheet("Details"));
+        let made = app.active_doc_sheet.clone().unwrap();
+        let _ = app.update(Message::Undo);
+        assert!(app.document.sheet(&made).is_none() && !app.open_doc_sheets.contains(&made));
+    }
+
+    #[test]
     fn double_click_activates_a_placed_view() {
         let (_, _, _, drawing) = sheet_with_plan(false);
         let at = Fit::of(drawing.sheet.paper, bounds().size()).point([0.20, 0.15]);
@@ -794,7 +883,7 @@ pub mod tests {
         assert!(matches!(picked, Some(Message::PickOnSheet(Some(SheetPick::View(0))))), "{picked:?}");
         let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
         let action = canvas::Program::update(&drawing, &mut state, &moved, bounds(), mouse::Cursor::Available(fit.point([0.22, 0.15]))).expect("a move");
-        let Some(Message::MoveOnSheet(_, 0, at)) = action.into_inner().0 else { panic!("no move") };
+        let Some(Message::DragOnSheet(_, 0, at)) = action.into_inner().0 else { panic!("no move") };
         assert!((at[0] - 0.23).abs() < 1e-6 && (at[1] - 0.1485).abs() < 1e-6, "{at:?}");
     }
 

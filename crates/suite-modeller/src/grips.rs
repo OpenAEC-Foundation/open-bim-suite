@@ -26,7 +26,7 @@ const MEET: f64 = 1e-3;
 
 /// How far either side of its axis an element with grips reaches: half a wall's thickness, half a
 /// curtain wall's member. `None` for an element without grips (anything but those two).
-fn half_width(shape: &Shape) -> Option<f64> {
+pub(crate) fn half_width(shape: &Shape) -> Option<f64> {
     match shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(p.total_thickness() / 2.0),
         Shape::System(s) if !s.lies() => Some(s.member.max_element() / 2.0),
@@ -36,8 +36,9 @@ fn half_width(shape: &Shape) -> Option<f64> {
 
 /// Whether a shape has grips: a wall, a curtain wall that stands, or a linear element in any role
 /// (a beam, a column, a duct, a pipe, a cable tray); not a reinforcing bar, which has its own.
-fn has_grips(e: &bim_core::Element) -> bool {
-    half_width(&e.shape).is_some() || e.linear_kind().is_some_and(bim_core::LinearKind::has_grips)
+pub(crate) fn has_grips(e: &bim_core::Element) -> bool {
+    // (a tilted one stands elsewhere than its definition says: no grips)
+    e.tilt.is_none() && (half_width(&e.shape).is_some() || e.linear_kind().is_some_and(bim_core::LinearKind::has_grips))
 }
 
 /// Where the line through `a` and `b` meets the line through `c` and `d` (in plan), unless they
@@ -68,7 +69,7 @@ pub impl App {
         if self.copying() || !self.annotates { return None; }
         // area reinforcement picked: its outline and its bars, and no grips of its slab
         if self.picked_area().is_some() {
-            return Some(EditOverlay { mesh: None, wall_edges: None, selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
+            return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
         }
         // a floor has grips of its own: its edges, its top and its underside
         if let Some(overlay) = self.slab_overlay(ink, fill) {
@@ -79,7 +80,7 @@ pub impl App {
             None => self.source_gripped()?.shape,
         };
         if let Some(node)=self.gripped().and_then(|id|self.modeller.model.movable_node(id)) {
-            return Some(EditOverlay { mesh:None, wall_edges:None, selected_sketch_line:None, picked:vec![false],
+            return Some(EditOverlay { mesh:None, wall_edges:None, arc_grips: Vec::new(), fading: Vec::new(), selected_sketch_line:None, picked:vec![false],
                 points:vec![node.as_vec3()],closed:false,lines:Some(Vec::new()),
                 view_proj:self.camera.view_proj(self.aspect())*self.model_matrix(),ink,fill });
         }
@@ -94,7 +95,7 @@ pub impl App {
         let axis = vec![[points[0].as_vec3(), points[1].as_vec3()]];
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),

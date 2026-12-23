@@ -33,21 +33,22 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcWall" => l.text("Wanden", "Walls"),
         "IfcSlab" => l.text("Vloeren", "Slabs"),
         "IfcRoof" => l.text("Daken", "Roofs"),
-        "IfcCovering" => l.text("Plafonds", "Ceilings"),
+        "IfcCovering" => l.text("Plafonds en bekleding", "Ceilings and cladding"),
         "IfcDoor" => l.text("Deuren", "Doors"),
         "IfcWindow" => l.text("Ramen", "Windows"),
+        "IfcOpeningElement" => l.text("Sparingen", "Openings"),
         "IfcStair" => l.text("Trappen", "Stairs"),
         "IfcColumn" => l.text("Kolommen", "Columns"),
         "IfcBeam" => l.text("Balken", "Beams"),
         "IfcMember" => l.text("Staven", "Members"),
-        "IfcCurtainWall" => l.text("Bouwsystemen", "Building systems"),
+        "IfcCurtainWall" => l.text("Vliesgevels", "Curtain walls"),
         "IfcBuildingElementProxy" => l.text("Objecten", "Objects"),
         _ => l.text("Verbindingen", "Connections"),
     }
 }
 
 /// The order of the kinds in the list.
-pub(super) const CLASSES: [&str; 14] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: [&str; 15] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {
@@ -109,7 +110,7 @@ pub impl App {
     }
 
     /// The Project tab: the views, the levels, the grid lines and the building components.
-    fn project_browser(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn project_browser(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -141,7 +142,7 @@ pub impl App {
         body = body.push(self.view_group_header(p, "view-root", l.text("Weergaven", "Views")));
         if !self.collapsed_view_groups.contains("view-root") {
             for kind in PlanKind::ALL {
-                let mut plans: Vec<_> = document.plans().iter().filter(|plan| plan.kind == kind).collect();
+                let mut plans: Vec<_> = document.plans().iter().filter(|plan| plan.kind == kind && !self.is_workshop_view(&plan.path)).collect();
                 if plans.is_empty() && kind != PlanKind::Floor {
                     continue;
                 }
@@ -167,7 +168,7 @@ pub impl App {
                 }
             }
             // the elevations, then the sections, each in the order they were made
-            for (kind, label) in [(SectionKind::Elevation, l.text("Aanzichten", "Elevations")), (SectionKind::Section, l.text("Doorsneden", "Sections"))] {
+            for (kind, label) in [(SectionKind::Elevation, l.text("Aanzichten", "Elevations")), (SectionKind::Section, l.text("Doorsneden", "Sections")), (SectionKind::Isometric, l.text("Isometrieën", "Isometric views"))] {
                 let of_kind: Vec<_> = document.sections().iter().filter(|s| s.kind == kind).collect();
                 if of_kind.is_empty() {
                     continue;

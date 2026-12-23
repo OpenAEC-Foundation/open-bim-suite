@@ -7,6 +7,7 @@
 //! height and layers the placed element gets; its corners with other walls show once it is placed.
 
 use crate::ext::modeller::*;
+use crate::groups::GroupsExt;
 use crate::app::App;
 use crate::ModelTool;
 use bim_core::{Element, Shape};
@@ -31,7 +32,7 @@ pub impl App {
     /// A move, copy, turn or mirror is under way: what it takes is drawn where it would come.
     fn following(&self) -> bool {
         use crate::transform::TransformKind::*;
-        self.modeller.transform.as_ref().is_some_and(|t| matches!(t.kind, Move | Copy | Rotate | Mirror))
+        self.modeller.transform.as_ref().is_some_and(|t| matches!(t.kind, Move | Copy | Rotate | Mirror | Scale))
     }
 
     fn copy_source_faces(&self, ids: &[bim_core::ElementId], grid: Option<usize>, drawn: Option<&(std::sync::Arc<str>, std::ops::Range<usize>)>) -> Faces {
@@ -60,7 +61,7 @@ pub impl App {
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
         if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) { return true; }
-        if self.modeller.tool.is_none() && !self.following() && !arraying { return false; }
+        if self.modeller.tool.is_none() && !self.following() && !arraying && self.modeller.ramp.is_none() { return false; }
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -72,10 +73,17 @@ pub impl App {
             return true;
         }
         // a cast-in item aims at the face of the wall or slab under the cursor
-        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) {
+        if let Some((tool, _)) = self.modeller.tool.filter(|t| t.0.on_face()) {
             self.modeller.snap_mark = None;
             self.modeller.aim = None;
-            self.modeller.cursor = self.cast_in_hit(x, y, width, height).map(|h| h.point);
+            let hit = self.cast_in_hit(x, y, width, height);
+            self.modeller.cursor = hit.map(|h| h.point);
+            // a recess is shown where it would come, at the edge it opens at
+            self.modeller.recess = hit.filter(|_| tool == ModelTool::Recess).and_then(|h| self.recess_on(&h).ok()).map(Box::new);
+            return true;
+        }
+        if let Some(p) = self.origin_corner(x, y, width, height) {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), Some(crate::snaps::Snap::End));
             return true;
         }
         if let Some(p) = self.upright_point(x, y, width, height) {
@@ -102,7 +110,7 @@ pub impl App {
 
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
-        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && *t != ModelTool::CastIn)?;
+        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && !t.on_face())?;
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;
@@ -162,10 +170,29 @@ pub impl App {
                 Some(degrees) => Some(crate::transform::turn_map(t.upright, base, degrees.to_radians())),
                 None => crate::transform::map_of(t, &points),
             };
-            let faces = map.map(|map| self.grids_slide(t, &map)).map(|map| {
+            // (an origin moves alone: the group stays where it is)
+            let mut faces: Faces = map.filter(|_| t.origin.is_none()).map(|map| self.grids_slide(t, &map)).map(|map| {
                 t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()).collect()
             }).unwrap_or_default();
+            // the line from the base point to the cursor: a move's way, a mirror's axis, a
+            // rotation's or a scaling's arm
+            faces.push(vec![vec![base.as_vec3(), cursor.as_vec3()]]);
             return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });
+        }
+        // the ramp being drawn: its outline from where it starts to the cursor
+        if let Some(first) = self.modeller.ramp {
+            let cursor = self.modeller.cursor?;
+            let grid = self.modeller.model.grid;
+            let mut faces = Vec::new();
+            if let Some(shape) = first.and_then(|from| crate::sketch::SketchExt::ramp_shape(self, from, cursor)) {
+                let mut alone = bim_core::Model::new(grid);
+                if let Ok(parts) = alone.add(Element::in_project(&grid, "", None, shape)).and_then(|id| alone.evaluate(id)) {
+                    for part in &parts {
+                        faces.extend(part_faces(&grid, part));
+                    }
+                }
+            }
+            return Some(PlacingOverlay { faces, points: first.iter().map(|p| p.as_vec3()).collect(), cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
         }
         if self.modeller.grid_tool {
             return self.grid_overlay(ink);
@@ -178,6 +205,13 @@ pub impl App {
         let mut faces = Vec::new();
         if let Some(aim) = &self.modeller.aim {
             faces = aim.faces();
+        }
+        if let Some(recess) = self.modeller.recess.as_deref().filter(|_| self.modeller.tool.is_some_and(|t| t.0 == ModelTool::Recess)) {
+            let grid = self.modeller.model.grid;
+            let mut alone = bim_core::Model::new(grid);
+            if let Ok(parts) = alone.add(recess.clone()).and_then(|id| alone.evaluate(id)) {
+                parts.iter().for_each(|part| faces.extend(part_faces(&grid, part)));
+            }
         }
         if let Some(shape) = self.placing() {
             let grid = self.modeller.model.grid;
