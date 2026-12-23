@@ -480,8 +480,13 @@ pub impl App {
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         let bar_words = self.bar_words();
+        // what the elements are that have a table of it on their drawing
+        let l = crate::app::widgets::standalone_language();
+        let said: std::collections::HashMap<_, _> = self.document.plans().iter().map(|p| &p.presentation["schedule"]).filter(|s| s["of"] == "element")
+            .filter_map(|s| s["element"].as_u64().map(bim_core::ElementId)).map(|id| (id, self.element_rows(id, l))).collect();
+        let said = |id| said.get(&id).cloned().unwrap_or_default();
         self.document.set_plan_tags(|plan| {
-            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words) {
+            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words, &said) {
                 return table;
             }
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {

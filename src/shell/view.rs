@@ -9,6 +9,7 @@ impl Studio {
 
     fn view_now(&self) -> Element<'_, Msg> {
         crate::app::set_ui_language(self.l());
+        crate::pen::set_thin(self.app.thin_lines);
         let look = self.look();
         let l = self.l();
         let c = look.color;
@@ -325,7 +326,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.thin-lines"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
@@ -362,7 +363,7 @@ impl Studio {
                     groups.push((l.text("Bladen", "Sheets"), vec![large("sheets.export")]));
                 }
                 groups.extend(view_groups());
-                groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"])]));
+                groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"]), smalls(&["agents.show", "agents.play", "agents.film"])]));
                 groups
             }
             RibbonPage::View => view_groups(),

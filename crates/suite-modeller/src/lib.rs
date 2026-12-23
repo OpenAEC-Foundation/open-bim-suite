@@ -1429,7 +1429,8 @@ pub impl App {
         self.sel.clear();
         self.selected = None;
         self.selection.clear();
-        self.pick_index = None;
+        // (made at the first look, not again for every ray)
+        self.pick_index = Some((model.id, Arc::default()));
         self.hover_scene = None;
         self.measure.forget_edges();
         self.cuts.clear();

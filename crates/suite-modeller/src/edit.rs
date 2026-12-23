@@ -30,7 +30,7 @@ use iced::{keyboard, mouse, Color, Point, Rectangle, Size};
 
 pub use crate::app::kinds::modeller::edit::Axis;
 
-pub use crate::app::kinds::modeller::edit::Grab;
+pub use crate::app::kinds::modeller::edit::{Grab, GrabBase};
 
 pub use crate::app::kinds::modeller::edit::Edit;
 
@@ -306,9 +306,22 @@ pub impl App {
                 mesh.anchor_pending = by_key;
                 if by_key { mesh.boxed = false; }
             }
-            edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, by_key, typed: String::new() });
+            edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, by_key, typed: String::new(), base: GrabBase::Point });
         }
         self.modeller.refusal = None;
+    }
+
+    /// MV on points, or on an imported part: as G, but the first click says the base point and
+    /// only then the points follow the cursor.
+    fn move_from_base(&mut self) {
+        if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
+            g.base = GrabBase::Asked;
+        }
+    }
+
+    /// Whether a move of points waits for the click on its base point.
+    fn base_asked(&self) -> bool {
+        self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.base == GrabBase::Asked)
     }
 
     fn mesh_press(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
@@ -394,7 +407,7 @@ pub impl App {
     fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let follows = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key);
         if follows {
-            if self.modeller.edit.as_ref().and_then(|e| e.mesh.as_ref()).is_some_and(|mesh| mesh.anchor_pending) {
+            if self.modeller.edit.as_ref().and_then(|e| e.mesh.as_ref()).is_some_and(|mesh| mesh.anchor_pending || self.base_asked() && !mesh.points.is_empty()) {
                 self.mesh_anchor(x, y, width, height);
                 return true;
             }
@@ -444,7 +457,7 @@ pub impl App {
         if !g.typed.is_empty() {
             return;
         }
-        let anchor = g.origin;
+        let (anchor, base) = (g.origin, g.base);
         let mm = self.model_matrix();
         let inv = (self.camera.view_proj(width / height) * mm).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
@@ -464,7 +477,7 @@ pub impl App {
                 let z = (self.camera.view_proj(width / height) * mm).project_point3(anchor.as_vec3()).z;
                 inv.project_point3(Vec3::new(nx,ny,z)).as_dvec3()
             }
-        } else if g.axis == Some(Axis::Z) {
+        } else if g.axis == Some(Axis::Z) && base != GrabBase::Asked {
             // the point of the vertical through the anchor nearest the cursor's ray
             let w = DVec3::Z;
             let (b, c) = (dir.dot(w), dir.dot(dir));
@@ -479,11 +492,11 @@ pub impl App {
             // over the floor in a view from above; along the view in an elevation or a section,
             // where the point keeps its height
             let Some(p) = self.drag_plane_point(x, y, width, height, anchor) else { return };
-            if g.from.len()==1 && g.axis.is_none() && self.modeller.model.movable_node(edit.element).is_some() {
+            if base == GrabBase::Point && g.from.len()==1 && g.axis.is_none() && self.modeller.model.movable_node(edit.element).is_some() {
                 let (point,kind)=self.snap_endpoint(p.with_z(anchor.z),(x,y),(width,height),Some(anchor),edit.element,true);
                 mark=kind;
                 point
-            } else if matches!(edit.picked[..], [0 | 1])
+            } else if base == GrabBase::Point && matches!(edit.picked[..], [0 | 1])
                 && g.from.len() == 2
                 && g.axis.is_none()
                 && self.modeller.model.get(edit.element).is_some_and(|e| matches!(&e.shape, Shape::System(s) if !s.lies()) || matches!(e.shape,Shape::Linear(_)))
@@ -495,6 +508,8 @@ pub impl App {
                 let near = self
                     .snap_points_except(edit.element)
                     .into_iter()
+                    // (a base point is mostly one of the element's own)
+                    .chain(g.from.iter().copied().filter(|_| base == GrabBase::Asked))
                     .filter_map(|q| self.on_screen(q, width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
                     .filter(|(_, d)| *d <= 12.0)
                     .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -502,7 +517,7 @@ pub impl App {
                     Some((q, _)) => DVec3::new(q.x, q.y, anchor.z),
                     None => DVec3::new((p.x / ROUND).round() * ROUND, (p.y / ROUND).round() * ROUND, anchor.z),
                 };
-                match g.axis {
+                match g.axis.filter(|_| base != GrabBase::Asked) {
                     Some(Axis::X) => p.y = anchor.y,
                     Some(Axis::Y) => p.x = anchor.x,
                     _ => {}
@@ -512,13 +527,18 @@ pub impl App {
         };
         self.modeller.snap_mark = mark;
         if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
-            g.delta = target - anchor;
+            if base == GrabBase::Asked { g.origin = target; } else { g.delta = target - anchor; }
         }
     }
 
     /// Puts a move down: the element takes the moved points, if the kernel can make it.
     fn put_down(&mut self) {
         self.modeller.snap_mark = None;
+        // the click on the base point: from here on the points follow the cursor
+        if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()).filter(|g| g.base == GrabBase::Asked && g.typed.is_empty()) {
+            g.base = GrabBase::Clicked;
+            return;
+        }
         // a drag of a wall's top grip changes its height
         if self.put_height_down() {
             return;

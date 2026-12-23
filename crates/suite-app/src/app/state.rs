@@ -245,6 +245,8 @@ pub struct App {
     pub(in crate::app) kept_faces: caps::KeptCutFaces,
     /// The views stand in the 3D view on their planes; what they were drawn from, and their names.
     pub views_in_3d: bool,
+    /// The drawings show with thin lines, however wide they are on paper.
+    pub thin_lines: bool,
     /// The 3D view draws ambient shadows (in its shaded styles).
     pub ambient: bool,
     /// What a drag with each mouse button does in the viewport (kept between sessions).
@@ -430,6 +432,8 @@ pub struct App {
     pub viewport_origin: (f32, f32),
     /// Remote control (the MCP server): listening, and the calls waiting for an answer.
     pub remote: crate::app::kinds::remote::base::RemoteState,
+    /// The agents seen at work when something is made over remote control.
+    pub crew: crate::app::common::crew::Crew,
     /// The exploded view: on or off (the amounts are kept while off, as the section box), the
     /// mode asked for and the amount per axis (percent).
     pub explode_on: bool,
@@ -630,6 +634,7 @@ impl Default for App {
             cut_faces_running: false,
             kept_faces: Default::default(),
             views_in_3d: false,
+            thin_lines: false,
             ambient: false,
             mouse_buttons: Default::default(),
             key_navigation: Default::default(),
@@ -723,6 +728,7 @@ impl Default for App {
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),
             remote: Default::default(),
+            crew: Default::default(),
             explode_on: false,
             explode_mode: ExplodeMode::Storeys,
             explode: [0.0; 3],
@@ -782,6 +788,7 @@ impl App {
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
         app.gizmo_parts = self.gizmo_parts;
         app.front_cut = self.front_cut;
+        app.thin_lines = self.thin_lines;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;
         app.cloud_color = self.cloud_color;
@@ -801,6 +808,7 @@ impl App {
         self.viewport_origin = from.viewport_origin;
         self.fingers = from.fingers;
         self.remote.enabled = from.remote.enabled;
+        (self.crew.on, self.crew.agents, self.crew.seconds, self.crew.orbit) = (from.crew.on, from.crew.agents.clone(), from.crew.seconds, from.crew.orbit);
         self.mouse_buttons = from.mouse_buttons;
     }
 

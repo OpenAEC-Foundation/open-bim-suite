@@ -19,6 +19,8 @@ pub impl App {
         let clean = self.collab.picturing();
         #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
         let clean = false;
+        // a film of the view: without its buttons and hints, its grid lines stay
+        let filmed = self.crew.films_view();
         // the dimensions and texts of the view shown in its tab; on paper it covers the scene
         let showing = self.model.is_some() && !matches!(self.status, Status::Loading { .. });
         let marks = {
@@ -45,7 +47,12 @@ pub impl App {
         };
         // the grid lines and levels where the view shown draws them
         let paper_view = self.on_paper() && self.shown_view().is_some();
-        let datums = if clean || paper_view { Vec::new() } else { self.datums() };
+        let mut datums = if clean || paper_view { Vec::new() } else { self.datums() };
+        // the grid lines the agents still have to draw
+        let builds = self.crew.builds();
+        if builds {
+            datums.retain(|d| !matches!(d.kind, crate::annotations::DatumKind::Grid(i) if self.crew.grid_shown(i) < 1.0));
+        }
         // a grid line runs on past its ends to its bubbles; a level as it is
         let segments = Arc::new(
             datums
@@ -70,7 +77,7 @@ pub impl App {
             looks: &self.unit_looks,
             drag_selects: self.drag_selects() || self.cloud_picking(),
             reaches: self.context_menu.is_none() && showing,
-            cursor3d: self.has_cursor3d(),
+            cursor3d: self.has_cursor3d() && !filmed,
             buttons: self.mouse_buttons,
             hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
             crosshair: self.copying() || profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
@@ -108,20 +115,20 @@ pub impl App {
             )
         };
         let hint = container(
-            text(if clean { "" } else { hint })
+            text(if clean || filmed { "" } else { hint })
                 .size(11)
                 .color(p.text_muted),
         )
         .padding(8)
         .align_bottom(Fill)
         .align_left(Fill);
-        let cube = (self.model.is_some() && overlay.is_none() && !clean && !self.fixed_view()).then(|| {
+        let cube = (self.model.is_some() && overlay.is_none() && !clean && !filmed && !self.fixed_view()).then(|| {
             canvas(CubeOverlay { yaw: self.camera.yaw, pitch: self.camera.pitch, ortho: self.camera.ortho })
                 .width(Fill)
                 .height(Fill)
         });
         // under the cube and its lens button: how the model is drawn
-        let style = (self.model.is_some() && overlay.is_none() && !clean).then(|| {
+        let style = (self.model.is_some() && overlay.is_none() && !clean && !filmed).then(|| {
             let styles = [
                 Look(RenderMode::Wireframe, l.text("Draadmodel", "Wireframe")),
                 Look(RenderMode::HiddenLine, l.text("Verborgen lijnen", "Hidden line")),
@@ -190,6 +197,7 @@ pub impl App {
             Some(hint)
         } else if let Some((edit, element)) = editing {
             let hint = match &edit.grab {
+                Some(_) if self.base_asked() => l.text("Klik het basispunt · Esc: annuleren", "Click the base point · Esc: cancel"),
                 Some(g) if g.by_key => l.text("Klik: neerzetten · X, Y, Z: as · Esc: annuleren", "Click: put down · X, Y, Z: axis · Esc: cancel"),
                 Some(_) => l.text("Sleep naar de nieuwe plek · X, Y, Z: as", "Drag to the new place · X, Y, Z: axis"),
                 None => l.text(
@@ -240,7 +248,8 @@ pub impl App {
             self.measure.tool.map(|tool| {
                 format!("{}: {} · Esc: {}", tool.label(l), tool.hint(l, self.measure.picks.len()), l.text("stoppen", "stop"))
             }).or_else(|| self.unjoined_hint(l)).or_else(|| self.select_hint(l))
-        };
+        }
+        .filter(|_| !filmed);
         // what a click would take, found in this view (not one the camera left)
         let view_proj = self.camera.view_proj(self.aspect());
         let hover = self.measure.hover.as_ref().filter(|h| {
@@ -322,9 +331,9 @@ pub impl App {
                     selected_ends: self.modeller.grid_edit.as_ref().map(|e| e.selected.clone()).unwrap_or_default(),
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
-                    seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },
+                    seen: if self.shown_view().is_none() && !builds { self.heads_seen.1.clone() } else { Vec::new() },
                     areas: self.picked_level_areas(),
-                    dims: self.grid_dimensions(),
+                    dims: if builds { Vec::new() } else { self.grid_dimensions() },
                     dims_seen: if self.shown_view().is_none() { self.marks_seen.0.clone() } else { Vec::new() },
                     levels_seen: if self.shown_view().is_none() { self.marks_seen.1.clone() } else { Vec::new() },
                 })
@@ -332,7 +341,7 @@ pub impl App {
                 .height(Fill)
             });
         // the zero point of each model, over everything it could hide behind
-        let zero_points = (self.show_model_origins && overlay.is_none() && !clean).then(|| self.zero_points().into_iter().chain(self.project_origin_mark(l)).collect::<Vec<_>>()).filter(|marks| !marks.is_empty()).map(|marks| {
+        let zero_points = (self.show_model_origins && overlay.is_none() && !clean && !filmed).then(|| self.zero_points().into_iter().chain(self.project_origin_mark(l)).collect::<Vec<_>>()).filter(|marks| !marks.is_empty()).map(|marks| {
             canvas(origin::ZeroPoints { marks, view_proj: self.camera.view_proj(self.aspect()), ink: p.text, fill: p.surface, accent: p.accent })
                 .width(Fill)
                 .height(Fill)
@@ -365,19 +374,21 @@ pub impl App {
         // a grip keeps its overlay
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
             // of a group, or of several elements picked: the arrows that move them
-            .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill).into()));
+            .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none() && !filmed).map(|o| canvas(o).width(Fill).height(Fill).into()));
         // a move, copy, rotation or mirror under way shows in the cursor over the view
         let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
         let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
-        let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
+        let joins = (self.modeller.in_modeller && !moving && !builds && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
         let temp_marks = self.temp_dim_marks(p.accent).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let temp_fields = self.temp_dim_fields(p).filter(|_| overlay.is_none());
         // the spaces the walls close in: their names and areas
         let space_labels = self.space_labels(p.text_secondary).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
-        let cursor3d = self.cursor3d_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
-        let pivot = self.pivot_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
+        let cursor3d = self.cursor3d_overlay().filter(|_| overlay.is_none() && !filmed).map(|m| canvas(m).width(Fill).height(Fill));
+        let pivot = self.pivot_overlay().filter(|_| overlay.is_none() && !filmed).map(|m| canvas(m).width(Fill).height(Fill));
+        // the agents at work, over all that is drawn in the view
+        let agents = self.crew_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let crosshair = self.crosshair_overlay().map(|m| canvas(m).width(Fill).height(Fill));
         // The labels and join marks below the grips can disappear on press.
         // Keep them in a separate stack so the edit canvas retains its drag state.
@@ -417,6 +428,7 @@ pub impl App {
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
             .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
+            .push(agents)
             .push(revealing)
             .push(boxed)
             .push(picking)

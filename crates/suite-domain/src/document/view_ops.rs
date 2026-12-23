@@ -51,8 +51,41 @@ impl Document {
         }
     }
 
+    /// Keeps the view at `path`, about to be removed, when it stands on a sheet.
+    fn set_aside(&mut self, path: &str) {
+        if self.sheets.iter().any(|s| s.views.iter().any(|v| v.plan == path)) {
+            self.aside.0.extend(self.plans.iter().find(|p| p.path == path).cloned());
+            self.aside.1.extend(self.sections.iter().find(|s| s.path == path).cloned());
+        }
+    }
+
+    /// Before the sheets are as they were `then`: the views they had that were removed with a
+    /// drawing made again are in the project again, and those a drawing made since brought (each
+    /// says which drawing it is of: `drawing` in its presentation) leave it with their sheet.
+    pub(super) fn swap_views(&mut self, then: &[super::Sheet]) {
+        for view in then.iter().flat_map(|s| &s.views).filter(|v| self.view_name(&v.plan).is_none()).map(|v| v.plan.clone()).collect::<Vec<_>>() {
+            if let Some(i) = self.aside.0.iter().position(|p| p.path == view) {
+                let plan = self.aside.0.remove(i);
+                self.plans.push(plan);
+            } else if let Some(i) = self.aside.1.iter().position(|s| s.path == view) {
+                let section = self.aside.1.remove(i);
+                self.sections.push(section);
+            }
+        }
+        let drawing = |path: &str| self.view_presentation(path)["drawing"].as_str().map(str::to_string);
+        let placed = |sheets: &[super::Sheet]| sheets.iter().flat_map(|s| &s.views).map(|v| v.plan.clone()).collect::<Vec<_>>();
+        let still: Vec<String> = placed(then).iter().filter_map(|v| drawing(v)).collect();
+        let gone: Vec<String> = placed(&self.sheets).into_iter().filter(|v| drawing(v).is_some_and(|d| !still.contains(&d))).collect();
+        for view in gone {
+            if !self.remove_section(&view) {
+                self.remove_plan(&view);
+            }
+        }
+    }
+
     /// Removes the floor plan at `path`, and it from the sheets.
     pub fn remove_plan(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.plans.len();
         self.plans.retain(|p| p.path != path);
         self.drop_orphan_plans();
@@ -158,6 +191,7 @@ impl Document {
 
     /// Removes a section or elevation, and it from the sheets.
     pub fn remove_section(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.sections.len();
         self.sections.retain(|s| s.path != path);
         self.drop_orphan_plans();

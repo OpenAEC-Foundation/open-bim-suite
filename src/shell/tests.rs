@@ -1652,6 +1652,37 @@ fn held_wasd_moves_in_3d_and_tapping_wa_still_draws_a_wall() {
 }
 
 #[test]
+fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
+    let mut studio = modeller();
+    for on in [true, false] {
+        letter(&mut studio, 't');
+        letter(&mut studio, 'l');
+        let _ = studio.view();
+        assert_eq!((studio.app.thin_lines, studio.prefs.thin_lines, crate::pen::is_thin()), (on, on, on));
+    }
+    assert!(studio.command("view.thin-lines").description().contains("(TL)"));
+}
+
+#[test]
+fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let down = |key: &str, modifiers| Msg::KeyDown(KeyPress { key: Key::Character(key.into()), modifiers });
+    let _ = studio.update(down("W", Modifiers::SHIFT));
+    assert!(studio.app.is_walking() && studio.app.walking.fast, "no waiting for a second letter");
+    // Shift let go: it walks on; pressed again: it runs
+    let _ = studio.update(Msg::App(Message::Modifiers(Modifiers::empty())));
+    assert!(studio.app.is_walking() && !studio.app.walking.fast);
+    let _ = studio.update(Msg::App(Message::Modifiers(Modifiers::SHIFT)));
+    assert!(studio.app.walking.fast);
+    let _ = studio.update(Msg::App(Message::walk('W', false, true).unwrap()));
+    assert!(!studio.app.is_walking() && studio.app.modeller.tool.is_none());
+}
+
+#[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());
     let start = studio.prefs.left_width;

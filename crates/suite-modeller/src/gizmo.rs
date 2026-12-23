@@ -212,6 +212,7 @@ pub impl App {
 
     /// The gizmo over the viewport; none when it is not shown.
     fn gizmo_overlay(&self, ink: Color) -> Option<GizmoOverlay> {
+        let _timed = crate::frame_log::canvas("gizmo");
         let at = self.gizmo_at()?;
         let parts = self.gizmo_parts;
         let of_origin = self.modeller.transform.as_ref().is_some_and(|t| t.origin.is_some());

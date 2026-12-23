@@ -224,8 +224,15 @@ impl Document {
         self.sheets.len() == then.len() && self.sheets.iter().zip(then).all(|(now, was)| *now == self.with_views_there(was))
     }
 
-    /// Puts back the sheets as they were `then`, with the views that are still in the project.
+    /// Whether the sheets had views `then` that left the project with a drawing.
+    pub fn sheets_lack(&self, then: &[Sheet]) -> bool {
+        then.iter().flat_map(|s| &s.views).any(|v| self.view_name(&v.plan).is_none() && (self.aside.0.iter().any(|p| p.path == v.plan) || self.aside.1.iter().any(|s| s.path == v.plan)))
+    }
+
+    /// Puts back the sheets as they were `then`, with the views that are still in the project and
+    /// those that left it with a drawing.
     pub fn set_sheets(&mut self, then: &[Sheet]) {
+        self.swap_views(then);
         self.sheets = then.iter().map(|s| self.with_views_there(s)).collect();
     }
 

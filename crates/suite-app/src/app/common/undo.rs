@@ -421,6 +421,13 @@ impl App {
             self.document.set_levels(step.levels.to_vec());
         }
         self.document.dimensions_3d = step.dimensions_3d.clone();
+        // the sheets as they stood, before what is on their views: a drawing's views come and go
+        // with its sheet
+        let sheets = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then) || self.document.sheets_lack(then)).cloned();
+        if let Some(then) = &sheets {
+            self.document.set_sheets(then);
+            self.cut_epoch += 1;
+        }
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
             self.document.set_drawn(&step.drawn);
@@ -432,9 +439,12 @@ impl App {
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);
         }
-        // the sheets as they stood; the tab of one that is gone closes
-        if let Some(then) = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then)) {
-            self.document.set_sheets(then);
+        // the tab of a sheet that is gone closes, and of a view
+        if sheets.is_some() {
+            let gone: Vec<_> = self.open_plans.iter().filter(|v| self.document.view_name(&v.path).is_none() && self.document.view_3d(&v.path).is_none()).map(|v| v.path.to_string()).collect();
+            for view in gone {
+                self.close_plan(&view);
+            }
             let gone: Vec<String> = self.open_doc_sheets.iter().filter(|s| self.document.sheet(s).is_none()).cloned().collect();
             for sheet in gone {
                 self.close_doc_sheet(&sheet);

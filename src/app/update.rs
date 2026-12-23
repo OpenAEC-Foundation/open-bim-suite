@@ -197,7 +197,8 @@ pub impl App {
                 self.remote_loaded();
                 return self.shot_after_delay();
             }
-            Message::Remote(call) => return self.remote(call),
+            Message::Remote(call) => return self.remote_with_crew(call),
+            Message::Crew(message) => return self.crew_update(message),
             Message::RemoteShot(shot) => self.remote_shot(shot),
             Message::ClearMeasurements => self.measurements.clear(),
             Message::NewModel(level) => {
@@ -343,6 +344,7 @@ pub impl App {
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
             Message::DesignatePiles => self.designate_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
+            Message::RemakeDrawing(sheet, l) => self.remake_drawing(&sheet, l),
             Message::Void(message) => self.void_message(message),
             Message::Reinforce(on) => self.reinforce(on),
             Message::Cages(on) => self.set_cages(on),
@@ -556,7 +558,13 @@ pub impl App {
             Message::NavigateSheet { zoom, pan } => { self.sheet_zoom = zoom; self.sheet_pan = pan; }
             Message::WalkKey { key, down, fast } => self.walk_key(key, down, fast),
             Message::WalkStop => self.walk_stop(),
-            Message::Modifiers(m) => self.modifiers = m,
+            Message::Modifiers(m) => {
+                self.modifiers = m;
+                // Shift pressed or let go on the way: run, or walk on
+                if self.walking.any() {
+                    self.walking.fast = m.shift();
+                }
+            }
             Message::ToggleLayersPanel => self.show_layers = !self.show_layers,
             Message::TogglePropertiesPanel => self.show_properties = !self.show_properties,
             Message::Layer(i, v) => self.switch_layers(&[i], v),
@@ -1179,6 +1187,7 @@ pub impl App {
                     self.views_in_3d = true;
                 }
             }
+            Message::ToggleThinLines => self.thin_lines = !self.thin_lines,
             Message::ToggleAmbient => self.ambient = !self.ambient,
             Message::MouseButtons(buttons) => self.mouse_buttons = buttons,
             Message::KeyNavigation(nav) => {
@@ -1463,6 +1472,7 @@ pub impl App {
                 }
                 self.update_heads_seen();
                 self.update_hover();
+                return self.crew_frame();
             }
             Message::TogglePlane => {
                 if self.plane.is_some() || self.plane_picking {
@@ -1687,6 +1697,8 @@ pub impl App {
                 self.hover_request = None;
             }
             // in the Modeller a tool still on goes, back to Select, before the selection does
+            // the agents are done at once
+            Message::Escape if self.crew.runs() => self.crew_end(),
             Message::Escape if self.modeller.in_modeller && self.context_menu.is_none() && self.modeller_escape() => {}
             Message::Escape if self.context_menu.is_none() && crate::app::modeller::GroupsExt::escape_group(self) => {}
             Message::Escape => {
@@ -1711,6 +1723,7 @@ pub impl App {
             || self.hover_request.is_some()
             || self.heads_stale()
             || self.walking.any()
+            || self.crew.runs()
             || crate::frame_log::spin()
         {
             window::frames().map(|_| Message::Tick)

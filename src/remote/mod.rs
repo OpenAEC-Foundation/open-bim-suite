@@ -193,7 +193,7 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
 }
 
 /// 128 random bits from the standard library's hasher keys.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     (0..2u64)
@@ -239,6 +239,18 @@ fn confine(path: &str) -> Result<PathBuf, String> {
 
 /// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
 /// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
+/// Where a film is written: an .mp4 in the folder this window may write in.
+pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
+    let path = confine(path)?;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+        return Err(format!("film {}: a film is saved as .mp4", path.display()));
+    }
+    if path.exists() && !overwrite {
+        return Err(format!("{} exists: pass overwrite: true to replace it", path.display()));
+    }
+    Ok(path)
+}
+
 fn shot_target(path: &Value, a: &Value) -> Result<PathBuf, String> {
     let path = confine(path.as_str().ok_or("save_to must be a path")?)?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
@@ -902,18 +914,23 @@ pub impl App {
         }
     }
 
+    /// The captured window, or its viewport alone: the size and the pixels.
+    fn shot_area(&self, shot: &window::Screenshot, viewport: bool) -> (u32, u32, Vec<u8>) {
+        let s = shot.scale_factor;
+        let (w, h) = (shot.size.width, shot.size.height);
+        if !viewport {
+            return (w, h, shot.rgba.to_vec());
+        }
+        let x = ((self.viewport_origin.0 * s).round().max(0.0) as u32).min(w.saturating_sub(1));
+        let y = ((self.viewport_origin.1 * s).round().max(0.0) as u32).min(h.saturating_sub(1));
+        let cw = ((self.viewport_size.0 * s).round() as u32).clamp(1, w - x);
+        let ch = ((self.viewport_size.1 * s).round() as u32).clamp(1, h - y);
+        (cw, ch, crop(&shot.rgba, w, x, y, cw, ch))
+    }
+
     fn shot_answer(&mut self, shot: &window::Screenshot, a: &Value) -> Answer {
         let viewport = a.get("area").and_then(Value::as_str).unwrap_or("viewport") != "window";
-        let s = shot.scale_factor;
-        let (mut w, mut h, mut rgba) = (shot.size.width, shot.size.height, shot.rgba.to_vec());
-        if viewport {
-            let x = ((self.viewport_origin.0 * s).round().max(0.0) as u32).min(w.saturating_sub(1));
-            let y = ((self.viewport_origin.1 * s).round().max(0.0) as u32).min(h.saturating_sub(1));
-            let cw = ((self.viewport_size.0 * s).round() as u32).clamp(1, w - x);
-            let ch = ((self.viewport_size.1 * s).round() as u32).clamp(1, h - y);
-            rgba = crop(&rgba, w, x, y, cw, ch);
-            (w, h) = (cw, ch);
-        }
+        let (mut w, mut h, mut rgba) = self.shot_area(shot, viewport);
         let max = a.get("max_size").and_then(Value::as_u64).unwrap_or(1600).clamp(64, 8192) as u32;
         if w.max(h) > max {
             let f = max as f32 / w.max(h) as f32;

@@ -1,6 +1,7 @@
 //! The modelling commands of a script or an AI agent (`suite_modeller::commands`).
 
 use super::modeller::modeller_lib::modelling;
+use crate::app::crew_play::CrewExt;
 use crate::app::{App, Message};
 use bim_core::{ElementId, Shape};
 use serde_json::{json, Value};
@@ -120,4 +121,111 @@ fn a_bay_is_repeated_and_what_was_there_keeps_its_id() {
     let grid = app.modeller.model.grid;
     let Shape::Linear(last) = app.modeller.model.get(ElementId(100)).unwrap().shape_in_project(&grid) else { panic!() };
     assert!((last.start.x - 495.0).abs() < 1e-9);
+}
+
+// ---- the agents seen at work ----
+
+fn ask(app: &mut App, cmd: &str, args: Value) -> Result<Value, String> {
+    let (call, rx) = crate::remote::RemoteCall::new(cmd, args);
+    let _ = app.update(Message::Remote(call));
+    rx.try_recv().expect("answered at once")
+}
+
+/// A house of two storeys with grid lines, made with the crew on, as a window with remote control.
+fn watched() -> App {
+    let mut app = ready();
+    app.remote.enabled = true;
+    let made = send(&mut app, json!([
+        { "id": "model.level", "params": { "levels": [{ "name": "First", "elevation": 3.0 }] } },
+        { "id": "model.grid", "params": { "x": [0, 5, 10], "y": [0, 8] } },
+        { "id": "model.add", "params": { "kind": "wall", "at": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "width": 0.3 } },
+        { "id": "model.add", "params": { "kind": "floor", "level": "First", "at": [0, 0, 10, 8] } },
+    ]));
+    made.expect("the house");
+    app
+}
+
+fn hidden(app: &App) -> usize {
+    app.units.iter().filter(|u| u[3] as u8 & crate::units::UNIT_HIDDEN != 0).count()
+}
+
+/// Plays until the crew is done; the stages it was on.
+fn play(app: &mut App) -> Vec<&'static str> {
+    let mut stages: Vec<&'static str> = Vec::new();
+    for _ in 0..4000 {
+        if !app.crew.busy() {
+            break;
+        }
+        let _ = app.crew_step(1.0 / 30.0);
+        let now = if app.active_doc_sheet.is_some() { "sheet" } else if app.shown_view().is_some() { "view" } else { "model" };
+        if stages.last() != Some(&now) {
+            stages.push(now);
+        }
+    }
+    assert!(!app.crew.busy(), "it comes to an end");
+    stages
+}
+
+#[test]
+fn what_an_agent_makes_is_there_at_once_and_is_put_in_place_on_the_screen() {
+    let mut app = watched();
+    assert_eq!((count(&app, "IfcWall"), count(&app, "IfcSlab")), (4, 1), "the model does not wait");
+    assert!(app.crew.busy() && hidden(&app) >= 5, "nothing is seen yet");
+    assert!(app.crew.grid_shown(0) < 1.0);
+    let _ = app.crew_step(0.0);
+    assert!(app.crew_overlay().is_some());
+    play(&mut app);
+    assert_eq!(hidden(&app), 0);
+    assert!(app.units.iter().all(|u| u[2] == 0.0), "everything stands where it belongs");
+    assert!(app.crew_overlay().is_none() && app.crew.grid_shown(0) >= 1.0);
+    // Escape puts it all there at once
+    send(&mut app, json!([{ "id": "model.add", "params": { "kind": "wall", "at": [2, 0, 2, 8] } }])).unwrap();
+    assert!(hidden(&app) > 0);
+    let _ = app.update(Message::Escape);
+    assert!(!app.crew.busy() && hidden(&app) == 0);
+    // and with the agents off nothing is hidden
+    ask(&mut app, "show", json!({ "on": false })).unwrap();
+    send(&mut app, json!([{ "id": "model.add", "params": { "kind": "wall", "at": [3, 0, 3, 8] } }])).unwrap();
+    assert!(!app.crew.busy() && hidden(&app) == 0);
+}
+
+#[test]
+fn agents_draw_dimensions_and_lay_out_a_sheet_and_the_view_that_was_open_comes_back() {
+    let mut app = watched();
+    let _ = app.update(Message::Escape);
+    ask(&mut app, "drawings", json!({ "action": "new_plan", "level": "First" })).unwrap();
+    let plan = app.shown_view().expect("the plan shows").to_string();
+    let answer = ask(&mut app, "drawings", json!({ "action": "dimension", "view": plan, "points": [[[0.0, -2.0], [5.0, -2.0], [10.0, -2.0]], [[12.0, 0.0], [12.0, 8.0]]], "agent": "Noor" })).unwrap();
+    assert_eq!(answer["added"], 2);
+    assert!(app.crew.agents.iter().any(|a| a.name == "Noor"));
+    assert!(!app.crew.dimension_shown(&plan, 0), "it is still to be drawn");
+    let wrong = ask(&mut app, "drawings", json!({ "action": "dimension", "view": plan, "points": [[[0.0, -3.0], [5.0, -3.0]], [[4.0, 4.0]]] }));
+    assert!(wrong.unwrap_err().contains("dimension 2"));
+    assert_eq!(app.document.view_marks(&plan).unwrap().0.len(), 2, "none of a refused list is kept");
+    ask(&mut app, "drawings", json!({ "action": "new_sheet", "name": "Plans" })).unwrap();
+    ask(&mut app, "drawings", json!({ "action": "place", "sheet": "Plans", "view": plan })).unwrap();
+    ask(&mut app, "drawings", json!({ "action": "show_3d" })).unwrap();
+    assert_eq!(play(&mut app), ["view", "sheet", "model"], "it goes along and comes back");
+    // the dimensions are one step to take back
+    let _ = app.update(Message::Undo);
+}
+
+#[test]
+fn the_whole_project_is_built_once_more_and_a_picture_waits_for_it() {
+    let mut app = watched();
+    let _ = app.update(Message::Escape);
+    let said = ask(&mut app, "show", json!({ "play": true, "agents": 6, "seconds": 9 })).unwrap();
+    assert_eq!((said["playing"].as_bool(), said["agents"].as_array().map(Vec::len)), (Some(true), Some(6)));
+    assert!(hidden(&app) >= 5);
+    // a command finds things as it left them, and a picture waits
+    let state = ask(&mut app, "get_state", json!({}));
+    assert!(state.is_ok());
+    let (call, rx) = crate::remote::RemoteCall::new("screenshot", json!({}));
+    let _ = app.update(Message::Remote(call));
+    assert!(rx.try_recv().is_err() && app.crew.waiting.len() == 1);
+    play(&mut app);
+    assert!(app.crew.waiting.is_empty() && app.remote.pending_shots.len() == 1);
+    assert!(ask(&mut app, "show", json!({ "agents": 0 })).unwrap_err().contains("agents"));
+    assert!(ask(&mut app, "show", json!({ "film": "x.avi" })).unwrap_err().contains(".mp4"));
+    assert!(!app.crew.busy());
 }

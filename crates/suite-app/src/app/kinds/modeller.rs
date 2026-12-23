@@ -30,37 +30,18 @@ pub struct JoinGeometry {
     pub unjoined: Vec<(ElementId, glam::Vec3)>,
     /// Connection, position, whether only visible on selection.
     pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
-    /// The floors, which hide what lies behind them.
-    pub floors: Vec<Floor>,
+    /// Per element looked at, the box about its body: its axes, and how far it reaches along
+    /// each. Kept, for a selection of a whole building asks for them at every frame.
+    pub bodies: std::sync::Mutex<std::collections::HashMap<ElementId, Option<([glam::Vec3; 3], glam::Vec3, glam::Vec3)>>>,
 }
 
-/// A level floor as it hides what is behind it: its outline and its holes in plan, the box about
-/// the outline, and its underside and top.
-#[derive(Debug, Clone)]
-pub struct Floor {
-    pub id: ElementId,
-    pub outline: Vec<glam::DVec2>,
-    pub holes: Vec<Vec<glam::DVec2>>,
-    pub bounds: [glam::DVec2; 2],
-    pub bottom: f64,
-    pub top: f64,
-}
-
-impl Floor {
-    /// Whether this floor hides point `at` from `eye`: the line of sight goes through it, and the
-    /// point lies more than `depth` beyond it.
-    pub fn hides(&self, at: glam::DVec3, eye: glam::DVec3, depth: f64) -> bool {
-        let face = if at.z < self.bottom - depth && eye.z > self.top {
-            self.top
-        } else if at.z > self.top + depth && eye.z < self.bottom {
-            self.bottom
-        } else {
-            return false;
-        };
-        let q = at.lerp(eye, (face - at.z) / (eye.z - at.z)).truncate();
-        let within = |ring: &[glam::DVec2]| bim_core::predicates::point_in_ring(q, ring) == bim_core::predicates::Inside::Inside;
-        q.cmpge(self.bounds[0]).all() && q.cmple(self.bounds[1]).all() && within(&self.outline) && !self.holes.iter().any(|h| within(h))
-    }
+/// Which joins are in sight from where the camera stands, kept until the view or the model changes.
+#[derive(Debug, Clone, Default)]
+pub struct JoinSight {
+    /// The camera, the size of the view, the model and what of it is hidden or cut away.
+    pub key: Option<(crate::viewport::camera::Camera, (f32, f32), u64, usize, u64)>,
+    /// Per place looked at (the bits of its coordinates) whether it is in sight.
+    pub seen: std::collections::HashMap<[u32; 3], bool>,
 }
 
 /// The modeller's state.
@@ -120,6 +101,7 @@ pub struct Modeller {
     /// World-space join geometry, shared until the next model rebuild. Camera,
     /// active plan and selection are applied only when drawing.
     pub join_geometry: Arc<std::sync::OnceLock<JoinGeometry>>,
+    pub join_sight: std::cell::RefCell<JoinSight>,
     /// Why the last step was refused.
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
@@ -930,6 +912,19 @@ pub struct Grab {
     pub by_key: bool,
     /// The distance typed for the move (see `modeller::typed_move`); empty: the cursor says.
     pub typed: String,
+    pub base: GrabBase,
+}
+
+/// What of the points on the move the cursor holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GrabBase {
+    /// The point grabbed itself (G, or a drag).
+    #[default]
+    Point,
+    /// A base point that a click is still to say (MV): until then nothing moves.
+    Asked,
+    /// The base point clicked: the next click says where it goes.
+    Clicked,
 }
 
 /// An axis a move is held to.

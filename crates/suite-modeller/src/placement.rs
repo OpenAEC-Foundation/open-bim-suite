@@ -207,7 +207,12 @@ pub impl App {
             Shape::Connection(_) => {
                 self.select_tool();
                 self.sel.clear();
-                return self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+                self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+                // the tool works over a floor plan
+                if self.modeller.pair_edit.is_none() {
+                    self.status = crate::app::Status::Error(l.text("Open eerst een plattegrond: daar maak je zo'n verbinding met twee klikken.", "Open a floor plan first: there two clicks make such a join.").to_string());
+                }
+                return;
             }
         };
         self.modeller.placement.set(tool, settings);

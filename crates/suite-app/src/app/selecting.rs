@@ -298,6 +298,7 @@ impl App {
         }
         self.unit_looks = Arc::new(looks);
         self.units = Arc::new(unit_state(&self.explode_offsets, &flags));
+        self.crew_units(true);
     }
 
     /// Select layer: adds every element (and every layer without elements) of the layers the

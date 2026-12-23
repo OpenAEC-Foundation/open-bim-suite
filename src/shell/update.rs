@@ -102,6 +102,10 @@ impl Studio {
                 if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
                     self.dialog = None;
                 }
+                if self.app.thin_lines != self.prefs.thin_lines {
+                    self.prefs.thin_lines = self.app.thin_lines;
+                    self.save_prefs();
+                }
                 // how the 3D view draws its grids and levels is kept between sessions
                 let kept = (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient, self.app.front_cut);
                 if kept != (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) {
@@ -597,7 +601,7 @@ impl Studio {
                             }
                             if c.eq_ignore_ascii_case("v") && self.keys.pending() == Some('m')
                                 && self.keys.press('v', Instant::now()).contains(&ModelKey::Move) {
-                                return self.update(Msg::App(Message::EditKey('g')));
+                                return self.update(Msg::App(Message::ModelKey(ModelKey::Move, self.l())));
                             }
                             self.keys.clear();
                         }
@@ -938,7 +942,10 @@ impl Studio {
         if let Key::Character(c) = &press.key {
             if let Some(key) = c.chars().next().map(|c| c.to_ascii_lowercase()).filter(|c| "wasd".contains(*c)) {
                 if self.movement_available() && !press.modifiers.control() && !press.modifiers.alt() && !press.modifiers.logo() {
-                    if self.app.is_walking() || self.app.looking() {
+                    // (with Shift it is no letter of a shortcut: run at once, unless a function has that key)
+                    let runs = press.modifiers.shift() && self.own_key(&press).is_none() && self.find_key(&press.key, press.modifiers).is_none();
+                    if self.app.is_walking() || self.app.looking() || runs {
+                        self.movement_keys.clear();
                         self.keys.clear();
                         return self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
                     }
@@ -963,7 +970,7 @@ impl Studio {
         if now.duration_since(self.movement_keys[0].2) < Duration::from_millis(145) { return; }
         self.keys.clear();
         for (key, press, _) in std::mem::take(&mut self.movement_keys) {
-            let _ = self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
+            let _ = self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() || self.app.modifiers.shift() }));
         }
     }
 

@@ -5,8 +5,8 @@
 //! walls: it gets a mark only while selected, so a network of pipes or a floor with its recesses
 //! is not hidden under its marks. The marks are those of the elements selected: in a building
 //! those of every join at once would lie over all there is to see. In 3D the ones behind the
-//! element, seen from where the camera stands, are left out, and so are those a floor hides, but
-//! for the ones just under it ([`UNDER_FLOOR`]). Over a floor plan only the joins within
+//! element, seen from where the camera stands, are left out, and so is every one that lies deeper
+//! than [`UNDER_SURFACE`] behind whatever is seen before it: a wall, a floor, a window. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 //!
 //! The joints of walls are told as the kernel made them ([`bim_core::Model::wall_joints`]): the
@@ -14,7 +14,6 @@
 //! joined (a wall end left square) is marked by a ring with a cross in the viewport, and said
 //! in the hint, as a refusal is.
 
-use crate::app::kinds::modeller::base::Floor;
 use crate::EditExt;
 use crate::app::{App, Message};
 use crate::theme::Palette;
@@ -28,9 +27,13 @@ use openaec_ui::Language;
 /// Clicks within this of a mark (logical pixels) take it.
 const MARK_PIXELS: f32 = 8.0;
 
-/// How far beyond a floor a join may lie for its mark to show through it (metres): what carries the
-/// floor is still found from above.
-const UNDER_FLOOR: f64 = 0.5;
+/// How deep behind the surface that is seen a join may lie for its mark to show (metres), square
+/// to that surface: what is fixed to a wall or carries a floor is still found from outside.
+const UNDER_SURFACE: f32 = 0.5;
+
+/// How far along the line of sight such a join may lie behind the surface (metres): of a wall
+/// looked along, what lies far behind the place the eye meets it is not at that surface.
+const ALONG_SIGHT: f32 = 2.0;
 
 /// The marks of the joins over the viewport.
 pub struct JoinMarks {
@@ -48,6 +51,7 @@ pub struct JoinMarks {
 pub impl App {
     /// The marks of the modelled joins; none while a tool or edit mode is on.
     fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
+        let _timed = crate::frame_log::canvas("join marks");
         if self.models.iter().any(|entry| Some(entry.model.id) == self.modeller.shown && !entry.visible) {
             return None;
         }
@@ -60,24 +64,6 @@ pub impl App {
                 // one with a body of its own in every slab or wall it joins is picked by that
                 let own = matches!(c.kind, bim_core::ConnectionKind::Joint(j) if bim_core::precast::joins_blocks(j.form));
                 Some((e.id, at.as_vec3(), own || c.kind.is_fitting()))
-            }).collect();
-            geometry.floors = self.modeller.model.iter().filter_map(|e| {
-                let (outline, holes, bottom, top) = match e.shape_in_project(&self.modeller.model.grid) {
-                    Shape::Planar(d) => {
-                        let thick = d.total_thickness();
-                        let PlanarForm::Slab { outline, holes, top, slope: None, .. } = d.form else { return None };
-                        (outline, holes, top - thick, top)
-                    }
-                    // a floor of slabs (hollow-core); a ceiling is no floor
-                    Shape::System(s) if s.system_type.as_ref().is_some_and(|t| !t.ceiling) => {
-                        let deck = bim_core::system::deck(&s)?;
-                        (deck.outline, bim_core::system::deck_holes(&s), deck.bottom, deck.top)
-                    }
-                    _ => return None,
-                };
-                let first = *outline.first()?;
-                let bounds = outline.iter().fold([first; 2], |[lo, hi], p| [lo.min(*p), hi.max(*p)]);
-                Some(Floor { id: e.id, outline, holes, bounds, bottom, top })
             }).collect();
             geometry
         });
@@ -97,35 +83,101 @@ pub impl App {
         let gone = |id: ElementId| {
             hidden(id) || !self.hidden.is_empty() && matches!(self.modeller.model.get(id).map(|e| &e.shape), Some(Shape::Connection(c)) if c.members().all(hidden))
         };
-        // what a floor that is shown hides, in 3D; through a wire model everything is seen
-        let slabs_visible = self.mode != crate::viewport::render::RenderMode::Wireframe && self.models.iter().find(|e| Some(e.model.id) == self.modeller.shown)
-            .is_none_or(|entry| entry.model.layers.iter().enumerate().any(|(i, layer)| layer.name == "IfcSlab" && self.visible.get(entry.layers.start + i).copied().unwrap_or(true)));
-        let floors: Vec<&Floor> = if self.shown_view().is_none() && slabs_visible && section.is_none() { geometry.floors.iter().filter(|f| !hidden(f.id)).collect() } else { Vec::new() };
-        let back = matrix.inverse();
-        let behind = |p: Vec3| {
-            // (without perspective every line of sight runs the same way)
-            let eye = if self.camera.ortho { p + back.transform_vector3(self.camera.eye() - self.camera.target) * 1.0e3 } else { back.transform_point3(self.camera.eye()) };
-            floors.iter().any(|f| f.hides(p.as_dvec3(), eye.as_dvec3(), UNDER_FLOOR))
+        let corners: Vec<Vec3> = geometry.unjoined.iter().filter(|(wall, p)| walls_visible && within(*p) && !hidden(*wall)).map(|(_, p)| *p).collect();
+        let only_corners = |corners: &[Vec3]| {
+            let seen = self.in_sight(corners, &view_proj);
+            let unjoined: Vec<Vec3> = corners.iter().zip(seen).filter(|(_, seen)| *seen).map(|(p, _)| *p).collect();
+            (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill })
         };
-        let unjoined: Vec<_> = geometry.unjoined.iter().filter(|(wall, p)| walls_visible && within(*p) && !hidden(*wall) && !behind(*p)).map(|(_, p)| *p).collect();
         if self.modeller.tool.is_some() || self.modeller.edit.is_some() || geometry.nodes.is_empty() {
-            return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
+            return only_corners(&corners);
         }
-        let picked = self.selected_modelled();
-        let bodies: Vec<_> = picked.iter().map(|id| (*id, self.body_box(*id))).collect();
+        let picked: std::collections::HashSet<ElementId> = self.selected_modelled().into_iter().collect();
+        if picked.is_empty() {
+            return only_corners(&corners);
+        }
         let eye = self.shown_view().is_none().then(|| matrix.inverse().transform_point3(self.camera.eye()));
+        let mut bodies = geometry.bodies.lock().unwrap_or_else(|e| e.into_inner());
         // a join of what is selected, on the side of it that is seen
-        let of_picked = |id: ElementId, at: Vec3| {
+        let mut of_picked = |id: ElementId, at: Vec3| {
             let Some(Shape::Connection(c)) = self.modeller.model.get(id).map(|e| &e.shape) else { return false };
-            let members: Vec<ElementId> = c.members().collect();
-            bodies.iter().any(|(of, body)| members.contains(of) && eye.zip(*body).is_none_or(|(eye, body)| body.shows(at, eye)))
+            c.members().filter(|m| picked.contains(m)).any(|m| {
+                let body = *bodies.entry(m).or_insert_with(|| self.body_box(m).map(|b| (b.axes, b.lo, b.hi)));
+                eye.zip(body).is_none_or(|(eye, (axes, lo, hi))| BodyBox { axes, lo, hi }.shows(at, eye))
+            })
         };
-        let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
+        let nodes: Vec<(ElementId, Vec3, bool)> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
             let selected = picked.contains(&id);
-            // (a join that is all there is selected shows wherever it lies)
-            (within(at) && (selected || !fitting && of_picked(id, at)) && !gone(id) && (selected && picked.len() == 1 || !behind(at))).then_some((id, at, selected))
+            (within(at) && !gone(id) && (selected || !fitting && of_picked(id, at))).then_some((id, at, selected))
         }).collect();
+        // all looked at in one go: the corners, then the joins
+        let places: Vec<Vec3> = corners.iter().copied().chain(nodes.iter().map(|n| n.1)).collect();
+        let seen = self.in_sight(&places, &view_proj);
+        let unjoined: Vec<Vec3> = corners.iter().zip(&seen).filter(|(_, seen)| **seen).map(|(p, _)| *p).collect();
+        // (a join that is all there is selected shows wherever it lies)
+        let marks: Vec<_> = nodes.into_iter().zip(&seen[corners.len()..]).filter(|(node, seen)| **seen || node.2 && picked.len() == 1).map(|(node, _)| node).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
+    }
+
+    /// Whether every join is in sight: through a wire model everything is seen, and over a drawing
+    /// the range of its view tells what shows. Else what was in sight is kept while the view and
+    /// the model stay as they are.
+    fn sees_all(&self) -> bool {
+        let Some(model) = self.model.as_ref() else { return true };
+        if self.mode == crate::viewport::render::RenderMode::Wireframe || self.explode_on || self.shown_view().is_some() {
+            return true;
+        }
+        let looks = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.visible.hash(&mut h);
+            if let Some(plane) = self.plane {
+                format!("{plane:?}").hash(&mut h);
+            }
+            if let Some(b) = self.section.filter(|_| self.section_on) {
+                b.min.to_array().into_iter().chain(b.max.to_array()).chain(b.pivot.to_array()).chain([b.turn]).for_each(|x| x.to_bits().hash(&mut h));
+            }
+            h.finish()
+        };
+        let key = Some((self.camera, self.viewport_size, model.id, std::sync::Arc::as_ptr(&self.hidden) as usize, looks));
+        let mut sight = self.modeller.join_sight.borrow_mut();
+        if sight.key != key {
+            *sight = crate::app::kinds::modeller::base::JoinSight { key, seen: Default::default() };
+        }
+        false
+    }
+
+    /// Whether each of `places` (scene coordinates) lies on what is seen in the 3D view, or no
+    /// deeper than [`UNDER_SURFACE`] behind it. What lies outside the picture is not drawn and
+    /// not looked at.
+    fn in_sight(&self, places: &[Vec3], view_proj: &Mat4) -> Vec<bool> {
+        let Some(model) = self.model.as_ref().filter(|_| !places.is_empty() && !self.sees_all()) else { return vec![true; places.len()] };
+        let _timed = crate::frame_log::canvas("join sight");
+        let bits = |p: Vec3| p.to_array().map(f32::to_bits);
+        let pictured = |p: Vec3| project(view_proj, Size::new(1.0, 1.0), p).is_some_and(|s| (0.0..=1.0).contains(&s.x) && (0.0..=1.0).contains(&s.y));
+        let mut sight = self.modeller.join_sight.borrow_mut();
+        let ask: Vec<Vec3> = places.iter().copied().filter(|p| pictured(*p) && !sight.seen.contains_key(&bits(*p))).collect();
+        if !ask.is_empty() {
+            let matrix = self.model_matrix();
+            let back = matrix.inverse();
+            let index = self.pick_index.as_ref().filter(|(id, _)| *id == model.id).map(|(_, slot)| slot.get_or_init(|| crate::app::PickIndex::new(model)));
+            let look = Look {
+                model,
+                visible: &self.visible,
+                units: self.explode_index.as_deref().map(|ix| (ix, self.units.as_slice())),
+                section: self.active_section(),
+                plane: self.plane,
+                index,
+                matrix,
+                eye: back.transform_point3(self.camera.eye()),
+                // (without perspective every line of sight runs the same way, from beyond the model)
+                along: self.camera.ortho.then(|| back.transform_vector3(self.camera.eye() - self.camera.target).normalize_or(Vec3::Z) * (4.0 * self.camera.scene_radius + self.camera.distance).max(1.0)),
+            };
+            for (p, seen) in ask.iter().zip(look.all(&ask)) {
+                sight.seen.insert(bits(*p), seen);
+            }
+        }
+        places.iter().map(|p| sight.seen.get(&bits(*p)).copied().unwrap_or(true)).collect()
     }
 
     /// The box about an element as it is shown, along the way it runs.
@@ -261,11 +313,60 @@ pub impl App {
     /// What the hint says while a wall with a corner that could not be joined is selected, as a
     /// refusal is said: which two walls, and what becomes of the end.
     fn unjoined_hint(&self, l: Language) -> Option<String> {
+        let _timed = crate::frame_log::canvas("unjoined hint");
         let name = |id: ElementId| self.modeller.model.get(id).map_or_else(|| id.0.to_string(), |e| e.name.clone());
         self.selected_modelled().into_iter().find_map(|id| {
             let joint = self.modeller.model.wall_joints(id).into_iter().find(|j| j.finish == WallFinish::Unjoined)?;
             Some(format!("{} / {}: {}", name(id), name(joint.other), l.text("de hoek is te scherp om aan te sluiten; het eind blijft recht", "the corner is too sharp to join; the end is left square")))
         })
+    }
+}
+
+/// What a line of sight can meet, and from where it starts.
+struct Look<'a> {
+    model: &'a crate::model::Model,
+    visible: &'a [bool],
+    /// What of the model is hidden.
+    units: Option<(&'a crate::explode::ExplodeIndex, &'a [[f32; 4]])>,
+    section: Option<crate::section::SectionBox>,
+    plane: Option<crate::section::SectionPlane>,
+    index: Option<&'a crate::app::PickIndex>,
+    matrix: Mat4,
+    eye: Vec3,
+    along: Option<Vec3>,
+}
+
+impl Look<'_> {
+    /// Whether each place is in sight; many at once are divided over the processor's cores.
+    fn all(&self, places: &[Vec3]) -> Vec<bool> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 12);
+            if threads > 1 && places.len() >= 32 {
+                return std::thread::scope(|scope| {
+                    let parts: Vec<_> = places.chunks(places.len().div_ceil(threads)).map(|part| scope.spawn(move || part.iter().map(|p| self.sees(*p)).collect::<Vec<bool>>())).collect();
+                    parts.into_iter().flat_map(|part| part.join().unwrap_or_default()).collect()
+                });
+            }
+        }
+        places.iter().map(|p| self.sees(*p)).collect()
+    }
+
+    /// The line of sight to `p`: what of the model it meets first, and how deep `p` lies behind it.
+    fn sees(&self, p: Vec3) -> bool {
+        let eye = self.along.map_or(self.eye, |along| p + along);
+        let Some(way) = (p - eye).try_normalize() else { return true };
+        let keep = |q: Vec3| {
+            let w = self.matrix.transform_point3(q);
+            self.section.is_none_or(|s| s.contains(w)) && self.plane.is_none_or(|pl| !pl.cuts(w))
+        };
+        let hidden = |l: usize, v: u32| self.units.is_some_and(|(ix, units)| units.get(ix.unit(l, v)).is_some_and(|s| s[3] as u8 & crate::units::UNIT_HIDDEN != 0));
+        let Some((l, t)) = crate::app::pick_triangle(self.model, self.visible, eye, way, &|_, _| Vec3::ZERO, &keep, &hidden, self.index) else { return true };
+        let Some((at, normal)) = crate::app::face_at(&self.model.layers[l], t, eye, way) else { return true };
+        let deep = (p - at).dot(way);
+        if std::env::var_os("ZICHT").is_some() { eprintln!("ZICHT p {p} oog {eye} raakt {at} normaal {normal} laag {} diep {deep}", self.model.layers[l].name); }
+        // (a hair of room: a join at that depth exactly is one that shows)
+        deep <= 0.01 || deep <= ALONG_SIGHT && (p - at).dot(normal).abs() <= UNDER_SURFACE + 0.01
     }
 }
 

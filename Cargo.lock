@@ -6666,6 +6666,7 @@ dependencies = [
  "iced_tiny_skia",
  "image",
  "js-sys",
+ "lyon_tessellation",
  "naga",
  "openaec-ui",
  "png 0.18.1",

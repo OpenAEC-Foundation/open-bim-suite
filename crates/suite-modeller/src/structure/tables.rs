@@ -1,7 +1,7 @@
 //! The tables on the sheet of an assembly, made again from the model with every change of it: the
 //! bending schedule of the bars in its elements and the list of what is cast in them. Each is a
 //! view of its own that shows nothing of the model (`schedule` in its presentation says which
-//! table, of which group), so it stands on a sheet and moves there as any view.
+//! table, of which group or element), so it stands on a sheet and moves there as any view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use bim_core::{Element, ElementId, Model, Shape};
@@ -142,12 +142,17 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
 }
 
 /// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
-/// the table, from the upper left corner at the origin.
-pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22]) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+/// the table, from the upper left corner at the origin. `said` gives what an element is, row by row.
+pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
-    let (what, group) = (of["of"].as_str()?.to_string(), of["group"].as_u64()?);
+    let what = of["of"].as_str()?.to_string();
+    // of one element, or of those of a group
+    let element = of["element"].as_u64().map(ElementId);
     let l = crate::app::widgets::standalone_language();
-    let members = model.group(group).map(|g| g.members.clone()).unwrap_or_default();
+    let members = match element {
+        Some(id) => vec![id],
+        None => model.group(of["group"].as_u64()?).map(|g| g.members.clone()).unwrap_or_default(),
+    };
     let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "bars" {
         // by its mark first: that is what the labels in the plan say
         let own: Vec<_> = bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect();
@@ -160,13 +165,26 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
         let mut last = vec![String::new(); 10];
         (last[1], last[9]) = (l.text("totaal", "total").to_string(), format!("{total:.1}"));
         rows.push(last);
-        (words[0], rows, &[3, 4, 6, 7, 8, 9])
+        if element.is_some() {
+            // the bars of one element: which one it is, is not said in every row
+            for row in &mut rows {
+                let was = row.remove(1);
+                if row[0].is_empty() {
+                    row[1] = was;
+                }
+            }
+            (words[0], rows, &[2, 3, 5, 6, 7, 8])
+        } else {
+            (words[0], rows, &[3, 4, 6, 7, 8, 9])
+        }
+    } else if what == "element" {
+        (l.text("Elementgegevens", "Element data"), element.map(said).unwrap_or_default().into_iter().map(|r| r.to_vec()).collect(), &[])
     } else {
         let mut rows = vec![[l.text("Soort", "Kind"), l.text("Aanduiding", "Designation"), l.text("Lengte (mm)", "Length (mm)"), l.text("Aantal", "Number"), l.text("In", "In")].map(str::to_string).to_vec()];
         rows.extend(cast_in_rows(model, &members, l));
         (l.text("Instortvoorzieningen", "Cast-in items"), rows, &[2, 3])
     };
-    if rows.len() == 1 {
+    if rows.is_empty() || rows.len() == 1 && what != "element" {
         rows.push(vec![l.text("geen", "none").to_string()]);
     }
     let face = crate::typeface::Face::default();

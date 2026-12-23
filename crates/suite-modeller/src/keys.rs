@@ -99,6 +99,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ek", "sketch.edit"),
     ("ll", "project.level"),
     ("sh", "project.sheet"),
+    ("tl", "view.thin-lines"),
 ];
 
 /// The commands that run at once although their letter starts a pair: alone they do no harm before

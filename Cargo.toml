@@ -29,6 +29,12 @@ path = "src/main.rs"
 name = "open-3d-viewer-mcp"
 path = "src/bin/open-3d-viewer-mcp.rs"
 
+# The suite without a window, driven over HTTP (docs/headless.md)
+[[bin]]
+name = "open-bim-headless"
+path = "src/bin/open-bim-headless.rs"
+required-features = ["modeller"]
+
 # One product alone (docs/architecture/products.md); a slim build of one is an invocation of its own:
 # `cargo build --release --no-default-features --features modeller --bin open-bim-modeller`
 [[bin]]

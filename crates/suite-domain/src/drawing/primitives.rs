@@ -739,6 +739,10 @@ pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64;
     plan_section_marks(doc, path).into_iter().map(|(_, mark, a, b)| (mark, a, b)).collect()
 }
 
+/// What the drawings of elements are called before the element's name: a view of an older version
+/// says only by this that it is one.
+pub const DRAWING_WORDS: [&str; 4] = ["Wapeningstekening", "Reinforcement drawing", "Elementtekening", "Element drawing"];
+
 /// The same, each with the place of its section among the document's sections. A plan shows all
 /// but those of one element's or one assembly's own drawing, unless it names the ones it shows
 /// (`section_marks` in its presentation); an elevation those it names.
@@ -752,7 +756,7 @@ pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f6
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null())).filter_map(|(k, s)| {
+    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null() && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }

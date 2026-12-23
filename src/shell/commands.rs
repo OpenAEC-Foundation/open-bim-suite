@@ -50,6 +50,19 @@ impl Studio {
                 .enabled(loaded && cfg!(not(target_arch = "wasm32")))
                 .detail(l.text("Schrijft een film waarin het model wordt opgebouwd (Blender rendert hem)", "Writes a film in which the model is built up (Blender renders it)"))
                 .dialog(),
+            Command::new("agents.show", l.text("Agents tonen", "Show agents"), go(Message::Crew(crate::app::common::crew::CrewMessage::Toggle)))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Wat een AI via MCP maakt, zie je agents met naam en kleur in de 3D-weergave, de plattegronden en de tekenbladen neerzetten; Esc zet alles er in een keer", "What an AI makes over MCP is put in place by agents with a name and a colour, in the 3D view, the floor plans and the sheets; Esc puts it all there at once"))
+                .toggle(app.crew.on),
+            Command::new("agents.play", l.text("Agents laten bouwen", "Let agents build"), go(Message::Crew(crate::app::common::crew::CrewMessage::Play)))
+                .icon(small("view.saved"), large("view.saved"))
+                .enabled(loaded)
+                .detail(l.text("Tien agents bouwen het project nog eens voor je op: het model, de maatlijnen en de tekenbladen", "Ten agents build the project once more for you: the model, the dimensions and the sheets")),
+            Command::new("agents.film", l.text("Film van agents…", "Film of agents…"), go(Message::Crew(crate::app::common::crew::CrewMessage::FilmDialog)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded && cfg!(not(target_arch = "wasm32")))
+                .detail(l.text("Schrijft een video (MP4) waarin tien agents het project opbouwen; ffmpeg moet geïnstalleerd zijn", "Writes a video (MP4) in which ten agents build the project; ffmpeg has to be installed"))
+                .dialog(),
             Command::new("file.export-step", l.text("Exporteren als STEP…", "Export STEP…"), go(Message::ExportStep))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
@@ -98,6 +111,10 @@ impl Studio {
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)
                 .enabled(loaded),
+            Command::new("view.thin-lines", l.text("Dunne lijnen", "Thin lines"), go(Message::ToggleThinLines))
+                .icon(small("draw.line"), large("draw.line"))
+                .detail(l.text("Toont alle lijnen van tekeningen dun op het scherm, hoe ver je ook inzoomt. Op papier en in een PDF houden ze hun eigen dikte.", "Shows every line of a drawing thin on screen, however far you zoom in. On paper and in a PDF they keep their own width."))
+                .toggle(app.thin_lines),
             Command::new("view.gizmo", "Gizmo", go(Message::ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch::Shown)))
                 .icon(small("modeller.axis"), large("modeller.axis"))
                 .detail(l.text("De pijlen en ringen van een groep of een selectie tonen. De onderdelen gaan apart aan en uit in de instellingen en rechts bij een groep.", "Show the arrows and rings of a group or a selection. Its parts are switched in the settings and at the right with a group."))

@@ -8,6 +8,7 @@ use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
 use crate::drawing::Cut;
 use crate::drawing2d::clip;
+use crate::pen::{Line, Pen};
 use crate::sheet_layout::{self, Item};
 use crate::theme::Palette;
 use iced::alignment;
@@ -638,8 +639,16 @@ impl App {
         }
         let path = self.active_doc_sheet.as_ref()?;
         self.document.sheet(path)?;
-        let drawing = self.paper_drawing(p, l)?;
-        Some(paper_canvas(drawing, p, Some(l)))
+        let mut drawing = self.paper_drawing(p, l)?;
+        // what the agents still have to place
+        if self.crew.busy() {
+            let there: Vec<bool> = (0..drawing.placed.len()).map(|i| self.crew.placed_shown(path, i)).collect();
+            let (mut a, mut b) = (there.iter(), there.iter());
+            drawing.placed.retain(|_| a.next().copied().unwrap_or(true));
+            drawing.sheet.views.retain(|_| b.next().copied().unwrap_or(true));
+        }
+        let agents = self.crew_overlay().map(|o| canvas_widget(o).width(Fill).height(Fill));
+        Some(iced::widget::stack![paper_canvas(drawing, p, Some(l).filter(|_| !self.crew.films_view()))].push(agents).into())
     }
 
     /// The booklet's tab: every sheet of the document under the one before, each with its title
@@ -773,6 +782,16 @@ impl App {
                 "Klik het begin en eind van de doorsnede op een plattegrond; hij kijkt naar links.",
                 "Click where the section starts and ends on a floor plan; it looks to the left.",
             )));
+        }
+        // the drawing of an element: made again from what the element is now
+        if let Some((_, outdated)) = self.drawn_element(path) {
+            if outdated {
+                rows = rows.push(hint(l.text(
+                    "Gemaakt met een oudere versie: aanzicht, doorsneden en buigstaat staan nog in één weergave.",
+                    "Made with an older version: the elevation, the sections and the bar schedule are still one view.",
+                )));
+            }
+            rows = rows.push(small(l.text("Tekening opnieuw maken", "Make the drawing again").to_string(), outdated, Message::RemakeDrawing(key.clone(), l)));
         }
         let picked_view = match self.sheet_pick {
             Some(SheetPick::View(i)) => sheet.views.get(i).map(|v| (i, v)),
@@ -922,10 +941,17 @@ pub struct Placed {
 /// paper: its width, its colour where it has one (else `plain`) and its dashes (`dash`, made by
 /// [`dashes_on_screen`]).
 pub(crate) fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f64, dash: &'a [f32]) -> Stroke<'a> {
-    let color = line.colour.map_or(plain, |c| Color { a: plain.a, ..Color::from_rgb8(c[0], c[1], c[2]) });
-    let mut stroke = Stroke::default().with_color(color).with_width(on_screen(scale, line.width));
+    let line = line_of(line, plain, scale, dash);
+    let mut stroke = Stroke::default().with_color(line.color).with_width(line.width);
     stroke.line_dash = canvas::LineDash { segments: dash, offset: 0 };
-    if dash.is_empty() { crate::app::hatch::rounded(stroke) } else { stroke }
+    // wide enough to see its ends: round there and in its bends, so lines that meet leave no notch
+    if dash.is_empty() && line.width > 1.5 { stroke.with_line_cap(canvas::LineCap::Round).with_line_join(canvas::LineJoin::Round) } else { stroke }
+}
+
+/// The same for the pen of a kept layer: round at its ends and in its bends.
+pub(crate) fn line_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f64, dash: &'a [f32]) -> Line<'a> {
+    let color = line.colour.map_or(plain, |c| Color { a: plain.a, ..Color::from_rgb8(c[0], c[1], c[2]) });
+    Line { dashes: dash, ..Line::round(color, on_screen(scale, line.width)) }
 }
 
 /// The dashes and gaps of a line style in logical canvas pixels.
@@ -1241,8 +1267,8 @@ impl crate::kept_canvas::Drawing for PaperUnder {
         Some([fit.scale as f32, fit.left as f32, fit.top as f32])
     }
 
-    fn draw(&self, frame: &mut Frame, size: Size) {
-        self.0.draw_under(frame, Fit::of(self.0.sheet.paper, size).navigated(size, self.0.zoom, self.0.pan));
+    fn draw(&self, pen: &mut dyn Pen, size: Size) {
+        self.0.draw_under(pen, Fit::of(self.0.sheet.paper, size).navigated(size, self.0.zoom, self.0.pan));
     }
 }
 
@@ -1253,38 +1279,26 @@ impl PaperDrawing {
     }
 
     /// See [`PaperUnder`].
-    pub(crate) fn draw_under(&self, frame: &mut Frame, fit: Fit) {
+    pub(crate) fn draw_under(&self, pen: &mut dyn Pen, fit: Fit) {
         let p = self.palette;
-        let rect = |lo: [f64; 2], hi: [f64; 2]| {
-            let a = fit.point([lo[0], hi[1]]);
-            let b = fit.point([hi[0], lo[1]]);
-            (a, Size::new(b.x - a.x, b.y - a.y))
-        };
+        let corners = |lo: [f64; 2], hi: [f64; 2]| (fit.point([lo[0], hi[1]]), fit.point([hi[0], lo[1]]));
         let ink = if p.dark { Color::from_rgb(0.9, 0.9, 0.92) } else { Color::from_rgb(0.08, 0.08, 0.1) };
         let [w, h] = self.sheet.paper;
         if self.paper_shows() {
-            let (at, size) = rect([0.0, 0.0], [w, h]);
-            frame.fill_rectangle(Point::new(at.x + 3.0, at.y + 3.0), size, Color { a: 0.12, ..Color::BLACK });
-            frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            let (at, end) = corners([0.0, 0.0], [w, h]);
+            pen.plane(Point::new(at.x + 3.0, at.y + 3.0), Point::new(end.x + 3.0, end.y + 3.0), Color { a: 0.12, ..Color::BLACK });
+            pen.plane(at, end, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
         }
         if self.sheet.background.is_none() && !self.block.polygons.is_empty() {
             let [a, b] = self.block.bounds;
-            let (at, size) = rect(a, b);
-            frame.fill_rectangle(at, size, Color::WHITE);
+            let (at, end) = corners(a, b);
+            pen.plane(at, end, Color::WHITE);
         }
         for i in 0..self.sheet.views.len() {
             let Some(placed) = self.placed.get(i) else { continue };
             for fill in &placed.fills {
-                let path = Path::new(|p| {
-                    let mut points = fill.points.iter().map(|&q| fit.point(self.to_paper(i, q)));
-                    if let Some(first) = points.next() {
-                        p.move_to(first);
-                        for point in points { p.line_to(point); }
-                        p.close();
-                    }
-                });
                 let [r, g, b] = fill.color;
-                frame.fill(&path, Color::from_rgb8(r, g, b));
+                pen.area(&[fill.points.iter().map(|&q| fit.point(self.to_paper(i, q))).collect()], Color::from_rgb8(r, g, b));
             }
             let Some(cut) = placed.cut.as_ref().filter(|c| crate::drawing::drawn(c).next().is_some()) else { continue };
             // what is seen below the cut, thin and grey, then the cut itself within the crop,
@@ -1299,22 +1313,22 @@ impl PaperDrawing {
             };
             let per_metre = (fit.scale / self.sheet.views[i].scale) as f32;
             if placed.rules.hatched {
-                crate::app::hatch::draw_fills(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
+                crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
             }
-            let lines_of = |segments: &[[[f32; 2]; 2]]| {
-                crate::app::hatch::run_on(segments.iter().filter_map(|[a, z]| piece(a, z)).map(|(a, z)| (fit.point(self.to_paper(i, a)), fit.point(self.to_paper(i, z)))))
+            let mut lines = |segments: &[[[f32; 2]; 2]], line: Line| {
+                pen.lines(&mut segments.iter().filter_map(|[a, z]| piece(a, z)).map(|(a, z)| (fit.point(self.to_paper(i, a)), fit.point(self.to_paper(i, z)))), line);
             };
             // each as the view's kind of drawing draws it at the scale it is placed at
             let (cut_dash, beyond_dash) = (dashes_on_screen(&placed.rules.cut, fit.scale), dashes_on_screen(&placed.rules.beyond, fit.scale));
-            frame.stroke(&lines_of(&cut.below), stroke_of(&placed.rules.beyond, Color { a: 0.55, ..ink }, fit.scale, &beyond_dash));
-            frame.stroke(&lines_of(&cut.segments), stroke_of(&placed.rules.cut, ink, fit.scale, &cut_dash));
-            crate::app::hatch::draw_rounds(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2])));
+            lines(&cut.below, line_of(&placed.rules.beyond, Color { a: 0.55, ..ink }, fit.scale, &beyond_dash));
+            lines(&cut.segments, line_of(&placed.rules.cut, ink, fit.scale, &cut_dash));
             // the lines the view's filters give a pen of their own
             for inked in &cut.inked {
                 let (plain, width) = if inked.cut { (ink, on_screen(fit.scale, placed.rules.cut.width)) } else { (Color { a: 0.55, ..ink }, on_screen(fit.scale, placed.rules.beyond.width)) };
                 let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
-                frame.stroke(&lines_of(&inked.lines), Stroke::default().with_color(color).with_width(inked.ink.wide(width, inked.cut)));
+                lines(&inked.lines, Line::plain(color, inked.ink.wide(width, inked.cut)));
             }
+            crate::app::hatch::draw_rounds(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2])));
         }
     }
 }
@@ -1623,7 +1637,7 @@ impl canvas::Program<Message> for PaperDrawing {
         }
         for line in &self.block.lines {
             let color = line.color.map_or(ink, |[r,g,b]| Color::from_rgb8(r,g,b));
-            frame.stroke(&Path::line(fit.point(line.a), fit.point(line.b)), Stroke::default().with_color(color).with_width((line.width * fit.scale / 1000.0).max(0.25) as f32));
+            frame.stroke(&Path::line(fit.point(line.a), fit.point(line.b)), Stroke::default().with_color(color).with_width(crate::pen::thin((line.width * fit.scale / 1000.0).max(0.25) as f32)));
         }
         for t in &self.block.texts {
             let align = match t.align {

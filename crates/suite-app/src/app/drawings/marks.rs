@@ -599,7 +599,7 @@ impl App {
             camera: self.camera,
             scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
             styles: self.document.dimension_styles().to_vec(),
-            dimensions: dimensions.to_vec(),
+            dimensions: dimensions.iter().enumerate().filter(|(i, _)| self.crew.dimension_shown(view, *i)).map(|(_, d)| d.clone()).collect(),
             // its own texts and lines, then what the model says and draws on it by itself
             notes: self.document.view_notes(view)?.iter().chain(self.document.view_tags(view)).cloned().collect(),
             lines: self.document.view_lines(view).iter().chain(self.document.view_symbols(view)).copied().collect(),
@@ -1663,30 +1663,20 @@ impl crate::kept_canvas::Drawing for CutUnder {
         Some([o.distance(x), o.x, o.y])
     }
 
-    fn draw(&self, frame: &mut Frame, size: iced::Size) {
+    fn draw(&self, pen: &mut dyn crate::pen::Pen, size: iced::Size) {
         let (screen, ink) = (self.screen(size), self.ink);
         // the regions filled in one colour, under the model's lines and hatch: black is the ink of the drawing
         for fill in &self.fills {
-            let outline = Path::new(|path| {
-                for points in &fill.loops {
-                    // within the view's crop, as on a sheet
-                    let points = &match self.crop {
-                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
-                        None => points.clone(),
-                    };
-                    let on: Vec<Point> = points.iter().filter_map(|p| self.px(&screen, *p)).collect();
-                    if on.len() < 3 || on.len() != points.len() {
-                        continue;
-                    }
-                    path.move_to(on[0]);
-                    for q in &on[1..] {
-                        path.line_to(*q);
-                    }
-                    path.close();
-                }
-            });
+            let outline: Vec<Vec<Point>> = fill.loops.iter().filter_map(|points| {
+                // within the view's crop, as on a sheet
+                let points = match self.crop {
+                    Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                    None => points.clone(),
+                };
+                points.iter().map(|p| self.px(&screen, *p)).collect()
+            }).collect();
             let color = if fill.color == [0, 0, 0] { ink } else { Color::from_rgb8(fill.color[0], fill.color[1], fill.color[2]) };
-            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+            pen.area(&outline, color);
         }
         let Some(cut) = &self.cut else { return };
         // the cut faces in their hatch, over the model's own cut fill
@@ -1696,25 +1686,25 @@ impl crate::kept_canvas::Drawing for CutUnder {
         });
         let px_per_mm = per_metre * self.scale as f32 / 1000.0;
         if self.hatch {
-            crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
+            crate::app::hatch::draw_fills(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
         }
         // off paper the 3D view draws the lines, but not over fills laid on it, and no circles
         if !self.on_paper && self.fills.is_empty() {
-            crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, 1.1, ink);
+            crate::app::hatch::draw_rounds(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, 1.1, ink);
             return;
         }
         // its lines within its crop: what is seen beyond the cut thin and grey, the cut itself in
         // ink, then those the view's filters give a pen of their own
         let mut stroke = |segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
-            let path = crate::app::hatch::run_on(segments.iter().filter_map(|s| {
+            let mut lines = segments.iter().filter_map(|s| {
                 let (a, b) = (s[0].map(f64::from), s[1].map(f64::from));
                 let (a, b) = match self.crop {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
                     None => (a, b),
                 };
                 Some((self.px(&screen, a)?, self.px(&screen, b)?))
-            }));
-            frame.stroke(&path, crate::app::hatch::rounded(Stroke::default().with_color(color).with_width(width)));
+            });
+            pen.lines(&mut lines, crate::pen::Line::round(color, width));
         };
         let beyond = Color { a: 0.55, ..ink };
         let [cut_px, beyond_px] = self.pens.map(|pen| line_px(pen, px_per_mm));
@@ -1725,7 +1715,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
             let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
             stroke(&inked.lines, color, inked.ink.wide(width, inked.cut).max(if inked.cut { LEAST_INKED } else { 0.0 }));
         }
-        crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, cut_px, ink);
+        crate::app::hatch::draw_rounds(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, cut_px, ink);
     }
 }
 
@@ -3043,7 +3033,7 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
         }
     });
     let weight = crate::drawing2d::Pen::Dimension.weight_mm() as f32 * look.paper / 1000.0;
-    frame.stroke(&lines, Stroke::default().with_color(color).with_width(weight));
+    frame.stroke(&lines, Stroke::default().with_color(color).with_width(crate::pen::thin(weight)));
     match style.tick {
         Tick::Arrow => {
             // the point on the end of the line, the head lying on the line
@@ -3137,11 +3127,11 @@ pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shap
         });
         frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
     };
-    let base = crate::drawing2d::Pen::Detail.weight_mm() as f32 * px_per_mm;
+    let base = crate::pen::thin(crate::drawing2d::Pen::Detail.weight_mm() as f32 * px_per_mm);
     let mut start = 0;
     for (range, [r, g, b], width) in pens {
         draw(start..range.start, ink, base);
-        draw(range.clone(), Color::from_rgb8(*r, *g, *b), *width as f32 * px_per_mm);
+        draw(range.clone(), Color::from_rgb8(*r, *g, *b), crate::pen::thin(*width as f32 * px_per_mm));
         start = range.end;
     }
     draw(start..lines.len(), ink, base);
@@ -3163,7 +3153,7 @@ pub(crate) fn datum_label(name: &str, level: Option<f64>, heights: (Option<f64>,
 /// A pen of `mm` on paper as wide on screen at `px_per_mm`, never under a pixel: zoomed out, a
 /// line as thin as on paper would fade away.
 pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
-    (mm as f32 * px_per_mm).max(1.0)
+    crate::pen::thin((mm as f32 * px_per_mm).max(1.0))
 }
 
 /// A metre of paper on screen at most, under a camera in perspective: 3.5 pixels a millimetre, so

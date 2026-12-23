@@ -112,6 +112,7 @@ mod core_tests;
 #[cfg(test)]
 pub(crate) mod product_tests;
 mod update;
+pub mod crew_play;
 mod dispatch;
 pub mod wiring;
 mod view;
@@ -168,6 +169,7 @@ pub mod ext {
     }
     pub mod top {
         pub use crate::app::update::UpdateExt;
+        pub use crate::app::crew_play::CrewExt;
         pub use crate::app::dispatch::DispatchExt;
         pub use crate::app::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
         pub use crate::app::viewer::{MessageViewerExt, ViewerExt};

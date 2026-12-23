@@ -59,6 +59,8 @@ Sizes: width is the thickness of a wall or floor and the width of the rest, dept
 - model.copy {elements, levels: [names]} repeats a storey; {elements, by: [dx,dy,dz], times} repeats a bay\n\
 - model.move {elements, by}, model.change {elements, type, width, depth, height, ...}, model.delete {elements}\n\
 - model.list {} gives levels, grid lines and counts; {kind, level} a row per element; model.types {kind, search} the types\n\
+- drawings {action: new_plan, level}, {action: dimensions, view}, {action: new_sheet, name}, {action: place, sheet, view} make drawings\n\
+The user sees agents do this work in the window; app.show sets that and films it. \
 A command may have as: \"name\"; later commands of the same call use its elements as \"$name\" (all) or \"$name.0\" (the first). elements also takes ids, \"12..57\" and \"selection\".\n\
 Example: {\"commands\": [{\"id\":\"model.level\",\"params\":{\"levels\":[{\"name\":\"Ground\",\"elevation\":0},{\"name\":\"First\",\"elevation\":3}]}}, \
 {\"id\":\"model.add\",\"as\":\"facade\",\"params\":{\"kind\":\"wall\",\"level\":\"Ground\",\"width\":0.3,\"at\":[[0,0],[10,0],[10,8],[0,8]],\"closed\":true}}, \
@@ -79,12 +81,13 @@ pub enum Names {
 }
 
 /// The names the Blueprint gives to what every app can do, and the command behind each.
-const COMMAND_NAMES: [(&str, &str); 9] = [
+const COMMAND_NAMES: [(&str, &str); 10] = [
     ("file.new", "new_project"),
     ("file.open", "open_file"),
     ("file.save", "save_file"),
     ("document.inspect", "get_state"),
     ("app.screenshot", "screenshot"),
+    ("app.show", "show"),
     ("edit.undo", "undo"),
     ("edit.redo", "redo"),
     ("view.fit", "zoom_to"),
@@ -171,7 +174,7 @@ fn command_tools() -> [Value; 2] {
             json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
                 "id": { "type": "string", "description": "model.add, file.open, app.screenshot, ... (command_list)" }, "params": { "type": "object" },
                 "as": { "type": "string", "description": "A name for the elements a model command makes, used later in this call as $name" }
-            }, "required": ["id"] } } }), &["commands"], false),
+            }, "required": ["id"] } }, "agent": { "type": "string", "description": "The name the user sees at this work in the window; several agents at once each take their own" } }), &["commands"], false),
     ]
 }
 
@@ -190,6 +193,16 @@ fn commands() -> Vec<Value> {
 /// The command behind a name `command_run` is given.
 fn plain_command(id: &str) -> Option<String> {
     COMMAND_NAMES.iter().find(|(name, _)| *name == id).map(|(_, plain)| plain.to_string()).or_else(|| command_of(id)).filter(|c| !matches!(c.as_str(), "command_list" | "command_run"))
+}
+
+/// Every command with what it does and takes, for a client that is no MCP client.
+pub fn described() -> Vec<Value> {
+    commands().into_iter().map(|c| json!({ "id": c["name"], "about": c["description"], "params": c["inputSchema"]["properties"], "required": c["inputSchema"]["required"] })).collect()
+}
+
+/// Whether there is a command of this name.
+pub fn is_command(id: &str) -> bool {
+    if id.starts_with("model.") { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
 }
 
 fn list_commands(args: &Value) -> Value {
@@ -216,17 +229,36 @@ fn list_commands(args: &Value) -> Value {
 /// Runs the commands of `command_run`: the modelling ones that follow one another together, the
 /// others each by itself. Gives the content of the answer and whether one failed.
 fn run_commands(call: &mut Call, args: &Value) -> (Vec<Value>, bool) {
-    let said = |text: String| json!({ "type": "text", "text": text });
+    let mut out = run_list(call, args);
+    let mut content = vec![];
+    for result in out["results"].as_array_mut().into_iter().flatten() {
+        if let Some(Value::String(data)) = result.as_object_mut().and_then(|o| o.remove("png_base64")) {
+            content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+        }
+    }
+    let failed = out.get("error").is_some();
+    // what was wrong before anything ran is said alone
+    let text = match (&out["error"], out.get("results")) {
+        (Value::String(why), None) => why.clone(),
+        _ => out.to_string(),
+    };
+    content.push(json!({ "type": "text", "text": text }));
+    (content, failed)
+}
+
+/// Runs the commands of `args` until the first that fails: `results`, one per command, with
+/// `error` and `not_run` when one failed. A picture is in its result as `png_base64`.
+pub fn run_list(call: &mut Call, args: &Value) -> Value {
     let Some(list) = args["commands"].as_array().filter(|l| !l.is_empty()) else {
-        return (vec![said("commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]".into())], true);
+        return json!({ "error": "commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]" });
     };
     let id = |c: &Value| c["id"].as_str().unwrap_or_default().to_string();
     let models = |c: &Value| c["id"].as_str().is_some_and(|i| i.starts_with("model."));
     // a name that is none is found before anything runs
     if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| !models(c) && plain_command(&id(c)).is_none()) {
-        return (vec![said(format!("command {}: there is no command {}; command_list finds them. Nothing was run", k + 1, id(c)))], true);
+        return json!({ "error": format!("command {}: there is no command {}; command_list finds them. Nothing was run", k + 1, id(c)) });
     }
-    let (mut results, mut images, mut failed) = (Vec::new(), Vec::new(), None);
+    let (mut results, mut failed) = (Vec::new(), None);
     let mut k = 0;
     while k < list.len() && failed.is_none() {
         let first = k;
@@ -234,17 +266,22 @@ fn run_commands(call: &mut Call, args: &Value) -> (Vec<Value>, bool) {
             while k < list.len() && models(&list[k]) {
                 k += 1;
             }
-            call("model_run", &json!({ "commands": &list[first..k] }), timeout_of("model_run"))
+            let mut run = json!({ "commands": &list[first..k] });
+            if args["agent"].is_string() {
+                run["agent"] = args["agent"].clone();
+            }
+            call("model_run", &run, timeout_of("model_run"))
         } else {
             k += 1;
             let command = plain_command(&id(&list[first])).unwrap_or_default();
-            call(&command, list[first].get("params").filter(|p| p.is_object()).unwrap_or(&json!({})), timeout_of(&command))
+            let mut params = list[first].get("params").filter(|p| p.is_object()).cloned().unwrap_or_else(|| json!({}));
+            if command == "drawings" && args["agent"].is_string() {
+                params["agent"] = args["agent"].clone();
+            }
+            call(&command, &params, timeout_of(&command))
         };
         match answer {
             Ok(mut result) => {
-                if let Some(Value::String(data)) = result.as_object_mut().and_then(|o| o.remove("png_base64")) {
-                    images.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
-                }
                 match result.as_object_mut().and_then(|o| o.remove("results")) {
                     Some(Value::Array(each)) if models(&list[first]) => {
                         results.extend(each);
@@ -264,8 +301,7 @@ fn run_commands(call: &mut Call, args: &Value) -> (Vec<Value>, bool) {
         out["error"] = json!(why);
         out["not_run"] = json!(list.len() - k);
     }
-    images.push(said(out.to_string()));
-    (images, failed.is_some())
+    out
 }
 
 /// The tools, under their names without a prefix (the viewer's command names).
@@ -473,7 +509,7 @@ pub fn tools() -> Vec<Value> {
                 "offset": { "type": "array", "items": { "type": "number" } },
                 "shown": { "type": "boolean" }
             }), &[], false),
-        tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
+        tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; dimensions (view) gives a floor plan or a section its usual dimensions: over all, and between its grid lines or levels; dimension (view, points: [[x, y], ...] in metres of the view, or a list of those) puts dimension lines through those points; text (view, at, text) puts a text; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "points": { "type": "array", "items": { "type": "array" } }, "agent": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
         tool("surface_patterns", "The patterns materials show on their surfaces in the 3D view, as lines on the model: the joints of brickwork, the boards of a cladding. set is an object from the name of a material to its pattern, { line: [r, g, b], grids: [{ angle (radians), origin: [x, y], shift, offset, dashes }] } in metres on the surface, as a Revit file has the surface patterns of its materials; it replaces the patterns. A layer of the model takes the pattern of the material it is named after. clear takes the patterns away, on: false hides them. The answer says which materials drew on which layers, how many lines, whether they were cut off at the most the view draws, and the names of the layers of the model.", json!({ "set": { "type": "object" }, "clear": { "type": "boolean" }, "on": { "type": "boolean" } }), &[], false),
         tool("groups", "The Modeller: the groups and assemblies of the modelled project. A group is a set of elements picked, moved and copied as one; a group that is an assembly has a mark no other has (A1, A2, ...). action: list (without one); make (elements: ids of modelled elements, name); add and remove (group, elements); ungroup, select and drawing (group: the drawing is a plan and two sections of the group alone with their dimensions on a sheet); rename (group, name); assembly (group, on); mark (group, mark); origin (group, at: [x, y, z] in metres, or null for its middle: the point its gizmo stands at and it turns about); turn (group, axis: x, y or z, degrees, about its origin). Each is one undo step. Returns the groups with their ids, names, elements, marks and origins.", json!({ "action": { "type": "string" }, "group": { "type": "integer" }, "elements": { "type": "array", "items": { "type": "integer" } }, "name": { "type": "string" }, "on": { "type": "boolean" }, "mark": { "type": "string" }, "at": { "type": ["array", "null"], "items": { "type": "number" } }, "axis": { "type": "string", "enum": ["x", "y", "z"] }, "degrees": { "type": "number" } }), &[], false),
         tool("numbering", "Number elements by a rule, in the order they stand in the building. action: list (without one: the numberings the modelled project keeps); preview (what each element has and would get, and the marks that would occur twice; works for any file); apply (write the marks into the elements of the modelled project, one undo step); keep (with a name) and remove (name). The rule is given as rule, else the one kept under name, else the usual one (Door-1). rule: { classes: [\"IfcDoor\"] (none: every class), order: [{ axis: 0, 1 or 2, down, tolerance in metres: what differs less is on one row }], place: middle, low or high, parts: [{ kind: text, text } | { kind: value, field: class, type, level, name, material or group, keep: first characters } | { kind: counter, start, step, width, digits: number, capitals or letters, per: [fields it starts again for] }], target: mark or name, clear_others }. elements: ids to number (none: all); shown: only what is in sight.", json!({ "action": { "type": "string" }, "name": { "type": "string" }, "rule": { "type": "object" }, "elements": { "type": "array", "items": { "type": "integer" } }, "shown": { "type": "boolean" } }), &[], false),
@@ -521,6 +557,8 @@ pub fn tools() -> Vec<Value> {
             }}}}), &["runs"], false),
         tool("new_project", "Start an empty project with one level at 0. Refused when the open project has changes that are not saved, unless discard is true.",
             json!({ "level": { "type": "string", "description": "The name of its first level" }, "discard": { "type": "boolean" } }), &[], false),
+        tool("show", "How the work of agents is shown to the user. What a command makes is there at once for you; the window plays it: agents with a name and a colour put the elements, the dimensions and the views on the sheets in place. on: false shows everything at once; agents: how many (1 to 24, usually 10); names: their names; seconds: how long the work of one command takes on the screen, or the whole of play (0: as long as fits the work); orbit: degrees a second the camera goes round the model meanwhile. play: true builds the whole open project once more, whatever file it came from: the model from the ground up, then the views with dimensions, then the sheets. film: the path of an .mp4 (absolute, or in the work folder) records that, with fps (30) and area: viewport (usual) or window; overwrite: true replaces a file; it needs ffmpeg on this computer. The answer comes at once: call again without parameters to see whether it still plays (seconds_left) and whether the film is ready. stop: true ends it.",
+            json!({ "on": { "type": "boolean" }, "agents": { "type": "integer" }, "names": { "type": "array", "items": { "type": "string" } }, "seconds": { "type": "number" }, "orbit": { "type": "number" }, "play": { "type": "boolean" }, "film": { "type": "string" }, "fps": { "type": "integer" }, "area": { "type": "string", "enum": ["viewport", "window"] }, "overwrite": { "type": "boolean" }, "stop": { "type": "boolean" } }), &[], false),
         tool("model_run", "The Modeller: carry out modelling commands (model.level, model.grid, model.add, model.copy, model.move, model.change, model.delete, model.list, model.types; command_list says what they take) in one step to take back: all of them, or none when one is refused. command_run does this with those among its commands.",
             json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } } }), &["commands"], false),
         tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end. With the Cast-in tool on (keys IV; choose its kind with tool_option), the point is a point of the plan: the item goes in the face of the wall under it that the point is nearer to (at the height of the tool's strip above the level worked on), or in the top of the slab under it, its axis square to the face and into that element, its outer end flush with the face; a sleeve goes through the whole thickness and cuts its hole. The item keeps the element it is cast into as its host, and goes with it when the host is moved or deleted. With the Grid tool on, the first point starts a grid line and the second ends it (a grid line is drawn in the plan, too).",
@@ -855,6 +893,14 @@ impl std::fmt::Debug for HttpConfig {
 }
 
 impl HttpConfig {
+    /// An endpoint of a program that is started for it alone.
+    pub fn new(addr: IpAddr, port: u16, secret: String) -> Result<Self, String> {
+        if secret.chars().count() < MIN_SECRET || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(format!("the token is at least {MIN_SECRET} letters, digits and signs, without spaces"));
+        }
+        Ok(Self { addr, port, secret })
+    }
+
     /// From the variables `var` gives: `None` when neither port nor secret is set, an error when
     /// they do not make a working endpoint.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>, managed: bool) -> Option<Result<Self, String>> {
@@ -887,8 +933,14 @@ impl HttpConfig {
     /// Binds the endpoint and serves it on a thread of its own; `handler` answers a request body
     /// (JSON-RPC) with a response body, or `None` for notifications only.
     pub fn serve(self, handler: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> std::io::Result<()> {
+        self.serve_with(handler, None).map(|_| ())
+    }
+
+    /// The same, with every path but `/mcp` for `api`. Gives the port it listens on.
+    pub fn serve_with(self, handler: impl Fn(&str) -> Option<String> + Send + Sync + 'static, api: Option<Arc<Api>>) -> std::io::Result<u16> {
         let listener = TcpListener::bind((self.addr, self.port))?;
-        eprintln!("MCP server listening on http://{}:{}/mcp", self.addr, self.port);
+        let port = listener.local_addr()?.port();
+        eprintln!("MCP server listening on http://{}:{port}/mcp", self.addr);
         let secret: Arc<str> = self.secret.into();
         let handler = Arc::new(handler);
         let active = Arc::new(AtomicUsize::new(0));
@@ -911,10 +963,10 @@ impl HttpConfig {
                     continue;
                 }
                 let slot = Slot(active.clone());
-                let (secret, handler) = (secret.clone(), handler.clone());
+                let (secret, handler, api) = (secret.clone(), handler.clone(), api.clone());
                 let spawned = std::thread::Builder::new().spawn(move || {
                     let _slot = slot;
-                    let _ = http_connection(stream, &secret, &*handler);
+                    let _ = http_connection(stream, &secret, &*handler, api.as_deref());
                 });
                 // no thread to be had: the connection closes (and its slot comes free)
                 if spawned.is_err() {
@@ -922,9 +974,30 @@ impl HttpConfig {
                 }
             }
         })?;
-        Ok(())
+        Ok(port)
     }
 }
+
+/// What answers the requests that are not MCP: method, path with its query, and body.
+pub type Api = dyn Fn(&str, &str, &[u8]) -> Reply + Send + Sync;
+
+/// An answer to a request that is not MCP.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(status: u16, value: &Value) -> Self {
+        Self { status, content_type: "application/json", body: value.to_string().into_bytes() }
+    }
+}
+
+/// The largest file a client puts, and the time it has for it.
+const MAX_FILE: usize = 1 << 30;
+const FILE_TIME: Duration = Duration::from_secs(600);
 
 /// Connections served at the same time; the next ones are refused at once.
 const MAX_CONNECTIONS: usize = 32;
@@ -980,18 +1053,24 @@ type Refusal = (u16, &'static str);
 /// Whether the endpoint takes a request, before its body is read: no browser (a request with an
 /// `Origin` header), the right secret, the path `/mcp` and the method POST.
 fn admit(req: &Request, secret: &str) -> Result<(), Refusal> {
-    if req.header("origin").is_some() {
-        return Err((403, "requests from a browser (with an Origin header) are not accepted"));
-    }
-    let token = req.header("authorization").and_then(|v| v.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
-    if !token.is_some_and(|t| same(t.as_bytes(), secret.as_bytes())) {
-        return Err((401, "missing or wrong Authorization: Bearer <OPENAEC_MCP_GEHEIM>"));
-    }
+    known(req, secret)?;
     if req.path.split('?').next() != Some("/mcp") {
         return Err((404, "the MCP endpoint is /mcp"));
     }
     if req.method != "POST" {
         return Err((405, "only POST: this server sends no event stream"));
+    }
+    Ok(())
+}
+
+/// Whether a request comes from a client that may ask anything here: no browser, the right secret.
+fn known(req: &Request, secret: &str) -> Result<(), Refusal> {
+    if req.header("origin").is_some() {
+        return Err((403, "requests from a browser (with an Origin header) are not accepted"));
+    }
+    let token = req.header("authorization").and_then(|v| v.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
+    if !token.is_some_and(|t| same(t.as_bytes(), secret.as_bytes())) {
+        return Err((401, "missing or wrong Authorization: Bearer <token>"));
     }
     Ok(())
 }
@@ -1040,7 +1119,11 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
+        409 => "Conflict",
         413 => "Payload Too Large",
+        422 => "Unprocessable Content",
+        500 => "Internal Server Error",
+        504 => "Gateway Timeout",
         503 => "Service Unavailable",
         _ => "Error",
     };
@@ -1060,12 +1143,19 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
 }
 
 /// One request per connection: admit it, read the body, answer, close.
-fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
+fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>) -> std::io::Result<()> {
     let mut write = stream.try_clone()?;
     // a client that does not take its answer does not hold the connection either
     write.set_write_timeout(Some(REQUEST_TIME))?;
     let mut reader = BufReader::new(Deadline { stream, until: Instant::now() + REQUEST_TIME });
-    let answered = answer_request(&mut reader, &mut write, secret, handler);
+    let answered = match read_request(&mut reader) {
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+        Ok(Some(req)) => match api.filter(|_| req.path.split('?').next() != Some("/mcp")) {
+            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api),
+            None => answer_request(&req, &mut reader, &mut write, secret, handler),
+        },
+    };
     // Close without a reset: a socket closed with unread data in it (a refused request's body)
     // sends RST, and the client may lose the answer. Only a little, briefly.
     let _ = write.shutdown(std::net::Shutdown::Write);
@@ -1074,9 +1164,46 @@ fn http_connection(stream: TcpStream, secret: &str, handler: &dyn Fn(&str) -> Op
     answered
 }
 
-fn answer_request(reader: &mut impl BufRead, write: &mut TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
-    let Some(req) = read_request(reader)? else { return Ok(()) };
-    if let Err((status, text)) = admit(&req, secret) {
+/// A request that is not MCP: whether the program runs, or one for `api` of a client that is known.
+fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &str, api: &Api) -> std::io::Result<()> {
+    let send = |write: &mut TcpStream, r: Reply| respond(write, r.status, Some(r.content_type), &r.body);
+    let refuse = |status: u16, why: &str| Reply::json(status, &json!({ "error": why }));
+    if req.method == "GET" && req.path == "/health" {
+        return send(write, Reply::json(200, &json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })));
+    }
+    if let Err((status, why)) = known(req, secret) {
+        return send(write, refuse(status, why));
+    }
+    if req.header("transfer-encoding").is_some() {
+        return send(write, refuse(411, "send Content-Length, not chunks"));
+    }
+    let length = match req.header("content-length").map(str::parse::<usize>) {
+        None if matches!(req.method.as_str(), "POST" | "PUT") => return send(write, refuse(411, "Content-Length is required")),
+        None => 0,
+        Some(Ok(length)) => length,
+        Some(Err(_)) => return send(write, refuse(400, "Content-Length is not a number")),
+    };
+    let file = req.method == "PUT";
+    if length > if file { MAX_FILE } else { MAX_BODY } {
+        return send(write, refuse(413, "the request is too large"));
+    }
+    if file {
+        reader.get_mut().until = Instant::now() + FILE_TIME;
+    }
+    // clients that ask first (curl, with a larger body) wait for this before they send it
+    if req.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
+        write.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    // (the room for it comes as it comes in, not at a client's word)
+    let mut body = Vec::new();
+    if reader.by_ref().take(length as u64).read_to_end(&mut body)? < length {
+        return send(write, refuse(400, "the body is shorter than Content-Length says"));
+    }
+    send(write, api(&req.method, &req.path, &body))
+}
+
+fn answer_request(req: &Request, reader: &mut impl BufRead, write: &mut TcpStream, secret: &str, handler: &dyn Fn(&str) -> Option<String>) -> std::io::Result<()> {
+    if let Err((status, text)) = admit(req, secret) {
         return respond(write, status, Some("text/plain; charset=utf-8"), text.as_bytes());
     }
     if req.header("transfer-encoding").is_some() {
@@ -1280,6 +1407,27 @@ mod tests {
     }
 
     #[test]
+    fn other_paths_go_to_the_api_of_a_known_client_only() {
+        let config = HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "0123456789abcdef".into()).unwrap();
+        let api: Arc<Api> = Arc::new(|method: &str, path: &str, body: &[u8]| Reply::json(200, &json!({ "asked": format!("{method} {path} {}", body.len()) })));
+        let port = config.serve_with(|_| None, Some(api)).unwrap();
+        let ask = |head: &str, body: &str| {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        let auth = "Authorization: Bearer 0123456789abcdef";
+        assert!(ask("GET /health HTTP/1.1", "").contains("\"ok\""));
+        assert!(ask("POST /api/x HTTP/1.1", "{}").starts_with("HTTP/1.1 401"));
+        assert!(ask(&format!("POST /api/x HTTP/1.1\r\n{auth}\r\nOrigin: http://localhost"), "{}").starts_with("HTTP/1.1 403"));
+        assert!(ask(&format!("PUT /files/a?b HTTP/1.1\r\n{auth}"), "12345").contains("PUT /files/a?b 5"));
+        assert!(ask(&format!("GET /mcp HTTP/1.1\r\n{auth}"), "").starts_with("HTTP/1.1 405"), "MCP stays as it is");
+        assert!(HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "short".into()).is_err());
+    }
+
+    #[test]
     fn serves_mcp_over_http() {
         let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into() };
         // bind on a free port ourselves, then serve it as `serve` does
@@ -1290,7 +1438,7 @@ mod tests {
             for stream in listener.incoming().flatten() {
                 let secret = secret.clone();
                 std::thread::spawn(move || {
-                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()));
+                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None);
                 });
             }
         });

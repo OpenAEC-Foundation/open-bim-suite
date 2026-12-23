@@ -83,6 +83,9 @@ pub struct Document {
     reference_height: Option<f64>,
     /// How a level and a level mark show their height.
     level_basis: bim_core::LevelBasis,
+    /// Views taken out of the project with the sheet they stood on, for when that sheet is put
+    /// back as it was (see [`Self::set_sheets`]). Not saved.
+    aside: (Vec<PlanView>, Vec<SectionView>),
 }
 
 impl Document {

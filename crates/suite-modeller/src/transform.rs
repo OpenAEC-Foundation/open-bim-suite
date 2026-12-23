@@ -333,11 +333,12 @@ pub impl App {
             return;
         }
         if self.editing_mesh() {
-            if kind == TransformKind::Move { self.edit_key('g'); }
+            if kind == TransformKind::Move && !self.edit_follows_cursor() { self.edit_key('g'); self.move_from_base(); }
             return;
         }
         if kind == TransformKind::Move && self.points_picked() {
-            return self.edit_key('g');
+            self.edit_key('g');
+            return self.move_from_base();
         }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
@@ -360,7 +361,7 @@ pub impl App {
         // Imported solids have no local parametric id. Reuse whole-mesh movement
         // so their file identity and undo history survive a move from a drawing.
         if kind == TransformKind::Move && drawn.is_none() && grids.is_empty() && elements.is_empty()
-            && mark.is_none() && self.selected.is_some() && self.grab_imported() { return; }
+            && mark.is_none() && self.selected.is_some() && self.grab_imported() { return self.move_from_base(); }
         let imported = kind == TransformKind::Rotate && upright.is_none() && drawn.is_none() && mark.is_none() && grids.is_empty() && elements.is_empty() && self.can_edit_mesh();
         // nothing selected: Align takes the element its second click is on, the others the one
         // their first click is on (which is their base point too)
@@ -394,8 +395,6 @@ pub impl App {
             Vec::new()
         };
         self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, imported, origin: None });
-        // a fresh 3D cursor is the base point of a move; copying takes an explicit base point
-        self.transform_from_cursor3d();
     }
 
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan

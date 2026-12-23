@@ -2737,6 +2737,16 @@ pub mod grips {
             let _ = app.update(Message::ModelKey(key, openaec_ui::Language::English));
             assert!(app.edit_follows_cursor());
             let (x, y) = app.on_screen(DVec3::new(7.0, 2.0, 0.0), 1000.0, 800.0).unwrap();
+            // MV asks for its base point first: until that click nothing moves
+            if key == ModelKey::Move {
+                assert!(app.edit_hover(x, y, 1000.0, 800.0));
+                let (bx, by) = app.on_screen(DVec3::new(5.0, 0.0, 0.0), 1000.0, 800.0).unwrap();
+                assert!(app.edit_hover(bx + 3.0, by, 1000.0, 800.0));
+                assert_eq!(app.modeller.edit.as_ref().unwrap().grab.as_ref().unwrap().delta, DVec3::ZERO);
+                app.edit_click();
+                assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(5.0, 0.0)));
+                assert!(app.edit_follows_cursor(), "the base point is said, the move goes on");
+            }
             assert!(app.edit_hover(x, y, 1000.0, 800.0));
             app.edit_click();
             assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(7.0, 2.0)));
@@ -3965,7 +3975,12 @@ pub mod placement {
         assert_eq!(similar(&mut app, &[a, b]), (Some(ModelTool::Wall), None, false), "two of a kind: one more like them");
         assert_eq!(similar(&mut app, &[beam]), (Some(ModelTool::Linear(LinearKind::Beam)), None, false));
         assert_eq!(similar(&mut app, &[a, beam]), (None, Some((Copy, 2)), false), "different things: a copy of them");
-        assert_eq!(similar(&mut app, &[joint]), (None, None, true), "a join: the tool that joins");
+        assert_eq!(similar(&mut app, &[joint]), (None, None, false), "a join in 3D: said that it needs a floor plan");
+        assert!(matches!(&app.status, crate::app::Status::Error(why) if why.contains("floor plan")));
+        let level = app.document.levels()[0].path.clone();
+        let plan = app.document.add_plan(&level).unwrap();
+        let _ = app.update(crate::app::Message::OpenPlan(plan.into()));
+        assert_eq!(similar(&mut app, &[joint]), (None, None, true), "a join over a floor plan: the tool that joins");
         // nothing picked: said, not passed over
         app.select_tool();
         app.sel.clear();
@@ -5617,7 +5632,7 @@ pub mod sketch {
         let press = EditEvent::Press { index: overlay.points.len() + 2, add: false };
         app.sketch_event(press);
         let middle = |app: &App| app.modeller.sketch.as_ref().unwrap().segments[2].at(0.5);
-        for (to, height) in [(DVec2::new(2.3, 6.504), 6.5), (DVec2::new(1.0, 3.2), 3.2), (DVec2::new(2., 5.5), 5.5)] {
+        for (to, height) in [(DVec2::new(2.3, 6.504), 6.5), (DVec2::new(1.0, 3.2), 3.2), (DVec2::new(2., 4.8), 4.8)] {
             app.modeller.sketch.as_mut().unwrap().drag_grip(to);
             assert!(middle(&app).distance(DVec2::new(2., height)) < 1e-9, "{}", middle(&app));
         }
@@ -5625,19 +5640,19 @@ pub mod sketch {
         assert_eq!((sketch.segments[2].a, sketch.segments[2].b), (a, b), "its ends stay");
         assert!(loops(&sketch.segments).is_ok(), "{:?}", sketch.segments);
         let hint = app.sketch_hint(Language::English).unwrap();
-        assert!(hint.contains("2500 mm"), "{hint}");
+        assert!(hint.contains("1800 mm"), "{hint}");
         // Esc puts it back; let go, the wall takes it, as one step
         app.sketch_escape();
         assert_eq!(app.modeller.sketch.as_ref().unwrap().segments, before);
         app.sketch_event(press);
-        app.modeller.sketch.as_mut().unwrap().drag_grip(DVec2::new(2., 5.5));
+        app.modeller.sketch.as_mut().unwrap().drag_grip(DVec2::new(2., 4.8));
         app.sketch_event(EditEvent::Release);
         let _ = app.update(Message::EditProfile);
         assert!(app.modeller.sketch.is_none(), "taken: {:?}", app.modeller.refusal);
         app.select_modelled(id);
         let _ = app.update(Message::EditProfile);
         let again = &app.modeller.sketch.as_ref().unwrap().segments;
-        assert!(again.iter().any(|s| s.bulge != 0. && s.at(0.5).distance(DVec2::new(2., 5.5)) < 0.02), "{again:?}");
+        assert!(again.iter().any(|s| s.bulge != 0. && s.at(0.5).distance(DVec2::new(2., 4.8)) < 0.02), "{again:?}");
     }
 
     #[test]
@@ -8931,6 +8946,7 @@ pub mod modeller_lib {
             z.dedup();
             z
         };
+        app.fit();
         // from above, without perspective and with it
         for ortho in [true, false] {
             app.camera.ortho = ortho;
@@ -8953,12 +8969,50 @@ pub mod modeller_lib {
         let mut laid = generic.laid(app.library.system_type("system.hollow-core-200").unwrap()).unwrap();
         let slabs = app.add_element("Slab", None, Shape::System(laid.clone())).unwrap();
         assert_eq!(heights(&mut app), [27, 40]);
-        laid.openings.push(bim_core::Opening { along: 0.5, sill: 0.5, width: 4.0, height: 4.0, framing: None });
+        // (an opening as wide as the slabs beside it can carry, looked through from right above)
+        laid.openings.push(bim_core::Opening { along: 3.55, sill: 0.5, width: 0.9, height: 1.0, framing: None });
+        app.camera.pitch = 1.55;
         let mut e = app.modeller.model.get(slabs).unwrap().clone();
         e.shape = Shape::System(laid);
         app.modeller.model.replace(e).unwrap();
         app.show_modelled();
         assert_eq!(heights(&mut app), [10, 27, 40]);
+    }
+
+    #[test]
+    fn the_mark_of_a_join_deep_behind_a_wall_is_left_out_from_every_side() {
+        let mut app = modelling();
+        // pairs of beams along a wall: against it, 0.4 m and 3 m behind it
+        let mut beams = Vec::new();
+        for y in [0.0, 0.4, 3.0] {
+            let line = |a: f64, b: f64, z: f64| Shape::Linear(bim_core::LinearDef { start: DVec3::new(a, y, 1.5), end: DVec3::new(b, y, z), profile: bim_core::ProfileDef::Rectangle { width: 0.05, height: 0.05 }, roll: 0., role: Default::default() });
+            let one = app.add_element("Beam", None, line(1.0, 4.0, 1.5)).unwrap();
+            let two = app.add_element("Beam", None, line(4.0, 7.0, 2.5)).unwrap();
+            app.add_element("Joint", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, one, two))).unwrap();
+            beams.extend([one, two]);
+        }
+        app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: glam::DVec2::new(0.0, -0.1), end: glam::DVec2::new(8.0, -0.1), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled_all(&beams);
+        app.fit();
+        let depths = |app: &App| {
+            let mut y: Vec<i32> = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).map_or(Vec::new(), |m| m.marks.iter().map(|m| (m.1.y * 10.0).round() as i32).collect());
+            y.sort_unstable();
+            y.dedup();
+            y
+        };
+        let (front, back) = (-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+        for ortho in [true, false] {
+            app.camera.ortho = ortho;
+            app.camera.pitch = 0.05;
+            // before the wall only what lies against it, turned a little too; behind it everything
+            for yaw in [front, front + 0.6] {
+                app.camera.yaw = yaw;
+                assert_eq!(depths(&app), [0, 4], "{ortho} {yaw}");
+            }
+            app.camera.yaw = back;
+            app.camera.pitch = 0.3;
+            assert_eq!(depths(&app), [0, 4, 30], "{ortho}");
+        }
     }
 
     #[test]

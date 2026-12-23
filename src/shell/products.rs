@@ -202,6 +202,7 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.thin_lines = self.prefs.thin_lines;
         self.app.gizmo_parts = self.prefs.gizmo;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
@@ -400,6 +401,12 @@ impl Studio {
         }
         #[cfg(not(all(feature = "planner", windows)))]
         task
+    }
+
+    /// The colours the window is drawn in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn window_theme(&self) -> iced::Theme {
+        self.prefs.theme().iced()
     }
 
     /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.

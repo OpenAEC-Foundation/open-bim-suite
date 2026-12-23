@@ -353,6 +353,8 @@ pub enum Message {
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
     ToggleLevels3d,
+    /// The drawings show with thin lines, or with the widths they have on paper.
+    ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.
     ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
     /// A parallel view cuts the model at the eye, or not.
@@ -671,6 +673,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Makes the element's drawing on this sheet again from the model.
+    RemakeDrawing(Arc<str>, Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
     Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Give the selected member its reinforcement (true), or take it away.
@@ -757,6 +761,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// The agents seen at work.
+    Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,
 }
 

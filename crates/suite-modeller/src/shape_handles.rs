@@ -108,7 +108,7 @@ pub impl App {
         }
         let (from, _) = edit_points(&shape);
         // no point picked: the element's points stay, only how far the top went is kept
-        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new() }), grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new(), base: Default::default() }), grips: true });
         self.modeller.refusal = None;
     }
 

@@ -753,14 +753,17 @@ impl Studio {
                 filter(0, Filter::All, l.text("Alle functies", "All functions")),
                 filter(1, Filter::Changed, l.text("Aangepast", "Changed")),
                 filter(2, Filter::Without, l.text("Zonder sneltoets", "Without a shortcut")),
-                Space::new().width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+            row![
+                w::text_field(look, l.text("Zoek een functie of een toets", "Find a function or a key"), &editor.search, Some(move |s| send(ShortcutsMsg::Search(s))), D::Regular, None),
                 w::button(look, l.text("Importeren…", "Import…"), K::Secondary, D::Compact, None, Some(send(ShortcutsMsg::Import))),
                 w::button(look, l.text("Exporteren…", "Export…"), K::Secondary, D::Compact, None, Some(send(ShortcutsMsg::Export))),
                 w::button(look, l.text("Alles standaard", "Reset all"), K::Quiet, D::Compact, None, (changed > 0).then_some(send(ShortcutsMsg::ResetAll))),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
-            w::text_field(look, l.text("Zoek een functie of een toets", "Find a function or a key"), &editor.search, Some(move |s| send(ShortcutsMsg::Search(s))), D::Regular, None),
         ]
         .spacing(10);
         if let Some((_, _, keys, _, other)) = &editor.conflict {
