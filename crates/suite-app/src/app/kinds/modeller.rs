@@ -1049,6 +1049,9 @@ pub enum ElementField {
     TopBar,
     BottomBars,
     BottomBar,
+    /// The bars up each side of a member's section: how many, and their diameter.
+    SideBars,
+    SideBar,
     Stirrup,
     StirrupSpacing,
     /// The diameter of the bars in the stirrups' corners of a stepped section.
@@ -2021,6 +2024,17 @@ pub enum ConnectorMessage {
 
 pub mod rebar {
 use openaec_ui::Language;
+
+/// More reinforcement a member gets in the usual place, from its pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberExtra {
+    /// Closer stirrups at both its ends.
+    EndStirrups,
+    /// Bars above its bottom bars, over its whole length.
+    Below,
+    /// Bars below its top bars, at both its ends.
+    EndTops,
+}
 
 /// A reinforcement tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

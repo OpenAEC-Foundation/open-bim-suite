@@ -253,6 +253,7 @@ pub fn kind_colour(kind: BarKind) -> (&'static str, &'static str, [u8; 3]) {
         BarKind::Bottom | BarKind::NetBottom => ("onder", "bottom", [205, 40, 60]),
         BarKind::Stirrup => ("beugel", "stirrup", [40, 150, 70]),
         BarKind::Lying => ("liggend", "lying", [225, 130, 0]),
+        BarKind::Side => ("flank", "side", [0, 150, 160]),
         BarKind::Standing => ("staand", "standing", [115, 70, 200]),
         BarKind::Extra => ("bijleg", "extra", [150, 85, 40]),
     }
@@ -484,9 +485,10 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };
     // its sizes: along its foot and up its side, through the steps of a stepped one
-    let blocks = bim_core::reinforcement::section_blocks(&profile)?;
+    let (blocks, round) = bim_core::reinforcement::caged(&profile)?;
     drawing.fine = blocks.len() > 1;
-    let outer = profile.outer();
+    let square = [blocks[0].0, blocks[0].1];
+    let outer = if round { &square[..] } else { profile.outer() };
     slice.chains.push(once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, slice.lo.y]).collect());
     slice.chains.push(once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [slice.lo.x, y]).collect());
     // what they are, beside the section and under each other: the top bars, the stirrups, the
@@ -499,15 +501,18 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     use bim_core::reinforcement::Extra;
     let stretches: Vec<&Extra> = e.extras.iter().filter(|x| matches!(x, Extra::Stirrups { .. } | Extra::Bars { .. })).collect();
     // (a stepped section: the bars in its corners before the stirrups, a row for each block)
-    let below = mark + usize::from(r.top.count > 0);
+    let tops = if round { 0 } else { r.top.count };
+    let below = mark + usize::from(tops > 0);
     let corner = below + usize::from(r.bottom.count > 0);
     let corners = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Lying);
-    let usual = corner + usize::from(corners.is_some());
+    let sides = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Side);
+    let side = corner + usize::from(corners.is_some());
+    let usual = side + usize::from(sides.is_some());
     let of = |x: &Extra| if matches!(x, Extra::Stirrups { .. }) { blocks.len() } else { 1 };
     let has_usual = rows.len() > usual - mark + stretches.iter().map(|x| of(x)).sum::<usize>();
     let marks = |first: usize, many: usize| if many > 1 { format!("({first}-{})", first + many - 1) } else { format!("({first})") };
     let mut texts = Vec::new();
-    if r.top.count > 0 {
+    if tops > 0 {
         texts.push(format!("({mark}) {}Ø{}", r.top.count, mm(r.top.diameter)));
     }
     if has_usual {
@@ -519,7 +524,15 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     if let Some(c) = corners {
         texts.push(format!("({corner}) {}Ø{}", c.count, mm(c.diameter)));
     }
+    if let Some(c) = sides {
+        texts.push(format!("({side}) {}Ø{}", c.count, mm(c.diameter)));
+    }
     let mut next = usual + if has_usual { blocks.len() } else { 0 };
+    // a pile cap: its top bars across, after its stirrups
+    if r.basket && tops > 0 {
+        texts.push(format!("({next}) {}Ø{}", r.top.count, mm(r.top.diameter)));
+        next += 1;
+    }
     for stretch in &stretches {
         let m = marks(next, of(stretch));
         next += of(stretch);
@@ -794,6 +807,7 @@ impl App {
                 use bim_core::reinforcement::BarShape;
                 let form = match bar.shape {
                     BarShape::Stirrup(a, b) => format!("{} {} × {}", l.text("beugel", "stirrup"), mm(a), mm(b)),
+                    BarShape::Hoop(d) => format!("{} Ø{}", l.text("ronde beugel", "hoop"), mm(d)),
                     BarShape::Hairpin(a, b) => format!("{} {} × {}", l.text("haarspeld", "hairpin"), mm(a), mm(b)),
                     BarShape::Starter(a, b) => format!("{} {} × {}", l.text("stek", "starter"), mm(a), mm(b)),
                     BarShape::Straight => l.text("recht", "straight").to_string(),

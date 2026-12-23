@@ -198,6 +198,14 @@ pub enum ProfileDef {
 }
 
 impl ProfileDef {
+    /// Whether its left and its right side differ: an angle, a channel, a ledge beam. Such a
+    /// member shows another side when it is mirrored or runs the other way.
+    pub fn sided(&self) -> bool {
+        let Ok(profile) = self.profile() else { return false };
+        let near = |ring: &[DVec2], p: DVec2| ring.iter().any(|q| q.distance(p) < 1e-6);
+        !profile.outer().iter().all(|p| near(profile.outer(), DVec2::new(-p.x, p.y)))
+    }
+
     /// The checked profile.
     pub fn profile(&self) -> Result<Profile, Refusal> {
         match self {

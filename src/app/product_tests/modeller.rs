@@ -7524,6 +7524,164 @@ pub mod transform {
         assert!((p.openings[0].along - 2.6).abs() < 1e-9, "{:?}", p.openings);
     }
 
+    /// A ledge beam from (`x`, 0) to (`x` + 6, 0), its nib to the south, with closer stirrups over
+    /// its first metre.
+    fn a_ledge_beam(app: &mut App, x: f64) -> ElementId {
+        use bim_core::{LinearDef, ProfileDef};
+        let shape = bim_library::ProfileShape::Ledge { h: 1.0, b: 0.5, web: 0.2, left: 0.1, left_seat: 0.4, right_seat: 0.7, nib: 0.1, nib_h: 0.2 };
+        let profile = ProfileDef::Catalogue { designation: "Ledge".into(), shape };
+        let id = app.add_element("Beam", None, Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 3.0), end: DVec3::new(x + 6.0, 0.0, 3.0), profile, roll: 0.0, role: Default::default() })).unwrap();
+        let mut e = app.modeller.model.get(id).cloned().unwrap();
+        e.reinforcement = Some(Default::default());
+        e.extras = vec![bim_core::reinforcement::Extra::Stirrups { from: 0.0, to: 1.0, diameter: 0.008, spacing: 0.1, sort: None }];
+        app.modeller.model.replace(e).unwrap();
+        app.show_modelled();
+        id
+    }
+
+    /// How far a member of [`a_ledge_beam`] stands out below its shoulder, to the south and to the
+    /// north, and the middle of its closer stirrups.
+    fn ledge_sides(app: &App, id: ElementId) -> (f64, f64, f64) {
+        let model = &app.modeller.model;
+        let e = model.get(id).unwrap();
+        let origin = model.grid.origin(e.tile);
+        let (mut south, mut north) = (f64::MAX, f64::MIN);
+        let concrete = model.evaluate(id).unwrap().into_iter().find(|p| p.class != bim_core::reinforcement::BAR_CLASS).unwrap();
+        for p in bim_core::Mesh::of(&concrete.solid).unwrap().positions {
+            let p = origin + p;
+            // (between the underside of the nib and its top)
+            if p.z > 2.65 && p.z < 2.95 { (south, north) = (south.min(p.y), north.max(p.y)); }
+        }
+        let Shape::Linear(l) = e.shape_in_project(&model.grid) else { panic!() };
+        let bim_core::reinforcement::Extra::Stirrups { from, to, .. } = e.extras[0] else { panic!() };
+        (south, north, (l.start + (l.end - l.start).normalize() * ((from + to) / 2.0)).x)
+    }
+
+    #[test]
+    fn a_beam_whose_sides_differ_is_mirrored_with_its_profile_and_its_reinforcement() {
+        let (mut app, _) = a_wall();
+        let id = a_ledge_beam(&mut app, 0.0);
+        let was = ledge_sides(&app, id);
+        assert!((was.0 + 0.3).abs() < 1e-6 && (was.2 - 0.5).abs() < 1e-9, "the nib is at the south: {was:?}");
+        app.select_modelled(id);
+        let _ = app.update(Message::Transform(TransformKind::Mirror));
+        // across x = 10: its image has the nib at the south too, and its closer stirrups at the far end
+        click(&mut app, 10.0, -3.0);
+        click(&mut app, 10.0, 3.0);
+        let image = app.selected_modelled()[0];
+        assert_ne!(image, id);
+        let now = ledge_sides(&app, image);
+        assert!((now.0 - was.0).abs() < 1e-6 && (now.1 - was.1).abs() < 1e-6 && (now.2 - 19.5).abs() < 1e-9, "{now:?} of {was:?}");
+    }
+
+    #[test]
+    fn beams_are_flipped_about_their_own_axis_in_one_step() {
+        let (mut app, _) = a_wall();
+        let ids = [a_ledge_beam(&mut app, 0.0), a_ledge_beam(&mut app, 20.0)];
+        let was = ids.map(|id| ledge_sides(&app, id));
+        app.keep_model_history();
+        app.select_modelled(ids[0]);
+        app.select_modelled_all(&ids);
+        let _ = app.update(Message::FlipMembers);
+        for (id, was) in ids.iter().zip(was) {
+            let now = ledge_sides(&app, *id);
+            // the sides change places, the stirrups stay where they are
+            assert!((now.0 + was.1).abs() < 1e-6 && (now.1 + was.0).abs() < 1e-6 && (now.2 - was.2).abs() < 1e-9, "{now:?} of {was:?}");
+        }
+        assert_eq!(app.selected_modelled().len(), 2, "they stay selected");
+        let _ = app.update(Message::Undo);
+        assert_eq!(ids.map(|id| ledge_sides(&app, id)), was);
+        // a beam that is the same on both sides has nothing to flip
+        let plain = app.add_element("Beam", None, Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 9.0, 3.0), end: DVec3::new(6.0, 9.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0, role: Default::default() })).unwrap();
+        app.select_modelled(plain);
+        assert!(app.members_to_flip().is_empty());
+    }
+
+    #[test]
+    fn the_reinforcement_of_a_beam_is_given_to_those_of_its_type_without_any() {
+        use bim_core::reinforcement::Extra;
+        let (mut app, _) = a_wall();
+        let ids: Vec<_> = (0..4).map(|k| a_ledge_beam(&mut app, 20.0 * f64::from(k))).collect();
+        let change = |app: &mut App, id, f: &dyn Fn(&mut bim_core::Element)| { let mut e = app.modeller.model.get(id).cloned().unwrap(); f(&mut e); app.modeller.model.replace(e).unwrap(); };
+        // the first with closer stirrups at both ends; the second has its own; the third is longer
+        // and the fourth has another profile, both without any
+        let closer = |from: f64, to: f64| Extra::Stirrups { from, to, diameter: 0.008, spacing: 0.1, sort: None };
+        change(&mut app, ids[0], &|e| e.extras = vec![closer(0.2, 1.2), closer(4.8, 5.8)]);
+        change(&mut app, ids[2], &|e| { (e.reinforcement, e.extras) = (None, Vec::new()); if let Shape::Linear(l) = &mut e.shape { l.end.x += 2.0; } });
+        change(&mut app, ids[3], &|e| { (e.reinforcement, e.extras) = (None, Vec::new()); if let Shape::Linear(l) = &mut e.shape { l.profile = bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.5 }; } });
+        app.show_modelled();
+        app.keep_model_history();
+        let own = app.modeller.model.get(ids[1]).cloned();
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::ReinforceType);
+        let get = |app: &App, k: usize| app.modeller.model.get(ids[k]).cloned().unwrap();
+        assert_eq!(get(&app, 2).reinforcement, get(&app, 0).reinforcement);
+        let Extra::Stirrups { from, to, .. } = get(&app, 2).extras[1] else { panic!() };
+        assert!((from - 6.8).abs() < 1e-9 && (to - 7.8).abs() < 1e-9, "as far from its own end: {from} {to}");
+        assert_eq!(get(&app, 2).extras[0], closer(0.2, 1.2));
+        assert!(Some(get(&app, 1)) == own && get(&app, 3).reinforcement.is_none());
+        let _ = app.update(Message::Undo);
+        assert!(get(&app, 2).reinforcement.is_none() && get(&app, 2).extras.is_empty());
+    }
+
+    #[test]
+    fn a_beam_gets_closer_stirrups_and_more_bars_at_a_press() {
+        use bim_core::reinforcement::Extra;
+        use crate::app::kinds::modeller::rebar::MemberExtra;
+        let (mut app, _) = a_wall();
+        let line = bim_core::LinearDef { role: Default::default(), start: DVec3::new(0.0, 20.0, 3.0), end: DVec3::new(7.0, 20.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 };
+        let id = app.add_element("Beam", None, Shape::Linear(line)).unwrap();
+        app.show_modelled();
+        app.keep_model_history();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        let extras = |app: &App| app.modeller.model.get(id).unwrap().extras.clone();
+        let _ = app.update(Message::ExtraAdd(MemberExtra::EndStirrups));
+        let r = app.modeller.model.get(id).unwrap().reinforcement.unwrap();
+        let [Extra::Stirrups { from: a, to: b, spacing, .. }, Extra::Stirrups { from: c, to: d, .. }] = extras(&app)[..] else { panic!("{:?}", extras(&app)) };
+        assert!((a - r.cover).abs() < 1e-9 && (b - a - 1.0).abs() < 1e-9 && (d - 7.0 + r.cover).abs() < 1e-9 && (d - c - 1.0).abs() < 1e-9);
+        assert_eq!(spacing, r.spacing / 2.0);
+        let _ = app.update(Message::ExtraAdd(MemberExtra::Below));
+        let _ = app.update(Message::ExtraAdd(MemberExtra::EndTops));
+        assert!(matches!(extras(&app)[2..], [Extra::Bars { top: false, .. }, Extra::Bars { top: true, .. }, Extra::Bars { top: true, .. }]));
+        // a step each
+        let _ = app.update(Message::Undo);
+        assert_eq!(extras(&app).len(), 3);
+        let _ = app.update(Message::Undo);
+        let _ = app.update(Message::Undo);
+        assert!(extras(&app).is_empty());
+    }
+
+    #[test]
+    fn a_pile_cap_gets_a_basket_and_a_column_a_cage() {
+        use bim_core::reinforcement::BarKind;
+        let (mut app, _) = a_wall();
+        let block = |app: &mut App, x: f64, width: f64, height: f64, up: f64| {
+            let line = bim_core::LinearDef { role: Default::default(), start: DVec3::new(x, 20.0, -up), end: DVec3::new(x, 20.0, 0.0), profile: bim_core::ProfileDef::Rectangle { width, height }, roll: 0.0 };
+            app.add_element("Column", None, Shape::Linear(line)).unwrap()
+        };
+        let (cap, column) = (block(&mut app, 0.0, 2.2, 3.1, 1.2), block(&mut app, 10.0, 0.4, 0.4, 3.0));
+        app.show_modelled();
+        app.keep_model_history();
+        let given = |app: &App, id| app.modeller.model.get(id).unwrap().reinforcement;
+        app.select_modelled(column);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(given(&app, column).is_some_and(|r| !r.basket));
+        app.select_modelled(cap);
+        let _ = app.update(Message::Reinforce(true));
+        let laid = given(&app, cap).unwrap();
+        assert!(laid.basket && laid.bottom.count == 14 && laid.side.count == 20, "{laid:?}");
+        let rows = laid.bars(&bim_core::Profile::rectangle(2.2, 3.1).unwrap(), 1.2).unwrap();
+        assert_eq!(rows.iter().map(|b| b.kind).collect::<Vec<_>>(), [BarKind::Top, BarKind::Bottom, BarKind::Side, BarKind::Stirrup, BarKind::Top]);
+        // its sizes are those of a basket, and it can be a cage again: a step each
+        let _ = app.update(Message::Basket(false));
+        assert!(!given(&app, cap).unwrap().basket);
+        let _ = app.update(Message::Undo);
+        assert_eq!(given(&app, cap), Some(laid));
+        let _ = app.update(Message::Undo);
+        assert_eq!(given(&app, cap), None);
+    }
+
     #[test]
     fn align_moves_the_wall_square_to_the_line_clicked_first() {
         let (mut app, id) = a_wall();
@@ -7879,6 +8037,25 @@ pub mod type_follow {
         let _ = app.update(Message::Undo);
         assert_eq!(profile(&app, a), ProfileDef::Catalogue { designation: name.clone(), shape: t.profile.clone() });
         assert_eq!(app.type_use(TypeRef::Linear(&first)), Use { elements: vec![a], stale: Vec::new() });
+    }
+
+    #[test]
+    fn typing_at_a_linear_type_makes_only_its_own_members_again() {
+        let mut app = project();
+        let types: Vec<String> = app.library.linear_types_of(LinearRole::Column).map(|t| t.id.clone()).collect();
+        let a = app.add_element("Column", None, column(&app, 0.0, &types[0])).unwrap();
+        let b = app.add_element("Column", None, column(&app, 20.0, &types[1])).unwrap();
+        let shown = |app: &App, id: ElementId| app.modeller.kept.shown[&id].clone().expect("a column shows");
+        let _ = app.update(Message::Profile(ProfileMessage::Pick(types[0].clone())));
+        // a name, a profile and a code: the column of the type each time, the other never
+        for message in [ProfileMessage::Named("K1".into()), ProfileMessage::Coded(Some("28.99".into()))] {
+            let (own, other) = (shown(&app, a), shown(&app, b));
+            let _ = app.update(Message::Profile(message));
+            assert!(!std::sync::Arc::ptr_eq(&own, &shown(&app, a)));
+            assert!(std::sync::Arc::ptr_eq(&other, &shown(&app, b)), "a column of another type is kept");
+        }
+        // (and all of it is as when it is all made again: `show_modelled` compares that in a test)
+        assert!(shown(&app, a)[0].props.contains("28.99"), "{}", shown(&app, a)[0].props);
     }
 
     #[test]

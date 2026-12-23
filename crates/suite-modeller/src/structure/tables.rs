@@ -34,11 +34,14 @@ pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [S
                 BarKind::NetTop => words[15],
                 BarKind::Extra => words[17],
                 BarKind::Lying => words[20],
+                BarKind::Side if matches!(bar.shape, BarShape::Hairpin(..)) => crate::app::widgets::standalone_language().text("Onderstaaf dwars", "Bottom bar across"),
+                BarKind::Side => crate::app::widgets::standalone_language().text("Flankstaaf", "Side bar"),
                 BarKind::Standing => words[21],
             };
             let (form, legs) = match bar.shape {
                 BarShape::Straight => (words[16], None),
                 BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
+                BarShape::Hoop(d) => (words[13], Some((d, d))),
                 BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
                 BarShape::Starter(a, b) => (words[19], Some((a, b))),
             };

@@ -2146,8 +2146,9 @@ fn meeting(members: &[Member]) -> Result<(DVec3, Vec<MemberEnd>), Refusal> {
     Err(Refusal::NotTouching)
 }
 
-/// How far two beams resting on each other's end may turn from each other, in radians.
-pub(crate) const SEAT_TURN: f64 = 0.12;
+/// How far two beams resting on each other's end may turn from each other: the sine of the angle,
+/// 15 degrees, as at the bends of a front on a curve.
+pub(crate) const SEAT_TURN: f64 = 0.26;
 
 /// The members as the blocks a connector between precast slabs and walls joins; none for a
 /// connector of another kind.
@@ -2615,6 +2616,13 @@ mod tests {
         let mut groups = m.connector_groups(&[third, ids[0], ids[1]], &seat);
         groups.sort();
         assert_eq!(groups, vec![vec![ids[0], ids[1]], vec![ids[1], third]]);
+        // at a bend of 14 degrees they still rest on each other and stay clear of each other
+        let bend = 14f64.to_radians();
+        let mut m = m.clone();
+        let bent = [(at + DVec3::Y * 20.0 - DVec3::X * 3.0, at + DVec3::Y * 20.0), (at + DVec3::Y * 20.0, at + DVec3::Y * 20.0 + DVec3::new(bend.cos(), bend.sin(), 0.0) * 3.0)].map(|(a, b)| m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b))).unwrap());
+        m.connect_with(&bent, &seat.with(P::Gauge, 0.15), "Seat").unwrap();
+        let after: Vec<Solid> = bent.iter().map(|id| m.evaluate(*id).unwrap().remove(0).solid).collect();
+        assert_eq!(crate::boolean(&after[0], &after[1], crate::BooleanOp::Intersection).err(), Some(Refusal::Empty));
         // beams at a corner are refused
         let away = m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(at, at + DVec3::Y * 3.0))).unwrap();
         assert!(m.connect_with(&[ids[0], away], &seat, "Seat").is_err());

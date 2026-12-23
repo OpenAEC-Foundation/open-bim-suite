@@ -303,9 +303,6 @@ impl App {
         let Some(model) = self.model.clone().filter(|_| self.heads_seen.0 != Some(key)) else { return };
         let (width, height) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
         let view_proj = self.camera.view_proj(width / height);
-        let mm = self.model_matrix();
-        let eye = self.camera.eye();
-        let forward = (self.camera.target - eye).normalize_or_zero();
         let margin = 0.01 * self.camera.distance;
         // whether a place (world) is seen: nothing of the model lies before it as the camera looks
         let seen_at = |app: &mut App, world: Vec3| -> bool {
@@ -313,26 +310,25 @@ impl App {
             if clip.w <= 1e-6 {
                 return true;
             }
-            let (x, y) = ((clip.x / clip.w + 1.0) * 0.5 * width, (1.0 - clip.y / clip.w) * 0.5 * height);
-            if x < 0.0 || y < 0.0 || x > width || y > height {
-                return true;
-            }
-            let (origin, dir, hit) = app.cast(&model, x, y, width, height);
-            let Some((l, t, s)) = hit else { return true };
-            let Some((point, _)) = crate::app::face_at(&model.layers[l], t, origin - s, dir) else { return true };
-            (mm.transform_point3(point + s) - eye).dot(forward) >= (world - eye).dot(forward) - margin
+            let (x, y) = (clip.x / clip.w, clip.y / clip.w);
+            x.abs() > 1.0 || y.abs() > 1.0 || !app.stands_before(&model, view_proj, x, y, world, margin)
         };
+        let mut steps = crate::frame_log::steps("the heads seen");
         let mut seen=vec![[false;2];model.project.grids.len()];
         for d in self.datums() {
             if let DatumKind::Grid(i)=d.kind {
                 seen[i]=[d.line.a,d.line.b].map(|p|seen_at(self,Vec3::from_array(p)));
             }
         }
+        steps.done("grids");
         // a dimension by its middle, a level's marks by the ends of its line
         let dims: Vec<Vec3> = self.grid_dimensions().iter().filter_map(|d| Some((*d.points.first()? + *d.points.last()?) / 2.0)).collect();
+        steps.done("where the dimensions are");
         let dims_seen = dims.into_iter().map(|p| seen_at(self, p)).collect();
+        steps.done("dimensions");
         let levels: Vec<[Vec3; 2]> = self.level_outlines().iter().filter(|d| matches!(d.kind, DatumKind::Level(_))).map(|d| [Vec3::from_array(d.line.a), Vec3::from_array(d.line.b)]).collect();
         let levels_seen = levels.iter().map(|ends| ends.map(|p| seen_at(self, p))).collect();
+        steps.done("levels");
         self.heads_seen = (Some(key), seen);
         self.marks_seen = (dims_seen, levels_seen);
     }

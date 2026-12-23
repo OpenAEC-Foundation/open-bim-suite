@@ -524,6 +524,25 @@ pub mod tests {
     }
 
     #[test]
+    fn a_pile_cap_is_drawn_with_the_marks_of_its_basket() {
+        use bim_core::reinforcement::{Bars, Reinforcement};
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let grid = app.modeller.model.grid;
+        let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, -1.2), end: DVec3::ZERO, profile: ProfileDef::Rectangle { width: 3.1, height: 2.2 }, roll: 0.0 });
+        let mut e = Element::in_project(&grid, "Cap", None, shape);
+        e.reinforcement = Some(Reinforcement { cover: 0.05, top: Bars { count: 5, diameter: 0.012 }, bottom: Bars { count: 13, diameter: 0.025 }, side: Bars { count: 14, diameter: 0.016 }, stirrup: 0.01, spacing: 0.2, basket: true, ..Default::default() });
+        let id = app.modeller.model.add(e).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        // the marks stand in its sections, beside the bars
+        let notes: Vec<&str> = app.document.sections().iter().flat_map(|v| &v.notes).map(|n| n.text.as_str()).collect();
+        for mark in ["(1) 5Ø12", "(2) 13Ø25", "(3) 14Ø16", "(4) Ø10-200", "(5) 5Ø12"] {
+            assert!(notes.contains(&mark), "{mark}: {notes:?}");
+        }
+    }
+
+    #[test]
     fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
         use bim_library::joint::Param;
         let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };

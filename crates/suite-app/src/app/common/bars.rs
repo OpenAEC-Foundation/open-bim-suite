@@ -39,7 +39,7 @@ pub fn nets_text(n: &bim_core::reinforcement::Nets, holed: bool, below: &str, ab
 pub fn bars_text(r: &bim_core::reinforcement::Reinforcement) -> String {
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let row = |b: bim_core::reinforcement::Bars| format!("{}Ø{}", b.count, mm(b.diameter));
-    let along: Vec<String> = [r.top, r.bottom].into_iter().filter(|b| b.count > 0).map(row).collect();
+    let along: Vec<String> = [r.top, r.bottom, if r.basket { r.side } else { bim_core::reinforcement::Bars { count: 0, diameter: 0.0 } }].into_iter().filter(|b| b.count > 0).map(row).collect();
     format!("{}, Ø{}-{}", along.join(" + "), mm(r.stirrup), mm(r.spacing))
 }
 

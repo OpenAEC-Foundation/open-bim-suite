@@ -512,6 +512,22 @@ impl App {
     }
 
     pub fn cast_from_view(&mut self, model: &Model, view_proj: glam::Mat4, nx: f32, ny: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
+        self.cast_until(model, view_proj, nx, ny, None)
+    }
+
+    /// Whether something of the model stands before the place `world` as the camera looks, more
+    /// than `margin` nearer; seen at (`nx`, `ny`) of the view.
+    pub fn stands_before(&mut self, model: &Model, view_proj: glam::Mat4, nx: f32, ny: f32, world: Vec3, margin: f32) -> bool {
+        let (mm, eye) = (self.model_matrix(), self.camera.eye());
+        let forward = (self.camera.target - eye).normalize_or_zero();
+        let depth = (world - eye).dot(forward) - margin;
+        let until = |origin: Vec3, dir: Vec3| (depth - (mm.transform_point3(origin) - eye).dot(forward)) / mm.transform_vector3(dir).dot(forward);
+        self.cast_until(model, view_proj, nx, ny, Some(&until)).2.is_some()
+    }
+
+    /// The nearest hit along the ray; with `until` (of the ray's origin and direction) any hit
+    /// before that part of it.
+    fn cast_until(&mut self, model: &Model, view_proj: glam::Mat4, nx: f32, ny: f32, until: Option<&dyn Fn(Vec3, Vec3) -> f32>) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
         let mm = self.model_matrix();
         let inv = (view_proj * mm).inverse();
         let origin = inv.project_point3(Vec3::new(nx, ny, 0.0));
@@ -528,7 +544,11 @@ impl App {
         let back = mm.inverse();
         let shift = |l: usize, i: u32| back.transform_vector3(self.explode_offset(l, i));
         let hidden = self.hidden_test();
-        let hit = pick_triangle(model, &self.visible, origin, dir, &shift, &keep, &hidden, index).map(|(l, t)| {
+        let hit = match until {
+            None => pick_triangle(model, &self.visible, origin, dir, &shift, &keep, &hidden, index),
+            Some(until) => blocks_ray(model, &self.visible, origin, dir, &shift, &keep, &hidden, index, until(origin, dir)),
+        };
+        let hit = hit.map(|(l, t)| {
             let s = model.layers[l].indices.get(3 * t).map_or(Vec3::ZERO, |&i| shift(l, i));
             (l, t, s)
         });

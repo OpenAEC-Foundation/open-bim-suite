@@ -665,12 +665,19 @@ pub enum Message {
     ElementDrawing(Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
     Void(crate::app::kinds::modeller::voids::VoidMessage),
+    /// Flip each selected member about its own axis: its left side becomes its right.
+    FlipMembers,
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
     /// Give the selected wall cages round its openings instead of nets (true), or nets again.
     Cages(bool),
+    /// Lay the reinforcement of the selected member as the basket of a pile cap (true), or as a
+    /// cage along it.
+    Basket(bool),
     /// Give every wall as the selected one the reinforcement it has.
     ReinforceEqual,
+    /// Give every element of the type of the selected one that has no reinforcement its own.
+    ReinforceType,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.
@@ -702,6 +709,8 @@ pub enum Message {
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
+    /// Gives the selected member more bars or closer stirrups in the usual place.
+    ExtraAdd(crate::app::kinds::modeller::rebar::MemberExtra),
     ExtraForm(usize),
     /// What an extra of the selected element is for.
     ExtraSort(usize, bim_core::reinforcement::BarSort),

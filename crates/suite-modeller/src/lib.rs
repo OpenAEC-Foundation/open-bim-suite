@@ -1880,15 +1880,36 @@ fn make_missing(model: &bim_core::Model, levels: &[(String, String)], library: &
     shown.extend(made.into_iter().flatten());
 }
 
+/// The members whose linear type has another code in `now` than it had in `before`; `None` when
+/// the libraries differ in more than their linear types.
+fn recoded_members(model: &bim_core::Model, before: &bim_library::Library, now: &bim_library::Library) -> Option<Vec<ElementId>> {
+    let but_for = bim_library::Library { linear_types: now.linear_types.clone(), ..before.clone() };
+    if but_for != *now {
+        return None;
+    }
+    let mut same: std::collections::HashMap<String, bool> = Default::default();
+    let changed = |e: &&Element| match &e.shape {
+        Shape::Linear(l) => !*same.entry(l.profile.name()).or_insert_with(|| nlsfb_of(e, before) == nlsfb_of(e, now)),
+        _ => false,
+    };
+    Some(model.iter().filter(changed).map(|e| e.id).collect())
+}
+
 /// As `viewer_layers`, making again only what changed since `kept` was made, and keeping what
 /// is shown now in it.
 #[allow(clippy::type_complexity)]
 fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, kept: &mut Kept) -> ViewerLayers {
     let same = kept.levels == levels && kept.library.as_ref() == Some(library);
-    let touched = kept.model.as_ref().filter(|_| same).and_then(|before| model.touched_since(before));
+    // of a linear type an element shows its code alone (its profile is the element's own): while
+    // one is typed at, only the members whose code it changes are made again
+    let recoded = kept.library.as_ref().filter(|_| !same && kept.levels == levels).and_then(|before| recoded_members(model, before, library));
+    let touched = kept.model.as_ref().filter(|_| same || recoded.is_some()).and_then(|before| model.touched_since(before));
     match &touched {
         Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
         None => kept.shown.clear(),
+    }
+    for id in recoded.iter().flatten() {
+        kept.shown.remove(id);
     }
     // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
     // changed or went, or on a pile that came or went, is made again with it
