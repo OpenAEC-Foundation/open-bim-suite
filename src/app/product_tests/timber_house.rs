@@ -482,6 +482,8 @@ fn writes_the_timber_house() {
         Ok(file) => {
             let node: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
             app.house = bim_library::house::read(&serde_json::json!({ "data": [node] })).unwrap().remove(0);
+            // (the project's file holds the style the model was shown with)
+            app.show_modelled();
             let sheets = app.framed_set(Language::Dutch);
             use bim_library::house::Field;
             for s in &sheets {
