@@ -367,6 +367,26 @@ fn editing_a_type_opens_it_in_the_library_product() {
     assert_eq!(studio.app.buildup_view.picked.as_deref(), Some(a.as_str()), "its editor is open");
 }
 
+#[test]
+fn editing_the_profile_of_a_steel_beam_makes_its_type_and_opens_the_profile_editor() {
+    use crate::shell::{Msg, Studio};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(crate::product::Product::Modeller);
+    studio.app.new_model("Level 0");
+    let beam = bim_core::LinearDef { start: glam::DVec3::ZERO, end: glam::DVec3::new(4.0, 0.0, 0.0), profile: bim_core::ProfileDef::steel("HEA 220").unwrap(), roll: 0.0, role: Default::default() };
+    let id = studio.app.add_element("Beam", None, bim_core::Shape::Linear(beam)).unwrap();
+    studio.app.select_modelled(id);
+    assert!(studio.app.type_choices(Language::English).unwrap().can_edit);
+    let _ = studio.update(Msg::App(Message::TypeSelect(TypeSelectMessage::Edit)));
+    assert_eq!(studio.product(), crate::product::Product::Library);
+    let picked = studio.app.profile_view.picked.clone().expect("its type in the editor");
+    assert_eq!(studio.app.library.linear_name(&picked, bim_library::Lang::En).as_deref(), Some("HEA 220"));
+    // the beam follows the profile, also as a shape of its own
+    let _ = studio.update(Msg::App(Message::Profile(crate::app::kinds::library::profiles::ProfileMessage::Free)));
+    let bim_core::Shape::Linear(l) = &studio.app.modeller.model.get(id).unwrap().shape else { panic!() };
+    assert!(matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Polygon { outer, .. }, .. } if outer.len() == 12), "{:?}", l.profile);
+}
+
 // ---- the types of the marks of a drawing: texts, lines, sections, grid lines
 
 fn text_of(app: &App, plan: &str) -> crate::document::Note {

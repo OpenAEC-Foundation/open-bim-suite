@@ -114,7 +114,7 @@ fn start_mcp_http(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>
     let tx = Mutex::new(tx.clone());
     let served = config.serve(move |body| {
         let tx = tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        crate::mcp::handle_text(body, true, &mut |cmd: &str, args: &Value, timeout| {
+        crate::mcp::handle_text(body, crate::mcp::Names::Prefixed, &mut |cmd: &str, args: &Value, timeout| {
             let (call, rx) = RemoteCall::new(cmd, args.clone());
             tx.unbounded_send(call).map_err(|_| "the viewer is closing".to_string())?;
             rx.recv_timeout(timeout).unwrap_or_else(|e| match e {
@@ -162,6 +162,8 @@ fn connection(stream: TcpStream, tx: &iced::futures::channel::mpsc::UnboundedSen
 }
 
 fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>, token: &str) {
+    // an answer goes at once, whole: not in as many pieces as it has values, each waited for
+    let _ = stream.set_nodelay(true);
     let mut write = stream;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
@@ -184,7 +186,7 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
             Ok(result) => json!({ "ok": true, "result": result }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
-        if writeln!(write, "{out}").and_then(|_| write.flush()).is_err() || close {
+        if write.write_all(format!("{out}\n").as_bytes()).is_err() || close {
             break;
         }
     }
@@ -320,7 +322,7 @@ pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
     fn remote(&mut self, call: RemoteCall) -> Task<Message> {
-        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_service_points" | "place_service_runs" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
+        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "new_project" | "place_service_points" | "place_service_runs" | "model_run" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
         }
@@ -488,6 +490,15 @@ pub impl App {
             "modeller_options" => self.options_command(a),
             "place_service_points" => self.place_service_points(a),
             "place_service_runs" => self.place_service_runs(a),
+            "new_project" => {
+                if self.unsaved() && !flag(a, "discard").unwrap_or(false) {
+                    return Err("The open project has changes that are not saved: save it (file.save), or pass discard: true if the user says they may go".into());
+                }
+                let level = a.get("level").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(crate::app::generated_language().text("Niveau 0", "Level 0")).to_string();
+                self.new_model(&level);
+                Ok(json!({ "levels": self.document.levels().iter().map(|l| json!([l.name, l.elevation])).collect::<Vec<_>>() }))
+            }
+            "model_run" => self.run_model_commands(&a["commands"]),
             "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
@@ -2924,7 +2935,7 @@ mod tests {
         assert_eq!((hit["start"].clone(), hit["end"].clone()), (json!([-5.0, 0.0, 0.0]), json!([5.0, 0.0, 0.0])));
         assert_eq!(app.picked_grid, None);
         app.modeller.pair_edit = Some(crate::app::drawn_edit::PairEdit {
-            kind: crate::app::drawn_edit::PairKind::Trim, first: None, size: String::new(),
+            kind: crate::app::drawn_edit::PairKind::Trim, first: None, element: None, size: String::new(),
         });
         run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
         assert_eq!(app.picked_grid, None, "a trim click goes to the drawing");

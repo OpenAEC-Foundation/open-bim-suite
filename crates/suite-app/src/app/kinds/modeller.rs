@@ -30,6 +30,37 @@ pub struct JoinGeometry {
     pub unjoined: Vec<(ElementId, glam::Vec3)>,
     /// Connection, position, whether only visible on selection.
     pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
+    /// The floors, which hide what lies behind them.
+    pub floors: Vec<Floor>,
+}
+
+/// A level floor as it hides what is behind it: its outline and its holes in plan, the box about
+/// the outline, and its underside and top.
+#[derive(Debug, Clone)]
+pub struct Floor {
+    pub id: ElementId,
+    pub outline: Vec<glam::DVec2>,
+    pub holes: Vec<Vec<glam::DVec2>>,
+    pub bounds: [glam::DVec2; 2],
+    pub bottom: f64,
+    pub top: f64,
+}
+
+impl Floor {
+    /// Whether this floor hides point `at` from `eye`: the line of sight goes through it, and the
+    /// point lies more than `depth` beyond it.
+    pub fn hides(&self, at: glam::DVec3, eye: glam::DVec3, depth: f64) -> bool {
+        let face = if at.z < self.bottom - depth && eye.z > self.top {
+            self.top
+        } else if at.z > self.top + depth && eye.z < self.bottom {
+            self.bottom
+        } else {
+            return false;
+        };
+        let q = at.lerp(eye, (face - at.z) / (eye.z - at.z)).truncate();
+        let within = |ring: &[glam::DVec2]| bim_core::predicates::point_in_ring(q, ring) == bim_core::predicates::Inside::Inside;
+        q.cmpge(self.bounds[0]).all() && q.cmple(self.bounds[1]).all() && within(&self.outline) && !self.holes.iter().any(|h| within(h))
+    }
 }
 
 /// The modeller's state.
@@ -304,16 +335,27 @@ pub enum ModelTool {
 pub enum Reference {
     /// One click: it stands on its level (and base) up to its height, or to the next level.
     Stands,
+    /// One click: its head lies at its level (and base), and it goes down from there as long as it is.
+    Hangs,
     /// Two clicks: its top lies at the height typed (or at the top of the storey).
     Top,
     /// Two clicks: its centre lies at the height typed above the level, its end a rise higher.
     Centre,
 }
 
+impl Reference {
+    /// Whether one click places it: its axis is plumb.
+    pub fn plumb(self) -> bool {
+        matches!(self, Reference::Stands | Reference::Hangs)
+    }
+}
+
 /// The reference of `kind` when it is placed.
 pub fn reference(kind: bim_core::LinearKind) -> Reference {
     if kind.is_service() {
         Reference::Centre
+    } else if kind == bim_core::LinearKind::Pile {
+        Reference::Hangs
     } else if kind.is_pile_candidate() {
         Reference::Stands
     } else {
@@ -394,13 +436,14 @@ impl ModelTool {
     pub const ALL: [ModelTool; 5] = [ModelTool::Wall, ModelTool::Slab, ModelTool::System, ModelTool::Point, ModelTool::Stair];
     /// The commands that start the linear tool, each with the kind (and the section of a duct) it
     /// is preset to.
-    pub const LINEAR: [LinearPreset; 6] = [
+    pub const LINEAR: [LinearPreset; 7] = [
         LinearPreset { id: "model.column", kind: bim_core::LinearKind::Column, round: false, nl: "Kolom", en: "Column", icon: "pile.columns" },
         LinearPreset { id: "model.beam", kind: bim_core::LinearKind::Beam, round: false, nl: "Balk", en: "Beam", icon: "draw.line" },
         LinearPreset { id: "mep.duct", kind: bim_core::LinearKind::Duct, round: false, nl: "Kanaal", en: "Duct", icon: "draw.l-shape" },
         LinearPreset { id: "mep.round-duct", kind: bim_core::LinearKind::Duct, round: true, nl: "Rond kanaal", en: "Round duct", icon: "draw.line" },
         LinearPreset { id: "mep.pipe", kind: bim_core::LinearKind::Pipe, round: false, nl: "Leiding", en: "Pipe", icon: "draw.line" },
         LinearPreset { id: "mep.cable-tray", kind: bim_core::LinearKind::CableTray, round: false, nl: "Kabelgoot", en: "Cable tray", icon: "draw.l-shape" },
+        LinearPreset { id: "model.pile", kind: bim_core::LinearKind::Pile, round: false, nl: "Funderingspaal", en: "Foundation pile", icon: "pile.columns" },
     ];
     /// The tools that make an opening in a wall.
     pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
@@ -503,14 +546,14 @@ impl ModelTool {
     pub fn clicks(self) -> usize {
         match self {
             ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Door | ModelTool::Window | ModelTool::Void => 1,
-            ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
+            ModelTool::Linear(kind) => if reference(kind).plumb() { 1 } else { 2 },
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
     }
 
     /// Whether the next element can start where the last one ended (the strip's Chain).
     pub fn chains(self) -> bool {
-        matches!(self, ModelTool::Wall | ModelTool::System) || matches!(self, ModelTool::Linear(kind) if reference(kind) != Reference::Stands)
+        matches!(self, ModelTool::Wall | ModelTool::System) || matches!(self, ModelTool::Linear(kind) if !reference(kind).plumb())
     }
 
     /// What to click next, `placed` points in.
@@ -520,6 +563,7 @@ impl ModelTool {
             (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
             (ModelTool::CastIn, _) => l.text("Klik op een vlak van een wand of vloer · Esc: stoppen", "Click a face of a wall or slab · Esc: stop"),
             (ModelTool::Recess, _) => l.text("Klik op een vloer of wand bij de rand waar de sparing komt · Esc: stoppen", "Click a floor or wall near the edge the recess opens at · Esc: stop"),
+            (ModelTool::Linear(kind), _) if reference(kind) == Reference::Hangs => l.text("Klik waar de paal komt · Esc: stoppen", "Click where the pile goes · Esc: stop"),
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
@@ -601,6 +645,9 @@ pub struct Step {
     /// document that type them: re-typing a text, a section or a grid line, or a change of a
     /// dimension style, is a step too. `None` until the history has looked at them.
     pub annotations: Option<Arc<crate::document::Annotations>>,
+    /// The sheets: a view moved on one, a scale, a paper or a field of its title block changed is
+    /// a step too. `None` until the history has looked at them.
+    pub sheets: Option<Arc<Vec<crate::document::Sheet>>>,
     /// The design options and variants, with the elements the variant shown leaves out: a
     /// variant shown or an element put in an option is a step too.
     pub options: Arc<bim_core::options::DesignOptions>,
@@ -646,6 +693,9 @@ pub const BEAM: (f64, f64) = (0.2, 0.4);
 pub const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
 
 pub const COLUMN: f64 = 0.3;
+
+/// A foundation pile's side and its length, until a type or a length is chosen.
+pub const PILE: (f64, f64) = (0.32, 10.0);
 
 /// A rectangular duct's width and height, a round duct's and a pipe's diameter, a cable tray's
 /// width and height, and how high above its level the centre of a run lies.
@@ -1077,6 +1127,8 @@ pub enum ElementField {
     AnchorLength,
     /// How far from the joint a bevel cuts a line join's mitre off.
     Bevel,
+    /// The gap a join keeps between two walls (0: they touch).
+    JoinGap,
     /// How a slab rises from its eave (degrees), and which edge of its outline the eave is
     /// (counted from 1).
     Slope,
@@ -1752,6 +1804,7 @@ use crate::app::kinds::modeller::base::CABLE_TRAY;
 use crate::app::kinds::modeller::base::COLUMN;
 use crate::app::kinds::modeller::base::DUCT;
 use crate::app::kinds::modeller::base::OBJECT;
+use crate::app::kinds::modeller::base::PILE;
 use crate::app::kinds::modeller::base::PIPE;
 use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
 use crate::app::kinds::modeller::base::SLAB_THICKNESS;
@@ -1763,6 +1816,7 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::Stair => plain(1.0, 0.25, None),
             ModelTool::Linear(kind) => match kind {
                 bim_core::LinearKind::Column => plain(COLUMN, COLUMN, None),
+                bim_core::LinearKind::Pile => plain(PILE.0, PILE.0, Some(PILE.1)),
                 bim_core::LinearKind::Duct => plain(DUCT.0, DUCT.1, Some(SERVICE_HEIGHT)),
                 bim_core::LinearKind::Pipe => plain(PIPE, PIPE, Some(SERVICE_HEIGHT)),
                 bim_core::LinearKind::CableTray => plain(CABLE_TRAY.0, CABLE_TRAY.1, Some(SERVICE_HEIGHT)),
@@ -2405,6 +2459,8 @@ pub struct ProfileDrag {
     pub targets: [DVec2; 2],
     /// More points that go with the targets: the ends of the other lines of a selection moved at once.
     pub with: Vec<DVec2>,
+    /// The points selected by themselves, where they were: they stay selected where they come.
+    pub corners: Vec<DVec2>,
 }
 /// A reference stays in its file until a changed sketch is accepted.
 #[derive(Debug, Clone)]
@@ -2448,6 +2504,8 @@ pub struct SurfaceEdit {
 pub struct Sketch {
     pub surface: Option<SurfaceEdit>,
     pub vertex: Option<DVec2>,
+    /// The points selected by themselves, when there are several: a move takes them and no others.
+    pub corners: Vec<DVec2>,
     pub moving: Option<ProfileMove>,
     pub rise: Option<(DVec2,DVec2)>,
     pub file: Option<FileSketch>,
@@ -2508,6 +2566,13 @@ impl Sketch {
         } else {
             vec![picked]
         }
+    }
+
+    /// Every point selected: the one held, those selected by themselves and the ends of the lines
+    /// selected.
+    pub fn marked(&self) -> Vec<DVec2> {
+        let ends = self.chosen().into_iter().filter_map(|i| self.segments.get(i)).flat_map(|s| [s.a, s.b]);
+        self.vertex.into_iter().chain(self.corners.iter().copied()).chain(ends).collect()
     }
 
     /// Selects exactly `lines`; the last of them is the line picked.

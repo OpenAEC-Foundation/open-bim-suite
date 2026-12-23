@@ -238,6 +238,41 @@ impl Model {
         Ok(id)
     }
 
+    /// Adds `elements` in one go, each under a new id, if every one of them evaluates among the
+    /// others: what is looked up to evaluate them is found once for all. A refusal leaves the model
+    /// as it was and says which of them it was (its place in the list).
+    pub fn add_all(&mut self, elements: Vec<Element>) -> Result<Vec<ElementId>, (usize, Refusal)> {
+        let mut next = self.clone();
+        let mut ids = Vec::with_capacity(elements.len());
+        for mut element in elements {
+            let id = ElementId(next.next.max(1));
+            element.id = id;
+            element.kind_data.issued_afresh();
+            element.mark = None;
+            element.rehome(&next.grid);
+            next.insert(element);
+            ids.push(id);
+        }
+        for (k, id) in ids.iter().enumerate() {
+            next.evaluate_element(&next.elements[id]).map_err(|refusal| (k, refusal))?;
+        }
+        *self = next;
+        Ok(ids)
+    }
+
+    /// Removes the elements `ids` as [`Model::remove`] does each, looking through the model once.
+    /// Returns what went.
+    pub fn remove_all(&mut self, ids: &[ElementId]) -> Vec<Element> {
+        let mut gone: std::collections::BTreeSet<ElementId> = ids.iter().copied().collect();
+        gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
+        let joined: Vec<ElementId> = self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.members().any(|m| gone.contains(&m)))).map(|e| e.id).collect();
+        gone.extend(joined);
+        let removed: Vec<Element> = gone.iter().filter_map(|id| self.elements.remove(id).map(held::Held::take)).collect();
+        self.index = Kept::default();
+        self.ungroup_removed(&removed);
+        removed
+    }
+
     /// Puts `element` back under its own id (reading a file): kept even when it does not evaluate,
     /// so nothing is lost; its evaluation reports the refusal.
     pub fn insert(&mut self, element: Element) {
@@ -1280,7 +1315,7 @@ impl Model {
         // two walls: the connection says how their joint is made (see `crate::joins`)
         if crate::joins::both_walls(self, c) {
             crate::joins::connection(self, c)?;
-            return Ok((Vec::new(), JoinResult::default()));
+            return Ok((Vec::new(), JoinResult { parts: crate::joins::filling(self, c), ..JoinResult::default() }));
         }
         // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
         if crate::line_join::applies(self, c) {

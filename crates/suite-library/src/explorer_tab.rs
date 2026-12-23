@@ -688,6 +688,7 @@ pub(crate) fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Opt
         ProfileShape::Rhs { h, b, t, .. } => format!("h {} · b {} · t {} mm", mm_en(h), mm_en(b), mm_en(t)),
         ProfileShape::Chs { d, t } => format!("d {} · t {} mm", mm_en(d), mm_en(t)),
         ProfileShape::Ledge { h, b, web, left_seat, right_seat, nib, .. } => format!("h {} · b {} · tw {} · {} / {} · {} mm", mm_en(h), mm_en(b), mm_en(web), mm_en(left_seat), mm_en(right_seat), mm_en(nib)),
+        ProfileShape::Polygon { .. } => format!("b {} · h {} mm", mm_en(shape.size().x), mm_en(shape.size().y)),
     }];
     if let Ok(props) = shape.props() {
         lines.push(format!("A {:.1} cm² · Iy {:.0} cm⁴ · Iz {:.0} cm⁴", props.area * 1e4, props.iu * 1e8, props.iv * 1e8));

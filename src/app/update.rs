@@ -364,6 +364,9 @@ pub impl App {
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
             Message::JoinFinish(finish) => self.set_join_finish(finish),
+            Message::JoinGap(gap) => self.set_join_line(|line| line.gap = gap),
+            Message::JoinSquareEnd(on) => self.set_join_line(|line| line.square_end = on),
+            Message::JoinFilled(on) => self.set_join_line(|line| line.open = !on),
             Message::JoinPlanes(name) => self.join_planes(name),
             Message::JoinWallsThrough(name) => self.join_walls(true, name),
             Message::JoinWallsMitre(name) => self.join_walls(false, name),
@@ -984,7 +987,7 @@ pub impl App {
                 self.document.remove_sheet(&sheet);
             }
             Message::PlaceOnSheet(sheet, plan) => self.place_on_sheet(&sheet, &plan),
-            Message::MoveOnSheet(sheet, i, at) => {
+            Message::MoveOnSheet(sheet, i, at) | Message::DragOnSheet(sheet, i, at) => {
                 // near where it lines up with another view of the sheet it takes that place
                 let at = self.line_up_on_sheet(&sheet, i, at);
                 self.document.put_placed(&sheet, i, at);

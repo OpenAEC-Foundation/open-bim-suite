@@ -23,6 +23,8 @@ fn typed(field: bim_library::house::Field) -> bool {
 
 pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_library::house::HouseStyle) -> TitleBlock {
     use bim_library::house::Field;
+    // the sheet may be framed in another office's style
+    let style = style.framed();
     let block = &style.title_block;
     let right = sheet.paper[0] - 0.010;
     let top = 0.010 + block.height() / 1000.0;
@@ -40,12 +42,12 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
         out.owns_frame = true;
         let [w,h] = background.bounds[1];
         out.logo = background.placed(None, |[x,y]| [x*sheet.paper[0]/w, y*sheet.paper[1]/h]);
-        if style.key.eq_ignore_ascii_case("3bm") {
+        if style.has_stamp() {
             edited_office_fields(&mut out, doc, sheet, style);
         }
         return out;
     }
-    if style.key.eq_ignore_ascii_case("3bm") {
+    if style.has_stamp() {
         office_stamp(&mut out, doc, sheet, style);
         return out;
     }
@@ -196,7 +198,8 @@ fn office_unit(paper: [f64; 2], style: &bim_library::house::HouseStyle) -> f64 {
 
 /// Bottom band reserved by automatic placement, including clearance above the stamp.
 pub fn reserved_bottom(paper: [f64; 2], style: &bim_library::house::HouseStyle) -> f64 {
-    if style.key.eq_ignore_ascii_case("3bm") {
+    let style = style.framed();
+    if style.has_stamp() {
         98.0 * office_unit(paper, style) + 0.005
     } else {
         0.015 + style.title_block.height() / 1000.0

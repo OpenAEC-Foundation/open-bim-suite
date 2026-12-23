@@ -311,10 +311,6 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
-        // the numbering that is open
-        if let Some(rows) = self.numbering_panel(p, l) {
-            content = content.push(section(l.text("Nummering", "Numbering"))).push(rows).push(rule::horizontal(1));
-        }
         // the type of what is selected, or of what the tool on places: one selector for everything
         if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));

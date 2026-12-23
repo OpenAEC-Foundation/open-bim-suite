@@ -845,10 +845,7 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     let ids: Vec<&str> = groups
         .iter()
         .flat_map(|g| &g.1)
-        .flat_map(|part| match part {
-            RibbonPart::Large(id) => vec![*id],
-            RibbonPart::Smalls(ids) => ids.clone(),
-        })
+        .flat_map(RibbonPart::ids)
         .collect();
     for kind in crate::app::DrawKind::ALL {
         assert!(ids.contains(&kind.command()) && studio.command(kind.command()).enabled, "{kind:?}");
@@ -867,13 +864,9 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
 
 /// The command ids of the ribbon group of the Model tab that holds `id`.
 fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
-    let part_ids = |part: &RibbonPart| match part {
-        RibbonPart::Large(id) => vec![*id],
-        RibbonPart::Smalls(ids) => ids.clone(),
-    };
     let groups = studio.ribbon_groups_of(RibbonPage::Model);
-    let group = groups.iter().find(|(_, parts)| parts.iter().flat_map(part_ids).any(|c| c == id)).unwrap_or_else(|| panic!("{id} is on no group of the Model tab"));
-    group.1.iter().flat_map(part_ids).collect()
+    let group = groups.iter().find(|(_, parts)| parts.iter().flat_map(RibbonPart::ids).any(|c| c == id)).unwrap_or_else(|| panic!("{id} is on no group of the Model tab"));
+    group.1.iter().flat_map(RibbonPart::ids).collect()
 }
 
 #[test]
@@ -898,10 +891,10 @@ fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level", "project.trace"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
-    let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    let ids: Vec<&str> = group.1.iter().flat_map(RibbonPart::ids).collect();
     assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock"]);
     // no grid lines: nothing to pick or lock
     assert!(!studio.command("grid.select-all").enabled && !studio.command("grid.lock").enabled);
@@ -930,9 +923,9 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     studio.set_product(Product::Modeller);
     assert!(studio.command("model.frame").enabled);
     assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof", "model.ceiling", "model.ceiling-room", "model.ramp"]);
-    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
+    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "model.point", "mep.appliance", "model.void", "model.recess", "model.cast-in", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
     // the door and window have no buttons of their own; their tools stay for the keys
-    let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect();
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
     assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
     assert!(on_ribbon.contains(&"studio.quick-frame") && on_ribbon.contains(&"studio.quick-stair"));
@@ -1202,10 +1195,7 @@ fn ribbon_ids(studio: &Studio, page: RibbonPage) -> Vec<&'static str> {
         .ribbon_groups_of(page)
         .into_iter()
         .flat_map(|(_, parts)| parts)
-        .flat_map(|part| match part {
-            RibbonPart::Large(id) => vec![id],
-            RibbonPart::Smalls(ids) => ids,
-        })
+        .flat_map(|part| part.ids())
         .collect()
 }
 
@@ -1662,14 +1652,7 @@ fn every_defined_command_is_reachable() {
         studio.set_product(product);
         for page in product.pages() {
             for (_, parts) in studio.ribbon_groups_of(*page) {
-                for part in parts {
-                    match part {
-                        RibbonPart::Large(id) => {
-                            on_ribbon.insert(id);
-                        }
-                        RibbonPart::Smalls(ids) => on_ribbon.extend(ids),
-                    }
-                }
+                on_ribbon.extend(parts.iter().flat_map(RibbonPart::ids));
             }
         }
     }
@@ -1788,8 +1771,8 @@ fn the_foundation_group_draws_a_driving_zone() {
     app.new_model("Ground");
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone", "model.assign-zone"]);
-    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("model.zone")))).unwrap().0;
+    assert_eq!(model_group_with(&studio, "model.zone"), ["model.pile", "model.zone", "model.assign-zone"]);
+    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| p.ids().contains(&"model.zone"))).unwrap().0;
     assert_eq!(group, studio.l().text("Fundering", "Foundation"));
     assert!(studio.command("model.zone").enabled);
     // the button opens the zone's sketch, with no tool strip; pressed again it closes it
@@ -1825,7 +1808,7 @@ fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_grou
     app.settle_modelled();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.zone", "model.assign-zone"]);
+    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.pile", "model.zone", "model.assign-zone"]);
     // (the buttons are made again after a change of the selection)
     let fresh = |studio: &mut Studio| *studio.commands_kept.lock().unwrap() = None;
     // piles alone, or a zone alone, have nothing to assign
@@ -2037,7 +2020,7 @@ fn the_sketch_tools_are_a_ribbon_tab_of_their_own_while_a_sketch_is_open() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     let ids_of = |studio: &Studio, page: RibbonPage| -> Vec<&'static str> {
-        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     // no sketch: no tab, and the tools are off
     assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
@@ -2097,10 +2080,10 @@ fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     let group_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Wijzigen", "Modify")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Wijzigen", "Modify")).flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     let tab_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect()
     };
     // nothing selected: no such button, and the command is off
     assert!(!group_of(&studio).contains(&"sketch.edit") && !studio.command("sketch.edit").enabled);
@@ -2298,6 +2281,46 @@ fn the_model_tab_begins_with_what_is_built_and_ends_with_the_changes() {
         let names = accessibility(&studio).summary();
         assert!(names.iter().any(|n| n.contains("Button: Array")), "{width}: {names:?}");
     }
+}
+
+/// The Model tab has a few large buttons for each kind of element and one list for the rest.
+#[test]
+fn the_model_tab_has_few_buttons_and_lists_the_rest_under_one() {
+    let mut studio = modeller();
+    let groups = studio.ribbon_groups_of(RibbonPage::Model);
+    for group in groups.iter().filter(|g| !is_modify(g)) {
+        assert!(group.1.len() <= 4 && group.1.iter().all(|p| !matches!(p, RibbonPart::Smalls(_))), "{}", group.0);
+    }
+    assert_eq!(model_group_with(&studio, "model.beam")[..3], ["model.beam", "model.column", "mep.duct"]);
+    // joining is the same tool for members, walls and the runs of the services
+    let joins = |page| studio.ribbon_groups_of(page).into_iter().find(|g| group_key(g) == "model.connector").map(|g| (g.0, g.1.iter().flat_map(RibbonPart::ids).collect::<Vec<_>>())).expect("a connection button");
+    assert_eq!(joins(RibbonPage::Model), joins(RibbonPage::Mep));
+    // a press on the button opens its list, and a tool chosen in it starts and closes the list
+    studio.width = 2560.0;
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n.contains("Mass timber")), "{names:?}");
+    let _ = studio.update(Msg::RibbonFold(Some("systems.more")));
+    assert_eq!(studio.ribbon_open, Some("systems.more"));
+    let _ = studio.update(Msg::RibbonRun(Box::new(studio.command("system.mass-timber").message)));
+    assert!(studio.ribbon_open.is_none() && studio.command("system.mass-timber").kind.is_on());
+}
+
+#[test]
+fn the_numbering_is_a_window_of_its_own() {
+    let mut studio = modeller();
+    let _ = studio.update(studio.command("model.number").message);
+    assert_eq!(studio.dialog, Some(Dialog::Numbering));
+    let seen = accessibility(&studio);
+    assert!(seen.unnamed.is_empty(), "{:?}", seen.unnamed);
+    assert!(seen.summary().iter().any(|n| n == "Button: Apply"), "{:?}", seen.summary());
+    // closed by its cross or Esc it is gone from the app too
+    let _ = studio.update(Msg::Dialog(None));
+    assert!(studio.dialog.is_none() && studio.app.modeller.numbering.is_none());
+    // and closed by its own button the window goes along
+    let _ = studio.update(studio.command("model.number").message);
+    use crate::app::kinds::modeller::{explorer::ExplorerMessage, numbering::NumberingMessage};
+    let _ = studio.update(Msg::App(Message::Explorer(ExplorerMessage::Numbering(NumberingMessage::Close))));
+    assert!(studio.dialog.is_none());
 }
 
 #[test]

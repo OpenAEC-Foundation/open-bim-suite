@@ -200,7 +200,7 @@ pub impl App {
         let held = if foot { BASE_GRIP } else { TOP_GRIP };
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             selected_sketch_line: None,
             picked: (0..points.len()).map(|i| i == held).collect(),
             lines: Some(vec![[points[0].as_vec3(), points[1].as_vec3()]]),

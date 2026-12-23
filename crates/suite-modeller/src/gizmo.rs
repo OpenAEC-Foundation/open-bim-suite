@@ -28,11 +28,11 @@ pub use crate::app::kinds::modeller::gizmo::{Gizmo, GizmoEvent, GizmoParts, Gizm
 const ROUND: f64 = 0.01;
 /// How long the arrows are, how far beside one a press still takes it, and half the size of the
 /// square in the middle (logical pixels).
-const ARROW: f32 = 64.0;
+const ARROW: f32 = 40.0;
 const NEAR: f32 = 7.0;
-const SQUARE: f32 = 6.0;
+const SQUARE: f32 = 4.0;
 /// How large the rings are (logical pixels).
-const RING: f32 = 84.0;
+const RING: f32 = 52.0;
 
 const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
 

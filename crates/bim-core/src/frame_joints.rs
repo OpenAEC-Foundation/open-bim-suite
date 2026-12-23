@@ -95,6 +95,10 @@ impl Section {
             ProfileShape::Ledge { h, b, web, .. } => Section { depth: h, width: b, web, flange: h, root: 0.0, open: false },
             ProfileShape::Chs { d, t } => Section { depth: d, width: d, web: t, flange: t, root: 0.0, open: false },
             ProfileShape::Rectangle { width, depth } => Section { depth, width, web: width, flange: depth, root: 0.0, open: false },
+            ProfileShape::Polygon { .. } => {
+                let size = shape.size();
+                Section { depth: size.y, width: size.x, web: size.x, flange: size.y, root: 0.0, open: false }
+            }
             ProfileShape::Circle { diameter } => Section { depth: diameter, width: diameter, web: diameter, flange: diameter, root: 0.0, open: false },
         })
     }

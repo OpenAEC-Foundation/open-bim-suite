@@ -21,6 +21,7 @@
 //! follows the strip, so what shows is what a click places.
 
 use crate::{TakeOverExt, SelectExt, SketchExt};
+use crate::transform::TransformExt;
 use crate::type_select::TypeSelectExt;
 use crate::{reference, LinearPreset, ModelTool, Reference};
 use crate::app::{App, Message};
@@ -49,8 +50,25 @@ pub use crate::app::kinds::modeller::placement::PlaceMessage;
 
 #[easy_ext::ext(PlacementExt)]
 pub impl App {
-    /// Create similar: the tool that makes the one element selected, with its type and sizes, so
-    /// the next one drawn is like it.
+    /// Whether something is picked that [`Self::create_similar`] can make more of.
+    fn can_create_similar(&self) -> bool {
+        self.modeller.in_modeller && (!self.sel.is_empty() || self.mark_pick.is_some() || self.picked_grid.is_some() || self.picked_level.is_some())
+    }
+
+    /// What is selected has no tool that draws its like: a copy of it follows the cursor.
+    fn copy_as_similar(&mut self) {
+        self.select_tool();
+        self.begin_transform(crate::transform::TransformKind::Copy);
+    }
+
+    /// Nothing can be made like what is picked: that is said, and how to go on.
+    fn no_similar(&mut self, l: Language) {
+        self.status = crate::app::Status::Error(l.text("Hiervan is geen vergelijkbaar object te maken. Selecteer een object van het model.", "Nothing similar can be made of this. Select an object of the model.").to_string());
+    }
+
+    /// Create similar: the tool that makes the element selected, with its type and sizes, so the
+    /// next one drawn is like it. Of several of one kind the last says how; what no tool draws (a
+    /// group, a selection of different things, a bar) is copied; a join takes the tool that joins.
     fn create_similar(&mut self, l: Language) {
         // what is picked on the drawing shown is no element, yet it has a tool that makes its
         // like: a dimension, a text, a level mark, a line, a section; and a grid line its own
@@ -65,17 +83,33 @@ pub impl App {
                 MarkPick::Line(_) => ModelKey::DrawLine,
                 MarkPick::Section(_) => ModelKey::Section,
                 // an image has no tool that draws one like it: it is laid from a file
-                MarkPick::Image(_) => return,
+                MarkPick::Image(_) => return self.no_similar(l),
             };
             return crate::key_actions::KeyActionsExt::model_key(self, key, l);
         }
         if self.picked_grid.is_some() && self.selected_modelled().is_empty() {
             return crate::key_actions::KeyActionsExt::model_key(self, crate::app::kinds::modeller::keys::ModelKey::Grid, l);
         }
-        let Some(e) = self.defined().cloned().or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
+        let chosen = self.selected_modelled();
+        if chosen.is_empty() && self.sel.is_empty() && self.picked_level.is_some() {
+            return self.copy_as_similar();
+        }
+        let mut one = None;
+        if chosen.len() > 1 {
+            let kind = |id: &bim_core::ElementId| self.modeller.model.get(*id).map(|e| (std::mem::discriminant(&e.shape), e.linear_kind(), matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Wall { .. }))));
+            if crate::groups::GroupsExt::selected_group(self).is_some() || !chosen.iter().all(|id| kind(id) == kind(&chosen[0])) {
+                return self.copy_as_similar();
+            }
+            one = chosen.last().and_then(|id| self.modeller.model.get(*id)).cloned();
+        }
+        let Some(e) = one.or_else(|| self.defined().cloned()).or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
             let shape = self.reference_wall_shape()?;
             Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))
-        }) else { return };
+        }) else { return self.no_similar(l) };
+        // (a bar by itself has no tool of one line)
+        if e.linear_kind() == Some(bim_core::LinearKind::ReinforcingBar) {
+            return self.copy_as_similar();
+        }
         let level = e.level.as_deref().and_then(|path| self.document.level(path));
         let base_level = level.map(|l| l.elevation);
         let of = |tool: ModelTool| self.modeller.placement.of(tool);
@@ -131,7 +165,9 @@ pub impl App {
                     _ => {}
                 }
                 if kind.is_pile_candidate() {
-                    s.offset = d.start.z.min(d.end.z) - self.work_plane().0;
+                    // (of a pile the height of its head counts, of a column that of its foot)
+                    let from = if reference(kind) == Reference::Hangs { d.start.z.max(d.end.z) } else { d.start.z.min(d.end.z) };
+                    s.offset = from - self.work_plane().0;
                     s.height = Some((d.end.z-d.start.z).abs());
                 } else if (d.end.z-d.start.z).abs() < 1e-6 {
                     if let Ok(section) = d.profile.profile() {
@@ -168,7 +204,11 @@ pub impl App {
                 }
                 (tool, s)
             }
-            Shape::Connection(_) => return,
+            Shape::Connection(_) => {
+                self.select_tool();
+                self.sel.clear();
+                return self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+            }
         };
         self.modeller.placement.set(tool, settings);
         // Start a fresh placement, including when a previous wall chain is still active.
@@ -282,6 +322,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         ModelTool::Stair => vec![width, height, (F::Sill, l.text("Aantal optreden", "Risers")), (F::Depth, l.text("Aantrede", "Going")), base],
         ModelTool::Linear(kind) => match reference(kind) {
             Reference::Stands => vec![width, depth, height, base, (F::Sill, l.text("Draaiing (°)", "Turn (°)"))],
+            Reference::Hangs => vec![width, depth, (F::Height, l.text("Lengte", "Length")), (F::Offset, l.text("Kop boven niveau", "Head above level")), (F::Sill, l.text("Draaiing (°)", "Turn (°)"))],
             Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height")), (F::Offset, l.text("Stijging", "Rise"))],
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
@@ -390,7 +431,7 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
         PlaceField::Depth if v == 0.0 && tool == ModelTool::Stair => s.depth = 0.0,
         // an opening with no draft goes straight through
         PlaceField::Depth if v == 0.0 && tool == ModelTool::Void => s.depth = 0.0,
-        PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| reference(k) != Reference::Stands) => s.height = Some(v),
+        PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| !reference(k).plumb()) => s.height = Some(v),
         PlaceField::Offset => s.offset = v,
         PlaceField::Sill if v >= 0.0 => s.sill = v,
         _ => return None,

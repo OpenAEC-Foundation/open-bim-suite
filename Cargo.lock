@@ -6811,6 +6811,7 @@ dependencies = [
 name = "suite-library"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bim-core",
  "bim-library",
  "easy-ext",

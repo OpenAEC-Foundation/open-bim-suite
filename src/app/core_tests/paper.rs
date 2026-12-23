@@ -768,6 +768,45 @@ pub mod tests {
     }
 
     #[test]
+    fn a_change_of_a_sheet_is_one_step_to_take_back() {
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        app.annotates = true;
+        let at = |app: &App| app.document.sheet(&sheet).unwrap().views[0].at;
+        let start = at(&app);
+        // dragged twice: every drag is a step, however many moves of the pointer it had
+        for to in [0.10, 0.25] {
+            let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(0))));
+            for k in 0..5 {
+                let _ = app.update(Message::DragOnSheet(sheet.clone(), 0, [to + 0.002 * k as f64, 0.1]));
+            }
+        }
+        let second = at(&app);
+        let _ = app.update(Message::Undo);
+        let first = at(&app);
+        assert!((first[0] - 0.108).abs() < 0.01 && first != second, "{first:?} {second:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(at(&app), start);
+        let _ = app.update(Message::Redo);
+        let _ = app.update(Message::Redo);
+        assert_eq!(at(&app), second);
+        // moved by the keyboard twice in a row: two steps
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.30, 0.2]));
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.33, 0.2]));
+        let _ = app.update(Message::Undo);
+        assert!((at(&app)[0] - 0.30).abs() < 0.01);
+        // the sheet itself removed, and back
+        let _ = app.update(Message::RemoveSheet(sheet.clone()));
+        assert!(app.document.sheet(&sheet).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.sheet(&sheet).unwrap().views.len(), 1);
+        // a sheet just made and taken back: its tab closes
+        let _ = app.update(Message::NewSheet("Details"));
+        let made = app.active_doc_sheet.clone().unwrap();
+        let _ = app.update(Message::Undo);
+        assert!(app.document.sheet(&made).is_none() && !app.open_doc_sheets.contains(&made));
+    }
+
+    #[test]
     fn double_click_activates_a_placed_view() {
         let (_, _, _, drawing) = sheet_with_plan(false);
         let at = Fit::of(drawing.sheet.paper, bounds().size()).point([0.20, 0.15]);
@@ -793,7 +832,7 @@ pub mod tests {
         assert!(matches!(picked, Some(Message::PickOnSheet(Some(SheetPick::View(0))))), "{picked:?}");
         let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
         let action = canvas::Program::update(&drawing, &mut state, &moved, bounds(), mouse::Cursor::Available(fit.point([0.22, 0.15]))).expect("a move");
-        let Some(Message::MoveOnSheet(_, 0, at)) = action.into_inner().0 else { panic!("no move") };
+        let Some(Message::DragOnSheet(_, 0, at)) = action.into_inner().0 else { panic!("no move") };
         assert!((at[0] - 0.23).abs() < 1e-6 && (at[1] - 0.1485).abs() < 1e-6, "{at:?}");
     }
 

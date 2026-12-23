@@ -470,7 +470,64 @@ impl DrawingFrame {
     }
 }
 
+/// The elements selected on a view, each with its loops in the drawing.
+pub type SelectedOutlines = Arc<Vec<(u64, Vec<Vec<[f64; 2]>>)>>;
+
+/// The outlines last worked out, and what they were worked out for: the model, the view with what
+/// it shows, and the elements.
+pub type OutlinesSeen = Arc<std::sync::Mutex<Option<((usize, u64, String, [f64; 11], Vec<u64>), SelectedOutlines)>>>;
+
 impl App {
+    /// The elements selected as `view` sees them from outside, those it shows by a symbol or
+    /// that stand outside what it shows left out.
+    pub fn selected_outlines(&self, view: &str) -> SelectedOutlines {
+        let picked: Vec<u64> = self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect();
+        let (Some(model), Some(frame)) = (self.model.as_ref().filter(|_| !picked.is_empty()), self.drawing_frame(view)) else { return Default::default() };
+        // how far the view looks: along `way` from its origin
+        let plan = self.document.plan(view);
+        let (way, near, far) = match (plan, self.document.section(view)) {
+            (Some(plan), _) => {
+                let (low, high) = self.document.plan_range(plan).unwrap_or((f64::MIN, f64::MAX));
+                (Vec3::Z, low - f64::from(frame.origin.z), high - f64::from(frame.origin.z))
+            }
+            (None, Some(s)) if s.level().is_none() && !s.is_isometric() => (Vec3::Z.cross(frame.u), 0.0, s.depth),
+            _ => (Vec3::Z, f64::MIN, f64::MAX),
+        };
+        let [o, u, v] = [frame.origin, frame.u, frame.v].map(|p| p.to_array().map(f64::from));
+        let key = (Arc::as_ptr(model) as usize, model.id, view.to_string(), [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2], near, far], picked);
+        let mut seen = self.outlines_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, outlines)) = seen.as_ref().filter(|(of, _)| *of == key) {
+            return outlines.clone();
+        }
+        let outline = |id: u64| {
+            if plan.is_some_and(|p| p.symbol_hits.iter().any(|h| h.element == id)) {
+                return None;
+            }
+            let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+            let mut triangles = Vec::new();
+            for (l, first, count) in model.element_ranges(id) {
+                let layer = &model.layers[l];
+                for t in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]).chunks_exact(3) {
+                    let corner = |i: u32| layer.positions.get(3 * i as usize..3 * i as usize + 3).map(|p| Vec3::new(p[0], p[1], p[2]) - frame.origin);
+                    let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
+                    triangles.push([a, b, c].map(|p| {
+                        let d = f64::from(p.dot(way));
+                        (lo, hi) = (lo.min(d), hi.max(d));
+                        glam::DVec2::new(p.dot(frame.u).into(), p.dot(frame.v).into())
+                    }));
+                }
+            }
+            if triangles.is_empty() || hi < near || lo > far {
+                return None;
+            }
+            let loops = bim_core::silhouette::silhouette(&triangles);
+            Some((id, loops.into_iter().map(|ring| ring.into_iter().map(|p| p.to_array()).collect()).collect()))
+        };
+        let outlines: SelectedOutlines = Arc::new(key.4.iter().filter_map(|id| outline(*id)).collect());
+        *seen = Some((key, outlines.clone()));
+        outlines
+    }
+
     /// The drawing of a view in the model: a floor plan at its cut, x and y; a section along its
     /// line, u from its start and v up.
     pub fn drawing_frame(&self, path: &str) -> Option<DrawingFrame> {
@@ -579,7 +636,8 @@ impl App {
                 (rules.cut.width, if style["cut_mm"].is_number() { 0.25 } else { LEAST_CUT }),
                 (rules.beyond.width, if style["beyond_mm"].is_number() { 0.25 } else { LEAST_BEYOND }),
             ],
-            hatch: style["hatched"].as_bool().unwrap_or(true),
+            // (in perspective the 3D view fills what is cut)
+            hatch: self.camera.ortho && style["hatched"].as_bool().unwrap_or(true),
             word: l.text("Doorsnede", "Section"),
             pick: self.mark_pick,
             more: self.lines_picked(),
@@ -592,19 +650,20 @@ impl App {
                 self.view_datums(view).into_iter().map(|g| [g.a, g.b]).collect()
             } else { Vec::new() },
             palette: p,
-            on_paper: self.drawing_on_paper,
+            on_paper: self.on_paper(),
             // on paper the view draws its grid lines and levels itself; over the model the
             // viewport does
-            datums: if self.drawing_on_paper { self.view_datums(view) } else { Vec::new() },
+            datums: if self.on_paper() { self.view_datums(view) } else { Vec::new() },
             picked_grids: self.picked_grid_names(),
             locked_grids: self.locked_grid_names(),
-            grid_grips: if is_plan && self.drawing_on_paper { self.grid_end_grips() } else { Vec::new() },
+            grid_grips: if is_plan && self.on_paper() { self.grid_end_grips() } else { Vec::new() },
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
             transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
+            outlines: self.selected_outlines(view),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
     }
@@ -1463,8 +1522,10 @@ pub struct ViewMarks {
     /// width on screen (pixels).
     pub pens_of_cut: [(f64, f32); 2],
     pub hatch: bool,
-    /// The elements selected: what the view cuts of them shows as a whole in the accent colour.
+    /// The elements selected: what the view cuts of them is outlined in the accent colour.
     pub selected: Vec<u64>,
+    /// The whole of each of them as the view sees it, in the drawing: its loops.
+    pub outlines: SelectedOutlines,
     /// The lines picked beside `pick`, each shape by its first line.
     pub more: Vec<usize>,
     /// The dimensions and texts picked, the one a click picked among them.
@@ -1771,7 +1832,12 @@ impl ViewMarks {
     /// what a metre of the model is on screen there.
     pub(crate) fn paper(&self, screen: &Screen, q: [f64; 2]) -> f32 {
         match (self.px(screen, q), self.px(screen, [q[0] + 1.0, q[1]])) {
-            (Some(a), Some(b)) => a.distance(b) * self.scale as f32,
+            (Some(a), Some(b)) => {
+                let paper = a.distance(b) * self.scale as f32;
+                // in perspective what lies near the eye would fill the screen: there the writing,
+                // the bubbles and the pens grow no larger than they are read at
+                if self.camera.ortho { paper } else { paper.min(LARGEST_IN_PERSPECTIVE) }
+            }
             _ => 0.0,
         }
     }
@@ -2748,10 +2814,32 @@ impl canvas::Program<Message> for ViewMarks {
                 frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
-        // what is selected: the whole of each cut face of it, filled and outlined
+        // what is selected: the whole of it filled and outlined, whether the view cuts it or not
+        for (_, loops) in self.outlines.iter() {
+            let whole = Path::new(|path| {
+                for points in loops {
+                    let points = match self.crop {
+                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                        None => points.clone(),
+                    };
+                    let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, *q)).collect();
+                    if on.len() < 3 || on.len() != points.len() {
+                        continue;
+                    }
+                    path.move_to(on[0]);
+                    for q in &on[1..] {
+                        path.line_to(*q);
+                    }
+                    path.close();
+                }
+            });
+            frame.fill(&whole, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
+            frame.stroke(&whole, Stroke::default().with_color(p.accent).with_width(2.0));
+        }
+        // and its cut faces outlined (filled too where it has no outline of its own)
         if let Some(cut) = self.cut.as_ref().filter(|_| !self.selected.is_empty()) {
-            let picked = Path::new(|path| {
-                for fill in cut.fills.iter().filter(|f| f.element.is_some_and(|e| self.selected.contains(&e))) {
+            let faces = |filled: bool| Path::new(|path| {
+                for fill in cut.fills.iter().filter(|f| f.element.is_some_and(|e| self.selected.contains(&e) && filled == !self.outlines.iter().any(|(id, _)| *id == e))) {
                     for points in &fill.loops {
                         let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, q.map(f64::from))).collect();
                         if on.len() < 3 || on.len() != points.len() {
@@ -2765,8 +2853,10 @@ impl canvas::Program<Message> for ViewMarks {
                     }
                 }
             });
-            frame.fill(&picked, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
-            frame.stroke(&picked, Stroke::default().with_color(p.accent).with_width(2.0));
+            frame.fill(&faces(true), canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
+            for filled in [true, false] {
+                frame.stroke(&faces(filled), Stroke::default().with_color(p.accent).with_width(2.0));
+            }
         }
         draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
@@ -3076,6 +3166,36 @@ pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
     (mm as f32 * px_per_mm).max(1.0)
 }
 
+/// A metre of paper on screen at most, under a camera in perspective: 3.5 pixels a millimetre, so
+/// a grid line's bubble is 28 pixels across.
+const LARGEST_IN_PERSPECTIVE: f32 = 3500.0;
+
+/// The strokes of a line `length` long in `dashes` (a dash, a gap, and so on), each from where to
+/// where: the last one ends at `length` itself, however the lengths before it are rounded. With no
+/// dashes, or more of them than can be told apart, the line whole.
+fn dash_runs(length: f32, dashes: &[f32]) -> Vec<(f32, f32)> {
+    let period: f32 = dashes.iter().sum();
+    if dashes.len() < 2 || !(period > 0.0) || length / period > 2000.0 {
+        return vec![(0.0, length)];
+    }
+    let mut runs = Vec::new();
+    for turn in 0..=(length / period).ceil() as usize {
+        // (counted from the start of its turn, so nothing adds up along the line)
+        let mut from = turn as f32 * period;
+        for pair in dashes.chunks(2) {
+            if from < length - 0.01 {
+                runs.push((from, (from + pair[0]).min(length)));
+            }
+            from += pair.iter().sum::<f32>();
+        }
+    }
+    // the line reaches what stands at its end
+    if let Some(last) = runs.last_mut() {
+        last.1 = length;
+    }
+    runs
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, one_head: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
@@ -3096,12 +3216,15 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     };
     // picked ones are drawn heavier, as in the 3D view
     let weight = if mark.picked { weight * 1.8 } else if mark.locked { weight * 1.3 } else { weight };
-    let mut stroke = Stroke::default().with_color(ink).with_width(weight);
-    stroke.line_dash = canvas::LineDash { segments: &dash, offset: 0 };
-    // a dash is drawn once its end is passed, and the last one ends just where the line does:
-    // walked a hair further, or rounding would leave it out and the line short of its bubble
-    let end = if dash.is_empty() { b } else { at(length * 1.0001 + 0.05) };
-    frame.stroke(&Path::line(a, end), stroke);
+    // stroke by stroke: a pattern walked along the line leaves its last dash out at one zoom and
+    // not at the next, and the line then stops short of its bubble
+    let strokes = Path::new(|path| {
+        for (from, to) in dash_runs(length, &dash) {
+            path.move_to(at(from));
+            path.line_to(at(to));
+        }
+    });
+    frame.stroke(&strokes, Stroke::default().with_color(ink).with_width(weight));
     let label = |frame: &mut Frame, position: Point, align: alignment::Horizontal| {
         frame.fill_text(canvas::Text {
             content: name.to_string(),
@@ -3287,6 +3410,24 @@ mod tests {
 
 #[cfg(test)]
 mod pen_tests {
+    use super::dash_runs;
+
+    #[test]
+    fn a_grid_line_reaches_its_bubble_at_every_zoom() {
+        let grid = bim_library::drawing::Drawn { width: 0.18, dashes: vec![12.0, 3.0, 0.5, 3.0], colour: None };
+        for step in 0..4000 {
+            let px_per_mm = 0.3 * 1.0021f32.powi(step);
+            let length = 187.3 * px_per_mm;
+            let dash: Vec<f32> = crate::drawing2d::fitted_dashes(&grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
+            let runs = dash_runs(length, &dash);
+            let (first, last) = (runs[0], runs[runs.len() - 1]);
+            assert!(first.0 == 0.0 && last.1 == length, "{px_per_mm}");
+            // it ends in a whole dash, as it begins, and always in as many
+            assert!(((last.1 - last.0) / (first.1 - first.0) - 1.0).abs() < 0.01 && runs.len() == 19, "{px_per_mm}: {} {last:?}", runs.len());
+        }
+        assert_eq!(dash_runs(5.0, &[]), [(0.0, 5.0)]);
+    }
+
     #[test]
     fn what_is_cut_stays_as_much_thicker_than_a_grid_line_as_on_paper() {
         let (cut, beyond) = ((0.5, super::LEAST_CUT), (0.18, super::LEAST_BEYOND));

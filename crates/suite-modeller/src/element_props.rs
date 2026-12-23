@@ -269,6 +269,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::GridAlong(i)) => s.grid.as_ref()?.along.get(i).copied(),
         (Shape::System(s), F::GridUp(i)) => s.grid.as_ref()?.up.get(i).copied(),
         (Shape::Connection(c), F::Bevel) => c.line.bevel,
+        (Shape::Connection(c), F::JoinGap) => Some(c.line.gap.unwrap_or(0.0)),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => Some(e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
@@ -427,6 +428,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::System(s), F::GridAlong(i)) => set(s.grid.as_mut()?.along.get_mut(i)?),
         (Shape::System(s), F::GridUp(i)) => set(s.grid.as_mut()?.up.get_mut(i)?),
         (Shape::Connection(c), F::Bevel) if v > 0.0 => c.line.bevel = Some(v),
+        (Shape::Connection(c), F::JoinGap) if v >= 0.0 => c.line.gap = (v > 0.0).then_some(v),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => set(&mut e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
@@ -1137,6 +1139,21 @@ pub impl App {
         self.change_element(changed);
     }
 
+    /// Changes the line join properties of the selected join of walls.
+    fn set_join_line(&mut self, change: impl FnOnce(&mut bim_core::LineJoin)) {
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        let mut joined = c.clone();
+        change(&mut joined.line);
+        if joined == *c {
+            return;
+        }
+        let mut changed = e.clone();
+        changed.shape = Shape::Connection(joined);
+        self.modeller.refusal = None;
+        self.change_element(changed);
+    }
+
     /// Turns the selected join round: its other member becomes the primary (the one that runs
     /// through).
     fn swap_join(&mut self) {
@@ -1591,6 +1608,7 @@ pub impl App {
                         rows=rows.push(prop_row(p, if i==0 {l.text("Hoofdelement","Primary").to_string()} else {format!("{} {i}",l.text("Aansluiting","Branch"))}, name(id)));
                     }
                 }
+                let walls = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall()));
                 rows = if planars && !c.others.is_empty() {
                     // three or more walls at one point: one runs through, or all are mitred
                     let rows = rows.push(row![choice(l.text("Eén loopt door", "One runs through"), ConnectionKind::Butt), choice(l.text("Alles verstek", "All mitred"), ConnectionKind::Mitre)].spacing(6));
@@ -1615,6 +1633,7 @@ pub impl App {
                             .style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) })
                             .on_press(Message::JoinFinish(f))
                     };
+                    let lap = walls.then(|| finish(l.text("Liplas", "Half lap"), bim_core::EdgeFinish::Lap));
                     let rows = rows
                         .push(text(l.text("Randafwerking", "Edge finish")).size(12).color(p.text_secondary))
                         .push(
@@ -1622,9 +1641,11 @@ pub impl App {
                                 finish(l.text("Haaks", "Square"), bim_core::EdgeFinish::Square),
                                 finish(l.text("Verstek", "Mitre"), bim_core::EdgeFinish::Mitre),
                                 finish(l.text("Afgeschuind", "Bevel"), bim_core::EdgeFinish::Bevel),
-                                choice(l.text("Los", "Apart"), ConnectionKind::Apart),
                             ]
-                            .spacing(6),
+                            .push(lap)
+                            .push(choice(l.text("Los", "Apart"), ConnectionKind::Apart))
+                            .spacing(6)
+                            .wrap(),
                         );
                     let joined = c.kind != ConnectionKind::Apart;
                     let rows = if joined && c.finish() == bim_core::EdgeFinish::Bevel { rows.push(field(l.text("Afschuinafstand (m)", "Bevel distance (m)"), F::Bevel)) } else { rows };
@@ -1670,6 +1691,34 @@ pub impl App {
                             choice(l.text("Voetplaat","Base plate"),ConnectionKind::BasePlate(bim_core::join::BasePlate::default()))].spacing(4))
                     } else {rows}
                 };
+            }
+            // walls may be kept apart by a joint, as prefab elements are
+            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall())) {
+                let set = |label: &'static str, on: bool, message: Message| {
+                    a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
+                };
+                let gap = c.line.gap;
+                rows = rows.push(text(l.text("Voeg", "Joint gap")).size(12).color(p.text_secondary)).push(
+                    row![
+                        set(l.text("Geen voeg", "No gap"), gap.is_none(), Message::JoinGap(None)),
+                        set(l.text("Prefab, 10 mm", "Prefab, 10 mm"), gap == Some(0.01), Message::JoinGap(Some(0.01))),
+                    ]
+                    .spacing(6),
+                );
+                if gap.is_some() {
+                    rows = rows.push(field(l.text("Voegbreedte (m)", "Gap width (m)"), F::JoinGap));
+                    rows = rows.push(row![set(l.text("Gevuld", "Filled"), !c.line.open, Message::JoinFilled(true)), set(l.text("Open", "Left open"), c.line.open, Message::JoinFilled(false))].spacing(6));
+                    if c.finish() == bim_core::EdgeFinish::Square {
+                        rows = rows.push(text(l.text("Eind van de wand die stopt", "End of the wall that stops")).size(12).color(p.text_secondary)).push(
+                            row![
+                                set(l.text("Evenwijdig aan de andere", "Parallel to the other"), !c.line.square_end, Message::JoinSquareEnd(false)),
+                                set(l.text("Haaks op zichzelf", "Square to itself"), c.line.square_end, Message::JoinSquareEnd(true)),
+                            ]
+                            .spacing(6)
+                            .wrap(),
+                        );
+                    }
+                }
             }
             // what it is to the analysis model
             if let Some(fixity) = c.kind.fixity() {

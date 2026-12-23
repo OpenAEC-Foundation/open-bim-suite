@@ -43,6 +43,7 @@ pub mod precast;
 pub mod fitted;
 pub mod frame_joints;
 pub mod surface;
+pub mod silhouette;
 pub mod studio;
 pub mod solid;
 pub mod system;

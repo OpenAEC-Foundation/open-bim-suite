@@ -5,7 +5,8 @@
 //! walls: it gets a mark only while selected, so a network of pipes or a floor with its recesses
 //! is not hidden under its marks. The marks are those of the elements selected: in a building
 //! those of every join at once would lie over all there is to see. In 3D the ones behind the
-//! element, seen from where the camera stands, are left out. Over a floor plan only the joins within
+//! element, seen from where the camera stands, are left out, and so are those a floor hides, but
+//! for the ones just under it ([`UNDER_FLOOR`]). Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 //!
 //! The joints of walls are told as the kernel made them ([`bim_core::Model::wall_joints`]): the
@@ -13,6 +14,7 @@
 //! joined (a wall end left square) is marked by a ring with a cross in the viewport, and said
 //! in the hint, as a refusal is.
 
+use crate::app::kinds::modeller::base::Floor;
 use crate::EditExt;
 use crate::app::{App, Message};
 use crate::theme::Palette;
@@ -25,6 +27,10 @@ use openaec_ui::Language;
 
 /// Clicks within this of a mark (logical pixels) take it.
 const MARK_PIXELS: f32 = 8.0;
+
+/// How far beyond a floor a join may lie for its mark to show through it (metres): what carries the
+/// floor is still found from above.
+const UNDER_FLOOR: f64 = 0.5;
 
 /// The marks of the joins over the viewport.
 pub struct JoinMarks {
@@ -55,6 +61,14 @@ pub impl App {
                 let own = matches!(c.kind, bim_core::ConnectionKind::Joint(j) if bim_core::precast::joins_blocks(j.form));
                 Some((e.id, at.as_vec3(), own || c.kind.is_fitting()))
             }).collect();
+            geometry.floors = self.modeller.model.iter().filter_map(|e| {
+                let Shape::Planar(d) = e.shape_in_project(&self.modeller.model.grid) else { return None };
+                let thick = d.total_thickness();
+                let PlanarForm::Slab { outline, holes, top, slope: None, .. } = d.form else { return None };
+                let first = *outline.first()?;
+                let bounds = outline.iter().fold([first; 2], |[lo, hi], p| [lo.min(*p), hi.max(*p)]);
+                Some(Floor { id: e.id, outline, holes, bounds, bottom: top - thick, top })
+            }).collect();
             geometry
         });
         let view_proj = self.camera.view_proj(self.aspect()) * self.model_matrix();
@@ -73,7 +87,17 @@ pub impl App {
         let gone = |id: ElementId| {
             hidden(id) || !self.hidden.is_empty() && matches!(self.modeller.model.get(id).map(|e| &e.shape), Some(Shape::Connection(c)) if c.members().all(hidden))
         };
-        let unjoined: Vec<_> = geometry.unjoined.iter().filter(|(wall, p)| walls_visible && within(*p) && !hidden(*wall)).map(|(_, p)| *p).collect();
+        // what a floor that is shown hides, in 3D; through a wire model everything is seen
+        let slabs_visible = self.mode != crate::viewport::render::RenderMode::Wireframe && self.models.iter().find(|e| Some(e.model.id) == self.modeller.shown)
+            .is_none_or(|entry| entry.model.layers.iter().enumerate().any(|(i, layer)| layer.name == "IfcSlab" && self.visible.get(entry.layers.start + i).copied().unwrap_or(true)));
+        let floors: Vec<&Floor> = if self.shown_view().is_none() && slabs_visible && section.is_none() { geometry.floors.iter().filter(|f| !hidden(f.id)).collect() } else { Vec::new() };
+        let back = matrix.inverse();
+        let behind = |p: Vec3| {
+            // (without perspective every line of sight runs the same way)
+            let eye = if self.camera.ortho { p + back.transform_vector3(self.camera.eye() - self.camera.target) * 1.0e3 } else { back.transform_point3(self.camera.eye()) };
+            floors.iter().any(|f| f.hides(p.as_dvec3(), eye.as_dvec3(), UNDER_FLOOR))
+        };
+        let unjoined: Vec<_> = geometry.unjoined.iter().filter(|(wall, p)| walls_visible && within(*p) && !hidden(*wall) && !behind(*p)).map(|(_, p)| *p).collect();
         if self.modeller.tool.is_some() || self.modeller.edit.is_some() || geometry.nodes.is_empty() {
             return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
         }
@@ -88,7 +112,8 @@ pub impl App {
         };
         let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
             let selected = picked.contains(&id);
-            (within(at) && (selected || !fitting && of_picked(id, at)) && !gone(id)).then_some((id, at, selected))
+            // (a join that is all there is selected shows wherever it lies)
+            (within(at) && (selected || !fitting && of_picked(id, at)) && !gone(id) && (selected && picked.len() == 1 || !behind(at))).then_some((id, at, selected))
         }).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
     }
@@ -185,6 +210,7 @@ pub impl App {
             WallFinish::RunsThrough => l.text("Loopt door", "Runs through"),
             WallFinish::Stops => l.text("Stopt ertegen", "Stops against it"),
             WallFinish::Cut => l.text("Doorgesneden", "Cut through"),
+            WallFinish::Lap => l.text("Liplas", "Half lap"),
             WallFinish::Unjoined => l.text("Niet aangesloten", "Not joined"),
         }
     }

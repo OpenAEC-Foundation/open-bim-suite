@@ -205,6 +205,8 @@ pub enum Message {
     PlaceOnSheet(Arc<str>, Arc<str>),
     /// Move a placed view: sheet, its index on the sheet, its new middle (paper metres).
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
+    /// The same while it is dragged: one for every move of the pointer, one step together.
+    DragOnSheet(Arc<str>, usize, [f64; 2]),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
     /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
@@ -726,6 +728,12 @@ pub enum Message {
     SwapJoin,
     /// Give the selected join of planar elements (walls, slabs) another edge finish.
     JoinFinish(bim_core::EdgeFinish),
+    /// Give the selected join of walls a gap of this width, or none.
+    JoinGap(Option<f64>),
+    /// Whether the end that stops at a gap is square to its own wall.
+    JoinSquareEnd(bool),
+    /// Whether the gap of the selected join is filled.
+    JoinFilled(bool),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
     JoinPlanes(&'static str),
     /// Join the three or more walls selected where they meet: the first picked runs through, the

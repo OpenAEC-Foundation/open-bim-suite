@@ -15,16 +15,19 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
 
 pub mod align_faces;
+pub mod commands;
+pub use commands::ModelCommandsExt;
 pub mod edit;
 pub use edit::EditExt;
 pub(crate) mod grips;
 pub use grips::GripsExt;
+pub use trim::TrimExt;
 pub mod openings;
 pub use openings::OpeningsExt;
 pub mod voids;
@@ -140,6 +143,8 @@ mod point_move;
 pub use point_move::PointMoveExt;
 pub mod tops;
 pub use tops::{TopsExt, TopsExt2};
+pub mod trim;
+
 pub mod typed_length;
 pub use typed_length::TypedLengthExt;
 pub mod typed_move;
@@ -1132,20 +1137,11 @@ pub impl App {
         }
         // a build-up the library lacks (a material and a thickness of the strip) is added to it,
         // and is the type the tool goes on with
-        if let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = &element.shape {
-            if self.library.buildup(&b.id).is_none() {
-                let role = match form {
-                    PlanarForm::Slab { role, .. } => crate::placement::slab_role(*role),
-                    _ => bim_library::Role::Wall,
-                };
-                let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
-                if self.library.add_buildup(bim_library::BuildUp::new(&b.id, role, layers)).is_ok() {
-                    if let Some((tool, _)) = self.modeller.tool.filter(|(tool, _)| matches!(tool, ModelTool::Wall | ModelTool::Slab)) {
-                        let mut s = self.modeller.placement.of(tool);
-                        s.kind = Some(b.id.clone());
-                        self.modeller.placement.set(tool, s);
-                    }
-                }
+        if let Some(own) = self.keep_build_up(&element.shape) {
+            if let Some((tool, _)) = self.modeller.tool.filter(|(tool, _)| matches!(tool, ModelTool::Wall | ModelTool::Slab)) {
+                let mut s = self.modeller.placement.of(tool);
+                s.kind = Some(own);
+                self.modeller.placement.set(tool, s);
             }
         }
         // numbered per IFC class: Wall 1, Wall 2, Slab 1
@@ -1159,6 +1155,20 @@ pub impl App {
         self.show_modelled();
         steps.done("shown");
         Ok(id)
+    }
+
+    /// Adds the build-up of `shape` to the library when it lacks it; the id of the one added.
+    fn keep_build_up(&mut self, shape: &Shape) -> Option<String> {
+        let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = shape else { return None };
+        if self.library.buildup(&b.id).is_some() {
+            return None;
+        }
+        let role = match form {
+            PlanarForm::Slab { role, .. } => crate::placement::slab_role(*role),
+            _ => bim_library::Role::Wall,
+        };
+        let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
+        self.library.add_buildup(bim_library::BuildUp::new(&b.id, role, layers)).ok().map(|()| b.id.clone())
     }
 
     /// The joins follow a change of elements `changed`: joins whose members parted go, and their
@@ -1619,11 +1629,16 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 profile()
             };
             // what stands is placed turned about its axis, in degrees
-            let roll = if reference(kind) == Reference::Stands { s.sill.to_radians() } else { 0.0 };
+            let roll = if reference(kind).plumb() { s.sill.to_radians() } else { 0.0 };
             let (start, end) = match reference(kind) {
                 Reference::Stands => {
                     let base = z + s.offset;
                     (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
+                }
+                // (drawn from its tip up, as a column is)
+                Reference::Hangs => {
+                    let head = z + s.offset;
+                    (a.truncate().extend(head - s.height.unwrap_or(crate::app::kinds::modeller::base::PILE.1)), a.truncate().extend(head))
                 }
                 // its top lies at the top of the storey, or at the height typed above its level;
                 // its rise takes its end up from there (a rafter, a brace) or down

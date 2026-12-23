@@ -26,7 +26,7 @@ pub impl App {
             self.marks_layer(p, l).filter(|_| showing)
         };
         let settings = RenderSettings {
-            covered: self.drawing_on_paper && marks.is_some(),
+            covered: self.on_paper() && marks.is_some(),
             mode: self.mode,
             grid: self.grid && !clean,
             background: srgb3(p.viewport),
@@ -44,7 +44,7 @@ pub impl App {
             bounds: self.world_bounds(),
         };
         // the grid lines and levels where the view shown draws them
-        let paper_view = self.drawing_on_paper && self.shown_view().is_some();
+        let paper_view = self.on_paper() && self.shown_view().is_some();
         let datums = if clean || paper_view { Vec::new() } else { self.datums() };
         // a grid line runs on past its ends to its bubbles; a level as it is
         let segments = Arc::new(
@@ -69,6 +69,7 @@ pub impl App {
             offsets: &self.units,
             looks: &self.unit_looks,
             drag_selects: self.drag_selects() || self.cloud_picking(),
+            reaches: self.context_menu.is_none() && showing,
             cursor3d: self.has_cursor3d(),
             buttons: self.mouse_buttons,
             hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
@@ -452,7 +453,7 @@ pub impl App {
             rule::horizontal(1),
             item(l.text("Alle exemplaren selecteren: in het hele project", "Select all instances: in the entire project"), "SA", MenuItem::SelectInstances, self.instance_key().is_some()),
             item(l.text("Alle exemplaren selecteren: zichtbaar in aanzicht", "Select all instances: visible in view"), "", MenuItem::SelectInstancesInView, self.instance_key().is_some()),
-            item(l.text("Vergelijkbaar maken", "Create Similar"), "CS", MenuItem::CreateSimilar, self.modeller.in_modeller && self.sel.items().len()==1),
+            item(l.text("Vergelijkbaar maken", "Create Similar"), "CS", MenuItem::CreateSimilar, self.can_create_similar()),
             item(l.text("Laag selecteren", "Select layer"), "", MenuItem::SelectLayer, !self.sel.is_empty()),
             item(l.text("Selectie opheffen", "Clear selection"), "Esc", MenuItem::ClearSelection, selected),
             rule::horizontal(1),

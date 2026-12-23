@@ -20,7 +20,7 @@ use bim_core::{FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
-const LEAF: f64 = 0.04;
+pub(crate) const LEAF: f64 = 0.04;
 /// How deep an opening is that stands in no wall (metres).
 const FREE: f64 = 0.2;
 /// Openings are placed to this (metres).
@@ -32,7 +32,7 @@ pub const JAMB: f64 = 0.1;
 pub use crate::app::kinds::modeller::openings::Aim;
 
 /// What an opening tool places.
-fn opening_kind(tool: ModelTool) -> OpeningKind {
+pub(crate) fn opening_kind(tool: ModelTool) -> OpeningKind {
     match tool {
         ModelTool::Door => OpeningKind::Door,
         ModelTool::Void => OpeningKind::Void,

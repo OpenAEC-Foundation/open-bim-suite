@@ -145,6 +145,7 @@ pub(super) fn apply(sketch: &mut Sketch, action: SurfaceAction) {
             sketch.second = None;
             sketch.cursor = None;
             sketch.vertex = None;
+            sketch.corners.clear();
             sketch.picked = None;
             sketch.pending = None;
             sketch.tracing = None;

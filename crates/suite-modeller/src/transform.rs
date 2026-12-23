@@ -336,6 +336,9 @@ pub impl App {
             if kind == TransformKind::Move { self.edit_key('g'); }
             return;
         }
+        if kind == TransformKind::Move && self.points_picked() {
+            return self.edit_key('g');
+        }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
             return;

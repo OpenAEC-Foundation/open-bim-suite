@@ -215,6 +215,26 @@ impl Document {
         }
     }
 
+    /// Whether the sheets are `then`. A view placed on them then that is no longer in the project
+    /// does not count: it left the sheet with the view.
+    pub fn sheets_are(&self, then: &[Sheet]) -> bool {
+        if self.sheets == then {
+            return true;
+        }
+        self.sheets.len() == then.len() && self.sheets.iter().zip(then).all(|(now, was)| *now == self.with_views_there(was))
+    }
+
+    /// Puts back the sheets as they were `then`, with the views that are still in the project.
+    pub fn set_sheets(&mut self, then: &[Sheet]) {
+        self.sheets = then.iter().map(|s| self.with_views_there(s)).collect();
+    }
+
+    fn with_views_there(&self, sheet: &Sheet) -> Sheet {
+        let mut sheet = sheet.clone();
+        sheet.views.retain(|v| self.view_name(&v.plan).is_some());
+        sheet
+    }
+
     /// Removes the sheet at `path`.
     pub fn remove_sheet(&mut self, path: &str) -> bool {
         let before = self.sheets.len();

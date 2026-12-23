@@ -69,6 +69,12 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// A view (its place on the sheet) dragged over a sheet.
+    PlacedView(Arc<str>, usize),
+    /// A field of a sheet's title block.
+    SheetField(Arc<str>, bim_library::house::Field),
+    /// A row of a sheet's revisions, its date or its text.
+    SheetRevision(Arc<str>, usize, bool),
     /// A field of the modelled elements selected.
     Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
 }
@@ -110,6 +116,9 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::DragOnSheet(sheet, i, _) => Some(Typing::PlacedView(sheet.clone(), *i)),
+            Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
+            Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
@@ -119,6 +128,10 @@ impl App {
     /// Before a message is handled: a value of an element that is not the next keystroke of the
     /// one typed there is a step of its own (another choice picked, a value typed anew).
     pub fn look_at_typing(&mut self, message: &Message) {
+        // pressing on a view of a sheet begins a drag: a step of its own, also of the same view
+        if matches!(message, Message::PickOnSheet(_)) {
+            self.last_typing = None;
+        }
         if let Message::ElementField(field, typed) = message {
             let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
             if !on {
@@ -144,6 +157,9 @@ impl App {
         if base.annotations.is_none() {
             base.annotations = Some(Arc::new(self.document.annotations()));
         }
+        if base.sheets.is_none() {
+            base.sheets = Some(Arc::new(self.document.sheets().to_vec()));
+        }
     }
 
     /// Whether the project's library or its drawing standard is no longer as the history last
@@ -151,7 +167,7 @@ impl App {
     pub(crate) fn setup_changed(&mut self) -> bool {
         self.look_at_setup();
         let base = &self.modeller.base;
-        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a))
+        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) || !base.sheets.as_deref().is_some_and(|s| self.document.sheets_are(s))
     }
 
     /// The id of a type that follows the general library but is not as the general library has it
@@ -250,6 +266,10 @@ impl App {
             annotations: Some(match &self.modeller.base.annotations {
                 Some(kept) if self.document.annotations_are(kept) => kept.clone(),
                 _ => Arc::new(self.document.annotations()),
+            }),
+            sheets: Some(match &self.modeller.base.sheets {
+                Some(kept) if kept.as_slice() == self.document.sheets() => kept.clone(),
+                _ => Arc::new(self.document.sheets().to_vec()),
             }),
             dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
@@ -412,6 +432,18 @@ impl App {
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);
         }
+        // the sheets as they stood; the tab of one that is gone closes
+        if let Some(then) = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then)) {
+            self.document.set_sheets(then);
+            let gone: Vec<String> = self.open_doc_sheets.iter().filter(|s| self.document.sheet(s).is_none()).cloned().collect();
+            for sheet in gone {
+                self.close_doc_sheet(&sheet);
+            }
+            self.pick_on_sheet(None);
+            if let Some(sheet) = self.active_doc_sheet.clone() {
+                self.cut_placed_plans(&sheet);
+            }
+        }
         self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
         self.modeller.base = step;
         self.modeller.rebar_edit = None;
@@ -428,6 +460,9 @@ impl App {
         // the user's, and would be a step that ends what can be redone
         if !self.modeller.base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) {
             self.modeller.base.annotations = Some(Arc::new(self.document.annotations()));
+        }
+        if self.modeller.base.sheets.as_deref().is_none_or(|s| s.as_slice() != self.document.sheets()) {
+            self.modeller.base.sheets = Some(Arc::new(self.document.sheets().to_vec()));
         }
         if !self.document.drawn_is(&self.modeller.base.drawn) {
             self.modeller.base.drawn = Arc::new(self.document.drawn());

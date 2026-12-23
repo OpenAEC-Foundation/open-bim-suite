@@ -15,7 +15,8 @@
 //!
 //! Without Tab, a selected wall or curtain wall shows grips: its ends and its middle (see
 //! [`crate::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
-//! up, and the walls joined to it follow.
+//! up, and the walls joined to it follow. Ctrl and a click on an end opens edit mode with that
+//! end picked, for G or MV.
 
 use crate::ext::modeller::*;
 use crate::GroupsExt;
@@ -256,6 +257,16 @@ pub impl App {
             return;
         }
         if self.modeller.edit.is_none() {
+            // with Ctrl it picks that end, to move with G or MV
+            if let EditEvent::Press { index: index @ 0..=1, add: true } = event {
+                if let Some(element) = self.gripped().filter(|id| self.modeller.model.movable_node(*id).is_none()) {
+                    self.open_edit_mode(element);
+                    if let Some(edit) = self.modeller.edit.as_mut() {
+                        edit.picked = vec![index];
+                    }
+                    return;
+                }
+            }
             // a press on a grip of the selected element begins a drag of it
             if let EditEvent::Press { index, .. } = event {
                 self.grip_press(index);
@@ -390,6 +401,11 @@ pub impl App {
             self.grab_to(x, y, width, height);
         }
         follows
+    }
+
+    /// Whether points of an element are picked and none is on the move: MV moves them, as G does.
+    fn points_picked(&self) -> bool {
+        self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_none() && e.grab.is_none() && !e.picked.is_empty())
     }
 
     /// Whether the viewport must report where the cursor rests (G's move follows it).
@@ -585,7 +601,7 @@ pub impl App {
         let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, edit.grab.is_some()));
         let selected_sketch_line = edit.mesh.as_ref().map(|_| Vec::new());
         Some(EditOverlay {
-            wall_edges: None,
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
             selected_sketch_line,
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed,
@@ -659,6 +675,11 @@ pub struct EditOverlay {
     pub selected_sketch_line: Option<Vec<Vec3>>,
     /// A wall profile, with its draggable straight segments in pick mode.
     pub wall_edges: Option<Vec<(usize, [Vec3; 2])>>,
+    /// The arcs of a sketch that can be bent, each with the middle of the arc: its grip.
+    pub arc_grips: Vec<(usize, Vec3)>,
+    /// The lines of a sketch with one end selected, from that end on: lit there, and fading out
+    /// towards the other.
+    pub fading: Vec<Vec<Vec3>>,
     pub picked: Vec<bool>,
     /// Model to clip space.
     pub view_proj: Mat4,
@@ -704,6 +725,7 @@ impl EditOverlay {
             let b = project(&self.view_proj, size, b)?;
             (a.distance(b) >= 44.).then(|| (self.points.len() + i, a + (b - a) * 0.5))
         })
+        .chain(self.arc_grips.iter().filter_map(move |&(i, p)| Some((self.points.len() + i, project(&self.view_proj, size, p)?))))
     }
 
     /// The point under `at` (viewport pixels), the nearest within reach.
@@ -836,13 +858,29 @@ impl canvas::Program<Message> for EditOverlay {
             }
         });
         let wall = self.wall_edges.is_some();
-        let ink = if wall { Color::from_rgb8(135, 23, 194) } else { self.ink };
+        // what is not selected in a sketch is grey, so what is stands out
+        let plain = if self.fill.r + self.fill.g + self.fill.b > 1.5 { Color::from_rgb8(70, 70, 76) } else { Color::from_rgb8(190, 190, 196) };
+        let ink = if wall { Color::from_rgb8(135, 23, 194) } else if self.is_sketch() { plain } else { self.ink };
         let active = if wall { Color::from_rgb8(0, 94, 201) } else { self.ink };
         let stroke = |color, width| canvas::Stroke::default().with_color(color).with_width(width);
         if wall {
             frame.stroke(&lines, stroke(Color::WHITE, 6.0));
         }
         frame.stroke(&lines, stroke(ink, if wall { 3.0 } else { 1.5 }));
+        for line in &self.fading {
+            let length: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>().max(1e-6);
+            let mut along = 0.0;
+            for w in line.windows(2) {
+                let (from, to) = (along / length, (along + w[0].distance(w[1])) / length);
+                along += w[0].distance(w[1]);
+                let (Some(a), Some(b)) = (project(&self.view_proj, bounds.size(), w[0]), project(&self.view_proj, bounds.size(), w[1])) else { continue };
+                if a.distance(b) < 0.5 { continue; }
+                let fade = canvas::gradient::Linear::new(a, b)
+                    .add_stop(0.0, Color { a: 1.0 - from, ..active })
+                    .add_stop(1.0, Color { a: (1.0 - to).max(0.0), ..active });
+                frame.stroke(&Path::line(a, b), canvas::Stroke { style: canvas::Style::Gradient(fade.into()), width: if wall { 4.0 } else { 3.5 }, ..Default::default() });
+            }
+        }
         if let Some(line) = &self.selected_sketch_line {
             for segment in line.windows(2) {
                 if let (Some(a), Some(b)) = (project(&self.view_proj, bounds.size(), segment[0]), project(&self.view_proj, bounds.size(), segment[1])) {
@@ -895,7 +933,7 @@ impl canvas::Program<Message> for EditOverlay {
             }
             return vec![frame.into_geometry()];
         }
-        if wall {
+        {
             for (i, p) in self.edge_grips(bounds.size()) {
                 let hover = state.hover == Some(i);
                 let r = if hover { 9. } else { 7. };
@@ -924,7 +962,7 @@ impl canvas::Program<Message> for EditOverlay {
             let half = if state.hover == Some(i) { 6.0 } else if n > 100 { 2.0 } else { 4.5 };
             let square = Path::rectangle(Point::new(p.x - half, p.y - half), Size::new(2.0 * half, 2.0 * half));
             frame.fill(&square, if self.picked[i] { self.ink } else { self.fill });
-            frame.stroke(&square, canvas::Stroke::default().with_color(self.ink).with_width(1.5));
+            frame.stroke(&square, canvas::Stroke::default().with_color(if self.picked[i] || state.hover == Some(i) { self.ink } else { ink }).with_width(1.5));
         }
         // the box a drag over empty space of a sketch draws
         if let Some((a, b, _)) = state.mesh_box.filter(|(a, b, _)| self.is_sketch() && a.distance(*b) >= 4.) {
@@ -943,7 +981,7 @@ impl canvas::Program<Message> for EditOverlay {
         }
         // An interaction on this full-size layer hides the pointer from the
         // scene below it. The scene supplies the crosshair in profile and mesh mode.
-        if self.selected_sketch_line.is_some() && self.wall_edges.as_ref().is_none_or(Vec::is_empty) {
+        if self.selected_sketch_line.is_some() && self.wall_edges.as_ref().is_none_or(Vec::is_empty) && self.arc_grips.is_empty() {
             return mouse::Interaction::None;
         }
         match cursor.position_in(bounds) {

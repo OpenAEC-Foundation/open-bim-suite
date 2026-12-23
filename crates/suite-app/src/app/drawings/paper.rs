@@ -703,6 +703,21 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
 }
 
 impl App {
+    /// The house styles to choose from: the suite's, each as it is kept on this machine when it
+    /// is, the others kept, and the project's own when it is none of those.
+    pub fn offered_styles(&self) -> Vec<bim_library::house::HouseStyle> {
+        let mut styles = bim_library::house::HouseStyle::offered();
+        for kept in &self.house_styles {
+            match styles.iter_mut().find(|s| s.key == kept.key) {
+                Some(style) => *style = kept.clone(),
+                None => styles.push(kept.clone()),
+            }
+        }
+        if !styles.iter().any(|s| s.key == self.house.key) {
+            styles.push(bim_library::house::HouseStyle { frame: None, ..self.house.clone() });
+        }
+        styles
+    }
 
     pub fn sheet_type_selector(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
@@ -836,6 +851,9 @@ impl App {
                         iced::widget::text_input(l.text("Wijziging", "Change"), &revision.description).on_input(move |v| Message::SheetRevision(b.clone(),i,false,v)).size(12)].align_y(Center).spacing(4));
                 }
             }
+            rows = rows.push(label(l.text("Tekeningkader (alle bladen)", "Drawing frame (all sheets)")));
+            let framed = &self.house.framed().key;
+            rows = rows.push(choices(self.offered_styles().into_iter().map(|s| small(s.company.name.clone(), s.key == *framed, Message::House(crate::app::kinds::library::house::HouseMessage::Frame(s.key.clone())))).collect()));
             rows = rows.push(label(l.text("Papier", "Paper")));
             rows = rows.push(choices(PAPERS.iter().map(|&(name, size)| small(name.to_string(), sheet.paper == size, Message::SetPaper(key.clone(), size))).collect()));
             if !sheet.views.is_empty() {
@@ -849,7 +867,7 @@ impl App {
                 rows = rows.push(small(name.into(), false, Message::PlacePileLegend(key.clone(), name)));
             }
             if self.document.plans().is_empty() {
-            if self.house.key.eq_ignore_ascii_case("3bm") {
+            if self.house.has_stamp() {
                 rows = rows.push(text(l.text("maak eerst een plattegrond in Weergaven", "make a floor plan in Views first")).size(12).color(p.text_muted));
             }
             let views = self.document.plans().iter().map(|v| (&v.name, &v.path)).chain(self.document.sections().iter().map(|s| (&s.name, &s.path)));
@@ -1424,7 +1442,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 }
                 if let (Some((i, grip)), Some(at)) = (state.drag, at) {
                     let to = [at[0] + grip[0], at[1] + grip[1]];
-                    return Some(canvas::Action::publish(Message::MoveOnSheet(self.key.clone(), i, to)).and_capture());
+                    return Some(canvas::Action::publish(Message::DragOnSheet(self.key.clone(), i, to)).and_capture());
                 }
                 if self.reference_pick.is_some() { return Some(canvas::Action::request_redraw()); }
                 let over = at.filter(|_| !self.busy()).and_then(|a| self.field_at(a)).map(|(f, _)| f);

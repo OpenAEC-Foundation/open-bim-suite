@@ -1038,7 +1038,7 @@ fn clip(ring: &[DVec2], origin: DVec2, dir: DVec2, at: f64, keep_past: bool) -> 
 }
 
 /// The convex outline round `points`, anticlockwise.
-fn hull(points: &[DVec2]) -> Vec<DVec2> {
+pub(crate) fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
@@ -1525,6 +1525,11 @@ pub enum EdgeFinish {
     /// The mitre with its outer corner cut off square to it, at the bevel distance from the
     /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
     Bevel,
+    /// A half lap of two walls: each keeps half its thickness where they meet. At a corner the
+    /// outer half of the primary runs on to the secondary's outer face and its inner half stops at
+    /// the inner one, the secondary filling what is left; two in line reach half a thickness past
+    /// each other. An end on another wall's side stops there, as a square one.
+    Lap,
 }
 
 /// The properties of a join where planar elements meet along a line (two walls, a wall and a
@@ -1540,6 +1545,17 @@ pub struct LineJoin {
     /// None: the thicker element's thickness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bevel: Option<f64>,
+    /// How far apart two walls are kept where they meet (metres, above zero): the joint of prefab
+    /// elements, filled unless `open`. None: they touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// With a gap: the end that stops is square to its own wall, and the filling takes the wedge
+    /// that leaves; else it runs parallel to the face it stops at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub square_end: bool,
+    /// The gap is left open: nothing fills it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl LineJoin {
@@ -1554,12 +1570,17 @@ impl LineJoin {
         self.bevel.unwrap_or(thicker)
     }
 
-    /// Whether what it sets can be: a bevel distance set is above zero.
+    /// Whether what it sets can be: a bevel distance and a gap set are above zero.
     pub fn check(&self) -> Result<(), crate::Refusal> {
-        match self.bevel {
-            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
-            _ => Ok(()),
+        if [self.bevel, self.gap].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
+            return Err(crate::Refusal::NotPositive);
         }
+        Ok(())
+    }
+
+    /// Whether its joint is a body of its own: a gap that is filled.
+    pub fn filled(&self) -> bool {
+        self.gap.is_some() && !self.open
     }
 }
 
@@ -1817,6 +1838,8 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
+            // the filled joint between two walls
+            Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",
         }
     }

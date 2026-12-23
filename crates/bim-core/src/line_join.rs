@@ -127,6 +127,10 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
     if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) {
         return Err(Refusal::WallJoin);
     }
+    // a half lap and a gap are made between walls only
+    if c.line.gap.is_some() || c.finish() == EdgeFinish::Lap {
+        return Err(Refusal::WallJoin);
+    }
     let tile = TileKey::default();
     let (a, b) = (leaf(model, c.primary, tile)?, leaf(model, c.secondary, tile)?);
     let ((alo, ahi), (blo, bhi)) = (bounds(&a.parts), bounds(&b.parts));
@@ -278,7 +282,7 @@ mod tests {
 
     fn join(m: &mut Model, kind: ConnectionKind, primary: ElementId, secondary: ElementId, finish: Option<EdgeFinish>) -> Result<ElementId, crate::Refusal> {
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish, bevel: None }, ..ConnectionDef::new(kind, primary, secondary) };
+        let c = ConnectionDef { line: LineJoin { finish, bevel: None, ..Default::default() }, ..ConnectionDef::new(kind, primary, secondary) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c)))
     }
 
@@ -332,7 +336,7 @@ mod tests {
         // before it: the corner of the section past it, a right-angled triangle of area h², goes,
         // half from each: h²/2 × 4 m = 2h² ≈ 0.0167157 more off each
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) }, ..ConnectionDef::new(ConnectionKind::Mitre, w, f) };
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05), ..Default::default() }, ..ConnectionDef::new(ConnectionKind::Mitre, w, f) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
         let h = 0.1 * 2f64.sqrt() - 0.05;
         assert!(close(volume(&m, w), wall_alone - 0.08 - 2.0 * h * h) && close(volume(&m, f), floor_alone - 0.08 - 2.0 * h * h), "{} {}", volume(&m, w), volume(&m, f));

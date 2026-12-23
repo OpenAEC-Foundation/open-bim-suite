@@ -55,6 +55,13 @@ impl Studio {
             }
         }
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
+        // the numbering is a window of its own, there as long as one is open
+        let numbering = self.app.modeller.in_modeller && self.app.modeller.numbering.is_some();
+        match self.dialog {
+            None if numbering => self.dialog = Some(Dialog::Numbering),
+            Some(Dialog::Numbering) if !numbering => self.dialog = None,
+            _ => {}
+        }
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
         self.follow_sketch_tab();
@@ -282,6 +289,9 @@ impl Studio {
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),
             Msg::Dialog(dialog) => {
                 let opening = dialog.is_some() && self.dialog.is_none();
+                if dialog.is_none() && self.dialog == Some(Dialog::Numbering) {
+                    self.app.modeller.numbering = None;
+                }
                 self.dialog = dialog;
                 // the card of a cloud reads what its file holds when it opens
                 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -576,7 +586,7 @@ impl Studio {
                         // and while a point is grabbed, the digits of a typed distance
                         let grabbed = self.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some());
                         let mesh = self.app.editing_mesh();
-                        if mesh && !grabbed {
+                        if (mesh || self.app.points_picked()) && !grabbed {
                             use crate::app::modeller::keys::ModelKey;
                             if c.eq_ignore_ascii_case("m") {
                                 self.keys.clear();

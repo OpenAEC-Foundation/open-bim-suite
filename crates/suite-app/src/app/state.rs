@@ -349,6 +349,8 @@ pub struct App {
     pub more_marks: Vec<usize>,
     /// The dimensions and texts a selection box took (see `App::marks_picked`).
     pub boxed_marks: Vec<crate::app::marks::MarkPick>,
+    /// The outlines of what is selected on the view shown, kept until either changes.
+    pub outlines_seen: marks::OutlinesSeen,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
     pub collapsed_view_groups: HashSet<&'static str>,
@@ -392,6 +394,8 @@ pub struct App {
     /// The house style the project follows: how its sheets and documents look.
     pub house: bim_library::house::HouseStyle,
     pub house_view: crate::app::kinds::library::house::HouseView,
+    /// The house styles kept on this machine, to choose in any project.
+    pub house_styles: Vec<bim_library::house::HouseStyle>,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
     pub profile_view: crate::app::kinds::library::profiles::ProfileView,
@@ -675,6 +679,7 @@ impl Default for App {
             mark_pick: None,
             more_marks: Vec::new(),
             boxed_marks: Vec::new(),
+            outlines_seen: Default::default(),
             open_layer_groups: HashSet::new(),
             collapsed_view_groups: HashSet::new(),
             open_sheets: Vec::new(),
@@ -702,6 +707,7 @@ impl Default for App {
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
             house: bim_library::house::HouseStyle::starter(),
             house_view: crate::app::kinds::library::house::HouseView::default(),
+            house_styles: crate::app::kinds::library::house::kept_styles(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
             system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),

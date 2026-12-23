@@ -82,6 +82,9 @@ pub impl App {
             return self.offset_click(x, y, width, height);
         }
         if self.modeller.pair_edit.is_some() {
+            if self.trim_click(x, y, width, height) {
+                return;
+            }
             return self.pair_click(x, y, width, height);
         }
         if self.modeller.grid_tool {

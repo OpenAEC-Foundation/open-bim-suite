@@ -108,6 +108,8 @@ pub enum Dialog {
     Cloud,
     /// A series of sheets exported at once: which, and as what.
     SheetsExport,
+    /// Elements get their numbers by a rule; open as long as the app has a numbering open.
+    Numbering,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
     /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.
