@@ -2,6 +2,9 @@ use crate::app::ext::*;
 use super::*;
 use openaec_ui::iced::widget::column;
 
+/// The view under its tabs, for who asks where it lies.
+pub(crate) const WORKSPACE: iced::widget::Id = iced::widget::Id::new("workspace");
+
 impl Studio {
     pub fn view(&self) -> Element<'_, Msg> {
         crate::frame_log::time(crate::frame_log::Phase::View, String::new, || self.view_now())
@@ -978,7 +981,7 @@ impl Studio {
                 .collect();
             middle = middle.push(w::document_tabs_in(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab, l));
         }
-        let middle = middle.push(workspace);
+        let middle = middle.push(container(workspace).id(WORKSPACE));
         if self.compact() {
             // one panel at a time, the full width, in place of the 3D view
             let width = self.width;

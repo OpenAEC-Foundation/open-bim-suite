@@ -36,7 +36,7 @@ use crate::product::{Edition, Product};
 use crate::shell::{Msg, Studio};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::{clipboard, widget};
-use iced::{mouse, window, Size};
+use iced::{mouse, window, Rectangle, Size};
 use iced_test::futures::futures::channel::mpsc as stream;
 use iced_test::futures::futures::StreamExt;
 use iced_test::futures::{subscription, Executor, Runtime};
@@ -47,6 +47,22 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+/// Finds where the view under its tabs lies.
+#[derive(Default)]
+struct Workspace(Option<Rectangle>);
+
+impl widget::Operation for Workspace {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+        if id == Some(&crate::shell::view::WORKSPACE) {
+            self.0 = Some(bounds);
+        }
+    }
+}
 
 /// What reaches the thread the app lives on.
 enum Event {
@@ -241,11 +257,19 @@ impl Runner {
                 &mut clipboard::Null,
                 &mut messages,
             );
+            let mut workspace = Workspace::default();
+            ui.operate(&renderer, &mut workspace);
             if last || messages.is_empty() {
                 let theme = self.studio.window_theme();
                 let style = iced::theme::Base::base(&theme);
                 ui.draw(&mut renderer, &theme, &Style { text_color: style.text_color }, mouse::Cursor::Unavailable);
                 self.cache = Some(ui.into_cache());
+                // (the 3D view tells where it lies itself, a drawing does not)
+                let app = &mut self.studio.app;
+                if let Some(at) = workspace.0.filter(|_| app.viewport_origin == (0.0, 0.0) || app.active_sheet.is_some() || app.shown_view().is_some()) {
+                    app.viewport_origin = (at.x, at.y);
+                    app.viewport_size = (at.width, at.height);
+                }
                 let size = Size::new(self.size.width.round() as u32, self.size.height.round() as u32);
                 let rgba = renderer.screenshot(size, 1.0, style.background_color);
                 self.renderer = Some(renderer);

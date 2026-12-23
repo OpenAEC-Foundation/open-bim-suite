@@ -19,7 +19,7 @@ mod ribbon_data;
 mod tests;
 mod ui_control;
 mod update;
-mod view;
+pub(crate) mod view;
 
 use crate::app::ext::*;
 use feedback::*;
