@@ -74,6 +74,31 @@ pub enum Product {
     Platform,
 }
 
+/// The parts the switch lists the products in, by who works with them or what for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Bim,
+    Design,
+    Calculation,
+    Contractor,
+}
+
+impl Section {
+    /// In the order of the switch.
+    pub const ALL: [Section; 5] = [Section::General, Section::Bim, Section::Design, Section::Calculation, Section::Contractor];
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            Section::General => l.text("Algemeen", "General"),
+            Section::Bim => "BIM",
+            Section::Design => l.text("Ontwerpen", "Design"),
+            Section::Calculation => l.text("Berekenen", "Calculation"),
+            Section::Contractor => l.text("Aannemer", "Contractor"),
+        }
+    }
+}
+
 impl std::fmt::Display for Product {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.label())
@@ -165,6 +190,17 @@ impl Product {
             Product::Pdf => "PDF",
             Product::Fm => "FM",
             Product::Platform => "Platform",
+        }
+    }
+
+    /// The part of the switch it stands in.
+    pub fn section(self) -> Section {
+        match self {
+            Product::Viewer | Product::Docs | Product::Library | Product::Pdf | Product::Platform => Section::General,
+            Product::Validator | Product::Collaborator | Product::Ifcx => Section::Bim,
+            Product::Modeller | Product::Pointcloud | Product::Gis => Section::Design,
+            Product::Analysis | Product::Fem | Product::CalcSheet | Product::Geotechnics | Product::PilePlan | Product::Energy => Section::Calculation,
+            Product::Takeoff | Product::Calc | Product::Planner | Product::Fm => Section::Contractor,
         }
     }
 

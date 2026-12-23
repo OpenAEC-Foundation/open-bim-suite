@@ -253,6 +253,8 @@ pub enum Msg {
     Update,
     /// The menu of the product switch opened or closed: a web frame would cover it.
     ProductMenu(bool),
+    /// The list of tools of the product switch opened or closed.
+    ToolMenu(bool),
     /// The Planner's web frame loads its page again.
     PlannerReload,
     /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
@@ -348,6 +350,8 @@ pub struct Studio {
     planner_pointer: Option<iced::Point>,
     /// The menu of the product switch is open: the web frame hides, so the menu shows.
     product_menu: bool,
+    /// The list of tools is open.
+    tool_menu: bool,
     /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
     compact_panel: Option<Side>,
     ribbon_folded: bool,
@@ -466,6 +470,7 @@ impl Studio {
             embedded: false,
             planner_pointer: None,
             product_menu: false,
+            tool_menu: false,
             compact_panel: None,
             ribbon_folded: false,
             ribbon_open: None,

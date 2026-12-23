@@ -244,6 +244,7 @@ impl Studio {
             Msg::Product(product) => {
                 // a choice closes the menu of the switch
                 self.product_menu = false;
+                self.tool_menu = false;
                 self.set_product(product);
                 // Geotechniek Studio's page is its web version on this computer: it is started
                 // from its repository when it does not run yet
@@ -800,6 +801,7 @@ impl Studio {
             Msg::ToolStarted(Err(e)) => self.app.status = Status::Error(e),
             Msg::PlannerPointer(at) => self.planner_pointer = at,
             Msg::ProductMenu(open) => self.product_menu = open,
+            Msg::ToolMenu(open) => (self.tool_menu, self.product_menu) = (open, open),
             Msg::PlannerWindow => {}
             Msg::PlannerPress => {
                 #[cfg(all(feature = "planner", windows))]

@@ -286,7 +286,7 @@ impl Studio {
         let shown = self.product();
         // its menu opens over the workspace, where a web frame would cover it: the shell hears
         // when it opens and closes, and hides the frame meanwhile
-        let list = a11y::node(container(w::select_telling(look, self.products.as_slice(), Some(shown), Msg::Product, D::Compact, Some((Msg::ProductMenu(true), Msg::ProductMenu(false))))).width(132), Node::new(Role::ComboBox, shown.label()));
+        let list = self.tool_list(look, shown);
         // what the list is, said before it
         let name = iced::widget::text(self.l().text("Actieve tool", "Active tool")).size(look.text.label).color(look.color.text_secondary);
         // the tool beside it: a web tool in the right half of the workspace
@@ -298,6 +298,56 @@ impl Studio {
         let other = a11y::node(container(w::select_telling(look, choices, Some(beside), |b: super::products::Beside| Msg::Beside(b.0), D::Compact, Some((Msg::ProductMenu(true), Msg::ProductMenu(false))))).width(112), Node::new(Role::ComboBox, self.l().text("Ernaast", "Beside")));
         let beside_name = iced::widget::text(self.l().text("Ernaast", "Beside")).size(look.text.label).color(look.color.text_secondary);
         iced::widget::row![name, list, beside_name, other].spacing(6).align_y(iced::Alignment::Center).into()
+    }
+
+    /// The product shown, as a field that opens the list of tools: in sections, by who works
+    /// with them or what for.
+    fn tool_list(&self, look: Look, shown: Product) -> Element<'_, Msg> {
+        use crate::product::Section;
+        use openaec_ui::design::a11y::{self, Node, Role};
+        let (l, c, open) = (self.l(), look.color, self.tool_menu);
+        let small_text = look.text.body;
+        let face = row![
+            iced::widget::text(shown.label()).size(small_text).color(c.text).width(Length::Fill),
+            iced::widget::text(if open { "▴" } else { "▾" }).size(small_text).color(c.text_secondary),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let field = iced::widget::button(face).width(132).padding([3, 8]).on_press(Msg::ToolMenu(!open)).style(move |_, status| {
+            let hovered = matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
+            iced::widget::button::Style {
+                background: Some(c.field.into()),
+                text_color: c.text,
+                border: iced::Border { color: if open { c.focus } else if hovered { c.text } else { c.border_strong }, width: 1.0, radius: 4.0.into() },
+                ..Default::default()
+            }
+        });
+        let mut list = column![].spacing(1);
+        for section in Section::ALL.into_iter().filter(|_| open) {
+            let tools: Vec<Product> = self.products.iter().copied().filter(|p| p.section() == section).collect();
+            if tools.is_empty() {
+                continue;
+            }
+            list = list.push(container(w::mono_label(look, section.label(l))).padding(iced::Padding { top: 8.0, bottom: 2.0, left: 8.0, right: 8.0 }));
+            for tool in tools {
+                let row = iced::widget::button(iced::widget::text(tool.label()).size(small_text))
+                    .width(Length::Fill)
+                    .padding([4, 8])
+                    .style(move |_, status| if tool == shown { palette(look).ribbon_button(true, status) } else { palette(look).row_button(status) })
+                    .on_press(Msg::Product(tool));
+                list = list.push(a11y::node(row, Node::new(Role::MenuItem, tool.label()).selected(tool == shown)));
+            }
+        }
+        // as high as it is; it scrolls only when the window has no room for it
+        let menu = container(iced::widget::scrollable(container(list).padding(iced::Padding { top: 0.0, bottom: 6.0, left: 4.0, right: 4.0 }))).width(210).max_height((self.height - 60.0).max(160.0)).style(move |_| container::Style {
+            background: Some(c.raised.into()),
+            border: iced::Border { color: c.border_strong, width: 1.0, radius: 6.0.into() },
+            shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
+            ..Default::default()
+        });
+        // (named round the list, with its choices, for who works the window without seeing it)
+        let list = openaec_ui::widgets::popover(field.into(), menu.into(), open, Msg::ToolMenu(false));
+        a11y::menu::attach(list, shown.label().to_string(), self.products.clone(), Some(shown), std::rc::Rc::new(Msg::Product))
     }
 
     /// The groups of the ribbon tab shown, each its label and its parts, before the user's
@@ -639,7 +689,10 @@ impl Studio {
                         ..Default::default()
                     });
                     let anchor = cm::ribbon_large(look, command("view.models"));
-                    return w::ribbon_group(look, label, vec![openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None))]);
+                    use openaec_ui::design::a11y::{self, Node, Role};
+                    let list = openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None));
+                    let enabled = self.app.models.len() > 1;
+                    return w::ribbon_group(look, label, vec![a11y::node(list, Node::new(Role::Button, command("view.models").label).expanded(open).disabled(!enabled))]);
                 }
                 if *folded {
                     let key = group_key(group);
