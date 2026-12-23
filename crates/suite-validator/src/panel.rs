@@ -72,6 +72,12 @@ const FINDING_ROOM_MAX: f32 = 3.0;
 
 pub use crate::app::kinds::validator::collab::State;
 
+/// Whether a rule set checks anything on a model (some only hold clash tests, and one's own set
+/// starts out empty).
+fn asks_checks(set: &RuleSet) -> bool {
+    set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || set.info_rules.iter().any(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty())
+}
+
 #[easy_ext::ext(StateExt)]
 pub impl State {
     /// Pictures are being taken, for a report or for issues made of clashes.
@@ -88,10 +94,13 @@ pub impl State {
         self.rule_sets.get_mut(self.rule_set)
     }
 
-    /// The rule sets ticked to check, by place (the one in use when none is).
+    /// The rule sets ticked to check, by place: the one in use until one was ticked or unticked.
+    /// A set that asks nothing (any more) does not count: it is not in the list to untick either.
     fn check_set_places(&self) -> Vec<usize> {
-        let ticked: Vec<usize> = self.check_sets.iter().copied().filter(|&k| k < self.rule_sets.len()).collect();
-        if ticked.is_empty() { vec![self.rule_set] } else { ticked }
+        if !self.check_sets_ticked {
+            return vec![self.rule_set];
+        }
+        self.check_sets.iter().copied().filter(|&k| self.rule_sets.get(k).is_some_and(asks_checks)).collect()
     }
 
     /// What a check runs: the rule sets ticked taken together. A check that one of them asks is
@@ -182,14 +191,14 @@ pub impl State {
     /// Ticks one's own set among the checks, when it asks anything.
     fn tick_custom(&mut self) {
         let Some(k) = self.custom_set else { return };
-        let asks = self.rule_sets.get(k).is_some_and(|r| r.rooms.on || !r.ids.is_empty() || r.info_rules.iter().any(|i| i.on));
-        if asks {
+        if self.rule_sets.get(k).is_some_and(asks_checks) {
             let mut ticked = self.check_set_places();
             if !ticked.contains(&k) {
                 ticked.push(k);
                 ticked.sort_unstable();
             }
             self.check_sets = ticked;
+            self.check_sets_ticked = true;
         }
     }
 
@@ -257,7 +266,8 @@ pub impl State {
         if who != self.filter_people {
             self.filter_people = who;
         }
-        let names: Vec<Choice> = self.rule_sets.iter().enumerate().map(|(k, r)| Choice(k, r.name.clone())).collect();
+        // (to choose for the clash tests: not one's own checks and IDS files, which hold none)
+        let names: Vec<Choice> = self.rule_sets.iter().enumerate().filter(|(k, _)| Some(*k) != self.custom_set && !self.loaded_ids.contains(k)).map(|(k, r)| Choice(k, r.name.clone())).collect();
         if names != self.rule_names {
             self.rule_names = names;
         }
@@ -302,6 +312,7 @@ pub impl State {
             self.running = false;
         }
         self.checked.clear();
+        self.checked_aside.clear();
         self.finding_group = None;
         self.finding_page = 0;
         self.open_spec = None;

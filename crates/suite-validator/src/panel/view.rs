@@ -128,14 +128,12 @@ fn spec_tone(status: ValidationStatus, severity: Severity) -> Option<Tone> {
 pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
     fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
-        let p = self.theme.palette();
         let state = &self.collab;
         let count = |n: usize| if n == 0 { String::new() } else { format!(" {n}") };
-        let failed: usize = state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications).filter(|s| s.status == ValidationStatus::Failed).count();
         // what the panel does, on the bar that stands out: three to a bar
         // (the issues and work packages are the Collaborator's, the take-offs Take-off's)
         let tabs: Vec<(Tab, String)> = vec![
-            (Tab::Checks, format!("{}{}", l.text("Controles", "Checks"), count(failed))),
+            (Tab::Checks, l.text("Controles", "Checks").to_string()),
             (Tab::Clashes, format!("{}{}", l.text("Clashes", "Clashes"), count(state.clashes.iter().filter(|c| c.decision != Decision::Accepted).count()))),
             (Tab::Compare, l.text("Vergelijken", "Compare").to_string()),
             (Tab::Colours, l.text("Kleuren", "Colours").to_string()),
@@ -169,39 +167,8 @@ pub impl App {
         if state.tab == Tab::Checks && state.results_full && !state.checked.is_empty() && !state.checking {
             return column![on_click, w::divider(look), self.collab_checks(look, l)].spacing(GAP).height(Length::Fill).into();
         }
-        // the models of the project, as the viewer's explorer has them: shown or not (more are
-        // added with the ribbon's own button)
-        let mut models = column![].spacing(2);
-        let mut rows = column![].spacing(2);
-        for (i, entry) in self.models.iter().enumerate() {
-            // the checkbox shows it; its name picks it, for its place in the right pane
-            let name = entry.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D").to_string();
-            let picked = self.picked_model == Some(i);
-            let pick = named(
-                button(text(name.clone()).size(12)).padding([1, 4]).width(Length::Fill).style(move |_, s| p.ribbon_button(picked, s)).on_press(Message::PickModel(i)),
-                Node::new(Role::Button, format!("{} {name}", l.text("Kies model", "Pick model"))).selected(picked),
-            );
-            // a model moved or turned in the project says so (its file is as it came)
-            let placed = match (entry.placed.moved != glam::DVec3::ZERO, entry.placed.turned != 0.0) {
-                (false, false) => String::new(),
-                (true, false) => l.text("verplaatst", "moved").to_string(),
-                (false, true) => format!("{} {:.1}°", l.text("gedraaid", "turned"), entry.placed.turned),
-                (true, true) => format!("{} · {:.1}°", l.text("verplaatst", "moved"), entry.placed.turned),
-            };
-            let line = row![
-                named(w::checkbox(look, "", entry.visible, Some(move |on| Message::ModelVisible(i, on))), Node::new(Role::CheckBox, format!("{} {name}", l.text("Toon", "Show"))).selected(entry.visible)),
-                pick,
-                w::secondary(look, placed),
-                w::secondary(look, entry.model.format.clone()),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            rows = rows.push(line);
-        }
-        // many models: their list scrolls in a few rows, so the tabs under it stay in view
-        models = if self.models.len() > 6 { models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128)) } else { models.push(rows) };
         // the app's own settings first, then what the panel does, then what it found
-        let mut body = column![models, w::divider(look), on_click, tabs, w::divider(look)].spacing(GAP);
+        let mut body = column![on_click, tabs, w::divider(look)].spacing(GAP);
         if state.tab != Tab::Checks {
             body = body.push(row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center));
         }
@@ -241,7 +208,7 @@ pub impl App {
         column![
             w::mono_label(look, l.text("Regelset", "Rule set")),
             row![
-                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.get(state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
+                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.iter().find(|c| c.0 == state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
                 w::button(look, l.text("Openen", "Open"), K::Quiet, D::Compact, None, Some(go(Event::Open(File::Rules)))),
                 w::button(look, l.text("Opslaan", "Save"), K::Quiet, D::Compact, None, Some(go(Event::SaveRules))),
             ]
@@ -563,20 +530,15 @@ pub impl App {
             return column![].push(self.collab_notice(look, l)).push(self.check_results(look, l)).spacing(GAP).height(Length::Fill).into();
         }
         // while a check runs, the button that started it is its Stop, red and as wide as it was,
-        // the other one is out of use, and beside them it says so (loading an IDS checks with it
-        // at once)
+        // the other one is out of use, and beside them it says so
         let (check_words, ids_words, stop_words) = (l.text("Model controleren", "Check model"), l.text("IDS laden", "Load IDS"), l.text("Stoppen", "Stop"));
         let idle = !state.running;
-        let check = if state.checking && !state.ids_check {
+        let check = if state.checking {
             sized_button(look, stop_words, &[check_words], K::Danger, Some(go(Event::Cancel)))
         } else {
             sized_button(look, check_words, &[check_words], K::Primary, idle.then(|| go(Event::Check)))
         };
-        let ids = if state.checking && state.ids_check {
-            sized_button(look, stop_words, &[ids_words, stop_words], K::Danger, Some(go(Event::Cancel)))
-        } else {
-            sized_button(look, ids_words, &[ids_words, stop_words], K::Secondary, idle.then(|| go(Event::Open(File::Ids))))
-        };
+        let ids = sized_button(look, ids_words, &[ids_words], K::Secondary, idle.then(|| go(Event::Open(File::Ids))));
         let mut buttons = row![check, ids].spacing(6).align_y(Alignment::Center);
         if state.checking {
             buttons = buttons.push(w::secondary(look, l.text("Model wordt gecontroleerd…", "Checking model…")));
@@ -590,11 +552,38 @@ pub impl App {
         .width(Length::Shrink);
         let link = button(link).padding(0).style(|_, _| iced::widget::button::Style { background: None, ..Default::default() }).on_press(go(Event::ShowAdvanced(true)));
         buttons = buttons.push(Space::new().width(Length::Fill)).push(named(link, Node::new(Role::Link, l.text("Geavanceerd", "Advanced"))));
-        list = list.push(self.check_picker(look, l)).push(buttons);
+        list = list.push(self.check_models(look, l)).push(self.check_picker(look, l)).push(buttons);
         if state.checking || state.checked.is_empty() {
             return list.into();
         }
         list.push(w::divider(look)).push(self.check_results(look, l)).height(Length::Fill).into()
+    }
+
+    /// Whether the results shown are not of what is ticked now: other checks, or a model ticked
+    /// since that was not checked.
+    fn check_stale(&self) -> bool {
+        let state = &self.collab;
+        let ifc = |e: &crate::app::ModelEntry| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc"));
+        state.check_set_places() != state.checked_sets
+            || self.models.iter().enumerate().any(|(k, e)| self.checks_model(k) && ifc(e) && !state.checked.iter().any(|c| c.model == k))
+    }
+
+    /// Which of the open models to check, each with a tick; none when there is but one, for
+    /// then there is nothing to choose. (Which models show is set on the ribbon's View tab.)
+    fn check_models<'a>(&'a self, look: Look, l: Language) -> Option<Element<'a, Message>> {
+        if self.models.len() < 2 {
+            return None;
+        }
+        let mut rows = column![].spacing(4);
+        for (k, entry) in self.models.iter().enumerate() {
+            let name = entry.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D");
+            // not while a check runs: its results are for the models it began with
+            let tick = (!self.collab.checking).then_some(move |on| go(Event::CheckModel(k, on)));
+            rows = rows.push(row![container(w::checkbox(look, name, self.checks_model(k), tick)).width(Length::Fill), w::secondary(look, entry.model.format.clone())].spacing(6).align_y(Alignment::Center));
+        }
+        // many models: their list scrolls in a few rows, so the results keep their room
+        let rows: Element<'a, Message> = if self.models.len() > 6 { scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(140).into() } else { rows.into() };
+        Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows].spacing(4).into())
     }
 
     /// The checks to run: one field that opens into the rule sets, each with a tick and what it
@@ -620,21 +609,24 @@ pub impl App {
             style.border = iced::Border { color: if open { c.accent } else { c.border_strong }, width: 1.0, radius: 4.0.into() };
             style
         });
-        let checks = |set: &RuleSet| set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || !set.info_rules.is_empty();
         // in the order one thinks of them: the model checks, the standards (the IDS files and
-        // the app's own ILS profile under them), the focus on rooms, last one's own
+        // the app's own ILS profile under them), the focus on rooms, one's own, and
+        // last the IDS files loaded
         let kind = |k: usize, set: &RuleSet| match () {
+            _ if state.loaded_ids.contains(&k) => 4,
             _ if Some(k) == state.custom_set => 3,
             _ if set.rooms.on => 2,
             _ if set.ils || !set.ids.is_empty() => 1,
             _ => 0,
         };
-        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|(_, set)| checks(set)).collect();
+        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|(_, set)| asks_checks(set)).collect();
         shown.sort_by_key(|&(k, set)| (kind(k, set), k));
         let mut sets = column![].spacing(GAP);
         for (k, set) in shown {
+            // (a loaded file can be taken out again)
+            let out = state.loaded_ids.contains(&k).then(|| w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k)))));
             sets = sets.push(column![
-                w::checkbox(look, &set.name, ticked.contains(&k), Some(move |on| go(Event::CheckSet(k, on)))),
+                row![container(w::checkbox(look, &set.name, ticked.contains(&k), Some(move |on| go(Event::CheckSet(k, on))))).width(Length::Fill)].push(out).spacing(6).align_y(Alignment::Center),
                 container(w::secondary(look, set.description.clone())).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }),
             ].spacing(2));
         }
@@ -750,19 +742,10 @@ pub impl App {
         if rules.and_then(|r| r.own_ids()).is_some() {
             list = list.push(row![w::secondary(look, l.text("De regels worden als IDS gecontroleerd.", "The rules are checked as an IDS.")).width(Length::Fill), w::button(look, l.text("Als IDS opslaan", "Save as IDS"), K::Quiet, D::Compact, None, Some(go(Event::Export(Report::OwnIds))))].align_y(Alignment::Center));
         }
-        // the IDS files loaded with "Load IDS", to take out again
-        let loaded = rules.map(|r| r.ids.as_slice()).unwrap_or_default();
-        if !loaded.is_empty() {
-            list = list.push(w::divider(look));
-            list = list.push(w::mono_label(look, l.text("Geladen IDS-bestanden", "Loaded IDS files")));
-            for (k, ids) in loaded.iter().enumerate() {
-                let name = crate::collab::rules::ids_name(ids);
-                list = list.push(row![w::body(look, name).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k))))].align_y(Alignment::Center));
-            }
-        }
         let body = scrollable(container(list).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO })).height(Length::Shrink);
+        // Done keeps it, the cross throws what was changed away
         let done = go(Event::ShowAdvanced(false));
-        w::dialog(look, l.text("Geavanceerde controles", "Advanced checks"), close_icon, Some(done.clone()), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
+        w::dialog(look, l.text("Geavanceerde controles", "Advanced checks"), close_icon, Some(go(Event::DropAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
     }
 
     /// The class of an own rule, picked: from the classes of the open model (with how many
@@ -1096,11 +1079,19 @@ pub impl App {
                 summary = summary.push(pill(look, format!("{n} {label}"), Some(tone)));
             }
         }
-        let mut head = column![
-            row![w::mono_label(look, l.text("Resultaten", "Results")).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center),
-            summary.wrap(),
-        ]
-        .spacing(6);
+        // the results are of what was ticked when they were made: said when that has changed
+        let stale = self.check_stale().then(|| {
+            row![
+                text(l.text("Je keuze is veranderd. Dit zijn de resultaten van de vorige controle.", "Your choice has changed. These are the results of the check before.")).size(look.text.label).color(c.text).width(Length::Fill),
+                w::button(look, l.text("Opnieuw controleren", "Check again"), K::Secondary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+        });
+        let mut head = column![row![w::mono_label(look, l.text("Resultaten", "Results")).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center)]
+            .push(stale)
+            .push(summary.wrap())
+            .spacing(6);
         // what to make of them: issues, and the reports in one list of formats
         let formats: [(&str, Report); 6] = [("PDF", Report::Pdf), ("Excel", Report::Xlsx), ("HTML", Report::Html), ("CSV", Report::Csv), ("JSON", Report::Json), (l.text("Samenvatting", "Summary"), Report::Summary)];
         let mut items = column![].spacing(2);
@@ -1123,13 +1114,11 @@ pub impl App {
             row![
                 sized_button(look, make_words, &sizes, K::Secondary, (failed + warned > 0).then(|| go(Event::IssuesFromChecks))),
                 super::dropdown::dropdown(export, menu.into(), open, go(Event::ExportOpen(false))),
-                Space::new().width(Length::Fill),
-                w::checkbox(look, l.text("Verberg wat voldoet", "Hide passed"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))),
             ]
             .spacing(6)
-            .align_y(Alignment::Center)
-            .wrap(),
+            .align_y(Alignment::Center),
         );
+        head = head.push(w::checkbox(look, l.text("Verberg wat voldoet", "Hide passed"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
         // a rule's card: raised, with an edge, the accent edge when it is open
         let card = move |content: Element<'a, Message>, open: bool| -> Element<'a, Message> {
             container(content)
@@ -1143,24 +1132,40 @@ pub impl App {
                 .into()
         };
         for (c, checked) in state.checked.iter().enumerate() {
+            // the file's name over its results, with one file as with more: it folds them away, and
+            // says how many of its rules did not pass
+            let folded = state.folded_results.contains(&checked.model);
+            let bad = checked.report.as_ref().map_or(0, |r| r.specifications.iter().filter(|s| s.status == ValidationStatus::Failed).count());
+            let worst = checked.report.as_ref().map_or(Tone::Error, |r| if r.specifications.iter().any(|s| s.status == ValidationStatus::Failed && s.severity != Severity::Warning) { Tone::Error } else { Tone::Warning });
+            let place = checked.model;
+            let line = row![
+                text(if folded { "▸" } else { "▾" }).size(20).line_height(1.0).color(look.color.text).width(18),
+                w::heading(look, checked.name.clone(), 13.0).width(Length::Fill),
+            ]
+            .push((bad > 0).then(|| pill(look, bad, Some(worst))))
+            .spacing(6)
+            .align_y(Alignment::Center);
+            list = list.push(named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| p.row_button(st)).on_press(go(Event::ResultsModel(place, folded))), Node::new(Role::Row, checked.name.clone()).expanded(!folded)));
+            if folded {
+                continue;
+            }
             let report = match &checked.report {
                 Ok(report) => report,
                 Err(e) => {
-                    list = list.push(w::heading(look, checked.name.clone(), 13.0))
-                        .push(pill(look, l.text("Controle mislukt", "Check failed"), Some(Tone::Error)))
+                    list = list.push(pill(look, l.text("Controle mislukt", "Check failed"), Some(Tone::Error)))
                         .push(w::secondary(look, e.clone()));
                     continue;
                 }
             };
-            list = list.push(w::heading(look, checked.name.clone(), 13.0));
             if !report.ids_title.is_empty() {
                 list = list.push(w::secondary(look, format!("IDS · {}", report.ids_title)));
             }
             if let Some(m) = &report.model {
-                list = list.push(w::secondary(
-                    look,
-                    format!("{} {} · {} proxy · {} {}", m.element_count, l.text("elementen", "elements"), m.proxy_count, m.without_storey, l.text("zonder bouwlaag", "without storey")),
-                ));
+                // (what there is none of goes unsaid)
+                let mut facts = vec![format!("{} {}", m.element_count, l.text("elementen", "elements"))];
+                facts.extend((m.proxy_count > 0).then(|| format!("{} proxy", m.proxy_count)));
+                facts.extend((m.without_storey > 0).then(|| format!("{} {}", m.without_storey, l.text("zonder bouwlaag", "without storey"))));
+                list = list.push(w::secondary(look, facts.join(" · ")));
             }
             let mut any = false;
             for (s, spec) in report.specifications.iter().enumerate() {
@@ -1179,7 +1184,9 @@ pub impl App {
                     continue;
                 }
                 any = true;
-                let open = state.open_spec == Some((c, s));
+                // a rule opens only when there is something to show: one that passed does nothing
+                let more = !spec.reasons.is_empty() || spec.findings.iter().any(|f| f.status != ValidationStatus::Passed);
+                let open = more && state.open_spec == Some((c, s));
                 let name = spec_name(spec.identifier.as_deref(), &spec.name, l);
                 let title = match &spec.identifier {
                     Some(code) if !code.is_empty() && !spec.name.starts_with(code.as_str()) => format!("{code} · {name}"),
@@ -1200,7 +1207,7 @@ pub impl App {
                     .align_y(Alignment::Center),
                 ]
                 .spacing(2);
-                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(Event::Spec((!open).then_some((c, s))))), Node::new(Role::Row, format!("{}: {}", l.text("Regel", "Rule"), spec.identifier.clone().unwrap_or_else(|| spec.name.clone()))).expanded(open).value(spec_text(spec, l)));
+                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press_maybe(more.then(|| go(Event::Spec((!open).then_some((c, s)))))), Node::new(Role::Row, format!("{}: {}", l.text("Regel", "Rule"), spec.identifier.clone().unwrap_or_else(|| spec.name.clone()))).expanded(open).value(spec_text(spec, l)));
                 if !open {
                     list = list.push(card(rule, false));
                 } else {
@@ -1298,7 +1305,7 @@ pub impl App {
         }
         // the head stays, the cards scroll under it, and nothing of the panel above
         let cards = scrollable(container(list).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill);
-        column![head, w::divider(look), cards].spacing(GAP).width(Length::Fill).height(Length::Fill).into()
+        column![head, cards].spacing(GAP).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn collab_clashes<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
@@ -1903,7 +1910,7 @@ pub impl App {
         let tabs = super::slide::slide_choice(look, super::slide::Weight::Main, &tabs, &[], 2, tab, |t| go(Event::Tab(t)));
         // an issue, a comment or a package is someone's: who works here
         let you = row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center);
-        let body = self.collab_status(look, l, column![self.collab_model_list(look, l), w::divider(look), tabs, w::divider(look), you].spacing(GAP));
+        let body = self.collab_status(look, l, column![].push(self.collab_model_list(look, l)).push(tabs).push(w::divider(look)).push(you).spacing(GAP));
         let content = if tab == Tab::Packages { self.package_panel(look, l, &state.sides) } else { self.collab_issues(look, l) };
         body.push(scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill)).height(Length::Fill).into()
     }
@@ -1911,14 +1918,17 @@ pub impl App {
     /// Take-off's panel: the project's models and the take-offs, which were a tab of the
     /// Validator's panel and keep its state.
     fn takeoff_body(&self, look: Look, l: Language) -> Element<'_, Message> {
-        let body = self.collab_status(look, l, column![self.collab_model_list(look, l), w::divider(look)].spacing(GAP));
+        let body = self.collab_status(look, l, column![].push(self.collab_model_list(look, l)).spacing(GAP));
         let content = self.inform_takeoffs(look, l, &self.collab.sides);
         body.push(scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill)).height(Length::Fill).into()
     }
 
-    /// The project's models, as the Validator's panel lists them: shown or not, the one picked
-    /// for the right pane, moved or turned.
-    fn collab_model_list(&self, look: Look, l: Language) -> Element<'_, Message> {
+    /// The project's models, for the Collaborator and Take-off, with a line under them: shown or
+    /// not, the one picked for the right pane, moved or turned. None when there is but one.
+    fn collab_model_list(&self, look: Look, l: Language) -> Option<Element<'_, Message>> {
+        if self.models.len() < 2 {
+            return None;
+        }
         let p = self.theme.palette();
         let mut rows = column![].spacing(2);
         for (i, entry) in self.models.iter().enumerate() {
@@ -1945,7 +1955,8 @@ pub impl App {
             rows = rows.push(line);
         }
         // many models: their list scrolls in a few rows, so what is under it stays in view
-        if self.models.len() > 6 { scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128).into() } else { rows.into() }
+        let rows: Element<'_, Message> = if self.models.len() > 6 { scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128).into() } else { rows.into() };
+        Some(column![rows, w::divider(look)].spacing(GAP).into())
     }
 
     /// `body` with the panel's notice and what is running under it, as the Validator's panel

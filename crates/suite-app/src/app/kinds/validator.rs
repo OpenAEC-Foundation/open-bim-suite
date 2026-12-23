@@ -182,14 +182,27 @@ pub struct State {
     /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
     pub rule_sets: Vec<RuleSet>,
     pub rule_set: usize,
-    /// The rule sets whose checks run together, by place in `rule_sets` (none: the one in use).
+    /// The rule sets whose checks run together, by place in `rule_sets`, and whether they were
+    /// ticked by hand (until then: the one in use).
     pub check_sets: Vec<usize>,
+    pub check_sets_ticked: bool,
+    /// One's own set and the ticks as they were when the advanced settings opened, to go back
+    /// to when those are closed without keeping them.
+    pub custom_before: Option<(Option<RuleSet>, Vec<usize>, bool)>,
     /// Whether the list of checks to tick is open.
     pub check_sets_open: bool,
+    /// The rule sets the results are of, by place: as they were ticked when the check began.
+    pub checked_sets: Vec<usize>,
+    /// The open models left out of the checks, by their file, and the results they had: those
+    /// come back when the model is ticked again.
+    pub unchecked_models: std::collections::HashSet<std::path::PathBuf>,
+    pub checked_aside: Vec<Checked>,
+    /// The models (by place) whose results are folded away.
+    pub folded_results: std::collections::HashSet<usize>,
     /// Whether the list of report formats of the check results is open.
     pub export_open: bool,
-    /// Whether the check running was started by loading an IDS (its button turns into Stop).
-    pub ids_check: bool,
+    /// The IDS files loaded, each a rule set of its own, by place in `rule_sets`.
+    pub loaded_ids: Vec<usize>,
     /// Whether the check results take the whole panel.
     pub results_full: bool,
     /// The rule set of one's own measures, rules and IDS files (Custom), made by the advanced
@@ -381,9 +394,15 @@ impl Default for State {
             rule_sets: Vec::new(),
             rule_set: 0,
             check_sets: Vec::new(),
+            check_sets_ticked: false,
+            custom_before: None,
             check_sets_open: false,
+            checked_sets: Vec::new(),
+            unchecked_models: Default::default(),
+            checked_aside: Vec::new(),
+            folded_results: Default::default(),
             export_open: false,
-            ids_check: false,
+            loaded_ids: Vec::new(),
             results_full: false,
             custom_set: None,
             checked: Vec::new(),
@@ -596,6 +615,7 @@ pub enum Event {
     Rooms(bool),
     /// One of their amounts as typed: room height, door width, door height, escape distance.
     RoomAmount(usize, String),
+    /// A loaded IDS file (its place among the rule sets) taken out again.
     RemoveIds(usize),
     Check,
     Checked(u64, Vec<Checked>),
@@ -713,10 +733,16 @@ pub enum Event {
     ShowTests(bool),
     /// The advanced settings of the checks shown (true) or folded away.
     ShowAdvanced(bool),
+    /// The advanced settings closed without keeping what was changed in them.
+    DropAdvanced,
     /// A rule set ticked (true) or not among the checks that run together.
     CheckSet(usize, bool),
     /// The list of checks to tick opened (true) or closed.
     CheckSetsOpen(bool),
+    /// An open model ticked (true) or not to be checked.
+    CheckModel(usize, bool),
+    /// The results of a model unfolded (true) or folded away.
+    ResultsModel(usize, bool),
     /// All of one's own rules taken out at once.
     RemoveAllInfoRules,
     /// The list of report formats of the check results opened (true) or closed.

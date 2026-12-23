@@ -88,7 +88,7 @@ pub impl App {
     fn collab_dispatch(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
-            | Event::RoomAmount(..) | Event::RemoveIds(_) | Event::AddInfoRule
+            | Event::RoomAmount(..) | Event::AddInfoRule
             | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..)
             | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..))
         {
@@ -169,19 +169,29 @@ pub impl App {
                 match info {
                     Err(e) => self.collab_note(Tone::Error, format!("{} · {name} · {e}", l.text("IDS niet geladen", "IDS not loaded"))),
                     Ok((title, count)) => {
-                        // one's own IDS goes in one's own set, ticked with the other checks, and is
-                        // checked at once: loading it is checking with it
-                        let duplicate = self.collab.custom_rules().is_some_and(|r| r.ids.contains(&path));
-                        if !duplicate {
-                            self.collab.discard_checks();
-                            self.collab.custom_mut().ids.push(path);
+                        // the file is a check of its own in the list, under its name and ticked;
+                        // checking with it waits for the button
+                        let was = self.collab.loaded_ids.iter().copied().find(|&k| self.collab.rule_sets.get(k).is_some_and(|r| r.ids.contains(&path)));
+                        let duplicate = was.is_some();
+                        let mut ticked = self.collab.check_set_places();
+                        let place = was.unwrap_or_else(|| {
+                            self.collab.rule_sets.push(RuleSet {
+                                name: name.clone(),
+                                description: format!("{title} · {count} {}", l.text("specificaties", "specifications")),
+                                ids: vec![path],
+                                model_checks: false,
+                                ..RuleSet::default()
+                            });
+                            self.collab.loaded_ids.push(self.collab.rule_sets.len() - 1);
+                            self.collab.rule_sets.len() - 1
+                        });
+                        if !ticked.contains(&place) {
+                            ticked.push(place);
+                            ticked.sort_unstable();
                         }
-                        self.collab.tick_custom();
+                        (self.collab.check_sets, self.collab.check_sets_ticked) = (ticked, true);
                         let action = if duplicate { l.text("IDS al geladen", "IDS already loaded") } else { l.text("IDS geladen", "IDS loaded") };
                         self.collab_note(Tone::Info, format!("{action} · {title} · {count} {}", l.text("specificaties", "specifications")));
-                        let check = self.collab_handle(Event::Check);
-                        self.collab.ids_check = true;
-                        return check;
                     }
                 }
             }
@@ -191,6 +201,10 @@ pub impl App {
                     self.collab.rule_sets.push(set);
                     self.collab.tab = Tab::Checks;
                     self.collab.rule_set = self.collab.rule_sets.len() - 1;
+                    // among the checks ticked by hand it counts too
+                    if self.collab.check_sets_ticked {
+                        self.collab.check_sets.push(self.collab.rule_set);
+                    }
                     self.collab.classify.picked = 0;
                     self.classes_changed();
                 }
@@ -557,24 +571,33 @@ pub impl App {
                 }
             }
             Event::RemoveIds(k) => {
-                if let Some(rules) = Some(self.collab.custom_mut()).filter(|r| k < r.ids.len()) {
-                    rules.ids.remove(k);
+                // emptied, it is no longer in the list (the places of the others stay)
+                self.collab.loaded_ids.retain(|&i| i != k);
+                self.collab.check_sets.retain(|&i| i != k);
+                if let Some(set) = self.collab.rule_sets.get_mut(k) {
+                    set.ids.clear();
                 }
             }
             Event::ShowCheckSettings(show) => self.collab.show_check_settings = show,
             Event::Check => {
                 self.collab.tab = Tab::Checks;
                 if self.collab.running { return Task::none(); }
-                self.collab.ids_check = false;
-                let Some(rules) = self.collab.check_rules() else { return Task::none() };
+                let Some(rules) = self.collab.check_rules() else {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één controle aan.", "Tick at least one check."));
+                    return Task::none();
+                };
                 self.collab.check_sets_open = false;
                 let files: Vec<(usize, String, PathBuf)> = self
                     .models
                     .iter()
                     .enumerate()
-                    .filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
+                    .filter(|&(k, e)| self.checks_model(k) && e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
                     .map(|(k, e)| (k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone()))
                     .collect();
+                if !self.models.is_empty() && !(0..self.models.len()).any(|k| self.checks_model(k)) {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één model aan om te controleren.", "Tick at least one model to check."));
+                    return Task::none();
+                }
                 self.collab.discard_checks();
                 if self.model.is_none() {
                     self.collab_note(Tone::Warning, l.text("Open een model om het te controleren.", "Open a model to check it."));
@@ -598,6 +621,7 @@ pub impl App {
                 self.collab.running = true;
                 self.collab_keep_checked();
                 self.collab.checked.clear();
+                self.collab.checked_sets = self.collab.check_set_places();
                 self.collab.open_spec = None;
                 self.collab.checking = true;
                 self.collab.notice = None;
@@ -632,7 +656,11 @@ pub impl App {
                     self.collab.checking = false;
                     // the checks that need the rooms' shapes, on the model as it is drawn: the first
                     // set's with the places of the elements, then each other set's, each named
-                    if let Some((base, rooms)) = self.collab.check_plan() {
+                    // (by the ticks the check began with, which may have changed since)
+                    let ticked = (std::mem::replace(&mut self.collab.check_sets, self.collab.checked_sets.clone()), std::mem::replace(&mut self.collab.check_sets_ticked, true));
+                    let plan = self.collab.check_plan();
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = ticked;
+                    if let Some((base, rooms)) = plan {
                         let mut first = base.clone();
                         if let Some(set) = rooms.first() {
                             first.rooms = set.rooms.clone();
@@ -1090,9 +1118,26 @@ pub impl App {
                 self.collab.check_sets_open = false;
                 self.collab.info_pick = None;
                 if on {
+                    self.collab.custom_before = Some((self.collab.custom_rules().cloned(), self.collab.check_sets.clone(), self.collab.check_sets_ticked));
                     self.collab.custom();
                 } else {
+                    self.collab.custom_before = None;
                     self.collab.tick_custom();
+                }
+            }
+            Event::DropAdvanced => {
+                self.collab.show_advanced = false;
+                self.collab.info_pick = None;
+                if let Some((set, sets, ticked)) = self.collab.custom_before.take() {
+                    match set {
+                        Some(set) => *self.collab.custom_mut() = set,
+                        // it was not there yet: empty again
+                        None => {
+                            let own = self.collab.custom_mut();
+                            *own = RuleSet { name: std::mem::take(&mut own.name), description: std::mem::take(&mut own.description), model_checks: false, ..RuleSet::default() };
+                        }
+                    }
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = (sets, ticked);
                 }
             }
             Event::CheckSet(k, on) => {
@@ -1104,8 +1149,35 @@ pub impl App {
                     ticked.sort_unstable();
                 }
                 self.collab.check_sets = ticked;
+                self.collab.check_sets_ticked = true;
             }
             Event::CheckSetsOpen(on) => self.collab.check_sets_open = on,
+            Event::CheckModel(k, on) => {
+                let Some(path) = self.models.get(k).map(|e| e.model.path.clone()) else { return Task::none() };
+                if on {
+                    self.collab.unchecked_models.remove(&path);
+                } else {
+                    self.collab.unchecked_models.insert(path);
+                }
+                // its results go with it, out of the counts, the reports and the issues too, and
+                // come back with it
+                let mut all = std::mem::take(&mut self.collab.checked);
+                all.append(&mut self.collab.checked_aside);
+                all.sort_by_key(|c| c.model);
+                let (shown, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(|c| self.checks_model(c.model));
+                (self.collab.checked, self.collab.checked_aside) = (shown, aside);
+                // the rule open was named by its place in that list
+                self.collab.open_spec = None;
+                self.collab.finding_group = None;
+                self.collab.finding_page = 0;
+            }
+            Event::ResultsModel(k, on) => {
+                if on {
+                    self.collab.folded_results.remove(&k);
+                } else {
+                    self.collab.folded_results.insert(k);
+                }
+            }
             Event::RemoveAllInfoRules => {
                 self.collab.info_pick = None;
                 self.collab.custom_mut().info_rules.clear();
@@ -1635,6 +1707,46 @@ mod check_tests {
             model: 0, name: "old.ifc".into(), report: Err("cancelled".into()),
         }]));
         assert!(app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn a_model_left_out_takes_its_results_along_and_brings_them_back() {
+        let mut app = project();
+        // alone it is always checked
+        let _ = app.collab_update(Event::CheckModel(0, false));
+        assert!(app.checks_model(0));
+        let mut steel = two_blocks();
+        steel.path = "steel.ifc".into();
+        app.models.push(crate::app::ModelEntry::new(Arc::new(steel), 1));
+        assert!(!app.checks_model(0) && app.checks_model(1));
+        let _ = app.collab_update(Event::CheckModel(0, true));
+        app.collab.checked = (0..2).map(|model| Checked { model, name: format!("{model}.ifc"), report: Err("x".into()) }).collect();
+        let places = |app: &App| app.collab.checked.iter().map(|c| c.model).collect::<Vec<_>>();
+        let _ = app.collab_update(Event::CheckModel(0, false));
+        assert_eq!(places(&app), [1]);
+        let _ = app.collab_update(Event::CheckModel(0, true));
+        assert_eq!(places(&app), [0, 1]);
+    }
+
+    #[test]
+    fn own_checks_are_kept_or_dropped_and_every_tick_comes_off() {
+        let mut app = project();
+        // closed with the cross: nothing kept, nothing ticked
+        for event in [Event::ShowAdvanced(true), Event::Rooms(true), Event::DropAdvanced] {
+            let _ = app.collab_update(event);
+        }
+        assert!(!app.collab.show_advanced && !app.collab.custom_rules().unwrap().rooms.on);
+        assert_eq!(app.collab.check_set_places(), [0]);
+        // kept: ticked with the others, and it can be unticked, as can the last one
+        for event in [Event::ShowAdvanced(true), Event::Rooms(true), Event::ShowAdvanced(false)] {
+            let _ = app.collab_update(event);
+        }
+        let own = app.collab.custom_set.unwrap();
+        assert_eq!(app.collab.check_set_places(), [0, own]);
+        let _ = app.collab_update(Event::CheckSet(own, false));
+        assert_eq!(app.collab.check_set_places(), [0]);
+        let _ = app.collab_update(Event::CheckSet(0, false));
+        assert!(app.collab.check_set_places().is_empty());
     }
 
     #[test]

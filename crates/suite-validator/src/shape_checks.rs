@@ -111,6 +111,12 @@ pub impl App {
         out
     }
 
+    /// Whether open model `k` is one to check: each is, unless it was left out. A model open
+    /// alone always is, for there is nothing to choose then.
+    fn checks_model(&self, k: usize) -> bool {
+        self.models.len() < 2 || self.models.get(k).is_some_and(|e| !self.collab.unchecked_models.contains(&e.model.path))
+    }
+
     /// Adds the checks on the drawn models to `checked`: a report for each open model that has
     /// none, the checks of the rooms when the rule set asks them, and those of the elements'
     /// places with the model checks. Returns the walks of the rooms to their way out.
@@ -120,7 +126,7 @@ pub impl App {
             return Default::default();
         }
         for (k, entry) in self.models.iter().enumerate() {
-            if checked.iter().any(|c| c.model == k) || entry.model.layers.iter().all(|l| l.points) {
+            if checked.iter().any(|c| c.model == k) || !self.checks_model(k) || entry.model.layers.iter().all(|l| l.points) {
                 continue;
             }
             let name = entry.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

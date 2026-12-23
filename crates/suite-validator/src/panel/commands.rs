@@ -128,12 +128,14 @@ pub impl App {
         match run {
             Some("check") => {
                 self.collab_keep_checked();
-                let rules = self.collab.rules().cloned().ok_or("no rule set")?;
+                // (with an IDS file given: that and the rule set, taken together)
+                let rules = self.collab.check_rules().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
                 let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
                 self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
+                self.collab.checked_sets = self.collab.check_set_places();
                 self.collab.checked = checked;
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
                 self.collab.open_spec = failed.map(|s| (0, s));
@@ -405,7 +407,7 @@ pub impl App {
                 "load_ids" => {
                     let _ = self.collab_handle(Event::Opened(File::Ids, Some(text("path").map(PathBuf::from).ok_or("give the .ids path")?)));
                     if let Some((Tone::Error, e)) = &self.collab.notice { return Err(e.clone()); }
-                    Ok(json!({ "ids": self.collab.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
+                    Ok(json!({ "ids": self.collab.check_rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
                 }
                 "set" => {
                     if let Some(on) = a.get("model_checks").and_then(|v| v.as_bool()) {
