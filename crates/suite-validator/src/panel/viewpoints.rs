@@ -88,47 +88,73 @@ pub impl App {
         }
         view.pitch = 20_f32.to_radians();
         let fallback = view;
-        // points on real faces, spread over the element: they also work for hollow and L-shaped
-        // elements, and a few dozen keep a click quick
-        const SAMPLES: u64 = 24;
+        // points on its real faces, spread by area: a door leaf counts for more than its handle,
+        // though that has more triangles. Each with the way its face looks
+        const SAMPLES: usize = 24;
         let matrix = self.model_matrix();
-        let triangles: u64 = self.selection.iter().map(|s| u64::from(s.2 / 3)).sum();
-        let n = triangles.min(SAMPLES);
-        let samples: Vec<Vec3> = (0..n).filter_map(|k| {
-            let mut g = k * triangles / n;
-            let &(layer, first, _) = self.selection.iter().find(|s| g < u64::from(s.2 / 3) || { g -= u64::from(s.2 / 3); false })?;
+        let mut faces: Vec<([Vec3; 3], f32)> = Vec::new();
+        let mut area = 0.0;
+        for &(layer, first, count) in &self.selection {
             let mesh = &model.layers[layer];
-            let at = first as usize + 3 * g as usize;
-            let face = mesh.indices.get(at..at + 3)?;
-            Some(face.iter().map(|&i| {
-                let at = 3 * i as usize;
-                matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, i)
-            }).sum::<Vec3>() / 3.0)
+            for face in mesh.indices.get(first as usize..(first + count) as usize).unwrap_or_default().chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| {
+                    let at = 3 * face[k] as usize;
+                    matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, face[k])
+                });
+                area += (b - a).cross(c - a).length() * 0.5;
+                faces.push(([a, b, c], area));
+            }
+        }
+        let samples: Vec<(Vec3, Vec3)> = (0..SAMPLES).filter_map(|k| {
+            let upto = area * (k as f32 + 0.5) / SAMPLES as f32;
+            let ([a, b, c], _) = *faces.get(faces.partition_point(|f| f.1 < upto))?;
+            // somewhere else on the face each time: a wall is only a few large ones
+            let (mut u, mut v) = ((k as f32 * 0.754_877_7 + 0.33).fract(), (k as f32 * 0.569_840_3 + 0.33).fract());
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            Some((a + (b - a) * u + (c - a) * v, (b - a).cross(c - a).normalize_or_zero()))
         }).collect();
-        // the side most of the element shows from: per turn the points a ray reaches on it
-        // first; a tie keeps the side from outside, the smaller turn and the lower look
-        let (mut chosen, mut most) = (fallback, 0);
-        'views: for pitch in [20_f32, 45.] {
-            for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
-                view.yaw = fallback.yaw + angle.to_radians();
-                view.pitch = pitch.to_radians();
-                let projection = view.view_proj(self.aspect());
-                let seen = samples.iter().filter(|&&p| {
-                    let clip = projection * p.extend(1.0);
-                    let at = clip.truncate() / clip.w;
-                    // in the picture and in front of the eye
-                    clip.w > 0.0 && at.x.abs() <= 1.0 && at.y.abs() <= 1.0 && (0.0..=1.0).contains(&at.z) && {
-                        let (_, _, hit) = self.cast_from_view(model, projection, at.x, at.y);
-                        hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id))
-                    }
-                }).count();
-                if seen > most {
-                    (chosen, most) = (view, seen);
-                    // all of it shows: no other side can do better
-                    if seen == samples.len() {
-                        break 'views;
-                    }
+        // how much of the element shows from a view: its points that nothing stands before, each
+        // for as much as its face is turned to the eye. `best`: a view that cannot do better with
+        // nothing before it is not looked into
+        let shows = |app: &mut App, view: &crate::viewport::camera::Camera, best: f32| -> f32 {
+            let eye = view.eye();
+            let worth = |(p, n): &(Vec3, Vec3)| 0.15 + 0.85 * n.dot((*p - eye).normalize_or_zero()).abs();
+            if samples.iter().map(worth).sum::<f32>() <= best {
+                return 0.0;
+            }
+            let projection = view.view_proj(app.aspect());
+            samples.iter().filter(|(p, _)| {
+                let clip = projection * p.extend(1.0);
+                let at = clip.truncate() / clip.w;
+                clip.w > 0.0 && at.x.abs() <= 1.0 && at.y.abs() <= 1.0 && (0.0..=1.0).contains(&at.z) && {
+                    let (_, _, hit) = app.cast_from_view(model, projection, at.x, at.y);
+                    hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id))
                 }
+            }).map(worth).sum()
+        };
+        // the distance stays, the place to look from is where most shows: all round, from low to
+        // high and from below, then a little beside the best of those. From outside and slightly
+        // above goes first, and wins where another is hardly better
+        let (mut chosen, mut most) = (fallback, 0.0_f32);
+        let mut look_from = |app: &mut App, yaw: f32, pitch: f32, chosen: &mut crate::viewport::camera::Camera, most: &mut f32| {
+            view.yaw = yaw;
+            view.pitch = pitch.clamp(-1.4, 1.4);
+            let seen = shows(app, &view, *most * 1.05);
+            if seen > *most * 1.05 {
+                (*chosen, *most) = (view, seen);
+            }
+        };
+        for pitch in [20_f32, 45., 5., 70., -25.] {
+            for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
+                look_from(self, fallback.yaw + angle.to_radians(), pitch.to_radians(), &mut chosen, &mut most);
+            }
+        }
+        let near = chosen;
+        if most > 0.0 {
+            for (angle, pitch) in [(22.5_f32, 0.0_f32), (-22.5, 0.0), (0.0, 12.0), (0.0, -12.0), (22.5, 12.0), (-22.5, 12.0)] {
+                look_from(self, near.yaw + angle.to_radians(), near.pitch + pitch.to_radians(), &mut chosen, &mut most);
             }
         }
         self.anim = Some((self.camera, chosen, Instant::now()));
