@@ -256,6 +256,20 @@ impl App {
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
+    /// Whether the project is only opened files: nothing modelled in it, no project file of its
+    /// own, and no change to save.
+    pub(crate) fn only_opened(&self) -> bool {
+        let m = &self.modeller;
+        m.model.is_empty() && m.taken.is_empty() && m.mesh_changes.is_empty() && m.project_file.is_none() && !self.unsaved()
+    }
+
+    /// What a file opened beside the others brought (its levels) is loaded, not changed: later
+    /// changes are measured against the project with it.
+    pub(crate) fn settle_opened(&mut self) {
+        self.modeller.base = self.modelled_step();
+        self.modeller.saved = Some(self.modeller.base.clone());
+    }
+
     /// The project shown is a variant's own file, put together from the files of its project: it
     /// is looked at, so a change is refused, said in the status bar and in the right pane. Whether
     /// that is so.

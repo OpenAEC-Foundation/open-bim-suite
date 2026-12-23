@@ -59,6 +59,21 @@ pub mod tests {
     }
 
     #[test]
+    fn two_files_opened_are_no_change_until_one_is_made() {
+        let mut app = App::default();
+        let folder = std::env::temp_dir();
+        app.set_model(square(&folder.join("architect.ifc")));
+        let mut second = square(&folder.join("frame.ifc"));
+        std::sync::Arc::get_mut(&mut second).unwrap().project.levels.push(("Upper".into(), 3.0));
+        app.add_model(second);
+        app.keep_model_history();
+        assert!(app.document.levels().iter().any(|l| l.name == "Upper"));
+        assert!(!app.unsaved());
+        app.modeller_insert_grid_for_test();
+        assert!(app.unsaved());
+    }
+
+    #[test]
     fn a_session_saved_as_a_project_is_set_up_again_as_it_was() {
         let folder = std::env::temp_dir().join(format!("o3v-project-{}", std::process::id()));
         let (a, b) = (folder.join("models").join("architect.ifc"), folder.join("structure.ifc"));

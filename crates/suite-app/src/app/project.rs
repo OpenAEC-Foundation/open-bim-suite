@@ -68,7 +68,11 @@ impl App {
         let first = self.models.last().map_or(0, |entry| entry.layers.end);
         self.models.push(ModelEntry::new(model, first));
         self.place_added();
+        let opened = self.only_opened();
         self.combine_models();
+        if opened {
+            self.settle_opened();
+        }
     }
 
     /// Puts the model added last where it was said to stand (`placing_added`), else lays it on
@@ -176,7 +180,11 @@ impl App {
     /// Builds the scene again from the open models.
     pub fn rebuild_scene(&mut self) {
         if self.models.len() > 1 {
+            let opened = self.only_opened();
             self.combine_models();
+            if opened {
+                self.settle_opened();
+            }
         }
     }
 
