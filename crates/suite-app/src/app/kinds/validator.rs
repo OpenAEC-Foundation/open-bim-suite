@@ -730,6 +730,8 @@ pub enum Event {
     ClashSelection,
     AddClashRule,
     RemoveClashRule(usize),
+    /// All clash tests of the rule set being changed.
+    RemoveAllClashRules,
     Clash,
     Clashed(u64, Vec<ClashRow>),
     PickClash(usize),

@@ -261,12 +261,17 @@ pub impl App {
         });
         list = list.push(self.collab_notice(look, l));
         let Some(rules) = state.rules() else { return list.into() };
+        let any = rules.clashes.iter().any(is_clash);
         list = list.push(
-            row![w::mono_label(look, l.text("Tests", "Tests")).width(Length::Fill), w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule)))]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                w::mono_label(look, l.text("Tests", "Tests")).width(Length::Fill),
+                w::button(look, l.text("Tests verwijderen", "Remove tests"), K::Danger, D::Compact, None, any.then(|| go(Event::RemoveAllClashRules))),
+                w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule))),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         );
-        if !rules.clashes.iter().any(is_clash) {
+        if !any {
             list = list.push(w::secondary(look, l.text(
                 "Nog geen tests. In een test zeg je welke elementen je vergelijkt, en wanneer het een clash is.",
                 "No tests yet. In a test you say which elements to compare, and when it is a clash.",
@@ -280,7 +285,7 @@ pub impl App {
         let count = (!rules.matrix.is_empty()).then(|| pill(look, rules.matrix.len(), None));
         list = list.push(w::divider(look)).push(self.clash_fold(look, l.text("Tussen disciplines", "Between disciplines"), open, count, Event::ClashMatrixOpen(!open)));
         if open {
-            list = list.push(container(self.clash_disciplines(look, l)).padding(iced::Padding { left: 8.0, right: 8.0, ..iced::Padding::ZERO }));
+            list = list.push(container(self.clash_disciplines(look, l, close_icon)).padding([4, 8]));
         }
         let body = scrollable(container(list).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO })).height(Length::Shrink);
         let again = rules.auto_rerun || state.clash_set_places().iter().any(|&k| state.rule_sets[k].auto_rerun);
@@ -414,75 +419,90 @@ pub impl App {
         card(column![head, w::divider(look), container(out).padding(iced::Padding { top: 0.0, bottom: 4.0, left: 8.0, right: 8.0 })].spacing(GAP).into())
     }
 
-    /// The disciplines, each with its elements, and under them which to clash with each other:
-    /// every pair once, in words.
-    fn clash_disciplines<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
-        /// How wide the button at the end of a discipline is.
-        const REMOVE: f32 = 72.0;
+    /// The disciplines, each with its elements; under them a table of which to compare with
+    /// which, a tick for each pair once; under that what holds for all of them.
+    fn clash_disciplines<'a>(&'a self, look: Look, l: Language, close_icon: &'static str) -> Element<'a, Message> {
+        /// How wide the cross at the end of a discipline is.
+        const CROSS: f32 = 28.0;
+        /// How high a row of the table is: two lines of a long name.
+        const ROW: f32 = 36.0;
         let state = &self.collab;
+        let c = look.color;
         let Some(rules) = state.rules() else { return column![].into() };
         let all = &rules.disciplines;
-        let mut out = column![w::secondary(look, l.text(
-            "Bijvoorbeeld constructie tegen installaties. Zeg welke elementen bij een discipline horen en vink daarna aan wat je met elkaar vergelijkt.",
-            "For example structure against services. Say which elements belong to a discipline, then tick what to compare with each other.",
-        ))]
-        .spacing(6);
+        let mut list = column![w::heading(look, l.text("Disciplines", "Disciplines"), 13.0)].spacing(6);
         if !all.is_empty() {
-            out = out.push(
+            list = list.push(
                 row![
-                    w::secondary(look, l.text("Discipline", "Discipline")).width(Length::FillPortion(2)),
+                    w::secondary(look, l.text("Naam", "Name")).width(Length::FillPortion(2)),
                     w::secondary(look, l.text("Elementen", "Elements")).width(Length::FillPortion(3)),
-                    Space::new().width(REMOVE),
+                    Space::new().width(CROSS),
                 ]
-                .spacing(6),
+                .spacing(GAP),
             );
         }
         for (k, d) in all.iter().enumerate() {
-            let picked = state.sides.iter().find(|s| s.selector == d.take).cloned();
-            // elements a file set otherwise show as they are
-            let other = picked.is_none().then(|| w::secondary(look, side_words(&d.take, l)));
-            let elements = pick(look, format!("{} {}", d.name, l.text("Elementen", "Elements")), state.sides.clone(), picked, move |s: Side| go(Event::DisciplineSide(k, s)));
-            out = out.push(
+            // elements a file set otherwise are in the list as they are
+            let mut sides = state.sides.clone();
+            let picked = sides.iter().find(|s| s.selector == d.take).cloned().unwrap_or_else(|| {
+                sides.insert(0, Side { label: side_words(&d.take, l), selector: d.take.clone() });
+                sides[0].clone()
+            });
+            list = list.push(
                 row![
                     container(w::text_field(look, l.text("Naam", "Name"), &d.name, Some(move |t: String| go(Event::DisciplineName(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
-                    column![elements].push(other).spacing(1).width(Length::FillPortion(3)),
-                    container(w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveDiscipline(k))))).align_right(REMOVE),
+                    container(pick(look, format!("{} {}", d.name, l.text("Elementen", "Elements")), sides, Some(picked), move |s: Side| go(Event::DisciplineSide(k, s)))).width(Length::FillPortion(3)),
+                    container(w::icon_button(look, close_icon, 14.0, false, &format!("{} {}", d.name, l.text("verwijderen", "remove")), Some(go(Event::RemoveDiscipline(k))))).center_x(CROSS),
                 ]
-                .spacing(6)
-                .align_y(Alignment::Start),
+                .spacing(GAP)
+                .align_y(Alignment::Center),
             );
         }
-        out = out.push(w::button(look, l.text("Discipline toevoegen", "Add discipline"), K::Secondary, D::Compact, None, Some(go(Event::AddDiscipline))));
-        if all.is_empty() {
-            return out.into();
+        list = list.push(w::button(look, l.text("Discipline toevoegen", "Add discipline"), K::Secondary, D::Compact, None, Some(go(Event::AddDiscipline))));
+        let mut out = column![list].spacing(14);
+        // one alone has nothing to be compared with
+        if all.len() < 2 && rules.matrix.is_empty() {
+            return out.push((!all.is_empty()).then(|| w::secondary(look, l.text("Voeg nog een discipline toe om ze te vergelijken.", "Add another discipline to compare them.")))).into();
         }
-        // those between two disciplines first, then each with itself
-        let mut pairs: Vec<(usize, usize)> = (0..all.len()).flat_map(|i| (i + 1..all.len()).map(move |j| (i, j))).collect();
-        pairs.extend((0..all.len()).map(|i| (i, i)));
-        out = out.push(w::mono_label(look, l.text("Vergelijken", "Compare")));
-        for two in pairs.chunks(2) {
-            let mut line = row![].spacing(GAP);
-            for &(i, j) in two {
-                let (a, b) = (&all[i].name, &all[j].name);
-                let name = if i == j { format!("{a} {}", l.text("onderling", "with itself")) } else { format!("{a} × {b}") };
-                line = line.push(tick(look, name, rules.in_matrix(a, b), Event::MatrixCell(j, i)));
+        // the table: lines of one pixel show between its cells
+        let cell = move |inside: Element<'a, Message>, fill: iced::Color| container(inside).center_y(ROW).padding([0, 6]).clip(true).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() });
+        let name = |name: &'a str| Element::from(text(name).size(look.text.label).color(c.text).wrapping(ANYWHERE));
+        let mut heads = row![cell(Space::new().into(), c.raised).width(NAMES)].spacing(1);
+        for d in all {
+            heads = heads.push(cell(name(&d.name), c.raised).center_x(Length::Fill));
+        }
+        let mut table = column![heads].spacing(1);
+        for (i, a) in all.iter().enumerate() {
+            let mut line = row![cell(name(&a.name), c.raised).width(NAMES)].spacing(1);
+            for (j, b) in all.iter().enumerate() {
+                line = line.push(if j < i {
+                    // this pair has its tick above
+                    cell(Space::new().into(), c.hover).width(Length::Fill)
+                } else {
+                    let on = rules.in_matrix(&a.name, &b.name);
+                    let pair = if i == j { format!("{} {}", a.name, l.text("onderling", "with itself")) } else { format!("{} × {}", a.name, b.name) };
+                    cell(named(w::checkbox(look, "", on, Some(move |_| go(Event::MatrixCell(j, i)))), Node::new(Role::CheckBox, pair).checked(on)), c.raised).center_x(Length::Fill)
+                });
             }
-            out = out.push(line.push((two.len() == 1).then(|| Space::new().width(Length::Fill))));
+            table = table.push(line);
         }
-        out.push(
-            row![
-                w::secondary(look, l.text("Toegestaan", "Allowed")).width(NAMES),
-                container(w::text_field(look, "", &state.matrix_amount, Some(|t: String| go(Event::MatrixAmount(t))), D::Compact, None)).width(64),
-                w::secondary(look, l.text("mm in elkaar", "mm into each other")),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        )
-        .push(
-            container(w::checkbox(look, l.text("Alleen tussen verschillende modellen", "Only between different models"), rules.matrix_between_models, Some(|on| go(Event::MatrixBetween(on)))))
-                .padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO }),
-        )
-        .into()
+        let table = container(table).padding(1).style(move |_| container::Style { background: Some(iced::Background::Color(c.border)), ..Default::default() });
+        out = out.push(w::divider(look)).push(column![w::heading(look, l.text("Wat vergelijken", "What to compare"), 13.0), table].spacing(6));
+        let setting = |name: &'static str, value: Element<'a, Message>| row![w::secondary(look, name).width(NAMES + 40.0), value].spacing(GAP).align_y(Alignment::Center);
+        let between = l.text("Alleen tussen modellen", "Only between models");
+        out.push(w::divider(look))
+            .push(
+                column![
+                    w::heading(look, l.text("Instellingen", "Settings"), 13.0),
+                    setting(
+                        l.text("Toegestane overlap", "Allowed overlap"),
+                        row![container(w::text_field(look, "", &state.matrix_amount, Some(|t: String| go(Event::MatrixAmount(t))), D::Compact, None)).width(64), w::secondary(look, "mm")].spacing(6).align_y(Alignment::Center).into(),
+                    ),
+                    setting(between, named(w::checkbox(look, "", rules.matrix_between_models, Some(|on| go(Event::MatrixBetween(on)))), Node::new(Role::CheckBox, between).checked(rules.matrix_between_models))),
+                ]
+                .spacing(6),
+            )
+            .into()
     }
 
     /// What the clash tests found, as the results of the checks: on top how it came out and what
@@ -702,7 +722,7 @@ pub impl App {
             let line = row![
                 text(if open { "▾" } else { "▸" }).size(20).line_height(1.0).color(ink).width(18),
                 column![
-                    row![dot(tone.color(look), 8.0), text(title.clone()).size(look.text.body).font(SEMIBOLD).color(ink)].spacing(6).align_y(Alignment::Center),
+                    row![dot(tone.color(look), 8.0), text(title.clone()).wrapping(ANYWHERE).size(look.text.body).font(SEMIBOLD).color(ink).width(Length::Fill)].spacing(6).align_y(Alignment::Center),
                     w::secondary(look, facts.join(" · ")).wrapping(ANYWHERE),
                 ]
                 .spacing(2)
@@ -741,7 +761,7 @@ pub impl App {
             let assigned: &str = rows.first().map(|r| r.assigned.as_str()).filter(|v| rows.iter().all(|r| r.assigned == *v)).unwrap_or("");
             let note: &'a str = state.clashes[first..].first().map(|r| r.note.as_str()).filter(|v| rows.iter().all(|r| r.note == *v)).unwrap_or("");
             let whom = state.team.iter().find(|c| !assigned.is_empty() && c.1 == assigned).cloned();
-            let mut inside = column![
+            let actions = column![
                 row![
                     decide(l.text("Alle akkoord", "Accept all"), l.text("Alle akkoord", "Accept all"), Decision::Accepted),
                     decide(l.text("Alle afwijzen", "Reject all"), l.text("Alle afwijzen", "Reject all"), Decision::Rejected),
@@ -758,11 +778,13 @@ pub impl App {
                 .align_y(Alignment::Center),
             ]
             .spacing(6);
+            let mut inside = column![].spacing(6);
             let at = state.clash_group_page.min((visible.len() - 1) / CLASH_PAGE);
             for &k in visible.iter().skip(at * CLASH_PAGE).take(CLASH_PAGE) {
                 inside = inside.push(self.clash_box(look, l, k, Some(&shared)));
             }
-            inside = inside.push(self.clash_pager(look, l, at, visible.len(), Event::ClashGroupPage));
+            // what is done with all of them, under them
+            inside = inside.push(self.clash_pager(look, l, at, visible.len(), Event::ClashGroupPage)).push(actions);
             out = out.push(container(inside).padding(under));
         }
         out.push(self.clash_pager(look, l, page, groups.len(), Event::ClashPage)).into()

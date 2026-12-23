@@ -1024,6 +1024,13 @@ pub impl App {
                     (self.collab.clash_rule_open, self.collab.clash_rule_more) = (None, false);
                 }
             }
+            Event::RemoveAllClashRules => {
+                // those the panel shows here; the tests that are checks stay
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.clashes.retain(|r| !is_clash(r));
+                }
+                (self.collab.clash_rule_open, self.collab.clash_rule_more) = (None, false);
+            }
             Event::ClashRuleOpen(k) => (self.collab.clash_rule_open, self.collab.clash_rule_more) = (k, false),
             Event::ClashRuleMore(on) => self.collab.clash_rule_more = on,
             Event::ClashMatrixOpen(on) => self.collab.clash_matrix_open = on,
@@ -1695,11 +1702,20 @@ pub impl App {
                 }
             }
             Event::AddDiscipline => {
+                // the next of the usual ones that is not there yet: structure, services,
+                // architecture; after those one with a name not taken yet
+                let usual = self.collab.sides.iter().filter(|s| !s.selector.is_all() && !s.label.contains(": ")).cloned().collect::<Vec<_>>();
                 if let Some(rules) = self.collab.rules_mut() {
-                    // a name not taken yet
-                    let base = l.text("Discipline", "Discipline");
-                    let name = (1..).map(|n| format!("{base} {n}")).find(|n| !rules.disciplines.iter().any(|d| &d.name == n)).unwrap_or_default();
-                    rules.disciplines.push(crate::collab::rules::Discipline { name, take: Selector::default() });
+                    let free = |name: &str| !rules.disciplines.iter().any(|d| d.name == name);
+                    let next = usual.into_iter().find(|s| free(&s.label)).map_or_else(
+                        || {
+                            let base = l.text("Discipline", "Discipline");
+                            let name = (1..).map(|n| format!("{base} {n}")).find(|n| free(n)).unwrap_or_default();
+                            crate::collab::rules::Discipline { name, take: Selector::default() }
+                        },
+                        |s| crate::collab::rules::Discipline { name: s.label, take: s.selector },
+                    );
+                    rules.disciplines.push(next);
                 }
             }
             Event::RemoveDiscipline(k) => {

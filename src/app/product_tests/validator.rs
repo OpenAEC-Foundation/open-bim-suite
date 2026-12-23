@@ -217,6 +217,10 @@ pub mod panel {
         let both = app.selection_bounds().unwrap();
         assert!(app.section_on && section.contains(Vec3::from_array(both.min)) && section.contains(Vec3::from_array(both.max)), "{section:?}");
         assert_eq!(app.collab.pointed, [(1, false), (2, true)]);
+        // and their edges are drawn through everything, the first red and the second blue
+        for color in [[214, 40, 40, 255], [30, 100, 220, 255]] {
+            assert!(app.through_lines.iter().any(|(_, c)| *c == color));
+        }
         assert_eq!(app.unit_looks.iter().filter(|look| look[0] > 0.0).count(), 2);
     }
 
@@ -493,8 +497,12 @@ pub mod panel {
         let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.clash_advanced(look, l, "")).find(wording).is_ok();
         assert!(!drawn(&app, Language::English, "Add discipline"), "folded");
         let _ = app.collab_update(Event::ClashMatrixOpen(true));
-        assert!(drawn(&app, Language::English, "Add discipline") && drawn(&app, Language::English, "Pipes with itself"));
-        assert!(drawn(&app, Language::Dutch, "Discipline toevoegen") && drawn(&app, Language::Dutch, "Pipes onderling"));
+        assert!(drawn(&app, Language::English, "Add discipline") && !drawn(&app, Language::English, "What to compare"), "one alone");
+        // the next is one of the usual ones, and there is something to compare
+        let _ = app.collab_update(Event::AddDiscipline);
+        assert_eq!(names(&app).len(), 2);
+        assert!(drawn(&app, Language::English, "What to compare") && drawn(&app, Language::English, "Allowed overlap"));
+        assert!(drawn(&app, Language::Dutch, "Wat vergelijken") && drawn(&app, Language::Dutch, "Discipline toevoegen"));
     }
 
     #[test]

@@ -132,8 +132,12 @@ pub impl App {
                 let rules = self.collab.check_rules().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
-                let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
-                self.element_checks(self.collab.element_tests()).add_to(&mut checked, &cancel);
+                let files = files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect();
+                let drawn = self.collab.element_tests();
+                // a set of only checks on the elements as drawn asks nothing of the file itself
+                let asks = drawn.is_empty() || !rules.ids.is_empty() || rules.own_ids().is_some() || rules.model_checks || rules.ils || rules.rooms.on;
+                let mut checked: Vec<Checked> = if asks { check_files(files, &rules, &cancel) } else { Vec::new() };
+                self.element_checks(drawn).add_to(&mut checked, &cancel);
                 self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
                 self.collab.checked_sets = self.collab.check_set_places();
