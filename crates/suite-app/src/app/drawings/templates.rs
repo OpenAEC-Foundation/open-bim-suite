@@ -194,7 +194,7 @@ impl App {
     /// Whether view `path` is a drawing the workshop makes an element from: it stands on its sheet
     /// and not between the floor plans.
     pub fn is_workshop_view(&self, path: &str) -> bool {
-        self.document.view_presentation(path)["schedule"]["of"] == "element"
+        matches!(self.document.view_presentation(path)["schedule"]["of"].as_str(), Some("element" | "timber" | "sheets" | "base" | "totals" | "cover"))
     }
 
     /// The group or assembly sheet `path` is a drawing of: the one all its views are of.

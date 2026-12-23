@@ -114,6 +114,11 @@ pub(crate) fn triangles(rings: &[Vec<DVec3>], normal: DVec3) -> Result<Vec<[DVec
         .collect())
 }
 
+/// The triangles of a planar face given by its rings, outer first; none for one without an area.
+pub fn flat(rings: &[Vec<DVec3>]) -> Vec<[DVec3; 3]> {
+    rings.first().and_then(|outer| triangles(rings, newell(outer)).ok()).unwrap_or_default()
+}
+
 /// The normal of a planar polygon by Newell's method (its length is twice the area).
 fn newell(ring: &[DVec3]) -> DVec3 {
     let n = ring.len();

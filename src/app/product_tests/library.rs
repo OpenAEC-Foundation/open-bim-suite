@@ -2271,7 +2271,7 @@ pub mod view_templates {
     fn the_page_shows_the_view_templates_and_the_pane_the_picked_one() {
         let mut app = App::default();
         let p = app.theme.palette();
-        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 42);
+        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 43);
         app.view_template_update(ViewTemplateMessage::Pick("floor-plan-ov-100".into()));
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1400.0), app.view_template_pane(p, Language::English, &app.library));
         assert!(pane.find("floor plan OV 1:100").is_ok() && pane.find("Phase: building permit (OV)").is_ok() && pane.find("Dimensions: yes · Levels: yes").is_ok());
@@ -2336,9 +2336,9 @@ pub mod view_templates {
             assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the drawing template").is_err());
         }
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 43));
+        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 44));
         app.view_template_update(ViewTemplateMessage::Remove);
-        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (42, None));
+        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (43, None));
     }
 
     #[test]

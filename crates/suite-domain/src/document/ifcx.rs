@@ -376,6 +376,7 @@ impl Document {
                     layers: layers(s.get("layers")),
                     discipline: s.get("discipline").and_then(|d| serde_json::from_value(d.clone()).ok()),
                     hidden: hidden(s),
+                    own: Default::default(),
                 });
             } else if let Some(v) = attributes.get("o3v::view::3d") {
                 let c = v.get("camera");

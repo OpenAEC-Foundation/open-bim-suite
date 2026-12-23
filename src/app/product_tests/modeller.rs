@@ -8590,7 +8590,9 @@ pub mod modeller_lib {
         app.connect_selected(ConnectionKind::Butt, "Connection");
         assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
         assert_eq!(through(&app), Some(true));
-        // its mark at the corner picks it; turned round, the long one runs through again
+        // with one of them picked its mark at the corner picks it; turned round, the long one runs
+        // through again
+        app.select_modelled(short);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert!((marks.marks[0].1 - Vec3::new(4.8, 0.0, 1.35)).length() < 1e-4, "{}", marks.marks[0].1);
         let _ = app.update(Message::PickJoin(marks.marks[0].0));

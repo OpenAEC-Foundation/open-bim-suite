@@ -46,6 +46,9 @@ pub struct Company {
     pub email: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub website: String,
+    /// What the office says of itself, under its logo.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slogan: String,
     /// Its number in the trade register (KvK).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub registration: String,

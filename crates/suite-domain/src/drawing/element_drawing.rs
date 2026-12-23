@@ -975,9 +975,11 @@ pub fn unit_of(part: &str) -> Option<usize> {
 /// A drawing as what a view draws by itself.
 pub struct Marks {
     pub notes: Vec<crate::document::Note>,
-    /// Its lines, the widest first, and how wide they are (so many, millimetres on paper).
+    /// Its lines, the widest first, and their pens (so many lines, their colour, their width in
+    /// millimetres on paper).
     pub lines: Vec<[[f64; 2]; 2]>,
-    pub pens: Vec<(usize, f64)>,
+    pub pens: Vec<(usize, [u8; 3], f64)>,
+    pub fills: Vec<crate::document::Fill>,
     /// What it takes in: lower left and upper right.
     pub lo: [f64; 2],
     pub hi: [f64; 2],
@@ -989,11 +991,11 @@ pub struct Marks {
 pub fn marks(d: &Drawing2d, element: &Element) -> Marks {
     use crate::document::{Align as Side, Note, Tick};
     let scale = match d.space { Space::Model { scale } => scale, _ => 1.0 };
-    let mut made = Marks { notes: Vec::new(), lines: Vec::new(), pens: Vec::new(), lo: [f64::INFINITY; 2], hi: [f64::NEG_INFINITY; 2] };
+    let mut made = Marks { notes: Vec::new(), lines: Vec::new(), pens: Vec::new(), fills: Vec::new(), lo: [f64::INFINITY; 2], hi: [f64::NEG_INFINITY; 2] };
     for pen in [Pen::Cut, Pen::Detail, Pen::Beyond] {
         let before = made.lines.len();
         made.lines.extend(d.lines.iter().filter(|l| l.pen == pen).map(|l| [l.a, l.b]));
-        made.pens.push((made.lines.len() - before, pen.weight_mm()));
+        made.pens.push((made.lines.len() - before, [0; 3], pen.weight_mm()));
     }
     let mut texts: Vec<Text2d> = d.texts.clone();
     let whole = format!("{} {}-", element.name, element.id.0);
@@ -1007,7 +1009,7 @@ pub fn marks(d: &Drawing2d, element: &Element) -> Marks {
         made.lines.extend(dim.lines());
         texts.push(dim.label());
     }
-    made.pens.push((made.lines.len() - before, Pen::Dimension.weight_mm()));
+    made.pens.push((made.lines.len() - before, [0; 3], Pen::Dimension.weight_mm()));
     let mut reach = |p: [f64; 2]| {
         made.lo = [made.lo[0].min(p[0]), made.lo[1].min(p[1])];
         made.hi = [made.hi[0].max(p[0]), made.hi[1].max(p[1])];

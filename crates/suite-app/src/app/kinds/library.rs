@@ -1120,6 +1120,8 @@ pub enum Field {
     Scale,
     /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
     Sheet,
+    /// What the QR code on that sheet opens.
+    Address,
 }
 
 /// Something of the picked template that is on or off.
@@ -1193,6 +1195,7 @@ pub enum Typed {
     Phone,
     Email,
     Website,
+    Slogan,
     Registration,
     TextFont,
     HeadingFont,

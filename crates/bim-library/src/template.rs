@@ -43,6 +43,9 @@ use serde_json::{json, Value};
 /// The attribute of a view template's node.
 pub const VIEW_TEMPLATE: &str = "openaec::viewtemplate";
 
+/// The key of the template the sheet of a prefab unit of a framed system is laid out by.
+pub const UNIT_SHEET: &str = "fabrication-wood-element";
+
 /// The design phases of a Dutch building project, as the standard task description (DNR-STB)
 /// has them, and the permit application between the final and the technical design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -203,10 +206,26 @@ pub enum SheetPart {
     BarSchedule,
     /// The list of what is cast in.
     CastInSchedule,
+    /// Of a prefab unit of a framed system: square on, cut upright, cut level.
+    Front,
+    Upright,
+    Level,
+    /// Its timber and boards, how much that is, all the units, and the notes.
+    MaterialList,
+    Quantities,
+    UnitList,
+    Notes,
+    /// A QR code with what the unit is, or that opens its page.
+    Code,
+    /// Nothing: what follows in the row stands a column further.
+    Empty,
 }
 
 impl SheetPart {
-    pub const ALL: [SheetPart; 6] = [SheetPart::Plan, SheetPart::LongSection, SheetPart::CrossSection, SheetPart::Isometric, SheetPart::BarSchedule, SheetPart::CastInSchedule];
+    pub const ALL: [SheetPart; 15] = [
+        SheetPart::Plan, SheetPart::LongSection, SheetPart::CrossSection, SheetPart::Isometric, SheetPart::BarSchedule, SheetPart::CastInSchedule,
+        SheetPart::Front, SheetPart::Upright, SheetPart::Level, SheetPart::MaterialList, SheetPart::Quantities, SheetPart::UnitList, SheetPart::Notes, SheetPart::Code, SheetPart::Empty,
+    ];
 
     /// Its name in Dutch and in English.
     pub fn name(self, lang: Lang) -> &'static str {
@@ -217,6 +236,15 @@ impl SheetPart {
             SheetPart::Isometric => ("isometrie", "isometric view"),
             SheetPart::BarSchedule => ("buigstaat", "bar schedule"),
             SheetPart::CastInSchedule => ("instortstaat", "cast-in schedule"),
+            SheetPart::Front => ("vooraanzicht", "front view"),
+            SheetPart::Upright => ("verticale doorsnede", "upright section"),
+            SheetPart::Level => ("horizontale doorsnede", "level section"),
+            SheetPart::MaterialList => ("materiaalstaat", "material list"),
+            SheetPart::Quantities => ("hoeveelhedenstaat", "quantities"),
+            SheetPart::UnitList => ("elementenoverzicht", "list of elements"),
+            SheetPart::Notes => ("renvooi", "notes"),
+            SheetPart::Code => ("QR-code", "QR code"),
+            SheetPart::Empty => ("leeg", "empty"),
         };
         if lang == Lang::Nl { nl } else { en }
     }
@@ -224,6 +252,12 @@ impl SheetPart {
     /// Whether it is a table, else a view of the piece.
     pub fn is_schedule(self) -> bool {
         matches!(self, SheetPart::BarSchedule | SheetPart::CastInSchedule)
+    }
+
+    /// Whether only the sheet of a prefab unit has it.
+    pub fn of_unit(self) -> bool {
+        use SheetPart::*;
+        matches!(self, Front | Upright | Level | MaterialList | Quantities | UnitList | Notes | Code)
     }
 }
 
@@ -242,9 +276,18 @@ pub struct SheetLayout {
     pub label_bars: bool,
     #[serde(default)]
     pub label_cast_in: bool,
+    /// What its QR code opens: an address with `{project}`, `{element}` and `{drawing}` in it;
+    /// empty: the code says itself what the unit is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
 }
 
 impl SheetLayout {
+    /// Whether it is the sheet of a prefab unit, not of an assembly.
+    pub fn of_unit(&self) -> bool {
+        self.rows.iter().flatten().any(|p| p.of_unit())
+    }
+
     /// The parts in words, the rows apart by a slash: "plan, isometric view / long section".
     pub fn text(&self, lang: Lang) -> String {
         self.rows.iter().map(|row| row.iter().map(|part| part.name(lang)).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join(" / ")
@@ -258,7 +301,7 @@ impl SheetLayout {
         let rows: Option<Vec<Vec<SheetPart>>> = text.split('/').map(words).filter(|row| !row.is_empty()).map(|row| row.iter().map(|w| part(w)).collect()).collect();
         let rows = rows.filter(|rows| !rows.is_empty())?;
         let all: Vec<SheetPart> = rows.iter().flatten().copied().collect();
-        (0..all.len()).all(|k| !all[..k].contains(&all[k])).then_some(rows)
+        (0..all.len()).all(|k| all[k] == SheetPart::Empty || !all[..k].contains(&all[k])).then_some(rows)
     }
 }
 
@@ -525,9 +568,9 @@ fn layers() -> Vec<ViewTemplate> {
     let hatched = || Look { hatched: Some(true), ..Look::default() };
     use SheetPart::*;
     // a piece as it is made: measured in chains, and what is cast in labelled
-    let made = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: true, label_bars: false, label_cast_in: true });
+    let made = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: true, label_cast_in: true, ..SheetLayout::default() });
     // the bars in it: labelled, with the whole sizes of the piece
-    let bars_in = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: false, label_bars: true, label_cast_in: false });
+    let bars_in = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, label_bars: true, ..SheetLayout::default() });
     let sheet = |of: ViewTemplate, sheet: Option<SheetLayout>| ViewTemplate { sheet, ..of };
     let formwork = || vec![rule("reinforcement", "wapening", "reinforcement", &BARS, hidden())];
     // (the bars are what it is about: the concrete round them is thin and not hatched)
@@ -602,6 +645,13 @@ fn layers() -> Vec<ViewTemplate> {
             rule("panels", "elementen en beplating", "panels and sheathing", &["IfcWall", "IfcSlab", "IfcRoof", "IfcPlate", "IfcCovering"], pens("0.35", "0.18")),
             rule("connections", "verbindingsmiddelen", "fixings", &["IfcFastener", "IfcMechanicalFastener", "IfcDiscreteAccessory"], pens("0.25", "0.18")),
         ]), made(vec![vec![Plan, Isometric], vec![LongSection, CrossSection]])),
+        // a prefab unit as the workshop makes it: its drawings to the left, its lists to the right
+        sheet(layer(UNIT_SHEET, "fabrication-wood", "elementtekening", "element drawing", shown(), Vec::new()), made(vec![
+            vec![Upright, Front, MaterialList, Code],
+            vec![Empty, Level, Quantities, UnitList],
+            vec![Empty, Empty, Isometric],
+            vec![Empty, Empty, Notes],
+        ])),
     ]
 }
 
@@ -660,6 +710,12 @@ mod tests {
         assert_eq!(keys("fabrication-prefab-concrete"), ["fabrication-prefab-concrete-formwork", "fabrication-prefab-concrete-reinforcement"]);
         assert_eq!(keys("fabrication-steel"), ["fabrication-steel"]);
         assert!(keys("architecture").is_empty());
+        // the sheet of a prefab unit is no drawing of an assembly; an empty place may come twice
+        assert_eq!(keys("fabrication-wood"), ["fabrication-wood"]);
+        let unit = library.template_known(UNIT_SHEET).unwrap().sheet.clone().unwrap();
+        assert!(unit.of_unit() && unit.rows.iter().flatten().any(|p| *p == SheetPart::Code));
+        assert!(unit.text(Lang::Nl).starts_with("verticale doorsnede, vooraanzicht, materiaalstaat, QR-code / leeg, horizontale doorsnede, hoeveelhedenstaat"));
+        assert_eq!([Lang::Nl, Lang::En].map(|lang| SheetLayout::rows_of(&unit.text(lang))), [Some(unit.rows.clone()), Some(unit.rows.clone())]);
         // both show the piece from a corner; the bars are on the second alone
         let drawings = library.sheet_templates("fabrication-prefab-concrete-hull");
         for (t, bars) in drawings.iter().zip([false, true]) {

@@ -366,6 +366,7 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
     }
     let mut welder = Welder::default();
     let mut rings: Vec<Vec<u32>> = Vec::with_capacity(polygons.len());
+    let mut normals: Vec<DVec3> = Vec::with_capacity(polygons.len());
     for p in polygons {
         let mut ring: Vec<u32> = Vec::with_capacity(p.points.len());
         for point in &p.points {
@@ -379,6 +380,7 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
         }
         if ring.len() >= 3 {
             rings.push(ring);
+            normals.push(p.plane.normal.normalize_or_zero());
         }
     }
     let positions = welder.points;
@@ -419,7 +421,98 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
         report_open_edges(&solid);
     }
     solid.check().map_err(|_| Refusal::BooleanFailed)?;
-    Ok(solid)
+    Ok(united(&solid, &normals).unwrap_or(solid))
+}
+
+/// `solid` with the pieces of every flat face put back together: a face with its holes instead
+/// of the convex pieces the trees cut it into, whose borders are no edges of the body. None when
+/// that does not give a closed solid of the same volume.
+fn united(solid: &Solid, normals: &[DVec3]) -> Option<Solid> {
+    let sides = |r: &[u32]| (0..r.len()).map(|k| (r[k], r[(k + 1) % r.len()])).collect::<Vec<_>>();
+    let mut face_of: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, f) in solid.faces.iter().enumerate() {
+        for side in sides(&f.rings[0]) {
+            face_of.insert(side, i);
+        }
+    }
+    // the pieces that hang together in one plane, each group from its first piece
+    let mut group = vec![usize::MAX; solid.faces.len()];
+    let mut faces = Vec::new();
+    for first in 0..solid.faces.len() {
+        if group[first] != usize::MAX {
+            continue;
+        }
+        group[first] = first;
+        let mut members = vec![first];
+        let mut k = 0;
+        while k < members.len() {
+            for (a, b) in sides(&solid.faces[members[k]].rings[0]) {
+                let other = *face_of.get(&(b, a))?;
+                if group[other] == usize::MAX && normals[other].dot(normals[first]) > 1.0 - 1e-10 {
+                    group[other] = first;
+                    members.push(other);
+                }
+            }
+            k += 1;
+        }
+        match (members.len() > 1).then(|| border(solid, &members, &group, &face_of, normals[first])).flatten() {
+            Some(rings) => faces.push(Face { rings }),
+            None => faces.extend(members.iter().map(|m| solid.faces[*m].clone())),
+        }
+    }
+    // a point halfway a straight edge, between two faces only, says nothing any more
+    let mut met: HashMap<u32, (usize, bool)> = HashMap::new();
+    for ring in faces.iter().flat_map(|f| &f.rings) {
+        for k in 0..ring.len() {
+            let [p, q, r] = [ring[(k + ring.len() - 1) % ring.len()], ring[k], ring[(k + 1) % ring.len()]].map(|i| solid.positions[i as usize]);
+            let along = r - p;
+            let straight = (q - p).dot(r - q) > 0.0 && (q - p).cross(along).length() <= 0.1 * LINEAR_TOLERANCE * along.length();
+            let entry = met.entry(ring[k]).or_insert((0, true));
+            *entry = (entry.0 + 1, entry.1 && straight);
+        }
+    }
+    let mut index: HashMap<u32, u32> = HashMap::new();
+    let mut positions = Vec::new();
+    for ring in faces.iter_mut().flat_map(|f| &mut f.rings) {
+        ring.retain(|i| met[i] != (2, true));
+        for i in ring {
+            *i = *index.entry(*i).or_insert_with(|| {
+                positions.push(solid.positions[*i as usize]);
+                positions.len() as u32 - 1
+            });
+        }
+    }
+    let whole = Solid { positions, faces };
+    let (was, is) = (solid.volume(), whole.volume());
+    (whole.check().is_ok() && (was - is).abs() <= 1e-9 * was.max(1e-3)).then_some(whole)
+}
+
+/// The rings round the pieces `members` of one plane, the outer one first; none where they touch
+/// each other in a point or do not make one face.
+fn border(solid: &Solid, members: &[usize], group: &[usize], face_of: &HashMap<(u32, u32), usize>, normal: DVec3) -> Option<Vec<Vec<u32>>> {
+    let mut next: std::collections::BTreeMap<u32, u32> = Default::default();
+    for m in members {
+        let ring = &solid.faces[*m].rings[0];
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            if group[face_of[&(b, a)]] != group[members[0]] && next.insert(a, b).is_some() {
+                return None;
+            }
+        }
+    }
+    let mut rings: Vec<Vec<u32>> = Vec::new();
+    while let Some((start, mut at)) = next.pop_first() {
+        let mut ring = vec![start];
+        while at != start {
+            ring.push(at);
+            at = next.remove(&at)?;
+        }
+        rings.push(ring);
+    }
+    let area = |r: &Vec<u32>| (0..r.len()).fold(DVec3::ZERO, |n, k| n + solid.positions[r[k] as usize].cross(solid.positions[r[(k + 1) % r.len()] as usize])).dot(normal);
+    let outer = rings.iter().position(|r| area(r) > 0.0)?;
+    rings.swap(0, outer);
+    rings[1..].iter().all(|r| area(r) < 0.0).then_some(rings)
 }
 
 #[cfg(test)]
@@ -515,6 +608,22 @@ mod tests {
         let cutter = cuboid(v(1.0, -0.1, 1.0), v(2.0, 0.3, 2.0));
         let s = boolean(&wall, &cutter, BooleanOp::Difference).unwrap();
         assert!(close(s.volume(), 3.0 - 0.2), "{}", s.volume());
+    }
+
+    #[test]
+    fn a_face_with_a_hole_in_it_stays_one_face() {
+        let slab = cuboid(v(0.0, 0.0, 0.0), v(5.0, 4.0, 0.25));
+        let mut drilled = slab.clone();
+        for (x, y) in [(1.2, 2.9), (3.0, 1.1), (3.15, 2.0)] {
+            let axes = Axes::new(v(x, y, -0.1), DVec3::X, DVec3::Z).unwrap();
+            let ring = (0..16).map(|k| glam::DVec2::from_angle(std::f64::consts::TAU * k as f64 / 16.0) * 0.06).collect();
+            let hole = Solid::extrude(&Profile::new(ring, Vec::new()).unwrap(), &axes, 0.5).unwrap();
+            drilled = boolean(&drilled, &hole, BooleanOp::Difference).unwrap();
+        }
+        // four sides, a top and a bottom with three holes each, and the walls of the holes
+        assert_eq!(drilled.faces.len(), 4 + 2 + 3 * 16);
+        assert_eq!(drilled.faces.iter().filter(|f| f.rings.len() == 4 && f.rings[0].len() == 4).count(), 2);
+        assert_eq!(drilled.positions.len(), 8 + 3 * 32);
     }
 
     #[test]

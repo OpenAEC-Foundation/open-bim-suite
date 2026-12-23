@@ -52,6 +52,10 @@ impl App {
     /// The drawings are made again with every change of the model. An element that has its sheets
     /// keeps them. Gives the sheets, those there were with them.
     pub fn element_sheets(&mut self, only: &[ElementId], l: Language) -> Vec<String> {
+        self.as_drawing_set(|app| if app.office_sheets() { app.office_element_sheets(only, l) } else { app.make_element_sheets(only, l) })
+    }
+
+    fn make_element_sheets(&mut self, only: &[ElementId], l: Language) -> Vec<String> {
         use crate::document::{PlanKind, PAPERS};
         use crate::drawing2d::Space;
         use crate::element_drawing::{marks, part_of, unit_of};

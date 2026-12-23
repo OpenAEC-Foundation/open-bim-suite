@@ -190,7 +190,7 @@ pub mod tests {
                 assert!((p[0] + 0.348 - q[0]).abs()<1e-9 && (p[1]-q[1]).abs()<1e-9);
             }
         }
-        for name in ["Sheet", "Tekeningnr:", "A.", "F."] {
+        for name in ["Sheet", "Tekeningnr:", "Opdrachtgever:"] {
             let positions = [&a1,&a0].map(|s| s.texts.iter().find(|t| t.text == name).unwrap());
             assert_eq!(positions[0].height, positions[1].height);
             assert!((positions[0].at[0]+0.348-positions[1].at[0]).abs()<1e-9);
@@ -213,10 +213,18 @@ pub mod tests {
         let block = crate::title_block::title_block(&doc,sheet,&style);
         assert!(block.owns_frame);
         let text_at = |value: &str| block.texts.iter().find(|t| t.text == value).unwrap().at;
-        for (value, dx, y) in [("Projectadres",-0.19075,0.06607), ("A.",-0.20622,0.09224), ("F.",-0.20622,0.01724),
+        for (value, dx, y) in [("Projectadres",-0.19065,0.06626), ("A.",-0.20622,0.09224),
                 ("20-11-2026",-0.2085,0.09224), ("Paalnummers gewijzigd",-0.2085,0.08754)] {
             let p = text_at(value);
             assert!((p[0]-sheet.paper[0]-dx).abs()<1e-8 && (p[1]-y).abs()<1e-8, "{value}: {p:?}");
+        }
+        // no letters for the revisions that are not there
+        assert!(!block.texts.iter().any(|t| t.text == "B." || t.text == "F."));
+        // the office with where it is, and that this is no sheet to build from
+        style.company = bim_library::house::Company { name: "Bureau".into(), address: "Straat 1".into(), postcode: "1234 AB".into(), city: "Plaats".into(), phone: "010 1234567".into(), slogan: "Wij tekenen".into(), ..Default::default() };
+        let block = crate::title_block::title_block(&doc, sheet, &style);
+        for (value, bold) in [("Bureau", true), ("Straat 1", false), ("1234 AB Plaats", false), ("T. 010 1234567", false), ("Wij tekenen", false), ("Tekening ongeschikt voor uitvoeringsfase", true)] {
+            assert_eq!(block.texts.iter().find(|t| t.text == value).map(|t| t.bold), Some(bold), "{value}");
         }
     }
 

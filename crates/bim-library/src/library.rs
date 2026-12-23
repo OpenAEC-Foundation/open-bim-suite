@@ -510,11 +510,11 @@ impl Library {
                     keys.push(t.key);
                 }
             }
-            let on_it: Vec<&ViewTemplate> = keys.iter().filter_map(|k| self.template_known(k)).filter(|t| t.sheet.is_some() && t.on.as_deref() == Some(template.key.as_str())).collect();
+            let on_it: Vec<&ViewTemplate> = keys.iter().filter_map(|k| self.template_known(k)).filter(|t| t.sheet.as_ref().is_some_and(|s| !s.of_unit()) && t.on.as_deref() == Some(template.key.as_str())).collect();
             if !on_it.is_empty() {
                 return on_it;
             }
-            if template.sheet.is_some() {
+            if template.sheet.as_ref().is_some_and(|s| !s.of_unit()) {
                 return vec![template];
             }
         }

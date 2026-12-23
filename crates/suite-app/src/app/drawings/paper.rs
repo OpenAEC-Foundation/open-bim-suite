@@ -576,6 +576,7 @@ impl App {
                     pens: self.document.detail_pens(&v.plan),
                     lines: self.document.view_lines(&v.plan).iter().chain(self.document.view_symbols(&v.plan)).copied().collect(),
                     crop: marks.and_then(|(_, c)| c),
+                    marks_crop: self.document.marks_crop(&v.plan),
                     datums: self.view_datums(&v.plan),
                     frame: self.document.view_has_sheet_caption(&v.plan),
                     caption: self.document.placed_view_has_title(v),
@@ -899,6 +900,8 @@ pub struct Placed {
     pub lines: Vec<[[f64; 2]; 2]>,
     pub pens: Vec<(std::ops::Range<usize>, [u8; 3], f64)>,
     pub crop: Option<([f64; 2], [f64; 2])>,
+    /// How far its texts and lines reach (see [`crate::document::Document::marks_crop`]).
+    pub marks_crop: Option<([f64; 2], [f64; 2])>,
     /// The grid lines and levels of the view, as its own tab shows them.
     pub datums: Vec<crate::drawing2d::Datum2>,
     /// A floor plan (sections are drawn on these), not a section or elevation.
@@ -1721,14 +1724,14 @@ impl canvas::Program<Message> for PaperDrawing {
                         d.interval_value(a,b,style), color, look);
                 }
             }
-            crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.shapes, &placed.pens, placed.crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
+            crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             for d in &placed.datums {
                 let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
                 let (a, b) = (fit.point(self.to_paper(i, da)), fit.point(self.to_paper(i, db)));
                 crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), d.one_head, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
             for (k, note) in placed.notes.iter().enumerate() {
-                if crate::drawing2d::crop_segment(note.at, note.at, placed.crop).is_none() { continue; }
+                if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }
                 let picked = self.pick == Some(SheetPick::Note(i, k));
                 let at = fit.point(self.to_paper(i, note.at));
                 let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { p.accent } else { ink }) } else { at };

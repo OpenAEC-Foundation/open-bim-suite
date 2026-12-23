@@ -655,6 +655,8 @@ pub enum Message {
     ElementDrawings(openaec_ui::Language),
     /// The same drawings on sheets of the project.
     ElementSheets(openaec_ui::Language),
+    /// The whole drawing set of the project's framed building on sheets.
+    FramedSet(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
     Top(crate::app::kinds::modeller::tops::TopMessage),

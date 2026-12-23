@@ -328,6 +328,7 @@ pub impl App {
             Message::SetDivision(division) => self.set_division(division),
             Message::RemoveBreak(index) => self.remove_break(index),
             Message::ElementSheets(l) => self.element_sheets_shown(l),
+            Message::FramedSet(l) => self.framed_set_shown(l),
             Message::ElementDrawings(l) => return self.element_drawings_dialog(l),
             Message::ElementDrawingsTo(folder, l) => {
                 if let Some(folder) = folder {
@@ -1239,7 +1240,13 @@ pub impl App {
             }
             Message::ProjectAddress(value) => self.document.set_project_address(value),
             Message::SheetRevision(sheet, row, date, value) => self.document.set_revision(&sheet, row, date, value),
-            Message::SheetField(sheet, field, value) => self.document.set_title_value(&sheet, field, value),
+            Message::SheetField(sheet, field, value) => {
+                self.document.set_title_value(&sheet, field, value);
+                // (what the cover and the codes on the element drawings say)
+                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber) {
+                    self.tag_plans();
+                }
+            }
             Message::SetPaper(sheet, paper) => {
                 self.document.set_paper(&sheet, paper);
             }

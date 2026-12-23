@@ -175,7 +175,7 @@ impl App {
         // a line drawn on a view, moved or removed: a step as a change of the model is
         let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
             || self.document.dimensions_3d != self.modeller.base.dimensions_3d;
-        if !self.modeller.touched && !setup_changed && !drawn_changed {
+        if !self.modeller.touched && !setup_changed && !drawn_changed && self.modeller.drawing_sets_there == self.modeller.base.drawing_sets {
             // the levels changed without the model (a level of the form, a file added): no step,
             // and what later steps are measured against has them
             if self.document.levels() != self.modeller.base.levels.as_slice() {
@@ -187,7 +187,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -228,6 +228,7 @@ impl App {
             dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
+            drawing_sets: self.modeller.drawing_sets_there.clone(),
         }
     }
 
@@ -381,6 +382,8 @@ impl App {
             self.mark_pick = None;
             self.more_marks.clear();
         }
+        // the drawing sets that were there: one made since goes, one taken back comes again
+        self.restore_drawing_sets(&step.drawing_sets);
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);

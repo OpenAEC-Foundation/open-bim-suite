@@ -541,7 +541,7 @@ impl Drawing2d {
     }
 
     fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
-        let crop = doc.view_marks(view).and_then(|(_, crop)| crop);
+        let crop = doc.marks_crop(view);
         let pens = doc.detail_pens(view);
         let lines = doc.view_lines(view).iter().chain(doc.view_symbols(view));
         for (index, &[a, b]) in lines.enumerate() {
@@ -582,7 +582,7 @@ impl Drawing2d {
     /// of the view's drawing per paper metre (its scale), drawn as `rules` say.
     /// `to` keeps lengths but for that scale (it moves, turns and scales alike both ways).
     #[allow(clippy::too_many_arguments)]
-    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note]), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
+    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note], Option<([f64; 2], [f64; 2])>), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
         if let Some(cut) = cut {
             // the hatch lines of the cut faces, at least 0.7 mm apart on paper, where the view's
             // kind of drawing hatches what is cut
@@ -617,7 +617,7 @@ impl Drawing2d {
                 self.stroked(pen, segments, crop, to, if pen == Pen::Cut { &rules.cut } else { &rules.beyond }, per_mm);
             }
         }
-        let (dimensions, notes) = marks;
+        let (dimensions, notes, room) = marks;
         for d in dimensions {
             let style = doc.dimension_style(d.style);
             let height = if style.label_family().is_some() { style.paper_font_size() } else { rules.text };
@@ -628,7 +628,7 @@ impl Drawing2d {
             }
         }
         for n in notes {
-            if crop_segment(n.at, n.at, crop).is_none() { continue; }
+            if crop_segment(n.at, n.at, room).is_none() { continue; }
             let align = match n.align {
                 crate::document::Align::Left => Align::Left,
                 crate::document::Align::Center => Align::Center,
@@ -767,7 +767,7 @@ pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Opt
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name, space: Space::Model { scale }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
     d.view_fills(doc, path, &|q| q);
-    d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
+    d.view(Some(cut), crop, (dimensions, &notes, doc.marks_crop(path)), doc, &|q| q, scale, scale, rules);
     d.view_details(doc, path, &|q| q);
     Some(d)
 }
@@ -810,7 +810,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         let drawn = c.as_ref().is_some_and(|c| crate::drawing::drawn(c).next().is_some());
         let rules = rules(&v.plan, v.scale);
         d.view_fills(doc, &v.plan, &to);
-        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes), doc, &to, 1.0, v.scale, &rules);
+        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes, doc.marks_crop(&v.plan)), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
@@ -887,7 +887,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
         };
         let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
         d.view_fills(doc, path, &to);
-        d.view(c.as_deref(), crop, (dimensions, &notes), doc, &to, 1.0, per_metre, &Rules::default());
+        d.view(c.as_deref(), crop, (dimensions, &notes, crop), doc, &to, 1.0, per_metre, &Rules::default());
         d.view_details(doc, path, &to);
         // its title, where the sheet has it
         if let Some(label) = v.label {
@@ -1109,10 +1109,13 @@ mod tests {
         let lined = render(&doc);
         assert_eq!(lined.lines.len(), plain.lines.len() + 1);
         let scale = format!("1:{}", doc.sheet(&sheet).unwrap().views[0].scale);
-        assert!(at(&lined, &scale).is_some());
+        // (the title block says the scale too)
+        let scales = |d: &Drawing2d| d.texts.iter().filter(|t| t.text == scale).count();
+        let with = scales(&lined);
+        assert_eq!(scales(&plain), with);
         // kept in the file, with a type taken away there staying away
         assert!(doc.remove_view_title_type("Name only"));
-        doc.set_view_title_type(crate::document::ViewTitleType { name: "Large".into(), size: 0.005, scale_size: 0.0, line: 0.5 });
+        doc.set_view_title_type(crate::document::ViewTitleType { name: "Large".into(), size: 0.005, scale_size: 0.0, line: 0.5, row: String::new() });
         doc.set_placed_title_type(&sheet, 0, "Large");
         let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
         let mut reopened = Document::default();
@@ -1121,13 +1124,13 @@ mod tests {
         assert_eq!(reopened.sheet(&sheet).unwrap().views, doc.sheet(&sheet).unwrap().views);
         assert_eq!(reopened.view_title_types(), doc.view_title_types());
         let large = render(&reopened);
-        assert!(at(&large, &scale).is_none());
+        assert_eq!(scales(&large), with - 1);
         assert_eq!(large.texts.iter().find(|t| t.text == name).unwrap().height, 0.005);
         // named otherwise the title follows; removed, it is of the standard type
         assert!(reopened.rename_view_title_type("Large", "Office"));
         assert_eq!(reopened.sheet(&sheet).unwrap().views[0].title_type.as_deref(), Some("Office"));
         assert!(reopened.remove_view_title_type("Office") && !reopened.remove_view_title_type("Standard"));
-        assert!(at(&render(&reopened), &scale).is_some());
+        assert_eq!(scales(&render(&reopened)), with);
     }
 
     #[test]

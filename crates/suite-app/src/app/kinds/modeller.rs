@@ -34,6 +34,11 @@ pub struct JoinGeometry {
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
+    /// The drawing sets made in one go: the paths of their views and sheets, and those
+    /// themselves while the set is taken back.
+    pub drawing_sets: Vec<(std::collections::HashSet<String>, crate::document::Pages)>,
+    /// Which of them are in the document.
+    pub drawing_sets_there: Arc<Vec<usize>>,
     /// Source file and local element id to project profile id. Rebuilt on opening.
     pub member_types: std::collections::HashMap<(u64,u64), String>,
     pub components: Vec<Arc<serde_json::Value>>,
@@ -546,6 +551,8 @@ pub struct Step {
     /// The design options and variants, with the elements the variant shown leaves out: a
     /// variant shown or an element put in an option is a step too.
     pub options: Arc<bim_core::options::DesignOptions>,
+    /// The drawing sets that are in the document: places in [`Modeller::drawing_sets`].
+    pub drawing_sets: Arc<Vec<usize>>,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of

@@ -1662,6 +1662,8 @@ pub impl App {
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
                 rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
+                let set = l.text("Hele tekeningset op bladen", "Whole drawing set on sheets");
+                rows = rows.push(a11y::named(button(text(set).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FramedSet(l)), a11y::Role::Button, set));
             }
         }
         // a run, a fitting or an appliance of the building services: its connectors and its network

@@ -3,7 +3,8 @@
 //! a section on sheets, and a sheet with the element drawings of every unit.
 //!
 //! `HOUSE_OUT=folder cargo test --lib writes_the_timber_house -- --ignored --nocapture` writes the
-//! project and its sheets as one PDF into a folder.
+//! project and its sheets as one PDF into a folder; `HOUSE_STYLE=file` draws the whole set in the
+//! house style of that file.
 
 use crate::app::{App, Message};
 use crate::document::{PlanKind, SectionKind};
@@ -71,6 +72,100 @@ fn raise(app: &mut App, id: ElementId, want: f64, slope: f64, measure: impl Fn(&
     app.modeller.model.replace(element).unwrap();
 }
 
+/// The ground floor slab, and the ground beams under it (metres).
+const SLAB: f64 = 0.25;
+const BEAM: (f64, f64) = (0.4, 0.6);
+
+fn slab(outline: Vec<DVec2>, holes: Vec<Vec<DVec2>>, top: f64, thickness: f64) -> Shape {
+    Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness, openings: Vec::new(), build_up: None })
+}
+
+/// The substructure under the ground floor `floor`: beams under the walls on a blinding, tied to
+/// the floor with hairpins, all with their bars; anchors for the bottom plates and sleeves for the
+/// pipes cast in the floor. Its sizes and its bars are assumed, not calculated.
+fn substructure(app: &mut App, level: &Option<String>, floor: ElementId) {
+    use bim_core::reinforcement::{Bars, Extra, LineForm, Net, Nets, Reinforcement};
+    use bim_core::{cast_in::{CastIn, CastInKind}, kind_data::LinearData, LinearDef, PointDef, PointRole, ProfileDef};
+    let put = |app: &mut App, name: &str, shape: Shape, change: &dyn Fn(&mut bim_core::Element)| {
+        // (all of it in one go, one pour with the next: no joints between them)
+        let mut element = bim_core::Element::in_project(&app.modeller.model.grid, name, level.clone(), shape);
+        change(&mut element);
+        app.modeller.model.add(element).unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"))
+    };
+    let mut all = vec![floor];
+    let mut e = app.modeller.model.get(floor).unwrap().clone();
+    e.grade = Some("C30/37".into());
+    e.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }) });
+    // hairpins round its edge, from its first corner
+    let (long, deep) = (WIDTH + 0.5, DEPTH + 0.5);
+    let round = [(0.0, 0.0), (long, 0.0), (long, deep), (0.0, deep)].map(DVec2::from);
+    e.extras = (0..4).map(|k| Extra::Line { a: round[k], b: round[(k + 1) % 4], diameter: 0.008, spacing: 0.15, length: 0.5, form: LineForm::Hairpin, sort: None }).collect();
+    app.modeller.model.replace(e).unwrap();
+
+    let (wide, tall) = BEAM;
+    let (half, middle) = (wide / 2.0, -SLAB - tall / 2.0);
+    // the long ones run through at the corners, the others stand between them
+    let lines = [
+        ("FB1", (-half, 0.0), (WIDTH + half, 0.0)), ("FB1", (-half, DEPTH), (WIDTH + half, DEPTH)),
+        ("FB2", (0.0, half), (0.0, DEPTH - half)), ("FB2", (WIDTH, half), (WIDTH, DEPTH - half)),
+        ("FB3", (half, DEPTH / 2.0), (WIDTH - half, DEPTH / 2.0)), ("FB4", (3.6, half), (3.6, DEPTH / 2.0 - half)),
+    ];
+    for (name, a, b) in lines {
+        let (a, b) = (p(a.0, a.1), p(b.0, b.1));
+        let shape = Shape::Linear(LinearDef { start: a.extend(middle), end: b.extend(middle), profile: ProfileDef::Rectangle { width: wide, height: tall }, roll: 0.0, role: Default::default() });
+        all.push(put(app, name, shape, &|e| {
+            e.grade = Some("C30/37".into());
+            e.reinforcement = Some(Reinforcement { cover: 0.035, top: Bars { count: 3, diameter: 0.016 }, bottom: Bars { count: 4, diameter: 0.016 }, stirrup: 0.008, spacing: 0.15 });
+        }));
+        // hairpins out of it into the floor
+        let (way, length) = ((b - a).normalize(), a.distance(b));
+        let n = (length / 0.5).floor() as usize;
+        for k in 0..n {
+            let at = a + way * (length * (k as f64 + 0.5) / n as f64);
+            let side = way.perp() * 0.11;
+            let shape = Shape::Linear(LinearDef { start: (at - side).extend(-0.055), end: (at + side).extend(-0.055), profile: ProfileDef::Circle { diameter: 0.01 }, roll: 0.0, role: Default::default() });
+            all.push(put(app, "Koppelhaarspeld", shape, &|e| e.kind_data = LinearData::bar_of(Some(0.45))));
+        }
+    }
+    // the blinding, 50 mm wider on either side, open between the beams
+    let o = half + 0.05;
+    let ring = |a: (f64, f64), b: (f64, f64)| vec![p(a.0, a.1), p(b.0, a.1), p(b.0, b.1), p(a.0, b.1)];
+    let holes = vec![ring((o, o), (3.6 - o, DEPTH / 2.0 - o)), ring((3.6 + o, o), (WIDTH - o, DEPTH / 2.0 - o)), ring((o, DEPTH / 2.0 + o), (WIDTH - o, DEPTH - o))];
+    all.push(put(app, "Werkvloer", slab(ring((-o, -o), (WIDTH + o, DEPTH + o)), holes, -SLAB - tall, 0.05), &|e| e.grade = Some("C12/15".into())));
+
+    let cast = |app: &mut App, name: &str, kind: CastInKind, at: DVec2, size: DVec3, designation: &str| {
+        let shape = Shape::Point(PointDef { at: at.extend(0.0), rotation: 0.0, size, opening: None, mirrored: false, role: PointRole::CastIn });
+        put(app, name, shape, &|e| e.cast_in = Some(CastIn { kind, host: floor, axis: -DVec3::Z, designation: designation.into() }))
+    };
+    // anchors in the bottom plates, clear of the doors, at most 1.2 m apart
+    let plates = [
+        (p(0.0, 0.0), p(WIDTH, 0.0), &[(4.3, 5.3)][..]), (p(WIDTH, 0.0), p(WIDTH, DEPTH), &[]), (p(WIDTH, DEPTH), p(0.0, DEPTH), &[(WIDTH - 7.5, WIDTH - 5.7)]), (p(0.0, DEPTH), p(0.0, 0.0), &[]),
+        (p(0.0, DEPTH / 2.0), p(WIDTH, DEPTH / 2.0), &[(1.935, 2.865), (7.535, 8.465)]), (p(3.6, 0.0), p(3.6, DEPTH / 2.0), &[(1.335, 2.265)]),
+    ];
+    for (a, b, doors) in plates {
+        let (way, length) = ((b - a).normalize(), a.distance(b));
+        let mut from = 0.0;
+        for end in doors.iter().map(|d| Some(*d)).chain([None]) {
+            let to = end.map_or(length, |d| d.0);
+            let (first, last) = (from + 0.25, to - 0.25);
+            // (one in the middle of a short piece)
+            if last > first && last - first < 0.3 {
+                all.push(cast(app, "Anker", CastInKind::Coupler, a + way * (first + last) / 2.0, DVec3::new(0.016, 0.016, 0.15), "M16x150"));
+            } else if last > first {
+                let n = ((last - first) / 1.2).ceil() as usize;
+                for k in 0..=n {
+                    all.push(cast(app, "Anker", CastInKind::Coupler, a + way * (first + (last - first) * k as f64 / n as f64), DVec3::new(0.016, 0.016, 0.15), "M16x150"));
+                }
+            }
+            from = end.map_or(length, |d| d.1);
+        }
+    }
+    for (x, y, d) in [(1.2, 3.9, 0.125), (2.4, 5.2, 0.125), (3.0, 3.6, 0.11), (3.15, 4.2, 0.075)] {
+        all.push(cast(app, "Doorvoer", CastInKind::Sleeve, p(x, y), DVec3::new(d, d, SLAB), &format!("Ø{}", (d * 1000.0).round())));
+    }
+    app.modeller.model.add_group("Onderbouw", &all).unwrap();
+}
+
 /// The model: its elements, named by the marks they have on the drawings.
 pub fn house() -> App {
     let mut app = App::default();
@@ -116,7 +211,7 @@ pub fn house() -> App {
     // the ground floor slab
     let e = 0.25;
     let outline = vec![p(-e, -e), p(WIDTH + e, -e), p(WIDTH + e, DEPTH + e), p(-e, DEPTH + e)];
-    add(&mut app, "BG-vloer", &ground, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None }));
+    let slab = add(&mut app, "BG-vloer", &ground, slab(outline, Vec::new(), 0.0, SLAB));
 
     // the ground floor, its outside to the right of every line; the first floor's joists between
     let thick = bare(p(0.0, 0.0), p(1.0, 0.0), 0.0, 1.0).laid(library.system_type(JOISTS).unwrap()).unwrap().thickness();
@@ -186,6 +281,7 @@ pub fn house() -> App {
     }
     let roof = app.modeller.model.iter().find(|e| e.name == "DK1").unwrap().id;
     let ridge = corners(&app, roof).iter().map(|q| q.z).fold(f64::NEG_INFINITY, f64::max);
+    substructure(&mut app, &ground, slab);
     app.document.add_level("Nok", (ridge * 1000.0).round() / 1000.0).unwrap();
     app.show_modelled();
     app
@@ -280,10 +376,33 @@ fn every_unit_of_the_house_has_a_sheet_with_its_element_drawings() {
 }
 
 #[test]
+fn the_substructure_is_as_much_concrete_and_steel_as_its_sizes_say() {
+    let app = house();
+    let base = crate::drawing::substructure::Base::of(&app.modeller.model).unwrap();
+    let volume = |name: &str| base.casts.iter().filter(|c| c.name == name).map(|c| c.volume).sum::<f64>();
+    let (w, h) = BEAM;
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "{a} {b}");
+    near(volume("FB1"), 2.0 * (WIDTH + w) * w * h);
+    near(volume("FB2"), 2.0 * (DEPTH - w) * w * h);
+    near(volume("FB3"), (WIDTH - w) * w * h);
+    // the floor less its sleeves and what is cast in it
+    let floor = (WIDTH + 0.5) * (DEPTH + 0.5) * SLAB;
+    assert!(volume("BG-vloer") <= floor + 1e-6 && volume("BG-vloer") > floor - 0.03, "{} {floor}", volume("BG-vloer"));
+    let o = w + 0.1;
+    near(volume("Werkvloer"), 0.05 * ((WIDTH + o) * (DEPTH + o) - (WIDTH - o) * (DEPTH / 2.0 - o) - (3.6 - o) * (DEPTH / 2.0 - o) - (WIDTH - 3.6 - o) * (DEPTH / 2.0 - o)));
+    assert!(base.ties.len() > 60 && base.held.iter().filter(|h| h.sleeve).count() == 4);
+    // one group, and every beam under the floor on the blinding
+    assert!(app.modeller.model.groups().iter().any(|g| g.name == "Onderbouw"));
+    // the schedule's steel is that of the bars in the model
+    let modelled: f64 = base.casts.iter().flat_map(|c| c.bars.iter()).filter(|b| !b.stirrup && b.diameter > 0.013).map(|b| b.a.distance(b.b)).sum();
+    near(modelled, base.casts.iter().filter_map(|c| match &c.kind { crate::drawing::substructure::Kind::Beam { start, end, .. } => Some(7.0 * (start.distance(*end) - 0.07)), _ => None }).sum());
+}
+
+#[test]
 fn the_house_is_its_structure_alone() {
     let app = house();
     // bare openings: no doors and windows stand in them
-    assert!(app.modeller.model.iter().all(|e| !matches!(e.shape, Shape::Point(_))));
+    assert!(app.modeller.model.iter().all(|e| !matches!(&e.shape, Shape::Point(p) if p.opening.is_some())));
     let openings: usize = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::System(s) => Some(s.openings.len()), _ => None }).sum();
     assert_eq!(openings, 12);
     // timber and the boards that brace it, on a slab
@@ -358,10 +477,35 @@ fn writes_the_timber_house() {
     crate::app::widgets::set_ui_language(Language::Dutch);
     let mut app = house();
     app.document.project_address = String::new();
-    let sheets = draw(&mut app);
+    // with the house style of a file named in the surroundings: the whole set in that style
+    let sheets = match std::env::var("HOUSE_STYLE") {
+        Ok(file) => {
+            let node: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            app.house = bim_library::house::read(&serde_json::json!({ "data": [node] })).unwrap().remove(0);
+            let sheets = app.framed_set(Language::Dutch);
+            use bim_library::house::Field;
+            for s in &sheets {
+                for (field, value) in [(Field::Project, "HSB-woning"), (Field::Client, "Voorbeeldproject"), (Field::ProjectNumber, "voorbeeld"), (Field::Phase, "Uitwerking"), (Field::Status, "Concept"), (Field::Date, "23-12-2026")] {
+                    app.document.set_title_value(s, field, value.into());
+                }
+            }
+            app.tag_plans();
+            sheets
+        }
+        Err(_) => draw(&mut app),
+    };
     let scene = app.model.clone().unwrap();
     for name in ["HSB-woning.ifcx", "HSB-woning.ifc"] {
         std::fs::write(folder.join(name), crate::export::to_bytes(&scene, &app.document_now(), name).unwrap()).unwrap();
+    }
+    // the quantities, for a spreadsheet
+    {
+        use crate::drawing::{substructure, workshop};
+        let model = &app.modeller.model;
+        let named = |key: &str| app.library.material(key).map_or_else(|| key.to_string(), |m| m.name(bim_library::Lang::Nl).to_string());
+        let tables = substructure::total_rows(substructure::Base::of(model).as_ref(), &workshop::Framed::all(model), &|nl, _| nl, &named);
+        let rows: Vec<String> = tables.iter().flat_map(|(name, rows)| std::iter::once(name.clone()).chain(rows.iter().map(|r| r.iter().enumerate().map(|(k, c)| format!("\"{}\"", if k == 1 { c.replace('.', ",") } else { workshop::decimals(c, &|nl, _| nl) })).collect::<Vec<_>>().join(";")))).collect();
+        std::fs::write(folder.join("HSB-woning hoeveelheden.csv"), format!("\u{feff}{}\r\n", rows.join("\r\n"))).unwrap();
     }
     let done = app.export_sheets_command(&serde_json::json!({ "path": folder.join("HSB-woning tekeningen.pdf").display().to_string() })).unwrap();
     super::modeller_showcase::report_overlaps(&app);
@@ -373,4 +517,107 @@ fn writes_the_timber_house() {
     if let Ok(pictures) = std::env::var("HOUSE_PICTURES") {
         app.export_sheets_command(&serde_json::json!({ "folder": pictures, "format": "png" })).unwrap();
     }
+}
+
+/// The project with the office's stamp and layout.
+fn office_house() -> App {
+    let mut app = house();
+    app.house.key = "3bm".into();
+    app
+}
+
+#[test]
+fn the_whole_drawing_set_is_laid_out_in_the_office_style() {
+    let mut app = office_house();
+    let sheets = app.framed_set(Language::Dutch);
+    let of = |app: &App, number: &str| app.document.sheets().iter().find(|s| app.document.title_value(s, bim_library::house::Field::Number) == number).unwrap_or_else(|| panic!("no sheet {number}")).clone();
+    // elevations, fragments with the section, space with the timber, details, two plans and the list
+    for (number, views) in [("00", 2), ("01", 1), ("OB-11", 2), ("OB-12", 1), ("OB-13", 8), ("OB-14", 2), ("OB-15", 3), ("OB-16", 2), ("OB-17", 2), ("HV-01", 1), ("HSB-21", 4), ("HSB-22", 3), ("HSB-23", 3), ("HSB-24", 9), ("HSB-25", 1), ("HSB-26", 1), ("W01-1", 9), ("DK2", 9)] {
+        assert_eq!(of(&app, number).views.len(), views, "{number}");
+    }
+    let said = |app: &App, view: &str| app.document.view_tags(view).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+    let on = |app: &App, number: &str| of(app, number).views.iter().flat_map(|v| said(app, &v.plan)).collect::<Vec<_>>();
+    // every kind of drawing has the marks of the elements it shows
+    for (number, marks) in [("HSB-21", ["W01-1", "W12-2"]), ("HSB-23", ["DK1", "W01-3"]), ("HSB-25", ["W01-1", "B02"]), ("HSB-26", ["W11-1", "B11"])] {
+        let words = on(&app, number);
+        assert!(marks.iter().all(|m| words.iter().any(|w| w == m)), "{number}: {words:?}");
+    }
+    // the details say what they show, and stand by their code on the section and the plan
+    assert!(on(&app, "HSB-24").iter().any(|w| w.contains("38 x 184")));
+    assert!(on(&app, "HSB-22").iter().any(|w| w == "V01") && on(&app, "HSB-25").iter().any(|w| w == "H01"));
+    // the substructure with what is in it, and its steel weighed
+    let words = |number: &str| on(&app, number).join("|");
+    for (number, word) in [("OB-11", "FB3"), ("OB-12", "M16x150"), ("OB-13", "FB3"), ("OB-17", "Tie hairpin")] {
+        assert!(words(number).contains(word), "{number} without {word}: {}", words(number));
+    }
+    assert!(words("OB-15").contains("FB1 400 x 600") && words("HSB-22").contains("F01"), "{} {}", words("OB-15"), words("HSB-22"));
+    assert!(words("HV-01").contains("Reinforcing steel B500B Ø16") && words("HV-01").contains("Timber"), "{}", words("HV-01"));
+    // the list names every sheet
+    let list = on(&app, "01");
+    assert!(sheets.iter().all(|s| { let s = app.document.sheet(s).unwrap(); list.iter().any(|w| w == app.document.title_value(s, bim_library::house::Field::Number)) }), "{list:?}");
+    // no view lies over another, over the edge or over the title block
+    for s in app.document.sheets() {
+        let boxes: Vec<[f64; 4]> = s.views.iter().map(|v| {
+            let (lo, hi) = app.document.view_marks(&v.plan).unwrap().1.unwrap();
+            let o = app.document.view_origin(&v.plan).unwrap_or_default();
+            [v.at[0] + (lo[0] - o[0]) / v.scale, v.at[1] + (lo[1] - o[1]) / v.scale, v.at[0] + (hi[0] - o[0]) / v.scale, v.at[1] + (hi[1] - o[1]) / v.scale]
+        }).collect();
+        let block = crate::title_block::title_block(&app.document, s, &app.house).bounds;
+        for (i, a) in boxes.iter().enumerate() {
+            assert!(a[0] > 0.0 && a[1] > 0.0 && a[2] < s.paper[0] && a[3] < s.paper[1], "{} view {i}: {a:?} on {:?}", s.name, s.paper);
+            assert!(a[2] <= block[0][0] || a[1] >= block[1][1], "{} view {i} over the title block: {a:?} {block:?}", s.name);
+            for (j, b) in boxes[..i].iter().enumerate() {
+                assert!(a[0] >= b[2] - 1e-6 || b[0] >= a[2] - 1e-6 || a[1] >= b[3] - 1e-6 || b[1] >= a[3] - 1e-6, "{}: {i} over {j}: {a:?} {b:?}", s.name);
+            }
+        }
+    }
+    // asked again nothing is made twice
+    let count = (app.document.sheets().len(), app.document.plans().len(), app.document.sections().len());
+    assert_eq!(app.framed_set(Language::Dutch), sheets);
+    assert_eq!((app.document.sheets().len(), app.document.plans().len(), app.document.sections().len()), count);
+}
+
+#[test]
+fn an_element_sheet_follows_the_template_of_the_project() {
+    use bim_library::template::{SheetLayout, UNIT_SHEET};
+    let mut app = office_house();
+    let wall = app.modeller.model.iter().find(|e| e.name == "W01").unwrap().id;
+    let parts = |app: &App, sheet: &str| app.document.sheet(sheet).unwrap().views.iter().map(|v| app.document.view_presentation(&v.plan)["schedule"]["part"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let first = app.element_sheets(&[wall], Language::Dutch)[0].clone();
+    assert_eq!(parts(&app, &first), ["side", "front", "timber", "code", "level", "quantities", "units", "space", "general"]);
+    // how much it takes, and the squares of its code
+    let view = |app: &App, sheet: &str, part: &str| app.document.sheet(sheet).unwrap().views.iter().map(|v| v.plan.clone()).find(|v| app.document.view_presentation(v)["schedule"]["part"] == part).unwrap();
+    let words = app.document.view_tags(&view(&app, &first, "quantities")).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+    assert!(words.iter().any(|w| w == "m³") && words.iter().any(|w| w == "kg"), "{words:?}");
+    let code = view(&app, &first, "code");
+    assert!(app.document.plan(&code).unwrap().symbol_fills.len() > 100);
+    // the project's own template: fewer parts, in other places, and a code that opens a page
+    let mut own = app.library.template_known(UNIT_SHEET).unwrap().clone();
+    own.sheet = Some(SheetLayout { rows: SheetLayout::rows_of("vooraanzicht, QR-code / horizontale doorsnede").unwrap(), address: "https://example.org/{project}/{element}".into(), ..Default::default() });
+    app.library.view_templates.retain(|t| t.key != UNIT_SHEET);
+    app.library.view_templates.push(own);
+    let other = app.modeller.model.iter().find(|e| e.name == "W02").unwrap().id;
+    let second = app.element_sheets(&[other], Language::Dutch)[0].clone();
+    assert_eq!(parts(&app, &second), ["front", "code", "level"]);
+    let f = crate::drawing::workshop::Framed::all(&app.modeller.model).into_iter().find(|f| f.id == other).unwrap();
+    let about = crate::drawing::workshop::About { project: "Huis & tuin".into(), address: "https://example.org/{project}/{element}".into(), ..Default::default() };
+    assert_eq!(crate::drawing::workshop::code_words(&f, 0, &about, &|nl, _| nl), "https://example.org/Huis%20%26%20tuin/W02-1");
+}
+
+#[test]
+fn the_drawing_set_is_one_step_to_take_back() {
+    let mut app = office_house();
+    app.keep_model_history();
+    let count = |app: &App| (app.document.sheets().len(), app.document.plans().len(), app.document.sections().len());
+    let before = count(&app);
+    let _ = app.update(Message::FramedSet(Language::Dutch));
+    let made = count(&app);
+    assert!(made.0 > before.0 + 10 && app.active_doc_sheet.is_some());
+    let views: Vec<_> = app.document.sheets().iter().map(|s| s.views.clone()).collect();
+    app.undo_step();
+    assert_eq!(count(&app), before);
+    assert!(app.active_doc_sheet.is_none());
+    app.redo_step();
+    assert_eq!(count(&app), made);
+    assert_eq!(app.document.sheets().iter().map(|s| s.views.clone()).collect::<Vec<_>>(), views);
 }

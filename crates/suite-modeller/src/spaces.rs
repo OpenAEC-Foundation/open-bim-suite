@@ -451,6 +451,7 @@ pub impl App {
     /// plan the labels of its beams and columns and the numbers of its piles instead (see
     /// `structure`). Called after every change of the model and when a plan is made.
     fn tag_plans_impl(&mut self) {
+        use crate::drawing::{workshop as office, workshop_views as office_views, substructure};
         use crate::document::{Align, Note, NOTE_HEIGHT};
         let spaces = self.spaces();
         let grid = self.modeller.model.grid;
@@ -488,7 +489,61 @@ pub impl App {
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::widgets::standalone_language());
         let workshop: std::cell::RefCell<std::collections::HashMap<u64, Vec<crate::drawing2d::Drawing2d>>> = Default::default();
         let named = |key: &str| library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
+        // the framed systems, when a view shows them in the office's layout
+        let of_office = |p: &serde_json::Value| p["workshop"].is_object() || matches!(p["schedule"]["of"].as_str(), Some("timber" | "sheets" | "base" | "totals" | "cover")) || p["schedule"]["part"].as_str().is_some_and(|part| office::PARTS.contains(&part));
+        let wanted = self.document.plans().iter().any(|p| of_office(&p.presentation)) || self.document.sections().iter().any(|s| of_office(&s.presentation));
+        let (framed, plain) = if wanted { (office::Framed::all(model), office_views::Plain::all(model)) } else { Default::default() };
+        let base = if wanted { substructure::Base::of(model) } else { None };
+        let ties = base.as_ref().map(|b| b.ties.as_slice()).unwrap_or_default();
+        let project = self.document.sheets().first().map(|s| self.document.title_value(s, bim_library::house::Field::Project).to_string()).unwrap_or_default();
+        let about = office::About {
+            project: project.clone(),
+            number: self.document.sheets().first().map(|s| self.document.title_value(s, bim_library::house::Field::ProjectNumber).to_string()).unwrap_or_default(),
+            address: library.template_known(bim_library::template::UNIT_SHEET).and_then(|t| Some(t.sheet.as_ref()?.address.clone())).unwrap_or_default(),
+        };
+        let ui = crate::app::widgets::standalone_language();
+        let say = |nl: &'static str, en: &'static str| ui.text(nl, en);
+        let height = |plan: &crate::document::PlanView| levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e) + plan.cut;
+        let details: Vec<office_views::Callout> = if wanted {
+            self.document.sections().iter().filter_map(office_views::Callout::of_section).chain(self.document.plans().iter().filter_map(|p| office_views::Callout::of_plan(p, height(p)))).collect()
+        } else {
+            Vec::new()
+        };
+        let sheets: Vec<[String; 4]> = if wanted {
+            use bim_library::house::Field;
+            self.document.sheets().iter().map(|s| [Field::Number, Field::Title, Field::Date, Field::Status].map(|f| self.document.title_value(s, f).to_string())).collect()
+        } else {
+            Vec::new()
+        };
+        self.document.set_section_marks(|s| {
+            let Some(asked) = office_views::Asked::read(&s.presentation) else { return Default::default() };
+            let made = office_views::annotate(&framed, &plain, ties, &office_views::Lens::section(s), s.scale, s.crop, &asked, &details, &say, &named);
+            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills }
+        });
         self.document.set_plan_tags(|plan| {
+            let made = if let Some(asked) = office_views::Asked::read(&plan.presentation) {
+                Some(office_views::annotate(&framed, &plain, ties, &office_views::Lens::plan(height(plan)), plan.scale, plan.crop, &asked, &details, &say, &named))
+            } else {
+                let of = &plan.presentation["schedule"];
+                match of["of"].as_str() {
+                    Some("timber") => Some(office::quantities(&framed, &say, &named)),
+                    Some("sheets") => Some(office::sheet_list(&sheets, &say)),
+                    Some("base") => base.as_ref().and_then(|b| substructure::part(b, of["part"].as_str()?, &say)),
+                    Some("totals") => Some(substructure::totals(base.as_ref(), &framed, &say, &named)),
+                    Some("cover") => Some(substructure::cover(&project, &sheets, &say)),
+                    Some("element") => (|| {
+                        let f = framed.iter().find(|f| Some(f.id.0) == of["element"].as_u64())?;
+                        office::part(f, &framed, (of["unit"].as_u64()? as usize).checked_sub(1)?, of["part"].as_str()?, &about, &say, &named)
+                    })(),
+                    _ => None,
+                }
+            };
+            if let Some(made) = made {
+                plan.crop = Some((made.lo, made.hi));
+                plan.symbol_pens = made.pens;
+                plan.symbol_fills = made.fills;
+                return (made.notes, made.lines);
+            }
             if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words) {
                 return table;
             }

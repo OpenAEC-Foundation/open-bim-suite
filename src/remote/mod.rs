@@ -624,7 +624,8 @@ pub impl App {
                 if selection && only.is_empty() {
                     return Err("nothing modelled is selected".into());
                 }
-                let sheets = self.element_sheets(&only, language);
+                let whole = a.get("set").and_then(|v| v.as_bool()).unwrap_or(false);
+                let sheets = if whole { self.framed_set(language) } else { self.element_sheets(&only, language) };
                 if sheets.is_empty() {
                     return Err("nothing to draw: element drawings are of framed systems, systems on a grid, floors, ceilings and roofs".into());
                 }

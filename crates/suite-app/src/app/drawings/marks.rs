@@ -480,6 +480,7 @@ impl App {
         Some(ViewMarks {
             view: Arc::from(view),
             frame,
+            marks_crop: self.document.marks_crop(view),
             camera: self.camera,
             scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
             styles: self.document.dimension_styles().to_vec(),
@@ -1083,6 +1084,8 @@ pub struct ViewMarks {
     pub fills: Vec<crate::document::Fill>,
     /// The view's lines, to snap to.
     pub cut: Option<Arc<Cut>>,
+    /// How far its texts and lines reach.
+    pub marks_crop: Option<([f64; 2], [f64; 2])>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// The dimension tool is on.
@@ -2180,7 +2183,7 @@ impl canvas::Program<Message> for ViewMarks {
             frame.fill(&picked, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
             frame.stroke(&picked, Stroke::default().with_color(p.accent).with_width(2.0));
         }
-        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.marks_crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
         // where the pointer is
         let through = |lines: &[[[f64; 2]; 2]]| {

@@ -257,6 +257,9 @@ pub struct ViewTitleType {
     pub size: f64,
     pub scale_size: f64,
     pub line: f64,
+    /// The words between its name and its scale where both stand in one row, as the name is
+    /// (", scale 1:"); empty: the scale stands under the name.
+    pub row: String,
 }
 
 impl Default for ViewTitleType {
@@ -273,13 +276,13 @@ impl NamedType for ViewTitleType {
         Self { name: name.into(), ..self }
     }
     fn standard() -> Self {
-        Self { name: STANDARD_TYPE.into(), size: 0.003, scale_size: 0.0022, line: 0.0 }
+        Self { name: STANDARD_TYPE.into(), size: 0.003, scale_size: 0.0022, line: 0.0, row: String::new() }
     }
     fn starters() -> Vec<Self> {
         vec![Self::standard(), Self { line: 0.35, ..Self::standard().named("With line") }, Self { scale_size: 0.0, ..Self::standard().named("Name only") }]
     }
     fn to_ifcx(&self) -> Value {
-        json!({"name": self.name, "size": self.size, "scale_size": self.scale_size, "line": self.line})
+        json!({"name": self.name, "size": self.size, "scale_size": self.scale_size, "line": self.line, "row": self.row})
     }
     fn from_ifcx(v: &Value) -> Option<Self> {
         let name = text(v, "name");
@@ -289,6 +292,7 @@ impl NamedType for ViewTitleType {
             size: number(v, "size").filter(|s| *s > 0.0).unwrap_or(from.size),
             scale_size: number(v, "scale_size").filter(|s| *s >= 0.0).unwrap_or(from.scale_size),
             line: number(v, "line").filter(|s| *s >= 0.0).unwrap_or(from.line),
+            row: text(v, "row"),
         })
     }
 }
@@ -309,9 +313,12 @@ impl PlacedTitle {
     /// The title `name` of a view at 1 : `scale`, its name standing at `at`.
     pub fn of(ty: &ViewTitleType, name: &str, scale: f64, at: [f64; 2]) -> Self {
         let wide = |words: &str, size: f64| words.chars().count() as f64 * size * 0.6;
+        let one = ty.scale_size > 0.0 && !ty.row.is_empty();
+        let whole = if one { format!("{name}{}{scale}", ty.row) } else { name.to_string() };
+        let name = whole.as_str();
         let mut rows = vec![(at, ty.size, name.to_string())];
         let (mut width, mut foot) = (wide(name, ty.size), at[1]);
-        if ty.scale_size > 0.0 {
+        if ty.scale_size > 0.0 && !one {
             let words = format!("1:{scale}");
             width = width.max(wide(&words, ty.scale_size));
             foot = at[1] - 0.0023 - ty.scale_size;
