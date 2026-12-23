@@ -364,7 +364,6 @@ impl Look<'_> {
         let Some((l, t)) = crate::app::pick_triangle(self.model, self.visible, eye, way, &|_, _| Vec3::ZERO, &keep, &hidden, self.index) else { return true };
         let Some((at, normal)) = crate::app::face_at(&self.model.layers[l], t, eye, way) else { return true };
         let deep = (p - at).dot(way);
-        if std::env::var_os("ZICHT").is_some() { eprintln!("ZICHT p {p} oog {eye} raakt {at} normaal {normal} laag {} diep {deep}", self.model.layers[l].name); }
         // (a hair of room: a join at that depth exactly is one that shows)
         deep <= 0.01 || deep <= ALONG_SIGHT && (p - at).dot(normal).abs() <= UNDER_SURFACE + 0.01
     }

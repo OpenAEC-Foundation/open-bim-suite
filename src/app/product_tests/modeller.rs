@@ -9371,10 +9371,11 @@ pub mod modeller_lib {
     #[test]
     fn the_mark_of_a_join_behind_a_floor_is_left_out_but_for_one_just_under_it() {
         let mut app = modelling();
-        // three frames of two beams, one above another: on the floor, just under it, far below it
+        // three frames of two beams: on the floor, just under it, far below it, beside each other
+        // in plan so that none hides the one under it
         let mut beams = Vec::new();
-        for z in [4.0, 2.7, 1.0] {
-            let line = |a: DVec3, b: DVec3| Shape::Linear(bim_core::LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.1 }, roll: 0., role: Default::default() });
+        for (z, d) in [(4.0, 0.3), (2.7, -0.3), (1.0, 0.0)] {
+            let line = |a: DVec3, b: DVec3| Shape::Linear(bim_core::LinearDef { start: a + DVec3::new(d, -d, 0.0), end: b + DVec3::new(d, -d, 0.0), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.1 }, roll: 0., role: Default::default() });
             let one = app.add_element("Beam", None, line(DVec3::new(1.0, 1.0, z), DVec3::new(4.0, 1.0, z))).unwrap();
             let two = app.add_element("Beam", None, line(DVec3::new(4.0, 1.0, z), DVec3::new(4.0, 4.0, z))).unwrap();
             app.add_element("Joint", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, one, two))).unwrap();
@@ -9427,9 +9428,9 @@ pub mod modeller_lib {
     #[test]
     fn the_mark_of_a_join_deep_behind_a_wall_is_left_out_from_every_side() {
         let mut app = modelling();
-        // pairs of beams along a wall: against it, 0.4 m and 3 m behind it
+        // pairs of beams along a wall: against its back, 0.5 m and 3.2 m behind its face
         let mut beams = Vec::new();
-        for y in [0.0, 0.4, 3.0] {
+        for y in [0.0, 0.3, 3.0] {
             let line = |a: f64, b: f64, z: f64| Shape::Linear(bim_core::LinearDef { start: DVec3::new(a, y, 1.5), end: DVec3::new(b, y, z), profile: bim_core::ProfileDef::Rectangle { width: 0.05, height: 0.05 }, roll: 0., role: Default::default() });
             let one = app.add_element("Beam", None, line(1.0, 4.0, 1.5)).unwrap();
             let two = app.add_element("Beam", None, line(4.0, 7.0, 2.5)).unwrap();
@@ -9452,11 +9453,11 @@ pub mod modeller_lib {
             // before the wall only what lies against it, turned a little too; behind it everything
             for yaw in [front, front + 0.6] {
                 app.camera.yaw = yaw;
-                assert_eq!(depths(&app), [0, 4], "{ortho} {yaw}");
+                assert_eq!(depths(&app), [0, 3], "{ortho} {yaw}");
             }
             app.camera.yaw = back;
             app.camera.pitch = 0.3;
-            assert_eq!(depths(&app), [0, 4, 30], "{ortho}");
+            assert_eq!(depths(&app), [0, 3, 30], "{ortho}");
         }
     }
 
@@ -9482,7 +9483,9 @@ pub mod modeller_lib {
         assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
         assert_eq!(through(&app), Some(true));
         app.select_modelled(long);
-        // its mark at the corner picks it; turned round, the long one runs through again
+        // its mark at the corner, seen from outside, picks it; turned round, the long one runs
+        // through again
+        (app.camera.yaw, app.camera.pitch) = (-std::f32::consts::FRAC_PI_4, 0.3);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert!((marks.marks[0].1 - Vec3::new(4.8, 0.0, 1.35)).length() < 1e-4, "{}", marks.marks[0].1);
         let _ = app.update(Message::PickJoin(marks.marks[0].0));

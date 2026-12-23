@@ -104,8 +104,9 @@ impl Studio {
                 if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
                     self.dialog = None;
                 }
-                if self.app.thin_lines != self.prefs.thin_lines {
-                    self.prefs.thin_lines = self.app.thin_lines;
+                let thin = self.app.thin_lines ^ matches!(message, Message::ToggleThinLines);
+                if thin != self.prefs.thin_lines {
+                    self.prefs.thin_lines = thin;
                     self.save_prefs();
                 }
                 // how the 3D view draws its grids and levels is kept between sessions

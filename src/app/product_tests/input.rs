@@ -364,8 +364,9 @@ fn a_move_waits_for_its_first_point_also_with_the_3d_cursor_placed() {
     assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty()), "the first click says the base point");
     click_at(&mut app, 1.0, 1.0);
     near_ends(&app, 0, (1.0, 1.0), (4.0, 1.0));
-    click_at(&mut app, 3.0, 2.0);
-    near_ends(&app, 0, (3.0, 2.0), (6.0, 2.0));
+    // (well clear of the wall itself, which the cursor snaps to as well)
+    click_at(&mut app, 3.0, 6.0);
+    near_ends(&app, 0, (3.0, 6.0), (6.0, 6.0));
     let _ = app.update(Message::Undo);
     near_ends(&app, 0, (1.0, 1.0), (4.0, 1.0));
 }
