@@ -83,12 +83,24 @@ pub impl App {
         self.collab.finding_group = None;
     }
 
+    /// The advanced clash settings begin on the rule set they change: its only test open, its
+    /// matrix shown when it has one.
+    fn show_clash_set(&mut self) {
+        let set = self.collab.rule_sets.get(self.collab.clash_edit);
+        let matrix = set.is_some_and(|r| !r.matrix.is_empty());
+        let mut tests = set.into_iter().flat_map(|r| r.clashes.iter().enumerate()).filter(|(_, r)| is_clash(r)).map(|(k, _)| k);
+        let one = tests.next().filter(|_| tests.next().is_none());
+        self.collab.clash_rule_open = one;
+        self.collab.clash_rule_more = false;
+        self.collab.clash_matrix_open = matrix;
+    }
+
     fn collab_dispatch(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
             | Event::RoomAmount(..) | Event::AddInfoRule
             | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..)
-            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..) | Event::DropIds(_))
+            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..))
         {
             self.collab.discard_checks();
         }
@@ -205,7 +217,6 @@ pub impl App {
                     let k = self.collab.rule_sets.len() - 1;
                     (self.collab.clash_edit, self.collab.rule_set) = (k, k);
                     self.collab.clash_sets.push(k);
-                    self.collab.matrix_column = None;
                     self.collab.classify.picked = 0;
                     self.classes_changed();
                 }
@@ -459,7 +470,7 @@ pub impl App {
                 }
             }
             Event::ShowAccepted(on) => self.collab.show_accepted = on,
-            // a clash picked: the box around where it clashes, not around its two whole elements
+            // a clash picked: the box around its two whole elements, the camera on the clash
             Event::SectionAround => match self.collab.clash.and_then(|k| self.collab.clashes.get(k).cloned()) {
                 Some(row) => {
                     self.collab_look_at_clash(&row);
@@ -563,7 +574,6 @@ pub impl App {
                     if self.collab.show_clash_advanced {
                         // the one to change there; what is ticked stays as it is
                         self.collab.clash_edit = k;
-                        self.collab.matrix_column = None;
                     } else {
                         if k != self.collab.rule_set { self.collab.discard_checks(); }
                         self.collab.clash_sets_ticked = false;
@@ -584,19 +594,6 @@ pub impl App {
                 let set = if self.collab.show_advanced { Some(self.collab.custom_mut()) } else { self.collab.rules_mut() };
                 if let Some(rules) = set {
                     rules.ils = on;
-                }
-            }
-            Event::DropIds(k) => {
-                let set = self.collab.custom_mut();
-                if k < set.ids.len() {
-                    set.ids.remove(k);
-                }
-            }
-            Event::EditSet(k) => {
-                if k < self.collab.rule_sets.len() {
-                    // one's own is what they change anyway
-                    self.collab.edit_set = (Some(k) != self.collab.custom_set).then_some(k);
-                    return self.collab_handle(Event::ShowAdvanced(true));
                 }
             }
             Event::Rooms(on) => {
@@ -643,7 +640,8 @@ pub impl App {
                     self.collab_note(Tone::Warning, l.text("Open een model om het te controleren.", "Open a model to check it."));
                     return Task::none();
                 }
-                if rules.ids.is_empty() && rules.own_ids().is_none() && !rules.model_checks && !rules.ils && !rules.rooms.on {
+                let tests = self.collab.element_tests();
+                if rules.ids.is_empty() && rules.own_ids().is_none() && !rules.model_checks && !rules.ils && !rules.rooms.on && tests.is_empty() {
                     self.collab_note(Tone::Warning, l.text(
                         "Kies een controle, laad een IDS of vul bij een eigen regel de IFC-klasse en eigenschap in.",
                         "Select a check, load an IDS or enter an IFC class and property for a custom rule.",
@@ -652,7 +650,7 @@ pub impl App {
                 }
                 // a model that is no IFC file is checked as it is drawn: its rooms and the places
                 // of its elements; the IDS and the checks of the file itself need the IFC
-                if files.is_empty() && !rules.rooms.on && !rules.model_checks {
+                if files.is_empty() && !rules.rooms.on && !rules.model_checks && tests.is_empty() {
                     self.collab_note(Tone::Warning, l.text("Open een IFC-model voor deze controles: ze lezen het IFC-bestand zelf.", "Open an IFC model for these checks: they read the IFC file itself."));
                     return Task::none();
                 }
@@ -667,6 +665,7 @@ pub impl App {
                 self.collab.notice = None;
                 let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
                 let Some((base, rooms)) = self.collab.check_plan() else { return Task::none() };
+                let drawn = self.element_checks(tests);
                 return job(move || {
                     // what has no measures once; then each set's room checks of the file (doors,
                     // thresholds, ramps) with its own measures, their findings named after it
@@ -687,6 +686,7 @@ pub impl App {
                             }
                         }
                     }
+                    drawn.add_to(&mut checked, &cancel);
                     Event::Checked(run, checked)
                 });
             }
@@ -940,16 +940,30 @@ pub impl App {
                 }
             }
             Event::ClashFoundBy(k, first, typed) => {
+                let rename = self.collab.rules().and_then(|r| r.clashes.get(k)).is_some_and(|r| self.collab.nobody_named(r));
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     let side = if first { &mut rule.a } else { &mut rule.b };
                     side.found_by = typed;
-                    let everything = l.text("alles", "everything");
-                    if !rule.name.is_empty() {
-                        rule.name = format!("{} × {}", rule.a.summary(everything), rule.b.summary(everything));
+                    if rename {
+                        rule.name = auto_name(rule, l);
+                    }
+                }
+            }
+            Event::ClashName(k, typed) => {
+                // the tests that take what this one found keep taking it
+                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.clashes.len()) {
+                    let old = std::mem::replace(&mut rules.clashes[k].name, typed.clone());
+                    for rule in rules.clashes.iter_mut().skip(k + 1).filter(|_| !old.trim().is_empty()) {
+                        for side in [&mut rule.a, &mut rule.b] {
+                            if side.found_by == old {
+                                side.found_by = typed.clone();
+                            }
+                        }
                     }
                 }
             }
             Event::ClashSide(k, first, side) => {
+                let rename = self.collab.rules().and_then(|r| r.clashes.get(k)).is_some_and(|r| self.collab.nobody_named(r));
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     // what an earlier test found stays the source of the side
                     if first {
@@ -958,14 +972,9 @@ pub impl App {
                         rule.b = Selector { found_by: std::mem::take(&mut rule.b.found_by), ..side.selector };
                     }
                 }
-                // the test is named after what it takes
-                let everything = l.text("alles", "everything");
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
-                    rule.name = if rule.within() && rule.a.is_all() {
-                        l.text("Alle elementen onderling", "All elements with each other").to_string()
-                    } else {
-                        format!("{} × {}", rule.a.summary(everything), rule.b.summary(everything))
-                    };
+                // the test is named after what it takes, unless someone gave it a name
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)).filter(|_| rename) {
+                    rule.name = auto_name(rule, l);
                 }
             }
             Event::ClashSelection => {
@@ -979,7 +988,7 @@ pub impl App {
                 let mut ids = ids;
                 ids.sort_unstable();
                 let places = self.collab.clash_set_places();
-                let first = |on: bool| places.iter().find_map(|&k| self.collab.rule_sets[k].clashes.iter().find(|r| r.on || !on).map(|r| (k, r.clone())));
+                let first = |on: bool| places.iter().find_map(|&k| self.collab.rule_sets[k].clashes.iter().find(|r| is_clash(r) && (r.on || !on)).map(|r| (k, r.clone())));
                 let (set, like) = first(true).or_else(|| first(false)).unwrap_or((self.collab.rule_set, ClashRule::default()));
                 let rule = ClashRule {
                     name: format!("{} ({})", l.text("Selectie tegen de rest", "Selection against the rest"), ids.len()),
@@ -1001,15 +1010,23 @@ pub impl App {
             }
             Event::AddClashRule => {
                 let name = l.text("Alle elementen onderling", "All elements with each other").to_string();
+                let mut added = None;
                 if let Some(rules) = self.collab.rules_mut() {
                     rules.clashes.push(ClashRule { name, ..ClashRule::default() });
+                    added = Some(rules.clashes.len() - 1);
                 }
+                // open, to say what it looks for
+                (self.collab.clash_rule_open, self.collab.clash_rule_more) = (added, false);
             }
             Event::RemoveClashRule(k) => {
                 if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.clashes.len()) {
                     rules.clashes.remove(k);
+                    (self.collab.clash_rule_open, self.collab.clash_rule_more) = (None, false);
                 }
             }
+            Event::ClashRuleOpen(k) => (self.collab.clash_rule_open, self.collab.clash_rule_more) = (k, false),
+            Event::ClashRuleMore(on) => self.collab.clash_rule_more = on,
+            Event::ClashMatrixOpen(on) => self.collab.clash_matrix_open = on,
             Event::Clash => {
                 if self.collab.checking { return Task::none(); }
                 if self.model.is_none() {
@@ -1029,7 +1046,7 @@ pub impl App {
                 // the clashes as they are now are remembered as the tests they were found by
                 self.collab_remember();
                 self.collab.partial_run = false;
-                let tests = self.clash_plan();
+                let tests = self.clash_plan(false);
                 return self.clash_job(tests);
             }
             Event::Clashed(run, mut rows) => {
@@ -1055,31 +1072,10 @@ pub impl App {
                 self.collab.clash = Some(k);
                 self.collab.open_group = Some(row.group);
                 self.clash_list_open(row.group, Some(k));
-                self.collab_go_to([row.a, row.b]);
+                self.collab_pick_pair(&row);
                 self.collab_look_at_clash(&row);
                 self.refresh_overlay();
-                let view = Task::batch([view, super::clash_view::show_picked()]);
-                // once the view has turned to it: a picture for its tile in the list
-                if self.collab.clash_tiles.contains_key(&row.key) {
-                    return view;
-                }
-                let key = row.key.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(700)) }, |_| ());
-                #[cfg(target_arch = "wasm32")]
-                let wait = Task::done(());
-                let tile = wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(move |shot| Message::Collab(Event::ClashTile(key.clone(), Arc::new(shot))));
-                return Task::batch([view, tile]);
-            }
-            Event::ClashTile(key, shot) => {
-                // only of the clash still looked at, the view at rest
-                let current = self.collab.clash.and_then(|k| self.collab.clashes.get(k)).is_some_and(|c| c.key == key);
-                if current && self.anim.is_none() {
-                    if let Some(picture) = self.viewport_png(&shot).and_then(|png| image::load_from_memory(&png).ok()) {
-                        let small = picture.thumbnail(480, 360).to_rgba8();
-                        self.collab.clash_tiles.insert(key, iced::widget::image::Handle::from_rgba(small.width(), small.height(), small.into_raw()));
-                    }
-                }
+                return Task::batch([view, super::clash_view::show_picked()]);
             }
             Event::IssueFromClash(k) => {
                 let Some(row) = self.collab.clashes.get(k).cloned() else { return Task::none() };
@@ -1145,8 +1141,8 @@ pub impl App {
                 return self.report_next();
             }
             Event::ShowClashAdvanced(true) => {
-                // what is ticked stays ticked while another rule set is looked into; one's own
-                // set is there to add tests to
+                // one's own set, as in the advanced checks: there to add tests to; what is ticked
+                // stays ticked
                 let (checks, clashes) = (self.collab.check_set_places(), self.collab.clash_set_places());
                 self.collab.clash_before = Some(crate::app::kinds::validator::collab::ClashBefore {
                     rule_sets: self.collab.rule_sets.clone(),
@@ -1154,13 +1150,20 @@ pub impl App {
                     check_sets: (self.collab.check_sets.clone(), self.collab.check_sets_ticked),
                     clash_sets: (self.collab.clash_sets.clone(), self.collab.clash_sets_ticked),
                 });
-                self.collab.clash_edit = if clashes.contains(&self.collab.rule_set) { self.collab.rule_set } else { clashes.first().copied().unwrap_or(self.collab.rule_set) };
                 (self.collab.check_sets, self.collab.check_sets_ticked) = (checks, true);
                 (self.collab.clash_sets, self.collab.clash_sets_ticked) = (clashes, true);
-                self.collab.custom();
+                self.collab.clash_edit = self.collab.custom();
                 self.collab.clash_sets_open = false;
-                self.collab.matrix_column = None;
                 self.collab.show_clash_advanced = true;
+                self.show_clash_set();
+            }
+            Event::EditClashSet(k) => {
+                if k < self.collab.rule_sets.len() {
+                    let task = self.collab_handle(Event::ShowClashAdvanced(true));
+                    self.collab.clash_edit = k;
+                    self.show_clash_set();
+                    return task;
+                }
             }
             Event::ShowClashAdvanced(false) => {
                 self.collab.show_clash_advanced = false;
@@ -1194,7 +1197,6 @@ pub impl App {
                 self.collab.rule_set = before.rule_set;
                 (self.collab.check_sets, self.collab.check_sets_ticked) = before.check_sets;
                 (self.collab.clash_sets, self.collab.clash_sets_ticked) = before.clash_sets;
-                self.collab.matrix_column = None;
                 self.classes_changed();
             }
             Event::ClashSet(k, on) => {
@@ -1205,8 +1207,8 @@ pub impl App {
                     ticked.sort_unstable();
                     // ticked with none of its tests on, it would look for nothing
                     if let Some(set) = self.collab.rule_sets.get_mut(k) {
-                        if set.clash_rules().is_empty() && !set.class_matrix.iter().any(|p| p.on) {
-                            set.clashes.iter_mut().for_each(|r| r.on = true);
+                        if !set.clash_rules().iter().any(is_clash) && !set.class_matrix.iter().any(|p| p.on) {
+                            set.clashes.iter_mut().filter(|r| is_clash(r)).for_each(|r| r.on = true);
                             set.class_matrix.iter_mut().for_each(|p| p.on = true);
                         }
                     }
@@ -1270,12 +1272,8 @@ pub impl App {
                     self.collab.custom_before = Some((self.collab.custom_rules().cloned(), self.collab.check_sets.clone(), self.collab.check_sets_ticked));
                     self.collab.custom();
                 } else {
-                    // (another rule set than one's own counts only when something was changed)
-                    let was = self.collab.custom_before.take().and_then(|b| b.0);
-                    if self.collab.edit_set.is_none() || was.as_ref() != self.collab.custom_rules() {
-                        self.collab.tick_custom();
-                    }
-                    self.collab.edit_set = None;
+                    self.collab.custom_before = None;
+                    self.collab.tick_custom();
                 }
             }
             Event::DropAdvanced => {
@@ -1292,7 +1290,6 @@ pub impl App {
                     }
                     (self.collab.check_sets, self.collab.check_sets_ticked) = (sets, ticked);
                 }
-                self.collab.edit_set = None;
             }
             Event::CheckSet(k, on) => {
                 // the first tick starts from what was checked: the rule set in use
@@ -1666,7 +1663,7 @@ pub impl App {
                     self.clash_list_open(g, None);
                 }
                 if let Some(row) = self.collab.clashes.iter().find(|c| c.group == g).filter(|_| opening).cloned() {
-                    self.collab_go_to([row.a, row.b]);
+                    self.collab_pick_pair(&row);
                     self.collab_look_at_clash(&row);
                 }
                 self.refresh_overlay();
@@ -1706,7 +1703,6 @@ pub impl App {
                 }
             }
             Event::RemoveDiscipline(k) => {
-                self.collab.matrix_column = None;
                 if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.disciplines.len()) {
                     let gone = rules.disciplines.remove(k).name;
                     rules.matrix.retain(|pair| !pair.contains(&gone));
@@ -1731,34 +1727,24 @@ pub impl App {
                 }
             }
             Event::DisciplineSide(k, side) => {
+                // a discipline nobody named is called after its elements
+                let called = |s: &Side| s.label.split_once(": ").map_or(s.label.as_str(), |(_, name)| name).to_string();
+                let Some(d) = self.collab.rules().and_then(|r| r.disciplines.get(k)) else { return Task::none() };
+                let numbered = d.name.strip_prefix(l.text("Discipline ", "Discipline ")).is_some_and(|n| n.parse::<u32>().is_ok());
+                let unnamed = d.name.trim().is_empty() || numbered || self.collab.sides.iter().any(|s| s.selector == d.take && called(s) == d.name);
+                let name = called(&side);
+                let whole = side.selector.is_all();
                 if let Some(d) = self.collab.rules_mut().and_then(|r| r.disciplines.get_mut(k)) {
                     d.take = side.selector;
+                }
+                if unnamed && !whole {
+                    return self.collab_handle(Event::DisciplineName(k, name));
                 }
             }
             Event::MatrixAmount(amount) => {
                 if let (Some(rules), Ok(mm)) = (self.collab.rules_mut(), amount.trim().replace(',', ".").parse::<f32>()) {
                     if mm.is_finite() && (0.0..=10_000.0).contains(&mm) {
                         rules.matrix_tolerance_mm = mm;
-                    }
-                }
-            }
-            Event::MatrixColumnPick(k) => {
-                self.collab.matrix_column = k;
-                let width = k.and_then(|k| self.collab.rules().and_then(|r| r.matrix_layout().into_iter().find(|(o, _)| *o == k))).map_or(0.0, |(_, w)| w);
-                self.collab.matrix_column_width = if k.is_some() { width.to_string() } else { String::new() };
-            }
-            Event::MatrixColumnMove(by) => {
-                if let Some(k) = self.collab.matrix_column {
-                    if let Some(rules) = self.collab.rules_mut() {
-                        rules.move_matrix_column(k, by);
-                    }
-                }
-            }
-            Event::MatrixColumnWidth(typed) => {
-                self.collab.matrix_column_width = typed.clone();
-                if let (Some(k), Ok(width)) = (self.collab.matrix_column, typed.trim().replace(',', ".").parse::<f32>()) {
-                    if let Some(rules) = self.collab.rules_mut() {
-                        rules.set_matrix_width(k, width);
                     }
                 }
             }

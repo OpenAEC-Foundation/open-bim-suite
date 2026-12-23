@@ -78,17 +78,128 @@ use crate::app::kinds::validator::collab::ClashTold;
 /// Whether a rule set checks anything on a model (some only hold clash tests, and one's own set
 /// starts out empty).
 fn asks_checks(set: &RuleSet) -> bool {
-    set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || set.info_rules.iter().any(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty())
+    set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || set.info_rules.iter().any(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty()) || set.clashes.iter().any(|r| r.on && !is_clash(r))
+}
+
+/// Whether a test looks for clashes: elements in, too near or above each other. The others (in
+/// sight, steel around frames, a size, something that has to be inside) say how good a model is,
+/// and run with the checks.
+fn is_clash(rule: &ClashRule) -> bool {
+    matches!(rule.kind, ClashKind::Hard | ClashKind::Clearance | ClashKind::Above)
 }
 
 /// Whether a rule set holds clash tests: its own, pairs of its matrix or pairs of classes (on or
 /// not: one that is off can be ticked).
 fn asks_clashes(set: &RuleSet) -> bool {
-    !set.clashes.is_empty() || !set.matrix.is_empty() || !set.class_matrix.is_empty()
+    set.clashes.iter().any(is_clash) || !set.matrix.is_empty() || !set.class_matrix.is_empty()
+}
+
+/// What a side of a clash test takes, in words: the groups the app knows by their name.
+fn side_words(side: &Selector, l: Language) -> String {
+    use crate::collab::rules::{ARCHITECTURE, SERVICES, STRUCTURE};
+    let bare = Selector { found_by: String::new(), ..side.clone() };
+    let known = [(&STRUCTURE[..], l.text("constructie", "structure")), (&SERVICES[..], l.text("installaties", "services")), (&ARCHITECTURE[..], l.text("bouwkundig", "architecture"))];
+    match known.iter().find(|(classes, _)| Selector::classes(classes) == bare) {
+        Some((_, name)) if side.found_by.trim().is_empty() => name.to_string(),
+        Some((_, name)) => format!("{name}, ↳ {}", side.found_by.trim()),
+        None => side.summary(l.text("alles", "everything")),
+    }
+}
+
+/// The two sides of a clash test in words, or the one of a test that has no second.
+fn sides_words(rule: &ClashRule, l: Language) -> String {
+    let words = match rule.kind {
+        ClashKind::Measure => side_words(&rule.a, l),
+        ClashKind::Must => format!("{} ∋ {}", side_words(&rule.a, l), side_words(&rule.b, l)),
+        _ => format!("{} × {}", side_words(&rule.a, l), side_words(&rule.b, l)),
+    };
+    let mut letters = words.chars();
+    letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+}
+
+/// What a clash test is called as long as nobody named it: after what it takes.
+fn auto_name(rule: &ClashRule, l: Language) -> String {
+    if rule.within() && rule.a.is_all() {
+        l.text("Alle elementen onderling", "All elements with each other").to_string()
+    } else {
+        sides_words(&ClashRule { kind: ClashKind::Hard, ..rule.clone() }, l)
+    }
+}
+
+/// What a clash test looks for, in one line: between what, and when it is a clash.
+fn test_says(rule: &ClashRule, l: Language) -> String {
+    let n = |v: f32| v.to_string();
+    let when = match rule.kind {
+        ClashKind::Hard => format!("{} {} mm {}", l.text("meer dan", "more than"), n(rule.tolerance_mm), l.text("in elkaar", "into each other")),
+        ClashKind::Clearance => format!("{} {} mm {}", l.text("minder dan", "less than"), n(rule.clearance_mm), l.text("ertussen", "apart")),
+        ClashKind::Above => format!("{} {} mm {}", l.text("binnen", "within"), n(rule.clearance_mm), l.text("erboven", "above it")),
+        ClashKind::Sight => format!("{} {} m", l.text("niet te zien vanaf", "out of sight from"), n(rule.sight_m)),
+        ClashKind::Frame => format!("{} {} mm", l.text("geen staal binnen", "no steel within"), n(rule.frame_reach_mm)),
+        ClashKind::Measure | ClashKind::Must => {
+            let mut said = crate::collab::measure::measure_name(rule.measure, l == Language::Dutch).to_string();
+            for (bound, words) in [(rule.bound_min, l.text("minstens", "at least")), (rule.bound_max, l.text("hooguit", "at most"))] {
+                if bound > 0.0 {
+                    said += &format!(" {words} {} {}", n(bound), rule.measure.unit());
+                }
+            }
+            said.trim_end().to_string()
+        }
+    };
+    let mut says = format!("{} · {when}", sides_words(rule, l));
+    if rule.between_models {
+        says += l.text(" · tussen modellen", " · between models");
+    }
+    says
 }
 
 #[easy_ext::ext(StateExt)]
 pub impl State {
+    /// Whether the rule set at place `k` goes by its tests among the clash tests: it is one of
+    /// the app's own that is named after the checks it holds as well.
+    fn named_by_tests(&self, k: usize) -> bool {
+        self.rule_sets.get(k).is_some_and(|set| set.clashes.iter().any(is_clash) && self.built_in_sets.iter().any(|b| b.name == set.name && asks_checks(b)))
+    }
+
+    /// What the rule set at place `k` is called among the clash tests.
+    fn clash_set_name(&self, k: usize) -> String {
+        let Some(set) = self.rule_sets.get(k) else { return String::new() };
+        if self.named_by_tests(k) {
+            set.clashes.iter().filter(|r| is_clash(r)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")
+        } else {
+            set.name.clone()
+        }
+    }
+
+    /// What the clash tests of the rule set at place `k` look for, in a line under its name.
+    fn clash_set_says(&self, k: usize) -> String {
+        let l = self.language;
+        let Some(set) = self.rule_sets.get(k) else { return String::new() };
+        let tests: Vec<&ClashRule> = set.clashes.iter().filter(|r| is_clash(r)).collect();
+        match tests[..] {
+            [test] if set.matrix.is_empty() => test_says(test, l),
+            _ if Some(k) == self.custom_set => l.text("Je eigen clashtests.", "Your own clash tests.").to_string(),
+            _ if self.named_by_tests(k) => format!("{} {}", tests.len(), l.text("tests", "tests")),
+            _ => set.description.clone(),
+        }
+    }
+
+    /// The tests of the checks ticked that look at the elements as they are drawn (escape route
+    /// signs in sight, steel around frames), each named after its rule set as well when that is
+    /// called otherwise.
+    fn element_tests(&self) -> Vec<ClashRule> {
+        let sets = self.check_set_places().into_iter().filter_map(|k| self.rule_sets.get(k));
+        sets.flat_map(|set| {
+            set.clashes.iter().filter(|r| r.on && !is_clash(r)).map(|r| ClashRule { name: if r.name == set.name { r.name.clone() } else { format!("{} · {}", set.name, r.name) }, ..r.clone() })
+        })
+        .collect()
+    }
+
+    /// The names that were not typed by anyone: those a test has by itself, and those of the
+    /// tests the app comes with. A test keeps any other name when what it takes changes.
+    fn nobody_named(&self, rule: &ClashRule) -> bool {
+        rule.name.trim().is_empty() || rule.name == auto_name(rule, self.language) || self.built_in_sets.iter().flat_map(|s| &s.clashes).any(|r| r.name == rule.name)
+    }
+
     /// Pictures are being taken, for a report or for issues made of clashes.
     fn picturing(&self) -> bool {
         self.report_job.is_some() || self.clash_shot_back.is_some()
@@ -173,6 +284,11 @@ pub impl State {
                 }
             }
         }
+        // the tests that are checks go with the checks ticked, not with the clash tests
+        if checks != [self.rule_set] || clashes != [self.rule_set] {
+            all.clashes.retain(is_clash);
+            all.clashes.extend(checks.iter().filter_map(|&k| self.rule_sets.get(k)).flat_map(|set| set.clashes.iter().filter(|r| !is_clash(r)).cloned()));
+        }
         if names != [self.rule_set] && !names.is_empty() {
             all.name = names.iter().filter_map(|&k| self.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(" + ");
             if names.len() > 1 {
@@ -187,8 +303,6 @@ pub impl State {
     fn rules_to_save(&self) -> Option<RuleSet> {
         if self.show_clash_advanced {
             self.rules().cloned()
-        } else if self.show_advanced && self.edit_set.is_some() {
-            self.custom_rules().cloned()
         } else {
             self.rules_together()
         }
@@ -258,10 +372,10 @@ pub impl State {
         Some((base, rooms))
     }
 
-    /// The rule set the advanced checks change: the one they were opened on, else one's own
-    /// (Custom): its place, made the first time it is asked for, with nothing in it yet.
+    /// One's own rule set (Custom), which the advanced settings change: its place, made the
+    /// first time it is asked for, with nothing in it yet.
     fn custom(&mut self) -> usize {
-        if let Some(k) = self.edit_set.or(self.custom_set).filter(|&k| k < self.rule_sets.len()) {
+        if let Some(k) = self.custom_set.filter(|&k| k < self.rule_sets.len()) {
             return k;
         }
         let dutch = self.language == Language::Dutch;
@@ -283,14 +397,14 @@ pub impl State {
         &mut self.rule_sets[k]
     }
 
-    /// The rule set the advanced checks change, when it was made.
+    /// One's own rule set, when it was made.
     fn custom_rules(&self) -> Option<&RuleSet> {
-        self.edit_set.or(self.custom_set).and_then(|k| self.rule_sets.get(k))
+        self.custom_set.and_then(|k| self.rule_sets.get(k))
     }
 
-    /// Ticks the set the advanced checks changed among the checks, when it asks anything.
+    /// Ticks one's own set among the checks, when it asks anything.
     fn tick_custom(&mut self) {
-        let Some(k) = self.edit_set.or(self.custom_set) else { return };
+        let Some(k) = self.custom_set else { return };
         if self.rule_sets.get(k).is_some_and(asks_checks) {
             let mut ticked = self.check_set_places();
             if !ticked.contains(&k) {
@@ -372,11 +486,6 @@ pub impl State {
         if who != self.filter_people {
             self.filter_people = who;
         }
-        // (to choose for the clash tests: not the IDS files, which hold none)
-        let names: Vec<Choice> = self.rule_sets.iter().enumerate().filter(|(k, _)| !self.loaded_ids.contains(k)).map(|(k, r)| Choice(k, r.name.clone())).collect();
-        if names != self.rule_names {
-            self.rule_names = names;
-        }
         let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure | ClashKind::Must => 0.0 }).collect()).unwrap_or_default();
         // what is typed stays as typed while it says the same amount
         let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
@@ -444,7 +553,6 @@ pub impl State {
         self.clash = None;
         self.open_group = None;
         self.open_test = None;
-        self.clash_tiles.clear();
         self.clash_shown = None;
         self.clash_shot_back = None;
         self.resolved.clear();
@@ -691,8 +799,19 @@ mod tests {
         use crate::collab::frame::{BOTTOM, LEFT, RIGHT, TOP};
         assert_eq!(found.iter().map(|c| (c.a, c.b, c.kind, c.distance as u8)).collect::<Vec<_>>(), [(2, 1, Kind::Unframed, BOTTOM), (6, 1, Kind::Unframed, LEFT | RIGHT | TOP)], "{found:?}");
         // all walls: the window in brickwork lacks everything
-        let all = ClashRule { frame_walls: String::new(), ..rule };
+        let all = ClashRule { frame_walls: String::new(), ..rule.clone() };
         assert_eq!(run_clashes(&model, &models, &[all], &AtomicBool::new(false)).len(), 3);
+        // it is no clash but a check: a rule of the model's report, with what is missing
+        let set = RuleSet { name: "Frames".into(), model_checks: false, clashes: vec![rule.clone()], ..RuleSet::default() };
+        assert!(asks_checks(&set) && !asks_clashes(&set));
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let mut checked = Vec::new();
+        app.element_checks(vec![rule]).add_to(&mut checked, &AtomicBool::new(false));
+        let report = checked[0].report.as_ref().unwrap();
+        let spec = &report.specifications[0];
+        assert_eq!((spec.name.as_str(), spec.failed_count, spec.applicable_count, spec.status), ("frames", 2, spec.passed_count + 2, ValidationStatus::Failed));
+        assert_eq!(spec.findings.iter().map(|f| f.express_id).collect::<Vec<_>>(), [2, 6]);
     }
 
     #[test]

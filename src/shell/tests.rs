@@ -1707,6 +1707,7 @@ fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
         for width in [1280.0, 900.0] {
             let mut app = App::default();
             let _ = app.collab_update(Event::Tab(Tab::Clashes));
+            let _ = app.collab_update(Event::ShowClashAdvanced(true));
             let _ = app.collab_update(Event::AddClashRule);
             let mut studio = Studio::new(app);
             studio.prefs.language = language;

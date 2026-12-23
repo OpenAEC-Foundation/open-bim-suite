@@ -199,8 +199,6 @@ pub struct State {
     /// in bytes, the picture small (for the list) and whole. Drawing a list must not unpack its
     /// pictures again every frame.
     pub pictures: HashMap<(String, usize), (iced::widget::image::Handle, iced::widget::image::Handle)>,
-    /// What the clashes looked at look like, by the key of each: the tiles of the list.
-    pub clash_tiles: HashMap<String, iced::widget::image::Handle>,
     /// Where the issues were read from or last saved.
     pub issues_path: Option<PathBuf>,
     pub issues_changed: bool,
@@ -213,8 +211,6 @@ pub struct State {
     pub rule_set: usize,
     /// The rule sets the app comes with, as they came: to tell which were changed since.
     pub built_in_sets: Vec<RuleSet>,
-    /// The rule set the advanced checks change, when it is not one's own (Custom).
-    pub edit_set: Option<usize>,
     /// The rule sets whose checks run together, by place in `rule_sets`, and whether they were
     /// ticked by hand (until then: the one in use).
     pub check_sets: Vec<usize>,
@@ -276,6 +272,11 @@ pub struct State {
     pub show_clash_advanced: bool,
     pub clash_edit: usize,
     pub clash_before: Option<ClashBefore>,
+    /// In those settings: the test opened, whether what narrows it down shows, and whether the
+    /// matrix of disciplines shows.
+    pub clash_rule_open: Option<usize>,
+    pub clash_rule_more: bool,
+    pub clash_matrix_open: bool,
     /// In the list of clashes: the test opened, the rule sets folded away, the page of the
     /// test's groups and of the open group's clashes, and whether the earlier runs show.
     pub open_test: Option<String>,
@@ -334,6 +335,9 @@ pub struct State {
     pub show_resolved: bool,
     pub compared: bool,
     pub partial_run: bool,
+    /// The elements of the clash or the finding picked, and whether each is the second of a
+    /// clash: drawn wholly in soft red (the second blue) as long as they are what is selected.
+    pub pointed: Vec<(u64, bool)>,
     /// The clashing elements a picture shows: the first of each clash and the second.
     pub clash_shown: Option<(std::collections::HashSet<u64>, std::collections::HashSet<u64>)>,
     /// With them: the elements near enough to show as their surroundings, and the element most
@@ -354,9 +358,6 @@ pub struct State {
     pub bounds: Vec<[String; 2]>,
     /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
     pub matrix_amount: String,
-    /// The column of the matrix picked (by its discipline), and its width as typed.
-    pub matrix_column: Option<usize>,
-    pub matrix_column_width: String,
     pub groupings: Vec<GroupChoice>,
     pub checking: bool,
     pub show_check_settings: bool,
@@ -399,7 +400,6 @@ pub struct State {
     pub only_failed: bool,
     /// What the lists to choose from offer, in the language of the interface, and the amounts of
     /// the clash tests as typed: the panel shows them as they are kept here.
-    pub rule_names: Vec<Choice>,
     pub statuses: Vec<Label>,
     pub priorities: Vec<Label>,
     pub amounts: Vec<String>,
@@ -444,7 +444,6 @@ impl Default for State {
         State {
             packages: Default::default(),
             pictures: HashMap::new(),
-            clash_tiles: HashMap::new(),
             tab: Tab::default(),
             issues: Issues::new(),
             issues_path: None,
@@ -455,7 +454,6 @@ impl Default for State {
             rule_sets: Vec::new(),
             rule_set: 0,
             built_in_sets: Vec::new(),
-            edit_set: None,
             check_sets: Vec::new(),
             check_sets_ticked: false,
             custom_before: None,
@@ -488,6 +486,9 @@ impl Default for State {
             show_clash_advanced: false,
             clash_edit: 0,
             clash_before: None,
+            clash_rule_open: None,
+            clash_rule_more: false,
+            clash_matrix_open: false,
             open_test: None,
             folded_clash_sets: Default::default(),
             clash_page: 0,
@@ -496,8 +497,6 @@ impl Default for State {
             show_advanced: false,
             open_group: None,
             matrix_amount: String::new(),
-            matrix_column: None,
-            matrix_column_width: String::new(),
             inform: Default::default(),
             views: Default::default(),
             classify: Default::default(),
@@ -530,6 +529,7 @@ impl Default for State {
             show_resolved: false,
             compared: false,
             partial_run: false,
+            pointed: Vec::new(),
             clash_shown: None,
             clash_near: Default::default(),
             clash_shared: None,
@@ -565,7 +565,6 @@ impl Default for State {
             isolate: false,
             on_click: Default::default(),
             only_failed: true,
-            rule_names: Vec::new(),
             statuses: Vec::new(),
             priorities: Vec::new(),
             amounts: Vec::new(),
@@ -637,8 +636,6 @@ pub enum Event {
     Shot(Arc<iced::window::Screenshot>),
     /// The picture of the clashes of an issue made of them.
     ClashShot(Arc<iced::window::Screenshot>),
-    /// The window as it shows the clash of this key, for its tile in the list.
-    ClashTile(String, Arc<iced::window::Screenshot>),
     Title(String),
     Description(String),
     Status(&'static str),
@@ -813,6 +810,15 @@ pub enum Event {
     ShowClashAdvanced(bool),
     /// Those closed without keeping what was changed in them.
     DropClashAdvanced,
+    /// Those shown on the clash tests of the rule set at a place, instead of on one's own.
+    EditClashSet(usize),
+    /// In those: a test opened, or none; what narrows it down shown or folded away; the matrix
+    /// of disciplines shown or folded away.
+    ClashRuleOpen(Option<usize>),
+    ClashRuleMore(bool),
+    ClashMatrixOpen(bool),
+    /// What a clash test is called, as typed.
+    ClashName(usize, String),
     /// A rule set ticked (true) or not among the clash tests that run together.
     ClashSet(usize, bool),
     /// The list of clash tests to tick opened (true) or closed.
@@ -830,10 +836,6 @@ pub enum Event {
     ClashGroupPage(usize),
     /// The earlier clash runs shown or folded away.
     ShowRuns(bool),
-    /// The advanced settings of the checks opened on the rule set at a place, to change it.
-    EditSet(usize),
-    /// An IDS file (by its place) taken out of the rule set the advanced checks change.
-    DropIds(usize),
     /// The advanced settings of the checks shown (true) or folded away.
     ShowAdvanced(bool),
     /// The advanced settings closed without keeping what was changed in them.
@@ -862,12 +864,6 @@ pub enum Event {
     RemoveDiscipline(usize),
     DisciplineName(usize, String),
     DisciplineSide(usize, Side),
-    /// The column of the matrix (by its discipline) picked to move or widen, or none.
-    MatrixColumnPick(Option<usize>),
-    /// The picked column one place to the left (-1) or right (1).
-    MatrixColumnMove(i32),
-    /// The width of the picked column, as typed.
-    MatrixColumnWidth(String),
     MatrixAmount(String),
     MatrixBetween(bool),
     Cancel,

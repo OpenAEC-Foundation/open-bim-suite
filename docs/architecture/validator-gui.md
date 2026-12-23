@@ -67,13 +67,17 @@ and `value`. Indices can change when a panel opens or a list is reordered.
 Include the exact `name` with an `index` to reject a stale index if its label changes.
 
 ```json
-{"name":"Rule set"}
-{"name":"Rule set","option_index":1,"dry_run":true}
-{"name":"Rule set","option":"NL BIM Basis ILS"}
+{"name":"Group clashes"}
+{"name":"Group clashes","option_index":1,"dry_run":true}
+{"name":"Structure against services Rule kind","option":"Clearance"}
 ```
 
-The Validator's rule set menu is in the pop-up that **Advanced** opens on the
-Clashes tab. Press that link first.
+The menu with the kind of a clash test is in the pop-up that **Edit** beside a
+ticked test opens in the list of the Clashes tab, or **Advanced** for one's own
+tests. Press that first. Clashes holds what crosses, comes too near or lies
+above something else. Tests on single elements (escape route signs in sight,
+steel around frames, a size, something that has to be inside) run with the
+checks of the rule set they are in.
 
 The widget operation selects through the same callback that the open menu
 uses. The native popup itself is not opened. A dry run captures messages on

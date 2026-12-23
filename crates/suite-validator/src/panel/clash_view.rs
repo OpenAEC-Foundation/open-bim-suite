@@ -2,7 +2,7 @@
 //! tests, the buttons that look for them, and what was found under them, scrolling by itself.
 //! The tests themselves are set in a pop-up.
 
-use super::view::{advanced_link, pill, raised, sized_button, KindChoice, GAP, KIND_CHOICES_EN, KIND_CHOICES_NL};
+use super::view::{advanced_link, pick, pill, raised, sized_button, KindChoice, GAP, KIND_CHOICES_EN, KIND_CHOICES_NL};
 use super::*;
 use crate::ext::validator::*;
 use iced::advanced::widget::operation::{scrollable::scroll_to, Operation, Outcome, Scrollable};
@@ -19,6 +19,20 @@ const SEMIBOLD: iced::Font = iced::Font { weight: iced::font::Weight::Semibold, 
 
 /// Names of elements have words longer than the panel is wide.
 const ANYWHERE: iced::widget::text::Wrapping = iced::widget::text::Wrapping::WordOrGlyph;
+
+/// How wide the names of the fields of a clash test are, so the fields stand in one column.
+const NAMES: f32 = 120.0;
+
+/// A tick whose name (made here) ticks it as well.
+fn tick<'a>(look: Look, name: String, on: bool, event: Event) -> iced::widget::Row<'a, Message> {
+    let press = go(event.clone());
+    row![
+        named(w::checkbox(look, "", on, Some(move |_| go(event.clone()))), Node::new(Role::CheckBox, name.clone()).checked(on)),
+        button(w::body(look, name)).width(Length::Fill).padding(0).style(|_, _| iced::widget::button::Style { background: None, ..Default::default() }).on_press(press),
+    ]
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+}
 
 /// Scrolls the list of clashes to the one picked, when it is not in view.
 pub(super) fn show_picked() -> Task<Message> {
@@ -88,6 +102,56 @@ fn says(clash: &ClashRow, l: Language) -> (String, Tone) {
     }
 }
 
+/// A clash in a word or a number, for the right end of its row.
+fn short(clash: &ClashRow, l: Language) -> String {
+    let what = match clash.decision {
+        Decision::Accepted => l.text("akkoord", "accepted").to_string(),
+        Decision::Rejected => l.text("afgewezen", "rejected").to_string(),
+        Decision::Open if clash.copy => l.text("dubbel", "double").to_string(),
+        Decision::Open => match clash.kind {
+            Kind::Crossing | Kind::Near | Kind::Above => format!("{} mm", (clash.distance * 1000.0).round()),
+            Kind::Inside => l.text("erin", "inside").to_string(),
+            Kind::Hidden => format!("{:.0}%", clash.distance * 100.0),
+            Kind::Measured(m) | Kind::Counted(m) => crate::collab::measure::value_text(m, clash.distance),
+            Kind::Unframed => says(clash, l).0,
+        },
+    };
+    if clash.fresh && clash.decision == Decision::Open { format!("{} · {what}", l.text("nieuw", "new")) } else { what }
+}
+
+/// An element's name as one reads it, and beside it what it is and its number: of Revit's
+/// `Floor:Concrete 280:1823544 (IfcSlab)` it is `Concrete 280`, a floor, 1823544.
+fn bare_name(full: &str, l: Language) -> (String, String) {
+    let (name, class) = match full.rsplit_once(" (").and_then(|(name, class)| Some((name, class.strip_suffix(')')?))) {
+        Some((name, class)) if class.starts_with("Ifc") => (name, class),
+        _ => (full, ""),
+    };
+    let (name, number) = match name.rsplit_once(':') {
+        Some((name, number)) if !name.is_empty() && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => (name, number),
+        _ => (name, ""),
+    };
+    // the family a wall, floor or roof always is of says nothing
+    const SYSTEM: [&str; 14] = ["Floor", "Basic Wall", "Curtain Wall", "Basic Roof", "Basic Ceiling", "Compound Ceiling", "Wall Foundation", "Foundation Slab", "Vloer", "Basiswand", "Basisdak", "Vliesgevel", "Basisplafond", "Samengesteld plafond"];
+    let name = match name.split_once(':') {
+        Some((family, kind)) if SYSTEM.contains(&family.trim()) && !kind.trim().is_empty() => kind.trim(),
+        _ => name.trim(),
+    };
+    let what = crate::clash_words::class_word(class, l).unwrap_or(class.trim_start_matches("Ifc"));
+    (name.to_string(), [what, number].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))
+}
+
+/// A dot in a colour.
+fn dot<'a>(color: iced::Color, size: f32) -> Element<'a, Message> {
+    container(Space::new().width(size).height(size))
+        .style(move |_| container::Style { background: Some(color.into()), border: iced::Border { radius: (size / 2.0).into(), ..iced::Border::default() }, ..container::Style::default() })
+        .into()
+}
+
+/// The colour of words that say how bad it is; warnings in the orange of the pills.
+fn tone_ink(tone: Tone, look: Look) -> iced::Color {
+    if tone == Tone::Warning { iced::Color::from_rgb8(0xF9, 0x73, 0x16) } else { tone.color(look) }
+}
+
 /// Of a test's clashes: how many there are, how many are not accepted, and how bad those are.
 #[derive(Default, Clone, Copy)]
 struct Tally {
@@ -146,173 +210,283 @@ pub impl App {
         list.push(w::divider(look)).push(self.clash_results(look, l)).height(Length::Fill).into()
     }
 
-    /// The clash tests to run: the rule sets that hold any, each with a tick, what it looks for
-    /// and, ticked, its tests to tick one by one.
+    /// The clash tests to run, each by what it looks for, with a tick: a test, or a few that go
+    /// together, ticked one by one. A ticked one can be changed.
     fn clash_picker<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
         let ticked = state.clash_set_places();
         let mut sets = column![].spacing(GAP);
         for (k, set) in state.rule_sets.iter().enumerate().filter(|(_, set)| asks_clashes(set)) {
             let on = ticked.contains(&k);
-            let mut under = column![w::secondary(look, set.description.clone())].spacing(4);
-            let tests = set.clashes.len() + set.class_matrix.len();
-            if on && (tests > 1 || !set.matrix.is_empty() || set.clashes.iter().any(|r| !r.on)) {
-                for (n, rule) in set.clashes.iter().enumerate() {
-                    under = under.push(w::checkbox(look, &rule.name, rule.on, Some(move |on| go(Event::ClashTestOn(k, n, on)))));
-                }
-                for (n, pair) in set.class_matrix.iter().enumerate() {
-                    let n = set.clashes.len() + n;
-                    let name = pair.name();
-                    let tick = named(w::checkbox(look, "", pair.on, Some(move |on| go(Event::ClashTestOn(k, n, on)))), Node::new(Role::CheckBox, name.clone()).checked(pair.on));
-                    under = under.push(row![tick, w::body(look, name)].spacing(2).align_y(Alignment::Center));
+            let mut under = column![w::secondary(look, state.clash_set_says(k))].spacing(4);
+            // (by their place in the rule set, which may hold tests that are checks)
+            let own = set.clashes.iter().enumerate().filter(|(_, r)| is_clash(r)).map(|(n, r)| (n, r.name.clone(), r.on));
+            let tests: Vec<(usize, String, bool)> = own.chain(set.class_matrix.iter().enumerate().map(|(n, p)| (set.clashes.len() + n, p.name(), p.on))).collect();
+            if on && (tests.len() > 1 || !set.matrix.is_empty() || tests.iter().any(|t| !t.2)) {
+                for (n, name, on) in tests {
+                    under = under.push(tick(look, name, on, Event::ClashTestOn(k, n, !on)));
                 }
                 if !set.matrix.is_empty() {
                     let pairs = set.matrix.iter().map(|[a, b]| if a == b { a.clone() } else { format!("{a} × {b}") }).collect::<Vec<_>>().join(", ");
-                    under = under.push(w::secondary(look, format!("{}: {pairs}", l.text("Disciplinematrix", "Discipline matrix"))));
+                    under = under.push(w::secondary(look, format!("{}: {pairs}", l.text("Per discipline", "By discipline"))));
                 }
             }
-            sets = sets.push(column![w::checkbox(look, &set.name, on, Some(move |on| go(Event::ClashSet(k, on)))), container(under).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO })].spacing(2));
+            let edit = on.then(|| w::button(look, l.text("Aanpassen", "Edit"), K::Quiet, D::Compact, None, (!state.running).then(|| go(Event::EditClashSet(k)))));
+            sets = sets.push(
+                column![
+                    row![tick(look, state.clash_set_name(k), on, Event::ClashSet(k, !on))].push(edit).spacing(6).align_y(Alignment::Center),
+                    container(under).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }),
+                ]
+                .spacing(2),
+            );
         }
-        self.set_picker(look, l.text("Clashtests", "Clash tests"), l.text("Kies clashtests", "Choose clash tests"), &ticked, state.clash_sets_open, Event::ClashSetsOpen, sets)
+        let names = ticked.iter().map(|&k| state.clash_set_name(k)).collect::<Vec<_>>().join(", ");
+        self.set_picker(look, l.text("Clashtests", "Clash tests"), l.text("Kies clashtests", "Choose clash tests"), names, state.clash_sets_open, Event::ClashSetsOpen, sets)
     }
 
-    /// The advanced settings of the clash tests, in a pop-up: the tests of a rule set with all
-    /// they ask, its matrix of disciplines, and the rule set itself to open and to keep.
+    /// The advanced settings of the clash tests, in a pop-up, as those of the checks: one's own
+    /// tests, or (opened with Edit) the tests of the one that is changed. Each test is a line
+    /// that opens into what it asks; under them the disciplines against each other.
     fn clash_advanced<'a>(&'a self, look: Look, l: Language, close_icon: &'static str) -> Element<'a, Message> {
         let state = &self.collab;
-        let c = look.color;
-        let mut list = column![self.collab_rule_set(look, l)].spacing(GAP);
-        if let Some(notice) = self.collab_notice(look, l) {
-            list = list.push(notice);
-        }
-        list = list.push(w::divider(look)).push(
-            row![w::mono_label(look, l.text("Clashtests", "Clash tests")).width(Length::Fill), w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule)))]
+        let own = Some(state.clash_edit) == state.custom_set;
+        let mut list = column![].spacing(GAP);
+        list = list.push(if own {
+            column![w::secondary(look, l.text(
+                "Maak hier je eigen clashtests. Ze staan daarna samen als Aangepast in de lijst Clashtests.",
+                "Make your own clash tests here. They are then in the Clash tests list, together as Custom.",
+            ))]
+        } else {
+            column![w::heading(look, state.clash_set_name(state.clash_edit), 14.0), w::secondary(look, l.text("Je past deze clashtest zelf aan.", "You are changing this clash test itself."))].spacing(2)
+        });
+        list = list.push(self.collab_notice(look, l));
+        let Some(rules) = state.rules() else { return list.into() };
+        list = list.push(
+            row![w::mono_label(look, l.text("Tests", "Tests")).width(Length::Fill), w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule)))]
                 .spacing(6)
                 .align_y(Alignment::Center),
         );
-        let Some(rules) = state.rules() else { return list.into() };
-        if rules.clashes.is_empty() {
-            list = list.push(w::secondary(look, l.text("Deze regelset heeft nog geen clashtests.", "This rule set has no clash tests yet.")));
+        if !rules.clashes.iter().any(is_clash) {
+            list = list.push(w::secondary(look, l.text(
+                "Nog geen tests. In een test zeg je welke elementen je vergelijkt, en wanneer het een clash is.",
+                "No tests yet. In a test you say which elements to compare, and when it is a clash.",
+            )));
         }
-        for (k, rule) in rules.clashes.iter().enumerate() {
-            list = list.push(container(self.clash_test(look, l, k, rule)).padding(8).width(Length::Fill).style(move |_| container::Style {
-                border: iced::Border { color: c.border, width: 1.0, radius: 6.0.into() },
-                ..Default::default()
-            }));
+        for (k, rule) in rules.clashes.iter().enumerate().filter(|(_, r)| is_clash(r)) {
+            list = list.push(self.clash_test(look, l, k, rule));
         }
-        list = list.push(w::divider(look)).push(self.collab_matrix(look, l)).push(w::divider(look));
-        let again = rules.auto_rerun || state.clash_set_places().iter().any(|&k| state.rule_sets[k].auto_rerun);
-        list = list.push(w::checkbox(look, l.text("Opnieuw zoeken als een model verandert", "Find again when a model changes"), again, Some(|on| go(Event::AutoRerun(on)))));
+        // the disciplines against each other: many tests at once
+        let open = state.clash_matrix_open;
+        let count = (!rules.matrix.is_empty()).then(|| pill(look, rules.matrix.len(), None));
+        list = list.push(w::divider(look)).push(self.clash_fold(look, l.text("Tussen disciplines", "Between disciplines"), open, count, Event::ClashMatrixOpen(!open)));
+        if open {
+            list = list.push(container(self.clash_disciplines(look, l)).padding(iced::Padding { left: 8.0, right: 8.0, ..iced::Padding::ZERO }));
+        }
         let body = scrollable(container(list).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO })).height(Length::Shrink);
+        let again = rules.auto_rerun || state.clash_set_places().iter().any(|&k| state.rule_sets[k].auto_rerun);
+        let again = w::checkbox(look, l.text("Opnieuw zoeken als een model verandert", "Find again when a model changes"), again, Some(|on| go(Event::AutoRerun(on))));
         // Done keeps it, the cross throws what was changed away
         let done = go(Event::ShowClashAdvanced(false));
-        w::dialog(look, l.text("Geavanceerde clashtests", "Advanced clash tests"), close_icon, Some(go(Event::DropClashAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
+        let title = if own { l.text("Eigen clashtests", "Your own clash tests") } else { l.text("Clashtest aanpassen", "Edit clash test") };
+        w::dialog(look, title, close_icon, Some(go(Event::DropClashAdvanced)), container(body).max_height(560).into(), Some(again), vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
     }
 
-    /// Clash test `k` of the rule set being changed, with everything it asks. What only one kind
-    /// of test asks shows for that kind.
+    /// Clash test `k` of the rule set being changed: its name and what it looks for in a line;
+    /// open, a field for each thing it asks, the ones most tests need first.
     fn clash_test<'a>(&'a self, look: Look, l: Language, k: usize, rule: &'a ClashRule) -> Element<'a, Message> {
         let state = &self.collab;
         let p = self.theme.palette();
-        let everything = l.text("alles", "everything");
-        let kinds: &'static [KindChoice] = if l == Language::Dutch { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
-        let label = |words: &'static str| w::secondary(look, words).width(96);
-        let line = |cells: iced::widget::Row<'a, Message>| cells.spacing(4).align_y(Alignment::Center);
-        // each side to choose; one a file set otherwise shows as it is
-        let side = |first: bool| {
-            let now = if first { &rule.a } else { &rule.b };
-            let picked = state.sides.iter().find(|s| &s.selector == now).cloned();
-            let known = picked.is_some();
-            let list: Element<'a, Message> = w::select_named(look, if first { l.text("Eerste groep", "First group") } else { l.text("Tweede groep", "Second group") }, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
-            column![container(list).width(Length::Fill)].push((!known).then(|| w::secondary(look, now.summary(everything)))).spacing(1).width(Length::FillPortion(1))
+        let c = look.color;
+        let open = state.clash_rule_open == Some(k);
+        let card = move |content: Element<'a, Message>| -> Element<'a, Message> {
+            container(content)
+                .padding(4)
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(iced::Background::Color(c.raised)),
+                    border: iced::Border { color: if open { c.accent } else { c.border }, width: 1.0, radius: 6.0.into() },
+                    ..Default::default()
+                })
+                .into()
         };
-        let measuring = matches!(rule.kind, ClashKind::Measure | ClashKind::Must);
-        let kind = named(
-            container(w::select(look, kinds, kinds.iter().find(|c| c.kind == rule.kind).copied(), move |c: KindChoice| go(Event::ClashKindOf(k, c.kind)), D::Compact)).width(Length::FillPortion(1)),
-            Node::new(Role::ComboBox, format!("{} {}", rule.name, l.text("Soort regel", "Rule kind"))).value(kinds.iter().find(|c| c.kind == rule.kind).map_or("", |c| c.label)),
-        );
-        let amount = state.amounts.get(k).map(String::as_str).unwrap_or("");
-        let mut out = column![
-            line(row![
-                container(w::checkbox(look, &rule.name, rule.on, Some(move |on| go(Event::ClashOn(k, on))))).width(Length::Fill),
-                w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveClashRule(k)))),
-            ]),
-            row![side(true), w::secondary(look, "×"), side(false)].spacing(4).align_y(Alignment::Start),
-            // (a test that measures keeps to its bounds, further on)
-            line(row![kind, Space::new().width(Length::Fill)]
-                .push((!measuring).then(|| container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64)))
-                .push((!measuring).then(|| w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" })))),
+        let line = row![
+            text(if open { "▾" } else { "▸" }).size(20).line_height(1.0).color(c.text).width(18),
+            column![text(rule.name.as_str()).size(look.text.body).font(SEMIBOLD).color(c.text), w::secondary(look, test_says(rule, l))].spacing(2).width(Length::Fill),
         ]
-        .spacing(4);
-        if rule.kind == ClashKind::Sight {
-            out = out.push(line(row![
-                label(l.text("Te zien", "To be seen")),
-                container(w::text_field(look, "*exit*, *vlucht*", &rule.sight_names, Some(move |t| go(Event::ClashSightNames(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
-                container(w::text_field(look, "%", state.sight_shares.get(k).map(String::as_str).unwrap_or(""), Some(move |t| go(Event::ClashSightShare(k, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                w::secondary(look, l.text("% zonder zicht", "% out of sight")),
-            ]));
+        .spacing(6);
+        let head = row![
+            container(named(w::checkbox(look, "", rule.on, Some(move |on| go(Event::ClashOn(k, on)))), Node::new(Role::CheckBox, rule.name.clone()).checked(rule.on))).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }),
+            named(
+                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(Event::ClashRuleOpen((!open).then_some(k)))),
+                Node::new(Role::Row, format!("{}: {}", l.text("Test", "Test"), rule.name)).expanded(open),
+            ),
+        ]
+        .align_y(Alignment::Center);
+        if !open {
+            return card(head.into());
         }
-        if rule.kind == ClashKind::Frame {
-            out = out.push(line(row![
-                label(l.text("In wanden", "In walls")),
-                container(w::text_field(look, l.text("alle; bijv. *sandwich*", "all; e.g. *sandwich*"), &rule.frame_walls, Some(move |t| go(Event::ClashFrameWalls(k, t))), D::Compact, None)).width(Length::Fill),
-            ]));
-        }
-        if measuring {
-            // what is measured, and the bounds it keeps to
-            let measure = |words: &'static str, which: Measure| {
-                let active = rule.measure == which;
-                named(button(text(words).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(go(Event::ClashMeasure(k, which))), Node::new(Role::ToggleButton, format!("{} {words}", rule.name)).selected(active))
-            };
-            let bound = |max: bool| state.bounds.get(k).map(|b| b[max as usize].as_str()).unwrap_or("");
+        let field = |name: &'static str, value: Element<'a, Message>| row![w::secondary(look, name).width(NAMES), container(value).width(Length::Fill)].spacing(8).align_y(Alignment::Center);
+        let help = |words: &'static str| container(w::secondary(look, words)).padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO });
+        // each side to choose; one a file set otherwise shows as it is
+        let side = |first: bool| -> Element<'a, Message> {
+            let now = if first { &rule.a } else { &rule.b };
+            let bare = Selector { found_by: String::new(), ..now.clone() };
+            let picked = state.sides.iter().find(|s| s.selector == bare).cloned();
+            let known = picked.is_some();
+            let list = pick(look, if first { l.text("Eerste groep", "First group") } else { l.text("Tweede groep", "Second group") }, state.sides.clone(), picked, move |s: Side| go(Event::ClashSide(k, first, s)));
+            column![list].push((!known).then(|| w::secondary(look, side_words(&bare, l)))).spacing(1).into()
+        };
+        let kinds: &'static [KindChoice] = if l == Language::Dutch { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
+        let kind = pick(look, format!("{} {}", rule.name, l.text("Soort regel", "Rule kind")), kinds.to_vec(), kinds.iter().find(|c| c.kind == rule.kind).copied(), move |c: KindChoice| go(Event::ClashKindOf(k, c.kind)));
+        let means = match rule.kind {
+            ClashKind::Clearance => l.text("Er zit te weinig ruimte tussen de elementen.", "There is too little space between the elements."),
+            ClashKind::Above => l.text("Het ene element ligt vlak boven het andere.", "One element lies just above the other."),
+            _ => l.text("De elementen gaan door elkaar heen.", "The elements go through each other."),
+        };
+        // between what, and when it is a clash
+        let (first, second, when, words) = match rule.kind {
+            ClashKind::Clearance => (l.text("Tussen", "Between"), l.text("en", "and"), l.text("Nodig", "Needed"), l.text("mm ertussen", "mm in between")),
+            ClashKind::Above => (l.text("Wat erboven ligt", "What lies above"), l.text("Wat eronder ligt", "What lies below"), l.text("Binnen", "Within"), l.text("mm erboven", "mm above it")),
+            _ => (l.text("Tussen", "Between"), l.text("en", "and"), l.text("Toegestaan", "Allowed"), l.text("mm in elkaar", "mm into each other")),
+        };
+        let typed = state.amounts.get(k).map(String::as_str).unwrap_or("");
+        let mut out = column![
+            field(l.text("Naam", "Name"), w::text_field(look, l.text("Naam van de test", "Name of the test"), &rule.name, Some(move |t| go(Event::ClashName(k, t))), D::Compact, None)),
+            field(l.text("Soort", "Type"), kind),
+            help(means),
+            field(first, side(true)),
+            field(second, side(false)),
+            field(when, row![container(w::text_field(look, "", typed, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64), w::secondary(look, words)].spacing(6).align_y(Alignment::Center).into()),
+        ]
+        .spacing(6);
+        out = out.push(
+            container(named(
+                w::checkbox(look, l.text("Alleen tussen verschillende modellen", "Only between different models"), rule.between_models, Some(move |on| go(Event::ClashBetween(k, on)))),
+                Node::new(Role::CheckBox, format!("{} {}", rule.name, l.text("Alleen tussen modellen", "Only between models"))).checked(rule.between_models),
+            ))
+            .padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO }),
+        );
+        // what few tests need lies folded away, with how much of it is filled in
+        let used = [!rule.storeys.trim().is_empty(), !rule.property.trim().is_empty(), !rule.except.trim().is_empty(), !rule.a.found_by.trim().is_empty() || !rule.b.found_by.trim().is_empty(), !rule.pair_tolerances.trim().is_empty()].into_iter().filter(|u| *u).count();
+        let more = state.clash_rule_more;
+        out = out.push(self.clash_fold(look, l.text("Verder beperken", "Narrow it down"), more, (used > 0).then(|| pill(look, used, None)), Event::ClashRuleMore(!more)));
+        if more {
             out = out
-                .push(line(
+                .push(field(l.text("Bouwlagen", "Storeys"), w::text_field(look, l.text("alle; bijv. 00*, 01*", "all; e.g. 00*, 01*"), &rule.storeys, Some(move |t| go(Event::ClashStoreys(k, t))), D::Compact, None)))
+                .push(field(
+                    l.text("Eigenschap", "Property"),
                     row![
-                        label(l.text("Maat", "Measure")),
-                        measure(l.text("Inhoud", "Volume"), Measure::Volume),
-                        measure(l.text("Oppervlak", "Area"), Measure::Area),
-                        measure(l.text("Hoogte", "Height"), Measure::Height),
+                        container(w::text_field(look, l.text("naam, bijv. LoadBearing", "name, e.g. LoadBearing"), &rule.property, Some(move |t| go(Event::ClashProperty(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
+                        w::secondary(look, "="),
+                        container(w::text_field(look, l.text("waarde of *", "value or *"), &rule.value, Some(move |t| go(Event::ClashValue(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
                     ]
-                    .push((rule.kind == ClashKind::Must).then(|| measure(l.text("Aantal", "Count"), Measure::Count))),
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .into(),
                 ))
-                .push(line(row![
-                    label(l.text("Grenzen", "Bounds")),
-                    container(w::text_field(look, l.text("minstens", "at least"), bound(false), Some(move |t| go(Event::ClashBound(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                    container(w::text_field(look, l.text("hooguit", "at most"), bound(true), Some(move |t| go(Event::ClashBound(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
-                    w::secondary(look, rule.measure.unit()),
-                ]));
+                .push(field(l.text("Behalve", "Except"), w::text_field(look, "class:IfcWall* & !name:*buiten*; layer:Temp*", &rule.except, Some(move |t| go(Event::ClashExcept(k, t))), D::Compact, None)))
+                .push(help(l.text("Wat je overslaat, op class, name of layer. & is en, ; is of, ! is niet.", "What to skip, by class, name or layer. & is and, ; is or, ! is not.")));
+            if rule.kind == ClashKind::Hard || !rule.pair_tolerances.trim().is_empty() {
+                out = out
+                    .push(field(l.text("Per soort", "By kind"), w::text_field(look, "IfcPipe* x IfcWall* = 25; …", &rule.pair_tolerances, Some(move |t| go(Event::ClashPairs(k, t))), D::Compact, None)))
+                    .push(help(l.text("Hoeveel mm twee soorten elementen in elkaar mogen.", "How many mm two kinds of elements may go into each other.")));
+            }
+            // a side can take only what an earlier test found
+            let earlier: Vec<Choice> = std::iter::once(Choice(0, l.text("Alles", "Everything").to_string()))
+                .chain(state.rules().into_iter().flat_map(|r| r.clashes.iter().take(k)).enumerate().map(|(n, r)| Choice(n + 1, r.name.clone())))
+                .collect();
+            for first in [true, false] {
+                let now = if first { &rule.a.found_by } else { &rule.b.found_by };
+                if earlier.len() < 2 && now.is_empty() {
+                    continue;
+                }
+                let picked = if now.is_empty() { earlier.first() } else { earlier.iter().skip(1).find(|c| &c.1 == now) }.cloned();
+                let gone = picked.is_none().then(|| w::secondary(look, now.clone()));
+                let label = if first { l.text("Eerste groep uit", "First group from") } else { l.text("Tweede groep uit", "Second group from") };
+                let list = pick(look, label, earlier.clone(), picked, move |c: Choice| go(Event::ClashFoundBy(k, first, if c.0 == 0 { String::new() } else { c.1 })));
+                out = out.push(field(label, column![list].push(gone).spacing(1).into()));
+            }
+            if earlier.len() > 1 {
+                out = out.push(help(l.text("Neem alleen elementen die een eerdere test al vond.", "Take only elements that an earlier test found.")));
+            }
         }
-        out.push(named(
-            w::checkbox(look, l.text("Alleen tussen modellen", "Only between models"), rule.between_models, Some(move |on| go(Event::ClashBetween(k, on)))),
-            Node::new(Role::CheckBox, format!("{} {}", rule.name, l.text("Alleen tussen modellen", "Only between models"))).checked(rule.between_models),
-        ))
-        .push(line(row![
-            label(l.text("Bouwlagen", "Storeys")),
-            container(w::text_field(look, l.text("alle; bijv. 00*, 01*", "all; e.g. 00*, 01*"), &rule.storeys, Some(move |t| go(Event::ClashStoreys(k, t))), D::Compact, None)).width(Length::Fill),
-        ]))
-        .push(line(row![
-            label(l.text("Eigenschap", "Property")),
-            container(w::text_field(look, l.text("naam, bijv. LoadBearing", "name, e.g. LoadBearing"), &rule.property, Some(move |t| go(Event::ClashProperty(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
-            container(w::text_field(look, l.text("waarde, * voor iets", "value, * for any"), &rule.value, Some(move |t| go(Event::ClashValue(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
-        ]))
-        .push(line(row![
-            label(l.text("Behalve", "Except")),
-            container(w::text_field(look, "class:IfcWall* & !name:*buiten*; layer:Temp*", &rule.except, Some(move |t| go(Event::ClashExcept(k, t))), D::Compact, None)).width(Length::Fill),
-        ]))
-        .push(line(row![
-            label(l.text("Uitkomst van", "Found by")),
-            container(w::text_field(look, l.text("eerste zijde: eerdere test", "first side: earlier test"), &rule.a.found_by, Some(move |t| go(Event::ClashFoundBy(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
-            container(w::text_field(look, l.text("tweede zijde: eerdere test", "second side: earlier test"), &rule.b.found_by, Some(move |t| go(Event::ClashFoundBy(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
-        ]))
-        .push(line(row![
-            label(l.text("Per typepaar", "Per pair of types")),
-            container(w::text_field(look, "IfcPipe* x IfcWall* = 25; …", &rule.pair_tolerances, Some(move |t| go(Event::ClashPairs(k, t))), D::Compact, None)).width(Length::Fill),
-        ]))
+        out = out.push(row![Space::new().width(Length::Fill), w::button(look, l.text("Test verwijderen", "Remove test"), K::Danger, D::Compact, None, Some(go(Event::RemoveClashRule(k))))]);
+        card(column![head, w::divider(look), container(out).padding(iced::Padding { top: 0.0, bottom: 4.0, left: 8.0, right: 8.0 })].spacing(GAP).into())
+    }
+
+    /// The disciplines, each with its elements, and under them which to clash with each other:
+    /// every pair once, in words.
+    fn clash_disciplines<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        /// How wide the button at the end of a discipline is.
+        const REMOVE: f32 = 72.0;
+        let state = &self.collab;
+        let Some(rules) = state.rules() else { return column![].into() };
+        let all = &rules.disciplines;
+        let mut out = column![w::secondary(look, l.text(
+            "Bijvoorbeeld constructie tegen installaties. Zeg welke elementen bij een discipline horen en vink daarna aan wat je met elkaar vergelijkt.",
+            "For example structure against services. Say which elements belong to a discipline, then tick what to compare with each other.",
+        ))]
+        .spacing(6);
+        if !all.is_empty() {
+            out = out.push(
+                row![
+                    w::secondary(look, l.text("Discipline", "Discipline")).width(Length::FillPortion(2)),
+                    w::secondary(look, l.text("Elementen", "Elements")).width(Length::FillPortion(3)),
+                    Space::new().width(REMOVE),
+                ]
+                .spacing(6),
+            );
+        }
+        for (k, d) in all.iter().enumerate() {
+            let picked = state.sides.iter().find(|s| s.selector == d.take).cloned();
+            // elements a file set otherwise show as they are
+            let other = picked.is_none().then(|| w::secondary(look, side_words(&d.take, l)));
+            let elements = pick(look, format!("{} {}", d.name, l.text("Elementen", "Elements")), state.sides.clone(), picked, move |s: Side| go(Event::DisciplineSide(k, s)));
+            out = out.push(
+                row![
+                    container(w::text_field(look, l.text("Naam", "Name"), &d.name, Some(move |t: String| go(Event::DisciplineName(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
+                    column![elements].push(other).spacing(1).width(Length::FillPortion(3)),
+                    container(w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveDiscipline(k))))).align_right(REMOVE),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Start),
+            );
+        }
+        out = out.push(w::button(look, l.text("Discipline toevoegen", "Add discipline"), K::Secondary, D::Compact, None, Some(go(Event::AddDiscipline))));
+        if all.is_empty() {
+            return out.into();
+        }
+        // those between two disciplines first, then each with itself
+        let mut pairs: Vec<(usize, usize)> = (0..all.len()).flat_map(|i| (i + 1..all.len()).map(move |j| (i, j))).collect();
+        pairs.extend((0..all.len()).map(|i| (i, i)));
+        out = out.push(w::mono_label(look, l.text("Vergelijken", "Compare")));
+        for two in pairs.chunks(2) {
+            let mut line = row![].spacing(GAP);
+            for &(i, j) in two {
+                let (a, b) = (&all[i].name, &all[j].name);
+                let name = if i == j { format!("{a} {}", l.text("onderling", "with itself")) } else { format!("{a} × {b}") };
+                line = line.push(tick(look, name, rules.in_matrix(a, b), Event::MatrixCell(j, i)));
+            }
+            out = out.push(line.push((two.len() == 1).then(|| Space::new().width(Length::Fill))));
+        }
+        out.push(
+            row![
+                w::secondary(look, l.text("Toegestaan", "Allowed")).width(NAMES),
+                container(w::text_field(look, "", &state.matrix_amount, Some(|t: String| go(Event::MatrixAmount(t))), D::Compact, None)).width(64),
+                w::secondary(look, l.text("mm in elkaar", "mm into each other")),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .push(
+            container(w::checkbox(look, l.text("Alleen tussen verschillende modellen", "Only between different models"), rules.matrix_between_models, Some(|on| go(Event::MatrixBetween(on)))))
+                .padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO }),
+        )
         .into()
     }
 
     /// What the clash tests found, as the results of the checks: on top how it came out and what
-    /// to make of it, under that the tests of each rule set, a card for each.
+    /// to make of it, under that a card for each test.
     fn clash_results<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
         let p = self.theme.palette();
@@ -322,8 +496,9 @@ pub impl App {
         let grow = w::with_tooltip(look, w::icon_button(look, crate::b2::small(if full { "panel.shrink" } else { "panel.grow" }), 24.0, false, grow_words, Some(go(Event::ResultsFull(!full)))), grow_words, None);
         // how many were decided how, and against the run before
         let count = |d: Decision| state.clashes.iter().filter(|c| c.decision == d).count();
+        let accepted = count(Decision::Accepted);
         let mut summary = row![].spacing(4).align_y(Alignment::Center);
-        for (n, words, tone) in [(count(Decision::Open), l.text("open", "open"), Tone::Error), (count(Decision::Rejected), l.text("afgewezen", "rejected"), Tone::Warning), (count(Decision::Accepted), l.text("akkoord", "accepted"), Tone::Success)] {
+        for (n, words, tone) in [(count(Decision::Open), l.text("open", "open"), Tone::Error), (count(Decision::Rejected), l.text("afgewezen", "rejected"), Tone::Warning), (accepted, l.text("akkoord", "accepted"), Tone::Success)] {
             summary = summary.push((n > 0).then(|| pill(look, format!("{n} {words}"), Some(tone))));
         }
         if state.clashes.is_empty() {
@@ -368,7 +543,7 @@ pub impl App {
             let place = state.clash.map_or(String::new(), |k| format!("{} / ", k + 1));
             head = head.push(
                 row![
-                    container(w::select_named(look, l.text("Clashes groeperen", "Group clashes"), &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(Length::Fill),
+                    container(pick(look, l.text("Clashes groeperen", "Group clashes"), state.groupings.clone(), grouped, |c| go(Event::GroupBy(c)))).width(Length::Fill),
                     w::icon_button(look, crate::b2::small("page.previous"), 16.0, false, l.text("Vorige clash", "Previous clash"), Some(go(Event::Step(-1)))),
                     w::secondary(look, format!("{place}{}", state.clashes.len())),
                     w::icon_button(look, crate::b2::small("page.next"), 16.0, false, l.text("Volgende clash", "Next clash"), Some(go(Event::Step(1)))),
@@ -380,7 +555,8 @@ pub impl App {
                 head = head.push(w::text_field(look, l.text("eigenschap, bijv. Systeem", "property, e.g. System"), &state.group_property, Some(|t| go(Event::GroupProperty(t))), D::Compact, None));
             }
         }
-        head = head.push(w::checkbox(look, l.text("Verberg wat akkoord is", "Hide accepted"), !state.show_accepted, Some(|on: bool| go(Event::ShowAccepted(!on)))));
+        // (nothing accepted yet: nothing to hide)
+        head = head.push((accepted > 0 || !state.show_accepted).then(|| w::checkbox(look, l.text("Verberg wat akkoord is", "Hide accepted"), !state.show_accepted, Some(|on: bool| go(Event::ShowAccepted(!on))))));
 
         // the tests under the rule set they are of, in the order they ran
         let mut tally: HashMap<&str, Tally> = HashMap::new();
@@ -398,14 +574,19 @@ pub impl App {
         let mut list = column![].spacing(GAP);
         for set in state.clash_memory_sets() {
             let tests: Vec<&(String, Vec<Vec<usize>>)> = list_of.iter().filter(|(name, _)| state.clash_test_of(name).0 == set).collect();
-            let Some(name) = state.rule_sets.get(set).map(|r| r.name.as_str()).filter(|_| !tests.is_empty()) else { continue };
-            // the rule set's name folds its tests away, and says how many clashes are not accepted
-            let folded = state.folded_clash_sets.contains(&set);
-            let left: usize = tests.iter().map(|t| of(&t.0).left).sum();
-            let bad = tests.iter().any(|t| of(&t.0).bad);
-            list = list.push(self.clash_fold(look, name, !folded, (left > 0).then(|| pill(look, left, Some(if bad { Tone::Error } else { Tone::Warning }))), Event::ResultsClashSet(set, folded)));
-            if folded {
+            if tests.is_empty() || state.rule_sets.get(set).is_none() {
                 continue;
+            }
+            // tests that go together: their name folds them away, and says how many clashes are
+            // not accepted (a test alone says so itself)
+            if tests.len() > 1 {
+                let folded = state.folded_clash_sets.contains(&set);
+                let left: usize = tests.iter().map(|t| of(&t.0).left).sum();
+                let bad = tests.iter().any(|t| of(&t.0).bad);
+                list = list.push(self.clash_fold(look, &state.clash_set_name(set), !folded, (left > 0).then(|| pill(look, left, Some(if bad { Tone::Error } else { Tone::Warning }))), Event::ResultsClashSet(set, folded)));
+                if folded {
+                    continue;
+                }
             }
             let mut any = false;
             for (test, groups) in tests {
@@ -417,22 +598,26 @@ pub impl App {
                 }
                 any = true;
                 let open = !groups.is_empty() && state.open_test.as_deref() == Some(test.as_str());
+                // how many are left to look at, at the right of the name
                 let (words, tone) = match t {
-                    Tally { total: 0, .. } if elsewhere > 0 => (l.text("geen andere clashes", "no other clashes").to_string(), Tone::Info),
-                    Tally { total: 0, .. } => (l.text("geen clashes", "no clashes").to_string(), Tone::Success),
+                    Tally { total: 0, .. } => (l.text("geen", "none").to_string(), if elsewhere > 0 { Tone::Info } else { Tone::Success }),
                     Tally { left: 0, .. } => (l.text("akkoord", "accepted").to_string(), Tone::Success),
-                    _ => (format!("{} {}", t.left, l.text("niet akkoord", "not accepted")), if t.bad { Tone::Error } else { Tone::Warning }),
+                    _ => (t.left.to_string(), if t.bad { Tone::Error } else { Tone::Warning }),
                 };
-                let said = if t.total == groups.len() || groups.is_empty() { format!("{} {}", t.total, l.text("clashes", "clashes")) } else { format!("{} {} · {} {}", t.total, l.text("clashes", "clashes"), groups.len(), l.text("groepen", "groups")) };
+                // and what more there is to say, quiet under it
                 let mut more = Vec::new();
+                more.extend((t.total > groups.len() && !groups.is_empty()).then(|| format!("{} {}", groups.len(), l.text("groepen", "groups"))));
+                more.extend((t.total > t.left && t.left > 0).then(|| format!("{} {}", t.total - t.left, l.text("akkoord", "accepted"))));
                 more.extend((elsewhere > 0).then(|| format!("{elsewhere} {}", l.text("al gevonden door een test hierboven", "found by a test above already"))));
-                more.extend((!whole).then(|| l.text("Niet alles is bekeken: er waren te veel clashes.", "Not everything was looked at: there were too many clashes.").to_string()));
-                let line = column![w::body(look, test.clone()), row![w::secondary(look, said).width(Length::Fill), pill(look, &words, Some(tone))].spacing(6).align_y(Alignment::Center)].extend(more.into_iter().map(|s| w::secondary(look, s).into())).spacing(2);
+                more.extend((!whole).then(|| l.text("er zijn er meer dan hier staan", "there are more than are listed").to_string()));
+                let line = column![row![text(test.clone()).size(look.text.body).font(SEMIBOLD).color(c.text).width(Length::Fill), pill(look, &words, Some(tone))].spacing(6).align_y(Alignment::Center)]
+                    .push((!more.is_empty()).then(|| w::secondary(look, more.join(" · "))))
+                    .spacing(2);
                 // a test opens only when there is something to show
                 let press = (!groups.is_empty()).then(|| go(Event::OpenTest((!open).then(|| test.clone()))));
                 let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press_maybe(press), Node::new(Role::Row, format!("{}: {test}", l.text("Test", "Test"))).expanded(open).value(words));
                 let inside: Element<'a, Message> = if open {
-                    column![rule, w::divider(look), container(self.clash_groups(look, l, groups)).padding(iced::Padding { bottom: 4.0, left: 6.0, right: 6.0, ..iced::Padding::ZERO })].spacing(GAP).into()
+                    column![rule, w::divider(look), self.clash_groups(look, l, groups)].spacing(4).into()
                 } else {
                     rule
                 };
@@ -479,52 +664,61 @@ pub impl App {
         named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| p.row_button(st)).on_press(go(event)), Node::new(Role::Row, title.to_string()).expanded(open))
     }
 
-    /// The groups of the test opened, a page of them: a clash on its own in a box, a group as a
-    /// line that opens into what is done with all of it and its clashes.
+    /// The groups of the test opened, a page of them: a line for each, with how bad the worst of
+    /// it is as a dot, that opens into what is done with all of it and its clashes. A clash on
+    /// its own has the same line, that opens into that clash.
     fn clash_groups<'a>(&'a self, look: Look, l: Language, groups: &[Vec<usize>]) -> Element<'a, Message> {
         let state = &self.collab;
         let p = self.theme.palette();
         let c = look.color;
-        let small = |s: String| text(s).wrapping(ANYWHERE).size(look.text.label).color(c.text_secondary);
         let page = state.clash_page.min((groups.len().max(1) - 1) / CLASH_PAGE);
-        let mut out = column![].spacing(4);
+        let mut out = column![].spacing(2);
         for visible in groups.iter().skip(page * CLASH_PAGE).take(CLASH_PAGE) {
             let g = state.clashes[visible[0]].group;
             // all of the group, also what is hidden: its rows follow each other
             let first = state.clashes[..visible[0]].iter().rposition(|c| c.group != g).map_or(0, |k| k + 1);
             let rows: Vec<&ClashRow> = state.clashes[first..].iter().take_while(|c| c.group == g).collect();
-            if rows.len() == 1 {
-                out = out.push(self.clash_box(look, l, visible[0]));
-                continue;
-            }
-            // what it shares, how many, the worst of them
+            let single = (rows.len() == 1).then(|| visible[0]);
+            // what goes wrong, under it the element they share (of one clash: its two); at the
+            // right how many
             let open = state.open_group == Some(g);
             let shared = group_title(&rows);
             let (words, priority) = self.clash_words(&rows, l);
-            let title = words.unwrap_or_else(|| shared.clone());
+            let (main, aside) = match rows[..] {
+                [one] if one.a != one.b => (format!("{} × {}", bare_name(&one.a_name, l).0, bare_name(&one.b_name, l).0), String::new()),
+                _ => bare_name(&shared, l),
+            };
+            let title = words.clone().unwrap_or_else(|| main.clone());
             let undecided = rows.iter().filter(|c| c.decision == Decision::Open).count();
             let worst = rows.iter().filter(|c| c.decision != Decision::Accepted).max_by(|x, y| x.reach.cmp(&y.reach).then(x.distance.total_cmp(&y.distance))).copied();
-            let (what, tone) = worst.map_or_else(|| (l.text("akkoord", "accepted").to_string(), Tone::Success), |c| says(c, l));
+            let tone = worst.map_or(Tone::Success, |c| says(c, l).1);
             let mut facts = Vec::new();
-            facts.extend((title != shared).then(|| shared.clone()));
-            facts.push(format!("{} {}", rows.len(), l.text("clashes", "clashes")));
-            facts.extend((undecided < rows.len()).then(|| format!("{undecided} {}", l.text("open", "open"))));
-            facts.push(priority.word(l).to_string());
+            facts.extend(single.map(|k| short(&state.clashes[k], l)));
+            facts.push(if words.is_some() { main } else { aside });
+            facts.extend((single.is_none() && undecided < rows.len()).then(|| format!("{undecided} {}", l.text("open", "open"))));
+            facts.extend((priority == crate::clash_words::Priority::High && undecided > 0).then(|| l.text("eerst oplossen", "solve first").to_string()));
+            facts.retain(|f| !f.is_empty());
             let ink = if open { c.accent_text } else { c.text };
             let line = row![
                 text(if open { "▾" } else { "▸" }).size(20).line_height(1.0).color(ink).width(18),
-                // (the names are long: they get the whole width, under the title and its pill)
                 column![
-                    row![text(title.clone()).size(look.text.body).font(SEMIBOLD).color(ink).width(Length::Fill), pill(look, &what, Some(tone))].spacing(6).align_y(Alignment::Center),
-                    small(facts.join(" · ")),
+                    row![dot(tone.color(look), 8.0), text(title.clone()).size(look.text.body).font(SEMIBOLD).color(ink)].spacing(6).align_y(Alignment::Center),
+                    w::secondary(look, facts.join(" · ")).wrapping(ANYWHERE),
                 ]
                 .spacing(2)
                 .width(Length::Fill),
+                pill(look, rows.len(), None),
             ]
-            .spacing(6);
+            .spacing(6)
+            .align_y(Alignment::Center);
+            let said = worst.map_or_else(|| l.text("akkoord", "accepted").to_string(), |c| says(c, l).0);
+            let press = match single {
+                Some(k) if !open => Event::PickClash(k),
+                _ => Event::PickGroup(g),
+            };
             let head = named(
-                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(Event::PickGroup(g))),
-                Node::new(Role::Row, format!("{} {title}: {} {}", l.text("Groep", "Group"), rows.len(), l.text("clashes", "clashes"))).selected(open).expanded(open),
+                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(press)),
+                Node::new(Role::Row, format!("{} {title}: {} {}", l.text("Groep", "Group"), rows.len(), l.text("clashes", "clashes"))).value(said).selected(open).expanded(open),
             );
             if !open {
                 out = out.push(head);
@@ -533,9 +727,14 @@ pub impl App {
             // (it is what the list scrolls to while none of its clashes is picked)
             let head = container(head).width(Length::Fill);
             out = out.push(if state.clash.is_none() { head.id(Id::new(PICKED)) } else { head });
-            let decide = |label: &'static str, d: Decision| {
+            let under = iced::Padding { top: 2.0, left: 24.0, right: 4.0, bottom: 8.0 };
+            if let Some(k) = single {
+                out = out.push(container(self.clash_box(look, l, k, None)).padding(under));
+                continue;
+            }
+            let decide = |label: &'static str, name: &'static str, d: Decision| {
                 let active = rows.iter().all(|c| c.decision == d);
-                named(w::button(look, label, if active { K::Primary } else { K::Secondary }, D::Compact, None, Some(go(Event::DecideGroup(g, if active { Decision::Open } else { d })))), Node::new(Role::ToggleButton, format!("{label} ({})", l.text("groep", "group"))).selected(active))
+                named(w::button(look, label, if active { K::Primary } else { K::Secondary }, D::Compact, None, Some(go(Event::DecideGroup(g, if active { Decision::Open } else { d })))), Node::new(Role::ToggleButton, format!("{name} ({})", l.text("groep", "group"))).selected(active))
             };
             // whom the group is for and what is said of it, for all its clashes at once; with
             // differing answers within it the fields stay empty until one is given
@@ -544,23 +743,27 @@ pub impl App {
             let whom = state.team.iter().find(|c| !assigned.is_empty() && c.1 == assigned).cloned();
             let mut inside = column![
                 row![
-                    decide(l.text("Alle akkoord", "Accept all"), Decision::Accepted),
-                    decide(l.text("Alle afwijzen", "Reject all"), Decision::Rejected),
+                    decide(l.text("Alle akkoord", "Accept all"), l.text("Alle akkoord", "Accept all"), Decision::Accepted),
+                    decide(l.text("Alle afwijzen", "Reject all"), l.text("Alle afwijzen", "Reject all"), Decision::Rejected),
                     w::button(look, l.text("Eén issue", "One issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromGroup(g)))),
-                    w::button(look, l.text("Doorsnede", "Section"), K::Secondary, D::Compact, None, Some(go(Event::SectionAround))),
                 ]
                 .spacing(4)
                 .wrap(),
-                w::property_row(look, l.text("Groep voor", "Group for"), w::select(look, &state.team, whom, move |c: Choice| go(Event::GroupFor(g, c)), D::Compact)),
-                w::text_field(look, l.text("Opmerking bij de groep", "Remark on the group"), note, Some(move |t: String| go(Event::GroupNote(g, t))), D::Compact, None),
+                row![
+                    w::secondary(look, l.text("Groep voor", "Group for")),
+                    container(pick(look, l.text("Groep voor", "Group for"), state.team.clone(), whom, move |c: Choice| go(Event::GroupFor(g, c)))).width(Length::FillPortion(2)),
+                    container(w::text_field(look, l.text("Opmerking", "Remark"), note, Some(move |t: String| go(Event::GroupNote(g, t))), D::Compact, None)).width(Length::FillPortion(3)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
             ]
-            .spacing(4);
+            .spacing(6);
             let at = state.clash_group_page.min((visible.len() - 1) / CLASH_PAGE);
             for &k in visible.iter().skip(at * CLASH_PAGE).take(CLASH_PAGE) {
-                inside = inside.push(self.clash_box(look, l, k));
+                inside = inside.push(self.clash_box(look, l, k, Some(&shared)));
             }
             inside = inside.push(self.clash_pager(look, l, at, visible.len(), Event::ClashGroupPage));
-            out = out.push(container(inside).padding(iced::Padding { left: 24.0, bottom: 6.0, ..iced::Padding::ZERO }));
+            out = out.push(container(inside).padding(under));
         }
         out.push(self.clash_pager(look, l, page, groups.len(), Event::ClashPage)).into()
     }
@@ -579,34 +782,36 @@ pub impl App {
         })
     }
 
-    /// Clash `k` in a box of its own: its two elements and how bad it is; picked, also what it
-    /// looks like, what is thought of it, whom it is for and what is said of it.
-    fn clash_box<'a>(&'a self, look: Look, l: Language, k: usize) -> Element<'a, Message> {
+    /// Clash `k` in a box of its own: in a group only the element it does not share with the
+    /// others (`shared`, as their group is called) and how bad it is. Picked, or on its own, it
+    /// shows both, what is thought of it, whom it is for and what is said of it.
+    fn clash_box<'a>(&'a self, look: Look, l: Language, k: usize, shared: Option<&str>) -> Element<'a, Message> {
         let state = &self.collab;
         let p = self.theme.palette();
         let c = look.color;
         let clash = &state.clashes[k];
-        let picked = state.clash == Some(k);
+        let picked = state.clash == Some(k) || shared.is_none();
         let (what, tone) = says(clash, l);
-        let tile = state.clash_tiles.get(&clash.key);
         let node = Node::new(Role::Row, format!("{} {}: {} × {}", l.text("Clash", "Clash"), k + 1, clash.a_name, clash.b_name)).selected(picked).value(clash.decision.key());
         // a test on one element has no second
         let alone = clash.a == clash.b;
+        let name = |full: &str| {
+            let (main, aside) = bare_name(full, l);
+            column![text(main).wrapping(ANYWHERE).size(look.text.body).font(SEMIBOLD).color(c.text)].push((!aside.is_empty()).then(|| w::secondary(look, aside))).spacing(1).width(Length::Fill)
+        };
         if !picked {
-            let under = text(if alone { String::new() } else { format!("× {}", clash.b_name) }).wrapping(ANYWHERE).size(look.text.label).color(c.text_secondary).width(Length::Fill);
-            let line = row![]
-                // what it looks like, small, once it was looked at
-                .push(tile.map(|tile| iced::widget::image(tile.clone()).width(56).height(42).content_fit(iced::ContentFit::Cover)))
-                .push(
-                    column![
-                        text(clash.a_name.clone()).wrapping(ANYWHERE).size(look.text.body).font(SEMIBOLD).color(c.text),
-                        row![under, pill(look, &what, Some(tone))].spacing(6).align_y(Alignment::Center),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                )
-                .spacing(6)
-                .align_y(Alignment::Center);
+            let names = match shared {
+                _ if alone => name(&clash.a_name),
+                Some(s) if s == clash.a_name => name(&clash.b_name),
+                Some(s) if s == clash.b_name => name(&clash.a_name),
+                _ => column![
+                    text(bare_name(&clash.a_name, l).0).wrapping(ANYWHERE).size(look.text.body).font(SEMIBOLD).color(c.text),
+                    w::secondary(look, format!("× {}", bare_name(&clash.b_name, l).0)).wrapping(ANYWHERE),
+                ]
+                .spacing(1)
+                .width(Length::Fill),
+            };
+            let line = row![names, text(short(clash, l)).size(look.text.label).font(SEMIBOLD).color(tone_ink(tone, look))].spacing(8).align_y(Alignment::Center);
             let line = button(line).width(Length::Fill).padding([5, 8]).on_press(go(Event::PickClash(k))).style(move |_, st| {
                 let mut style = p.row_button(st);
                 let hovered = matches!(st, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
@@ -619,36 +824,36 @@ pub impl App {
             return named(line, node);
         }
         // its two elements in the colours the view draws them in
-        let dot = |c: [u8; 3]| {
-            container(Space::new().width(9).height(9)).style(move |_| container::Style {
-                background: Some(iced::Color::from_rgb8(c[0], c[1], c[2]).into()),
-                border: iced::Border { radius: 4.5.into(), ..iced::Border::default() },
-                ..container::Style::default()
-            })
-        };
-        let element = |colour: [u8; 3], name: &str| row![dot(colour), text(name.to_string()).wrapping(ANYWHERE).size(look.text.body).font(SEMIBOLD).color(c.text)].spacing(6).align_y(Alignment::Center);
+        let element = |colour: [u8; 3], full: &str| row![container(dot(iced::Color::from_rgb8(colour[0], colour[1], colour[2]), 9.0)).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }), name(full)].spacing(6);
         let names = column![element([214, 40, 40], &clash.a_name)].push((!alone).then(|| element([30, 100, 220], &clash.b_name))).spacing(4).width(Length::Fill);
         // a press on it goes to it again
-        let head = named(button(column![names, pill(look, &what, Some(tone))].spacing(4)).width(Length::Fill).padding([3, 0]).style(move |_, st| p.row_button(st)).on_press(go(Event::PickClash(k))), node);
+        let said = text(what).size(look.text.label).font(SEMIBOLD).color(tone_ink(tone, look));
+        let head = named(button(column![names, said].spacing(4)).width(Length::Fill).padding([3, 0]).style(move |_, st| p.row_button(st)).on_press(go(Event::PickClash(k))), node);
         let decide = |label: &'static str, d: Decision| {
             let active = clash.decision == d;
             named(w::button(look, label, if active { K::Primary } else { K::Secondary }, D::Compact, None, Some(go(Event::Decide(k, if active { Decision::Open } else { d })))), Node::new(Role::ToggleButton, label).selected(active))
         };
         let whom = state.team.iter().find(|c| c.1 == clash.assigned).cloned();
         let card = column![head]
-            .push(tile.map(|tile| iced::widget::image(tile.clone()).width(Length::Fill).height(150).content_fit(iced::ContentFit::Contain)))
             .push(
                 row![
                     decide(l.text("Akkoord", "Accept"), Decision::Accepted),
                     decide(l.text("Afwijzen", "Reject"), Decision::Rejected),
-                    w::button(look, l.text("Issue maken", "Make issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromClash(k)))),
+                    named(w::button(look, l.text("Issue", "Issue"), K::Secondary, D::Compact, None, Some(go(Event::IssueFromClash(k)))), Node::new(Role::Button, l.text("Issue maken", "Make issue"))),
                     w::button(look, l.text("Doorsnede", "Section"), K::Secondary, D::Compact, None, Some(go(Event::SectionAround))),
                 ]
                 .spacing(4)
                 .wrap(),
             )
-            .push(w::property_row(look, l.text("Voor", "For"), w::select_named(look, l.text("Voor", "For"), &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
-            .push(w::text_field(look, l.text("Opmerking", "Remark"), &clash.note, Some(move |t: String| go(Event::ClashNote(k, t))), D::Compact, None))
+            .push(
+                row![
+                    w::secondary(look, l.text("Voor", "For")),
+                    container(pick(look, l.text("Voor", "For"), state.team.clone(), whom, move |c: Choice| go(Event::ClashFor(k, c)))).width(Length::FillPortion(2)),
+                    container(w::text_field(look, l.text("Opmerking", "Remark"), &clash.note, Some(move |t: String| go(Event::ClashNote(k, t))), D::Compact, None)).width(Length::FillPortion(3)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
             .spacing(6);
         container(card)
             .id(Id::new(PICKED))

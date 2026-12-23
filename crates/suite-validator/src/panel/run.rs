@@ -50,6 +50,12 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
 /// its first [`MOST_CLASHES`], so one that finds a great many does not leave the next without.
 /// What each has to say beside its clashes goes to `told`, by its name.
 pub(crate) fn run_clashes_among(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize], rules: &[ClashRule], cancel: &AtomicBool, told: &mut HashMap<String, ClashTold>) -> Vec<ClashRow> {
+    run_tests(model, models, left, rules, cancel, told, &mut HashMap::new())
+}
+
+/// As [`run_clashes_among`]; and to `tested`, by the name of each test on single elements (a
+/// size, in sight, steel around it), the elements it looked at.
+fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize], rules: &[ClashRule], cancel: &AtomicBool, told: &mut HashMap<String, ClashTold>, tested: &mut HashMap<String, Vec<u64>>) -> Vec<ClashRow> {
     struct Item {
         id: u64,
         model: usize,
@@ -166,6 +172,9 @@ pub(crate) fn run_clashes_among(model: &Model, models: &[(String, std::ops::Rang
             told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
         }
+        if matches!(rule.kind, ClashKind::Measure | ClashKind::Must) {
+            tested.insert(rule.name.clone(), a.iter().map(|&k| items[k].id).collect());
+        }
         if rule.kind == ClashKind::Must {
             // each element of the first side holds, of the second side, a count or a sum: the
             // rows are of those that hold less or more than the bounds say
@@ -223,6 +232,7 @@ pub(crate) fn run_clashes_among(model: &Model, models: &[(String, std::ops::Rang
                 if !rule.frame_walls.trim().is_empty() && (host.is_none() || !rule.takes_frame_wall(wall_name)) {
                     continue;
                 }
+                tested.entry(rule.name.clone()).or_default().push(items[o].id);
                 let door = lower(o).contains("door") || lower(o).contains("deur");
                 let missing = crate::collab::frame::missing((lo, hi), host.map(bounds), &steel, reach, !door);
                 if missing == 0 {
@@ -267,6 +277,7 @@ pub(crate) fn run_clashes_among(model: &Model, models: &[(String, std::ops::Rang
                 if !rule.takes_sight_name(model.props.get(&items[t].id).and_then(|p| field(p, "Name")).unwrap_or("")) {
                     continue;
                 }
+                tested.entry(rule.name.clone()).or_default().push(items[t].id);
                 let target = &items[t].solid;
                 let centre = (target.min + target.max) / 2.0;
                 let room = rooms.iter().map(|&k| &items[k].solid).filter(|s| centre.cmpge(s.min - Vec3::splat(0.3)).all() && centre.cmple(s.max + Vec3::splat(0.3)).all()).min_by(|x, y| (x.max - x.min).length_squared().total_cmp(&(y.max - y.min).length_squared()));
@@ -441,6 +452,97 @@ pub(super) fn partial_report(error: &str, format: &str, l: Language) -> Validati
     }
 }
 
+/// The checks on the elements as they are drawn, with all they need to run in the background.
+pub struct ElementChecks {
+    model: Option<Arc<Model>>,
+    models: Vec<(String, std::ops::Range<usize>)>,
+    formats: Vec<String>,
+    left: Vec<usize>,
+    tests: Vec<ClashRule>,
+    language: Language,
+}
+
+impl ElementChecks {
+    /// Runs them, and adds a rule for each to the reports of the models that have elements it
+    /// looks at; when none has, to that of the first model, saying so.
+    pub(super) fn add_to(&self, checked: &mut Vec<Checked>, cancel: &AtomicBool) {
+        let (Some(model), l) = (self.model.as_ref().filter(|_| !self.tests.is_empty()), self.language) else { return };
+        let (mut told, mut tested) = (HashMap::new(), HashMap::new());
+        let rows = run_tests(model, &self.models, &self.left, &self.tests, cancel, &mut told, &mut tested);
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        for test in &self.tests {
+            let ids = tested.remove(&test.name).unwrap_or_default();
+            let of = |id: u64| model.element_key(id).model as usize;
+            let mut places: Vec<usize> = ids.iter().map(|&id| of(id)).collect();
+            places.sort_unstable();
+            places.dedup();
+            if places.is_empty() {
+                places.extend((0..self.models.len()).find(|k| !self.left.contains(k)));
+            }
+            for k in places {
+                let looked = ids.iter().filter(|&&id| of(id) == k).count();
+                let failed: Vec<&ClashRow> = rows.iter().filter(|r| r.rule == test.name && of(r.a) == k).collect();
+                let finding = |row: &&ClashRow| {
+                    let props = model.props.get(&row.a).map(String::as_str).unwrap_or("");
+                    let reason = match row.kind {
+                        Kind::Hidden => format!("{:.0}% {} {}", row.distance * 100.0, l.text("van de plekken zonder zicht, door", "of the places without sight, because of"), row.b_name),
+                        Kind::Unframed => format!("{} {}", l.text("Geen staal:", "No steel:"), crate::collab::frame::words(row.distance as u8, l == Language::Dutch)),
+                        Kind::Measured(m) | Kind::Counted(m) => format!("{}: {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, row.distance)),
+                        _ => String::new(),
+                    };
+                    bim_validator_core::Finding {
+                        comparison: None,
+                        express_id: model.element_key(row.a).source as u32,
+                        global_id: field(props, "GlobalId").map(str::to_string),
+                        entity_type: field(props, "IfcType").unwrap_or("").to_ascii_uppercase(),
+                        facet: "element".into(),
+                        status: ValidationStatus::Failed,
+                        reason,
+                        name: field(props, "Name").map(str::to_string),
+                        storey: None,
+                    }
+                };
+                let mut reasons = Vec::new();
+                if looked == 0 {
+                    reasons.push(match test.kind {
+                        ClashKind::Sight => format!("{} ({})", l.text("Geen elementen met zo'n naam in het model", "No elements of such a name in the model"), test.sight_names),
+                        ClashKind::Frame => l.text("Geen ramen of deuren gevonden in de wanden waar deze controle over gaat", "No windows or doors found in the walls this check is about").to_string(),
+                        _ => l.text("Geen elementen gevonden waar deze controle over gaat", "No elements found that this check is about").to_string(),
+                    });
+                }
+                let spec = SpecificationResult {
+                    name: test.name.clone(),
+                    identifier: None,
+                    status: if looked == 0 { ValidationStatus::NotCheckable } else if failed.is_empty() { ValidationStatus::Passed } else { ValidationStatus::Failed },
+                    applicable_count: looked,
+                    passed_count: looked.saturating_sub(failed.len()),
+                    failed_count: failed.len(),
+                    findings: failed.iter().map(finding).collect(),
+                    reasons,
+                    source: bim_validator_core::RuleSource::ModelChecks,
+                    severity: Severity::Error,
+                };
+                // a model without a report gets one, and one whose file could not be read too
+                let format = self.formats.get(k).map(String::as_str).unwrap_or("");
+                if !checked.iter().any(|c| c.model == k) {
+                    let report = ValidationReport { schema: format.to_string(), ids_title: String::new(), status: ValidationStatus::Passed, specifications: Vec::new(), model: None };
+                    checked.push(Checked { model: k, name: self.models[k].0.clone(), report: Ok(Arc::new(report)) });
+                    checked.sort_by_key(|c| c.model);
+                }
+                let Some(c) = checked.iter_mut().find(|c| c.model == k) else { continue };
+                if let Err(e) = &c.report {
+                    c.report = Ok(Arc::new(partial_report(e, format, l)));
+                }
+                if let Ok(report) = &mut c.report {
+                    Arc::make_mut(report).specifications.push(spec);
+                }
+            }
+        }
+    }
+}
+
 /// The quality of what was checked as a number from 0 to 100 and a letter (A from 90, B from 80,
 /// C from 70, D from 60, else E): of each rule the share of its elements that pass, a rule that
 /// fails the report counting twice as much as a warning. None when nothing was checked.
@@ -578,14 +680,28 @@ pub impl App {
         }
     }
 
+    /// The checks on the elements as they are drawn that `tests` ask, on the models to check.
+    fn element_checks(&self, tests: Vec<ClashRule>) -> ElementChecks {
+        ElementChecks {
+            model: self.model.clone(),
+            models: self.clash_models(),
+            formats: self.models.iter().map(|e| e.model.format.to_string()).collect(),
+            left: (0..self.models.len()).filter(|&k| !self.checks_model(k)).collect(),
+            tests,
+            language: self.collab.language,
+        }
+    }
+
     /// The tests ticked, of all the rule sets ticked, for the run about to begin: notes what
     /// they are of, and which models are left out. A name two rule sets share gets the name of
-    /// its set before it.
-    fn clash_plan(&mut self) -> Vec<ClashRule> {
-        let places = self.collab.clash_set_places();
+    /// its set before it. A command (`all`) runs every test of the rule set it chose, also those
+    /// the panel has among the checks.
+    fn clash_plan(&mut self, all: bool) -> Vec<ClashRule> {
+        let places = if all && !self.collab.clash_sets_ticked { vec![self.collab.rule_set] } else { self.collab.clash_set_places() };
         let (mut tests, mut names): (Vec<ClashRule>, Vec<(String, usize, String)>) = (Vec::new(), Vec::new());
         for &k in &places {
             let mut own = self.collab.rule_sets[k].clash_rules();
+            own.retain(|r| all || is_clash(r));
             own.extend(self.class_clash_tests_of(k));
             let set = self.collab.rule_sets[k].name.clone();
             let taken: Vec<String> = own.iter().map(|r| r.name.clone()).filter(|n| names.iter().any(|(shown, of, _)| shown == n && *of != k)).collect();
@@ -626,7 +742,7 @@ pub impl App {
     fn clash_asked(&self) -> crate::app::kinds::validator::collab::ClashAsked {
         let sets = || self.collab.clash_set_places().into_iter().map(|k| &self.collab.rule_sets[k]).collect::<Vec<_>>();
         crate::app::kinds::validator::collab::ClashAsked {
-            tests: sets().iter().flat_map(|r| r.clash_rules()).collect(),
+            tests: sets().iter().flat_map(|r| r.clash_rules()).filter(is_clash).collect(),
             pairs: sets().iter().flat_map(|r| r.class_matrix.iter().filter(|p| p.on).cloned()).collect(),
             models: self.models.iter().enumerate().filter(|(k, _)| self.clashes_model(*k)).map(|(_, e)| e.model.path.clone()).collect(),
         }

@@ -134,6 +134,41 @@ pub(super) fn raised(look: Look) -> container::Style {
     }
 }
 
+/// A list to choose from as the design has it, called `name`, whose menu has a line around it as
+/// every list that lies over the panel: without one it runs into the fields under it.
+pub(super) fn pick<'a, T: ToString + PartialEq + Clone + 'a>(look: Look, name: impl Into<String>, options: Vec<T>, selected: Option<T>, on_select: impl Fn(T) -> Message + 'a) -> Element<'a, Message> {
+    use iced::widget::pick_list;
+    let c = look.color;
+    let choices = options.clone();
+    let on_select: std::rc::Rc<dyn Fn(T) -> Message + 'a> = std::rc::Rc::new(on_select);
+    let send = on_select.clone();
+    let list = pick_list(options, selected.clone(), move |t| send(t))
+        .width(Length::Fill)
+        .text_size(look.text.body)
+        .font(openaec_ui::fonts::BODY)
+        .padding(iced::Padding::from([(D::Compact.height() - 16.0) / 2.0, 8.0]))
+        .style(move |_, status| {
+            let (color, width) = match status {
+                pick_list::Status::Opened { .. } => (c.focus, 2.0),
+                pick_list::Status::Hovered => (c.text, 1.0),
+                pick_list::Status::Active => (c.border_strong, 1.0),
+            };
+            pick_list::Style { text_color: c.text, placeholder_color: c.text_secondary, handle_color: c.text_secondary, background: iced::Background::Color(c.field), border: iced::Border { color, width, radius: 6.0.into() } }
+        })
+        .menu_style(move |_| {
+            let around = raised(look);
+            iced::overlay::menu::Style {
+                background: iced::Background::Color(c.raised),
+                border: around.border,
+                shadow: around.shadow,
+                text_color: c.text,
+                selected_text_color: c.text,
+                selected_background: iced::Background::Color(if look.high_contrast() { c.hover } else { c.selected }),
+            }
+        });
+    openaec_ui::design::a11y::menu::attach(openaec_ui::design::focus::focusable(look, list, true, 6.0), name.into(), choices, selected, on_select)
+}
+
 /// The way to the advanced settings, at the right of the buttons: a link, underlined.
 pub(super) fn advanced_link<'a>(look: Look, l: Language, event: Event) -> Element<'a, Message> {
     let c = look.color;
@@ -227,26 +262,6 @@ pub impl App {
             Tab::Classes => self.classify_panel(look, l, &state.sides),
         };
         body.push(scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill)).height(Length::Fill).into()
-    }
-
-    /// The rule set the clash settings change, to choose, to open one and to keep it.
-    fn collab_rule_set<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
-        let state = &self.collab;
-        let shown = if state.show_clash_advanced { state.clash_edit } else { state.rule_set };
-        let description = state.rules().map(|r| r.description.clone()).unwrap_or_default();
-        column![
-            w::mono_label(look, l.text("Regelset", "Rule set")),
-            row![
-                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.iter().find(|c| c.0 == shown).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
-                w::button(look, l.text("Openen", "Open"), K::Quiet, D::Compact, None, Some(go(Event::Open(File::Rules)))),
-                w::button(look, l.text("Opslaan", "Save"), K::Quiet, D::Compact, None, Some(go(Event::SaveRules))),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-            w::secondary(look, description),
-        ]
-        .spacing(4)
-        .into()
     }
 
     fn collab_issues<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
@@ -622,36 +637,30 @@ pub impl App {
         let kind = |k: usize, set: &RuleSet| match () {
             _ if state.loaded_ids.contains(&k) => 4,
             _ if Some(k) == state.custom_set => 3,
-            _ if set.rooms.on => 2,
+            _ if set.rooms.on || set.clashes.iter().any(|r| r.on && !is_clash(r)) => 2,
             _ if set.ils || !set.ids.is_empty() => 1,
             _ => 0,
         };
-        // (a check of which everything was switched off stays, to switch it on again)
-        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|&(k, set)| asks_checks(set) || state.built_in_sets.get(k).is_some_and(asks_checks)).collect();
+        let mut shown: Vec<(usize, &RuleSet)> = state.rule_sets.iter().enumerate().filter(|(_, set)| asks_checks(set)).collect();
         shown.sort_by_key(|&(k, set)| (kind(k, set), k));
         let mut sets = column![].spacing(GAP);
         for (k, set) in shown {
-            // (a loaded file can be taken out again; another check, once ticked, changed)
-            let (asks, on) = (asks_checks(set), ticked.contains(&k));
-            let act = if state.loaded_ids.contains(&k) {
-                Some(w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k)))))
-            } else {
-                (on || !asks).then(|| w::button(look, l.text("Aanpassen", "Edit"), K::Quiet, D::Compact, None, (!state.running).then(|| go(Event::EditSet(k)))))
-            };
+            // (a loaded file can be taken out again)
+            let out = state.loaded_ids.contains(&k).then(|| w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveIds(k)))));
             sets = sets.push(column![
-                row![container(w::checkbox(look, &set.name, asks && on, asks.then_some(move |on| go(Event::CheckSet(k, on))))).width(Length::Fill)].push(act).spacing(6).align_y(Alignment::Center),
+                row![container(w::checkbox(look, &set.name, ticked.contains(&k), Some(move |on| go(Event::CheckSet(k, on))))).width(Length::Fill)].push(out).spacing(6).align_y(Alignment::Center),
                 container(w::secondary(look, set.description.clone())).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }),
             ].spacing(2));
         }
-        self.set_picker(look, l.text("Controles", "Checks"), l.text("Kies controles", "Choose checks"), &ticked, open, Event::CheckSetsOpen, sets)
+        let names = ticked.iter().filter_map(|&k| state.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+        self.set_picker(look, l.text("Controles", "Checks"), l.text("Kies controles", "Choose checks"), names, open, Event::CheckSetsOpen, sets)
     }
 
-    /// A field that says which rule sets are ticked and opens into `sets`, the list to tick them
-    /// in, under its heading `label`; `hint` while none is ticked.
-    fn set_picker<'a>(&'a self, look: Look, label: &'a str, hint: &str, ticked: &[usize], open: bool, event: fn(bool) -> Event, sets: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    /// A field that says what is ticked (`names`) and opens into `sets`, the list to tick in,
+    /// under its heading `label`; `hint` while nothing is ticked.
+    fn set_picker<'a>(&'a self, look: Look, label: &'a str, hint: &str, names: String, open: bool, event: fn(bool) -> Event, sets: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
         let p = self.theme.palette();
         let c = look.color;
-        let names = ticked.iter().filter_map(|&k| self.collab.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
         let shown = row![
             text(if names.is_empty() { hint.to_string() } else { names.clone() }).size(look.text.body).color(c.text).width(Length::Fill),
             text(if open { "▴" } else { "▾" }).size(12).color(c.text_secondary),
@@ -696,15 +705,10 @@ pub impl App {
     fn check_advanced<'a>(&'a self, look: Look, l: Language, close_icon: &'static str) -> Element<'a, Message> {
         let state = &self.collab;
         let rules = state.custom_rules();
-        let edited = state.edit_set.and_then(|k| state.rule_sets.get(k)).map(|r| r.name.as_str());
-        let mut list = column![match edited {
-            // another rule set than one's own: the title says which
-            Some(_) => w::secondary(look, l.text("Je past deze controle zelf aan.", "You are changing this check itself.")),
-            None => w::secondary(look, l.text(
-                "Wat je hier instelt komt in je eigen controle Aangepast. Die staat daarna in de lijst Controles. Elke aangevinkte controle toetst met haar eigen maten; bij elke bevinding staat bij welke controle hij hoort.",
-                "What you set here goes into your own check Custom. It is then in the Checks list. Each ticked check tests with its own measures; each finding says which check it belongs to.",
-            )),
-        }]
+        let mut list = column![w::secondary(look, l.text(
+            "Wat je hier instelt komt in je eigen controle Aangepast. Die staat daarna in de lijst Controles. Elke aangevinkte controle toetst met haar eigen maten; bij elke bevinding staat bij welke controle hij hoort.",
+            "What you set here goes into your own check Custom. It is then in the Checks list. Each ticked check tests with its own measures; each finding says which check it belongs to.",
+        ))]
         .spacing(GAP);
         // what the pop-up did (bSDD's properties added, an IDS saved) is told in it
         if let Some(notice) = self.collab_notice(look, l) {
@@ -713,14 +717,6 @@ pub impl App {
         if state.running {
             list = list.push(w::secondary(look, l.text("Bezig…", "Working…")));
         }
-        // the checks the app has built in, and the IDS files of the rule set
-        list = list.push(w::mono_label(look, l.text("Ingebouwde controles", "Built-in checks")));
-        list = list.push(w::checkbox(look, l.text("Modelcontroles", "Model checks"), rules.is_some_and(|r| r.model_checks), Some(|on| go(Event::ModelChecks(on)))));
-        list = list.push(w::checkbox(look, l.text("BIM basis ILS: profiel", "BIM basis ILS: profile"), rules.is_some_and(|r| r.ils), Some(|on| go(Event::Ils(on)))));
-        for (k, path) in rules.map(|r| r.ids.as_slice()).unwrap_or_default().iter().enumerate() {
-            list = list.push(row![w::body(look, format!("IDS · {}", crate::collab::rules::ids_name(path))).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::DropIds(k))))].spacing(6).align_y(Alignment::Center));
-        }
-        list = list.push(w::divider(look));
         // the measures of rooms, doors, escape routes and fire
         let rooms_on = rules.is_some_and(|r| r.rooms.on);
         list = list.push(w::mono_label(look, l.text("Ruimtes, deuren, vluchtwegen en brand", "Rooms, doors, escape routes and fire")));
@@ -784,7 +780,7 @@ pub impl App {
         let body = scrollable(container(list).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO })).height(Length::Shrink);
         // Done keeps it, the cross throws what was changed away
         let done = go(Event::ShowAdvanced(false));
-        w::dialog(look, edited.unwrap_or(l.text("Geavanceerde controles", "Advanced checks")), close_icon, Some(go(Event::DropAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
+        w::dialog(look, l.text("Geavanceerde controles", "Advanced checks"), close_icon, Some(go(Event::DropAdvanced)), container(body).max_height(560).into(), None, vec![w::button(look, l.text("Klaar", "Done"), K::Primary, D::Regular, None, Some(done))], true)
     }
 
     /// The class of an own rule, picked: from the classes of the open model (with how many
@@ -1340,94 +1336,6 @@ pub impl App {
         column![head, cards].spacing(GAP).width(Length::Fill).height(Length::Fill).into()
     }
 
-    /// The matrix of the rule set: its disciplines, each with what it takes, and which of them
-    /// are tested against which, one tick for each pair.
-    fn collab_matrix<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
-        let state = &self.collab;
-        let Some(rules) = state.rules() else { return column![].into() };
-        let mut out = column![w::heading(look, l.text("Disciplinematrix", "Discipline matrix"), 13.0)].spacing(4);
-        for (k, d) in rules.disciplines.iter().enumerate() {
-            let picked = state.sides.iter().find(|s| s.selector == d.take).cloned();
-            let mut side = column![container(w::select_named(look, l.text("Discipline", "Discipline"), &state.sides, picked.clone(), move |s: Side| go(Event::DisciplineSide(k, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
-            if picked.is_none() {
-                side = side.push(w::secondary(look, d.take.summary(l.text("alles", "everything"))));
-            }
-            out = out.push(
-                row![
-                    container(w::text_field(look, l.text("Naam", "Name"), &d.name, Some(move |t: String| go(Event::DisciplineName(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
-                    side,
-                    w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveDiscipline(k)))),
-                ]
-                .spacing(4)
-                .align_y(Alignment::Start),
-            );
-        }
-        // the pairs: each pair once, in the row of the discipline that comes later
-        if !rules.disciplines.is_empty() {
-            // the rows by name and number, the columns by number: names would not fit above;
-            // a column is picked by its number to move it or change its width
-            let p = self.theme.palette();
-            let layout = rules.matrix_layout();
-            let mut head = row![Space::new().width(Length::Fill)].spacing(2);
-            for &(k, width) in &layout {
-                let picked = state.matrix_column == Some(k);
-                let label = format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name);
-                head = head.push(named(
-                    button(container(text((k + 1).to_string()).size(12)).width(Length::Fill).center_x(Length::Fill)).width(width).padding([2, 0]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::MatrixColumnPick(if picked { None } else { Some(k) }))),
-                    Node::new(Role::ToggleButton, label).selected(picked),
-                ));
-            }
-            let mut grid = column![head].spacing(4);
-            for (i, a) in rules.disciplines.iter().enumerate() {
-                let mut line = row![container(w::body(look, format!("{} {}", i + 1, a.name))).width(Length::Fill)].spacing(2).align_y(Alignment::Center);
-                for &(j, cell) in &layout {
-                    if !rules.matrix_cell_shown(i, j) {
-                        line = line.push(Space::new().width(cell));
-                        continue;
-                    }
-                    let b = &rules.disciplines[j];
-                    let on = rules.in_matrix(&a.name, &b.name);
-                    line = line.push(named(
-                        container(w::checkbox(look, "", on, Some(move |_| go(Event::MatrixCell(i, j))))).width(cell).center_x(cell),
-                        Node::new(Role::CheckBox, format!("{} × {}", a.name, b.name)).checked(on),
-                    ));
-                }
-                grid = grid.push(line);
-            }
-            out = out.push(grid);
-            if let Some(k) = state.matrix_column.filter(|&k| k < rules.disciplines.len()) {
-                out = out.push(
-                    row![
-                        w::secondary(look, format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name)),
-                        Space::new().width(Length::Fill),
-                        w::button(look, l.text("Naar links", "Move left"), K::Quiet, D::Compact, None, Some(go(Event::MatrixColumnMove(-1)))),
-                        w::button(look, l.text("Naar rechts", "Move right"), K::Quiet, D::Compact, None, Some(go(Event::MatrixColumnMove(1)))),
-                        w::secondary(look, l.text("Breedte", "Width")),
-                        container(w::text_field(look, "px", &state.matrix_column_width, Some(|t: String| go(Event::MatrixColumnWidth(t))), D::Compact, None)).width(64),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                );
-            }
-        }
-        out = out.push(
-            row![
-                w::button(look, l.text("Discipline toevoegen", "Add discipline"), K::Secondary, D::Compact, None, Some(go(Event::AddDiscipline))),
-                Space::new().width(Length::Fill),
-                w::secondary(look, l.text("Tolerantie", "Tolerance")),
-                container(w::text_field(look, "mm", &state.matrix_amount, Some(|t: String| go(Event::MatrixAmount(t))), D::Compact, None)).width(64),
-                w::secondary(look, "mm"),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        );
-        out.push(named(
-            w::checkbox(look, l.text("Matrix alleen tussen modellen", "Matrix only between models"), rules.matrix_between_models, Some(|on| go(Event::MatrixBetween(on)))),
-            Node::new(Role::CheckBox, l.text("Matrix alleen tussen modellen", "Matrix only between models")).checked(rules.matrix_between_models),
-        ))
-        .into()
-    }
-
     /// Two versions of a model compared: which, and what was added, removed and changed.
     fn collab_compare<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
@@ -1579,24 +1487,17 @@ impl std::fmt::Display for KindChoice {
     }
 }
 
-pub(super) const KIND_CHOICES_NL: [KindChoice; 7] = [
-    KindChoice { kind: ClashKind::Hard, label: "Doorsnijding" },
+/// What a clash test can look for. (The other kinds are checks: see [`is_clash`].)
+pub(super) const KIND_CHOICES_NL: [KindChoice; 3] = [
+    KindChoice { kind: ClashKind::Hard, label: "Harde clash" },
     KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
-    KindChoice { kind: ClashKind::Sight, label: "Zichtlijn" },
-    KindChoice { kind: ClashKind::Frame, label: "Kozijnstaal" },
-    KindChoice { kind: ClashKind::Above, label: "Erboven" },
-    KindChoice { kind: ClashKind::Measure, label: "Maat" },
-    KindChoice { kind: ClashKind::Must, label: "Moet" },
+    KindChoice { kind: ClashKind::Above, label: "Boven elkaar" },
 ];
 
-pub(super) const KIND_CHOICES_EN: [KindChoice; 7] = [
-    KindChoice { kind: ClashKind::Hard, label: "Crossing" },
+pub(super) const KIND_CHOICES_EN: [KindChoice; 3] = [
+    KindChoice { kind: ClashKind::Hard, label: "Hard clash" },
     KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
-    KindChoice { kind: ClashKind::Sight, label: "Sight line" },
-    KindChoice { kind: ClashKind::Frame, label: "Frame steel" },
-    KindChoice { kind: ClashKind::Above, label: "Above" },
-    KindChoice { kind: ClashKind::Measure, label: "Measure" },
-    KindChoice { kind: ClashKind::Must, label: "Must" },
+    KindChoice { kind: ClashKind::Above, label: "Above each other" },
 ];
 
 /// The name of a built-in rule in the language of the window: Dutch by the rule's code, the name

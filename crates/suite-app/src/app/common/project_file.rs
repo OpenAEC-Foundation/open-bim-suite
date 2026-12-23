@@ -347,6 +347,12 @@ impl App {
             *source = resolved(folder, &source.to_string_lossy());
         }
         let state = &mut self.collab;
+        // one of the app's own, kept by an earlier version: Model quality was also there as Basic
+        // check, and others ran the model checks along
+        let basic = ["Basiscontrole", "Basic check"].contains(&set.name.as_str());
+        if let Some((_, own)) = state.built_in_sets.iter().enumerate().find(|(k, own)| own.name == set.name || (basic && *k == 0)) {
+            (set.name, set.description, set.model_checks) = (own.name.clone(), own.description.clone(), own.model_checks);
+        }
         if let Some(k) = state.rule_sets.iter().position(|r| r == &set) {
             return k;
         }

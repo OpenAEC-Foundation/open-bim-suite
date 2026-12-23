@@ -133,6 +133,7 @@ pub impl App {
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
                 let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
+                self.element_checks(self.collab.element_tests()).add_to(&mut checked, &cancel);
                 self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
                 self.collab.checked_sets = self.collab.check_set_places();
@@ -149,7 +150,7 @@ pub impl App {
                 let started = Instant::now();
                 self.collab_remember();
                 self.collab.partial_run = false;
-                let tests = self.clash_plan();
+                let tests = self.clash_plan(true);
                 let mut told = HashMap::new();
                 let mut rows = run_clashes_among(&model, &models, &self.clash_left_models(), &tests, &AtomicBool::new(false), &mut told);
                 self.collab.clash_told = Arc::new(std::sync::Mutex::new(told));

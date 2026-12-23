@@ -93,7 +93,7 @@ pub mod panel {
         assert!(app.collab_check_to(None, None, &dir.join("check.html"), None).is_ok());
         assert!(std::fs::read_to_string(dir.join("check.html")).unwrap().contains("<html"));
         assert!(app.collab_check_to(None, None, &dir.join("check.doc"), None).is_err());
-        assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Basic check"));
+        assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Model quality"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -213,7 +213,11 @@ pub mod panel {
         assert_eq!((app.collab.open_group, app.collab.clash), (Some(group), None));
         assert_eq!(app.sel.len(), 2);
         let section = app.section.expect("the box around the clash");
-        assert!(app.section_on && section.max.x - section.min.x < 2.0, "{section:?}");
+        // both whole elements lie in it, each in its own colour in place of the selection's
+        let both = app.selection_bounds().unwrap();
+        assert!(app.section_on && section.contains(Vec3::from_array(both.min)) && section.contains(Vec3::from_array(both.max)), "{section:?}");
+        assert_eq!(app.collab.pointed, [(1, false), (2, true)]);
+        assert_eq!(app.unit_looks.iter().filter(|look| look[0] > 0.0).count(), 2);
     }
 
     #[test]
@@ -455,57 +459,42 @@ pub mod panel {
     }
 
     #[test]
-    fn a_column_of_the_matrix_is_picked_moved_and_widened_and_follows_a_rename() {
+    fn a_pair_of_disciplines_is_ticked_and_follows_a_rename() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::RuleSet(3));
-        let names = |app: &App| {
-            let rules = app.collab.rules().unwrap();
-            rules.matrix_layout().iter().map(|(k, _)| rules.disciplines[*k].name.clone()).collect::<Vec<_>>()
-        };
+        let names = |app: &App| app.collab.rules().unwrap().disciplines.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
         let before = names(&app);
         let n = before.len();
         assert!(n >= 2, "{before:?}");
-        // the last column picked and moved to the front; moving past the end does nothing
-        let _ = app.collab_update(Event::MatrixColumnPick(Some(n - 1)));
-        assert_eq!(app.collab.matrix_column, Some(n - 1));
-        assert_eq!(app.collab.matrix_column_width, "32");
-        let _ = app.collab_update(Event::MatrixColumnMove(1));
-        assert_eq!(names(&app), before);
-        for _ in 0..n {
-            let _ = app.collab_update(Event::MatrixColumnMove(-1));
-        }
-        let moved = names(&app);
-        assert_eq!((moved[0].clone(), moved[1..].to_vec()), (before[n - 1].clone(), before[..n - 1].to_vec()));
-        // its width, typed with a comma, and too wide a one is held at the most
-        let _ = app.collab_update(Event::MatrixColumnWidth("48,5".into()));
-        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 48.5);
-        let _ = app.collab_update(Event::MatrixColumnWidth("900".into()));
-        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 120.0);
-        // the pairs ticked stay with their disciplines, whatever the columns do
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
         assert_eq!(app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]), !ticked);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
-        // a rename takes the column with it; removing the discipline takes it away
+        // a rename takes its pairs with it; removing the discipline takes it away
         let _ = app.collab_update(Event::DisciplineName(n - 1, "Gevel".into()));
-        assert_eq!(names(&app)[0], "Gevel");
+        assert_eq!(names(&app)[n - 1], "Gevel");
         assert_eq!(app.collab.rules().unwrap().in_matrix("Gevel", &before[0]), ticked);
-        assert_eq!(app.collab.rules().unwrap().matrix_columns[0].discipline, "Gevel");
         let _ = app.collab_update(Event::RemoveDiscipline(n - 1));
         assert_eq!(names(&app), before[..n - 1].to_vec());
-        assert!(app.collab.matrix_column.is_none() && app.collab.rules().unwrap().matrix_columns.iter().all(|c| c.discipline != "Gevel"));
-        // the advanced clash settings draw the matrix with the controls of the column picked, in
-        // the interface language
+        // one's own: a new discipline is called after the elements it gets, until it is named
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
         let _ = app.collab_update(Event::ShowClashAdvanced(true));
+        let _ = app.collab_update(Event::AddDiscipline);
+        let pipes = app.collab.sides.iter().find(|s| s.label == "Class: IfcPipeSegment").unwrap().clone();
+        let _ = app.collab_update(Event::DisciplineSide(0, pipes.clone()));
+        assert_eq!(names(&app), ["IfcPipeSegment"]);
+        let _ = app.collab_update(Event::DisciplineName(0, "Pipes".into()));
+        let _ = app.collab_update(Event::DisciplineSide(0, pipes));
+        assert_eq!(names(&app), ["Pipes"]);
+        // the pop-up shows them in the interface language, once unfolded
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
         let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.clash_advanced(look, l, "")).find(wording).is_ok();
-        assert!(!drawn(&app, Language::English, "Move left"), "nothing picked");
-        let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
-        assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
-        assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+        assert!(!drawn(&app, Language::English, "Add discipline"), "folded");
+        let _ = app.collab_update(Event::ClashMatrixOpen(true));
+        assert!(drawn(&app, Language::English, "Add discipline") && drawn(&app, Language::English, "Pipes with itself"));
+        assert!(drawn(&app, Language::Dutch, "Discipline toevoegen") && drawn(&app, Language::Dutch, "Pipes onderling"));
     }
 
     #[test]

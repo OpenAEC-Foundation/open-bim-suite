@@ -266,6 +266,19 @@ impl App {
             if let Some(painted) = self.painted_looks(index.len(), |u| index.owner(u)) {
                 looks = painted;
             }
+            // the clash or the finding picked: its elements wholly in a soft red and blue, in
+            // place of the colour of a selection
+            let pointed = &self.collab.pointed;
+            if !pointed.is_empty() && pointed.len() == self.sel.items().len() && pointed.iter().all(|(id, _)| self.sel.items().contains(&Pickable::Element(*id))) {
+                looks.resize(index.len(), [0.0; 4]);
+                for &(id, second) in pointed {
+                    if let Some(unit) = index.element_unit(id).filter(|&unit| unit < index.len()) {
+                        let [r, g, b] = if second { [0x8B, 0xAE, 0xE8] } else { [0xE6, 0x8E, 0x88] };
+                        looks[unit] = [((r << 16 | g << 8 | b) + 1) as f32, 0.0, 0.0, 0.0];
+                        flags[unit] &= !UNIT_SELECTED;
+                    }
+                }
+            }
             // a picture of clashes: their elements red and blue, the rest see-through
             if let Some(shown) = self.clash_looks(index.len(), |u| index.owner(u)) {
                 // what is far from them is left out (its look says so: wholly see-through)

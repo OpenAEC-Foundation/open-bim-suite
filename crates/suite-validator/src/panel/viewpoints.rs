@@ -53,6 +53,7 @@ pub impl App {
         if self.collab.isolate {
             self.show_all_elements();
         }
+        self.collab.pointed = vec![(id, false)];
         self.collab_select([id]);
         match self.collab.on_click {
             OnClick::Nothing => {}
@@ -470,14 +471,43 @@ pub impl App {
         Some((cut, from.y.atan2(from.x), pitch))
     }
 
+    /// Selects the two elements of a clash, to be drawn wholly in their own colours.
+    fn collab_pick_pair(&mut self, row: &ClashRow) {
+        self.collab.pointed = if row.a == row.b { vec![(row.a, false)] } else { vec![(row.a, false), (row.b, true)] };
+        self.collab_go_to([row.a, row.b]);
+    }
+
+    /// The section box around the two whole elements of a clash, and what the camera shows of
+    /// it: all, but of an element far larger than the other (a floor a pipe goes through) the
+    /// part around the clash, or the clash would be too small to see.
+    fn collab_clash_whole(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, crate::model::Bounds)> {
+        let model = self.model.as_ref()?;
+        let matrix = self.model_matrix();
+        let at = matrix.transform_point3(Vec3::from_array(row.at));
+        let (mut lo, mut hi, mut small) = (at, at, f32::MAX);
+        for bounds in [row.a, row.b].into_iter().filter_map(|id| model.element_bounds(id)) {
+            let bounds = crate::viewport::render::transform_bounds(&bounds, &matrix);
+            lo = lo.min(Vec3::from_array(bounds.min));
+            hi = hi.max(Vec3::from_array(bounds.max));
+            small = small.min(bounds.radius());
+        }
+        if small == f32::MAX {
+            return None;
+        }
+        let room = Vec3::splat(0.3);
+        let cut = crate::section::SectionBox::around(&crate::model::Bounds { min: (lo - room).to_array(), max: (hi + room).to_array() });
+        let near = Vec3::splat((3.0 * small).max(2.0));
+        Some((cut, crate::model::Bounds { min: lo.max(at - near).to_array(), max: hi.min(at + near).to_array() }))
+    }
+
     /// Open the local section directly, even when the previous view had clipping switched off.
     fn collab_look_at_clash(&mut self, row: &ClashRow) {
-        let Some((cut, yaw, pitch)) = self.collab_clash_cut(row) else { return };
+        let (Some((_, yaw, pitch)), Some((cut, seen))) = (self.collab_clash_cut(row), self.collab_clash_whole(row)) else { return };
         self.collab.clash_cut = Some(cut);
         self.section = Some(cut);
         self.section_on = true;
         let mut to = self.camera;
-        to.fit(&crate::model::Bounds { min: cut.min.to_array(), max: cut.max.to_array() }, self.aspect());
+        to.fit(&seen, self.aspect());
         (to.yaw, to.pitch) = (yaw, pitch);
         self.anim = Some((self.camera, to, Instant::now()));
     }

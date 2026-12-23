@@ -173,7 +173,7 @@ def audit(tool, model, output, validator_only=False):
     wait_check()
     scan("Validator / decisions")
     menus = {r["name"] for r in results if r["role"] == "ComboBox" and r["state"] == "ok"}
-    expected = {"Rule set", "Status", "Priority", "Assign to", "First group",
+    expected = {"Status", "Priority", "Assign to", "First group",
                 "Second group", "For", "Group clashes", "Discipline", "Old", "New",
                 "Colour", "Elements", "Property", "Tolerance", "Severity", "Colour by",
                 "Filter by", "Group by", "Visibility", "Transparency", "Other elements",
