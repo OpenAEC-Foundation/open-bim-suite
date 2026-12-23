@@ -2,6 +2,12 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.": "Mit dem Modell verbunden: Die Messpunkte gehen mit den Elementen mit. Verschieben versetzt die Maßlinie.",
+    "Loose from the model: Move takes the whole dimension along.": "Nicht mit dem Modell verbunden: Verschieben nimmt das ganze Maß mit.",
+    "Release": "Lösen",
+    "In the group: click an element, Tab to edit it · Esc: out of the group": "In der Gruppe: Element anklicken, Tab zum Bearbeiten · Esc: Gruppe verlassen",
+    "Group: Tab to go into it and edit its elements": "Gruppe: Tab, um hineinzugehen und Elemente zu bearbeiten",
+    "Fix to the model": "Mit dem Modell verbinden",
     "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "Die Seite der BIM-Plattform öffnet sich hier in einem Webframe. Bleibt dies leer, ist die Seite nicht erreichbar oder die Webansicht des Systems fehlt.",
     "The BIM platform: look at the project as on the web, with a light interface": "Die BIM-Plattform: das Projekt ansehen wie im Web, mit einer schlanken Oberfläche",
     "Hairpin area": "Haarnadelbereich",

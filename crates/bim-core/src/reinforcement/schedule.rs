@@ -1133,6 +1133,12 @@ pub struct Footing {
     pub inward_left: Option<bool>,
 }
 
+/// The side of the wall the lying leg of a starter goes to, `left` as it was given: a wall at the
+/// edge of its slab has concrete on one side only, and the leg lies there.
+pub fn starter_side(left: bool, footing: Option<&Footing>) -> bool {
+    footing.and_then(|f| f.inward_left).unwrap_or(left)
+}
+
 /// A bar bent in the cross section of a wall (a starter bar, a hairpin over its head), standing
 /// `along` the wall from its start: a polyline of points given as (how far to the left of the
 /// wall's axis, how high above its base).
@@ -1156,7 +1162,7 @@ impl Nets {
     /// The bars of the starters and the head hairpins of the wall `def` (with `openings`) among
     /// `extras`, on the slab `footing` it stands on (none: the lying leg of a starter lies the
     /// cover under the wall's base). A starter's leg standing up lies inside the net of the face
-    /// its other leg points to, its lying leg under the top net of the slab; a hairpin's legs lie
+    /// its other leg points to (see [`starter_side`]), its lying leg under the top net of the slab; a hairpin's legs lie
     /// inside the nets of the two faces under the head. Bars that would stand in an opening are
     /// left out. A slab, or an element without these extras, has none. Refused when a size is not
     /// positive, a bar does not fit in the wall or the slab, or none of a line's bars is left.
@@ -1184,6 +1190,7 @@ impl Nets {
             let top = height - self.cover - diameter / 2.0;
             let (z, make): (f64, Box<dyn Fn(f64) -> Vec<DVec2>>) = match *e {
                 Extra::Starters { up, into, left, .. } => {
+                    let left = starter_side(left, footing);
                     if inside(left) > thickness / 2.0 + 1e-9 {
                         return Err(Refusal::BarsDoNotFit);
                     }
@@ -1585,6 +1592,17 @@ mod tests {
         let right = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: false, sort: None };
         let bars = nets.bent(&wall, &[], &[right], None).unwrap();
         assert!(bars[0].path[2].x < bars[0].path[1].x && (bars[0].path[1].y + 0.034).abs() < 1e-9);
+        // at the edge of a slab it lies in the slab, whichever side it was given
+        for side in [true, false] {
+            let edge = Footing { inward_left: Some(side), ..footing };
+            for asked in [starters, right] {
+                let bars = nets.bent(&wall, &[], &[asked], Some(&edge)).unwrap();
+                assert!(bars.iter().all(|b| (b.path[2].x > b.path[1].x) == side));
+            }
+        }
+        // with slab on both sides it goes where it was given
+        let both = Footing { inward_left: None, ..footing };
+        assert!(nets.bent(&wall, &[], &[right], Some(&both)).unwrap().iter().all(|b| b.path[2].x < b.path[1].x));
         // a door in the wall takes the bars standing in it away
         let door = crate::element::Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None };
         assert_eq!(nets.bent(&wall, &[door], &[starters], Some(&footing)).unwrap().len(), 40);

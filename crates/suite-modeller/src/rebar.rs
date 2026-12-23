@@ -263,6 +263,7 @@ pub impl App {
                     if b.x - a.x < 1e-9 {
                         if a.x >= 0.0 && a.x <= run && a.distance(b) > 1e-6 {
                             signs.lines.push([flat(a), flat(b)]);
+                            signs.thick.push(diameter as f32);
                         }
                         continue;
                     }
@@ -270,6 +271,7 @@ pub impl App {
                     if hi > lo {
                         let on = |x: f64| a + (b - a) * ((x - a.x) / (b.x - a.x));
                         signs.lines.push([flat(on(lo)), flat(on(hi))]);
+                        signs.thick.push(diameter as f32);
                     }
                 }
             }

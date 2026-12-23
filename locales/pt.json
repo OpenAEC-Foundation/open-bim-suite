@@ -2,6 +2,12 @@
   "locale": "pt",
   "name": "Português",
   "messages": {
+    "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.": "Presa ao modelo: os pontos medidos acompanham os elementos. Mover desloca a linha de cota.",
+    "Loose from the model: Move takes the whole dimension along.": "Solta do modelo: Mover leva a cota inteira.",
+    "Release": "Soltar",
+    "In the group: click an element, Tab to edit it · Esc: out of the group": "No grupo: clique num elemento, Tab para o editar · Esc: sair do grupo",
+    "Group: Tab to go into it and edit its elements": "Grupo: Tab para entrar e editar os seus elementos",
+    "Fix to the model": "Prender ao modelo",
     "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "A página da plataforma BIM abre aqui numa moldura web. Se ficar vazio, a página não está acessível ou falta a vista web do sistema.",
     "The BIM platform: look at the project as on the web, with a light interface": "A plataforma BIM: ver o projeto como na web, com uma interface leve",
     "Hairpin area": "Zona de ganchos",

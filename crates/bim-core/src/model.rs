@@ -787,9 +787,8 @@ impl Model {
     /// is told where it lies on one side only. `None` for what is no wall, or stands on no slab.
     pub fn footing_of(&self, wall: &Element) -> Option<crate::reinforcement::Footing> {
         use crate::predicates::{point_in_ring, Inside};
-        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
+        let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
         let along = (*end - *start).try_normalize()?;
-        let mid = (*start + *end) / 2.0;
         for e in self.elements.values().filter(|e| e.id != wall.id) {
             let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
             if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
@@ -808,7 +807,10 @@ impl Model {
             if ![0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f)) {
                 continue;
             }
-            let (left, right) = (at(mid + along.perp() * 0.1), at(mid - along.perp() * 0.1));
+            // beside its faces, anywhere along it: within a thick wall at the edge there is slab on both sides
+            let beside = along.perp() * (def.total_thickness() / 2.0 + 0.1);
+            let slab_on = |side: DVec2| [0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f + side));
+            let (left, right) = (slab_on(beside), slab_on(-beside));
             let nets = e.nets;
             return Some(crate::reinforcement::Footing {
                 top,

@@ -612,9 +612,14 @@ impl Drawing2d {
             for segments in [&cut.hidden, &cut.faint_hidden] {
                 self.stroked(Pen::Beyond, segments, crop, to, &rules.hidden, per_mm);
             }
-            let inked = cut.inked.iter().map(|i| (if i.cut { Pen::Cut } else { Pen::Beyond }, &i.lines));
-            for (pen, segments) in [(Pen::Beyond, &cut.faint_below), (Pen::Beyond, &cut.faint_segments), (Pen::Beyond, &cut.below), (Pen::Cut, &cut.segments)].into_iter().chain(inked) {
+            for (pen, segments) in [(Pen::Beyond, &cut.faint_below), (Pen::Beyond, &cut.faint_segments), (Pen::Beyond, &cut.below), (Pen::Cut, &cut.segments)] {
                 self.stroked(pen, segments, crop, to, if pen == Pen::Cut { &rules.cut } else { &rules.beyond }, per_mm);
+            }
+            // those with a pen of their own, as wide as on screen
+            for inked in &cut.inked {
+                let (pen, plain) = if inked.cut { (Pen::Cut, &rules.cut) } else { (Pen::Beyond, &rules.beyond) };
+                let stroke = Drawn { width: f64::from(inked.ink.wide(plain.width as f32, inked.cut)), ..plain.clone() };
+                self.stroked(pen, &inked.lines, crop, to, &stroke, per_mm);
             }
         }
         if let Some(cut) = cut {

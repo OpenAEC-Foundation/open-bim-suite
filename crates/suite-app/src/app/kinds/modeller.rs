@@ -204,6 +204,9 @@ pub struct Modeller {
     /// The Modeller product is shown: there a selected wall of an opened file has grips, and a
     /// drag takes it over (see `take_over`).
     pub in_modeller: bool,
+    /// The group gone into with Tab, by its id: a click in it picks one element of it, to change
+    /// it; every other group is picked whole.
+    pub open_group: Option<u64>,
     /// The IFCX document the project became when it took over an opened file's first wall: the
     /// file's name with `.ifcx`, in its folder.
     pub project_file: Option<PathBuf>,

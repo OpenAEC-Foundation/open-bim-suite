@@ -2,6 +2,12 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.": "Fäst vid modellen: mätpunkterna följer elementen. Flytta förskjuter måttlinjen.",
+    "Loose from the model: Move takes the whole dimension along.": "Fri från modellen: Flytta tar med hela måttet.",
+    "Release": "Lossa",
+    "In the group: click an element, Tab to edit it · Esc: out of the group": "I gruppen: klicka på ett element, Tab för att redigera det · Esc: ut ur gruppen",
+    "Group: Tab to go into it and edit its elements": "Grupp: Tab för att gå in i den och redigera dess element",
+    "Fix to the model": "Fäst vid modellen",
     "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "BIM-plattformens sida öppnas här i en webbram. Förblir detta tomt går sidan inte att nå eller så saknas systemets webbvy.",
     "The BIM platform: look at the project as on the web, with a light interface": "BIM-plattformen: titta på projektet som på webben, med ett lätt gränssnitt",
     "Hairpin area": "Hårnålsområde",

@@ -385,15 +385,21 @@ impl App {
         self.sel.extend(items);
         self.selection_changed();
         self.set_picked_grids(grids);
-        // and the lines and shapes drawn on the view shown
-        let mut lines = if add { self.lines_picked() } else { Vec::new() };
-        for k in self.lines_in_box(rect, width, height) {
+        // and the lines, shapes, dimensions and texts drawn on the view shown
+        let (mut lines, mut marks) = if add { (self.lines_picked(), self.marks_picked()) } else { Default::default() };
+        let (more_lines, more_marks) = self.marks_in_box(rect, width, height);
+        for k in more_lines {
             if !lines.contains(&k) {
                 lines.push(k);
             }
         }
-        if !lines.is_empty() || !add {
-            self.set_lines_picked(lines);
+        for mark in more_marks {
+            if !marks.contains(&mark) {
+                marks.push(mark);
+            }
+        }
+        if !lines.is_empty() || !marks.is_empty() || !add {
+            self.set_marks_picked(lines, marks);
         }
     }
 

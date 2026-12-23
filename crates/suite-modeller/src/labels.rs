@@ -168,7 +168,7 @@ pub fn read_ref(model: &Model, id: u64) -> ReadElement {
 }
 
 /// The corners of element `id` of `model` as the view shows them.
-fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
+pub(crate) fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
     let mut out = Vec::new();
     for (l, first, count) in model.element_ranges(id) {
         let layer = &model.layers[l];

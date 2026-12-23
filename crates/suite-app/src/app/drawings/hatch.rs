@@ -10,6 +10,10 @@ const LEAST: f32 = 3.0;
 /// The dashes of what lies under a floor, and the gaps between them (logical pixels).
 const DASH: f32 = 5.0;
 const GAP: f32 = 3.0;
+/// The pens on paper (millimetres) of a hatch, of what lies beyond the cut and of a faint cut line.
+const HATCH_MM: f32 = 0.13;
+const BEYOND_MM: f32 = 0.18;
+const FAINT_CUT_MM: f32 = 0.35;
 
 fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb8(c[0], c[1], c[2])
@@ -68,8 +72,10 @@ pub(in crate::app) fn draw_rounds(frame: &mut Frame, cut: &Cut, crop: Option<([f
 
 /// Draws the cut faces of `cut` within `crop`: `to` gives a drawing point on the canvas (`None`
 /// when it cannot be shown), `per_metre` how many pixels a metre of the drawing is, `outline`
+/// (`px_per_mm` how many a millimetre of paper is, for lines as wide as on paper; 0: thin lines),
 /// the colour of the faces' outlines where the drawing's own lines do not draw them.
-pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, outline: Option<Color>) {
+pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, px_per_mm: f32, outline: Option<Color>) {
+    let pen = |least: f32, mm: f32| least.max(mm * px_per_mm);
     for fill in &cut.fills {
         let Some((behind, line)) = fill.look else { continue };
         // a face drawn faint: its colours half way to the paper's white
@@ -102,7 +108,7 @@ pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f6
                 }
             }
         });
-        frame.stroke(&lines, Stroke::default().with_color(rgb(line)).with_width(0.6));
+        frame.stroke(&lines, Stroke::default().with_color(rgb(line)).with_width(pen(0.6, HATCH_MM)));
     }
     // the outlines of the faces: the lines of the cut, without those between faces of one piece
     if let Some(color) = outline {
@@ -139,7 +145,7 @@ pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f6
         }
     }
     // what the view draws faint: its edges beyond the cut thin, its cut lines bolder
-    for (lines, width) in [(&cut.faint_below, 0.5), (&cut.faint_segments, 1.0)] {
+    for (lines, width) in [(&cut.faint_below, pen(0.5, BEYOND_MM)), (&cut.faint_segments, pen(1.0, FAINT_CUT_MM))] {
         if lines.is_empty() {
             continue;
         }
@@ -163,10 +169,13 @@ pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f6
         if segments.is_empty() {
             continue;
         }
+        // its dashes grow with its pen
+        let width = pen(0.8, BEYOND_MM);
+        let (dash, gap) = (DASH * width / 0.8, GAP * width / 0.8);
         let covered = Path::new(|path| {
             // run by run, so the dashes run on round a curve of many short pieces
             for run in crate::drawing::chained(segments) {
-                // where along the run the pattern stands: a dash ends at DASH, a gap at DASH + GAP
+                // where along the run the pattern stands: a dash ends at `dash`, a gap at `dash + gap`
                 let mut phase = 0.0f32;
                 for pair in run.windows(2) {
                     let (a, b) = (pair[0].map(f64::from), pair[1].map(f64::from));
@@ -181,22 +190,22 @@ pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f6
                     let mut d = 0.0;
                     while d < length {
                         // a step too small to move on (the pattern at the very end of a dash or gap): the next begins
-                        if (if phase < DASH { DASH - phase } else { DASH + GAP - phase }) < 1e-3 {
-                            phase = if phase < DASH { DASH } else { 0.0 };
+                        if (if phase < dash { dash - phase } else { dash + gap - phase }) < 1e-3 {
+                            phase = if phase < dash { dash } else { 0.0 };
                         }
-                        let step = if phase < DASH { DASH - phase } else { DASH + GAP - phase };
+                        let step = if phase < dash { dash - phase } else { dash + gap - phase };
                         let to = (d + step).min(length);
-                        if phase < DASH {
+                        if phase < dash {
                             path.move_to(at(d));
                             path.line_to(at(to));
                         }
-                        phase = (phase + (to - d)) % (DASH + GAP);
+                        phase = (phase + (to - d)) % (dash + gap);
                         d = to;
                     }
                 }
             }
         });
-        frame.stroke(&covered, Stroke::default().with_color(color).with_width(0.8));
+        frame.stroke(&covered, Stroke::default().with_color(color).with_width(width));
     }
 }
 

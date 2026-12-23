@@ -1498,7 +1498,7 @@ fn witness_lines_are_added_and_taken_away_one_step_each_until_escape() {
     let _ = app.update(Message::Escape);
     assert!(app.reference_target.is_none());
     // and the line itself is moved without its witness points
-    let _ = app.update(Message::ShiftMark(view.clone(), MarkPick::Dimension(0), [0.0, 0.5]));
+    let _ = app.update(Message::ShiftDimensionLine(view.clone(), 0, [0.0, 0.5]));
     let d = &app.document.view_marks(&plan).unwrap().0[0];
     assert_eq!(d.measured_ends()[0][1], 0.5);
     assert_eq!(d.from, [0.0, 0.0]);

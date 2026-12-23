@@ -2,6 +2,12 @@
   "locale": "fr",
   "name": "Français",
   "messages": {
+    "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.": "Liée au modèle : les points mesurés suivent les éléments. Déplacer décale la ligne de cote.",
+    "Loose from the model: Move takes the whole dimension along.": "Libre du modèle : Déplacer emporte toute la cote.",
+    "Release": "Détacher",
+    "In the group: click an element, Tab to edit it · Esc: out of the group": "Dans le groupe : cliquez sur un élément, Tab pour le modifier · Échap : quitter le groupe",
+    "Group: Tab to go into it and edit its elements": "Groupe : Tab pour y entrer et modifier ses éléments",
+    "Fix to the model": "Lier au modèle",
     "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "La page de la plateforme BIM s’ouvre ici dans un cadre web. Si cela reste vide, la page est inaccessible ou la vue web du système est absente.",
     "The BIM platform: look at the project as on the web, with a light interface": "La plateforme BIM : consulter le projet comme sur le web, avec une interface légère",
     "Hairpin area": "Zone d’épingles",

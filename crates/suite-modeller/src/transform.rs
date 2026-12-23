@@ -451,6 +451,14 @@ pub impl App {
         mesh.edges.iter().step_by(every).map(|&[a, b]| vec![vec![mesh.points[a].as_vec3(), mesh.points[b].as_vec3()]]).collect()
     }
 
+    /// The dimensions and texts picked on the view shown, but `done`, go through `map`.
+    fn transform_boxed_marks(&mut self, done: Option<crate::app::drawings::marks::MarkPick>, map: &Map) {
+        let Some(view) = self.shown_view().map(str::to_string) else { return };
+        for pick in self.marks_picked().into_iter().filter(|m| Some(*m) != done) {
+            self.transform_mark(&view, pick, map);
+        }
+    }
+
     /// The mark of `done` goes where its points say: one step to take back.
     fn transform_mark(&mut self, view: &str, pick: crate::app::drawings::marks::MarkPick, map: &Map) {
         use crate::app::drawings::marks::MarkPick;
@@ -570,6 +578,7 @@ pub impl App {
             Some(map) if done.mark.is_some() => {
                 let Some((view, pick)) = done.mark else { return };
                 self.transform_mark(&view, pick, &map);
+                self.transform_boxed_marks(Some(pick), &map);
             }
             Some(map) if done.origin.is_some() => {
                 if let Some(id) = done.origin { self.set_group_origin(id, done.points.first().map(|p| map.point(*p))); }
@@ -583,10 +592,22 @@ pub impl App {
             // a floor plan's drawing has the model's x and y: its lines go through the same map
             Some(map) if done.drawn.is_some() => {
                 let Some((view, run)) = done.drawn else { return };
+                // what else a selection box took goes along; a copy is of the first alone
+                if !done.kind.copies() {
+                    for k in self.lines_picked().into_iter().filter(|k| *k != run.start) {
+                        let other = self.document.shape_of(&view, k).0;
+                        self.document.map_view_lines(&view, other, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
+                    }
+                    self.transform_boxed_marks(None, &map);
+                }
                 let moved = self.document.map_view_lines(&view, run, done.kind.copies(), &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
                 self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
             }
             Some(map) => {
+                // the dimensions and texts selected with the elements go along
+                if matches!(done.kind, TransformKind::Move | TransformKind::Rotate) {
+                    self.transform_boxed_marks(None, &map);
+                }
                 self.transform_picked(&done, &map);
                 // Copy goes on from the same base point: more copies of what was copied, the
                 // newest of them selected, until the right button or Esc ends it

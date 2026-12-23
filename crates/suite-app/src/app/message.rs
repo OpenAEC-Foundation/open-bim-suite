@@ -291,6 +291,12 @@ pub enum Message {
     PairSize(String),
     /// Put the picked dimension on the other side of what it measures.
     FlipDimension,
+    /// The line of a dimension of a view moves by this; what it measures stays.
+    ShiftDimensionLine(Arc<str>, usize, [f64; 2]),
+    /// A point a dimension of a view measures (its place among them) goes there.
+    MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
+    /// A dimension of a view holds on to the model where its points lie, or lets go of it.
+    HoldDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),

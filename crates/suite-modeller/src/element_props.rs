@@ -867,13 +867,19 @@ pub impl App {
                         .push(press(l.text("Haarspeld / boven / onder", "Hairpin / top / bottom"), Message::ExtraForm(k)));
                 }
                 Extra::Starters { left, .. } => {
+                    // at the edge of a slab there is one side the leg can lie: no choice
+                    let footing = self.modeller.model.footing_of(e);
+                    let left = &bim_core::reinforcement::starter_side(*left, footing.as_ref());
+                    let either = footing.is_none_or(|f| f.inward_left.is_none());
                     rows = rows
                         .push(prop_row(p, format!("{} {n}", l.text("Stekken", "Starters")), if *left { l.text("naar links", "to the left") } else { l.text("naar rechts", "to the right") }.to_string()))
                         .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
                         .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
                         .push(field(l.text("Been in wand (m)", "Leg in wall (m)"), F::ExtraLength(k)))
-                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)))
-                        .push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)));
+                    if either {
+                        rows = rows.push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                    }
                 }
                 Extra::HeadHairpins { .. } => {
                     rows = rows

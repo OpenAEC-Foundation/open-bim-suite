@@ -416,7 +416,7 @@ impl App {
                 let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
                 let lines = self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
                     .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect();
-                crate::drawing::Signs { lines, rounds: Vec::new() }
+                crate::drawing::Signs { lines, ..Default::default() }
             }
             CutKind::Plan { .. } => Default::default(),
         };
@@ -1281,7 +1281,7 @@ impl PaperDrawing {
             };
             let per_metre = (fit.scale / self.sheet.views[i].scale) as f32;
             if placed.rules.hatched {
-                crate::app::hatch::draw_fills(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, None);
+                crate::app::hatch::draw_fills(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
             }
             let lines_of = |segments: &[[[f32; 2]; 2]]| {
                 crate::app::hatch::run_on(segments.iter().filter_map(|[a, z]| piece(a, z)).map(|(a, z)| (fit.point(self.to_paper(i, a)), fit.point(self.to_paper(i, z)))))

@@ -18,6 +18,7 @@
 //! up, and the walls joined to it follow.
 
 use crate::ext::modeller::*;
+use crate::GroupsExt;
 use crate::app::{App, Message};
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
@@ -136,13 +137,16 @@ pub impl App {
         (!edit_points(&e.shape).0.is_empty() || self.modeller.model.movable_node(id).is_some()).then_some(id)
     }
 
-    /// Whether Tab means edit mode now: in it, or with one modelled element selected.
+    /// Whether Tab means edit mode now: in it, or with one modelled element or a group selected.
     fn wants_tab(&self) -> bool {
-        self.annotates && (self.modeller.grid_edit.is_some() || self.can_edit_grid_ends() || self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some() || self.can_edit_mesh())
+        self.group_tab() || self.annotates && (self.modeller.grid_edit.is_some() || self.can_edit_grid_ends() || self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some() || self.can_edit_mesh())
     }
 
     /// Keep point editing available separately for moving an axis in plan.
     fn toggle_profile(&mut self) {
+        if self.group_tab() {
+            return self.toggle_group();
+        }
         if self.mesh_box_ready() {
             return self.edit_key('g');
         }

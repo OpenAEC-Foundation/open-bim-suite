@@ -6009,6 +6009,18 @@ pub mod spaces {
         app.set_model_tool(None);
         let tags: Vec<String> = app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect();
         assert_eq!(tags, ["Space 1", "25.84 m²"]);
+        // a tag dragged on the plan stays where it was put, name and area together, as one step
+        let ats = |app: &App| app.document.view_tags(&plan).iter().map(|n| n.at).collect::<Vec<_>>();
+        let made = ats(&app);
+        let to = [made[0][0] + 1.0, made[0][1] + 0.5];
+        let _ = app.update(crate::app::Message::MoveNote(plan.as_str().into(), 0, to));
+        let near = |a: [f64; 2], b: [f64; 2]| DVec2::from(a).distance(b.into()) < 1e-9;
+        assert!(near(ats(&app)[0], to) && near(ats(&app)[1], [made[1][0] + 1.0, made[1][1] + 0.5]), "{:?}", ats(&app));
+        app.undo_step();
+        assert!(near(ats(&app)[0], made[0]) && near(ats(&app)[1], made[1]), "{:?}", ats(&app));
+        app.redo_step();
+        assert!(near(ats(&app)[0], to));
+        app.undo_step();
         let swing = app.document.view_symbols(&plan);
         assert_eq!(swing.len(), 15, "the leaf open (three sides of it) and the quarter circle in twelve chords");
         // the leaf stands square to the wall at the hinge on its jamb, as long as the door is
@@ -8706,7 +8718,9 @@ pub mod modeller_lib {
         assert_eq!(joins.len(), 1, "the chained beams meet at a corner");
         let joint = joins[0].id;
         assert!(matches!(&joins[0].shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre));
-        // its mark at the corner, at the beams' height
+        // its mark at the corner, at the beams' height, while one of them is selected
+        let beam = app.modeller.model.iter().find(|e| e.base() == bim_core::BaseKind::Linear).unwrap().id;
+        app.select_modelled(beam);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert_eq!(marks.marks.len(), 1);
         assert!((marks.marks[0].1 - Vec3::new(4.0, 0.0, 2.8)).length() < 1e-4, "{}", marks.marks[0].1);
@@ -8747,6 +8761,7 @@ pub mod modeller_lib {
         app.connect_selected(ConnectionKind::Butt, "Connection");
         assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
         assert_eq!(through(&app), Some(true));
+        app.select_modelled(long);
         // its mark at the corner picks it; turned round, the long one runs through again
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert!((marks.marks[0].1 - Vec3::new(4.8, 0.0, 1.35)).length() < 1e-4, "{}", marks.marks[0].1);
@@ -10685,12 +10700,15 @@ pub mod join_finishes {
         let line = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
         let one = app.add_element("Beam", None, line(DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 3.0))).unwrap();
         let two = app.add_element("Beam", None, line(DVec3::new(4.0, 0.0, 3.0), DVec3::new(4.0, 4.0, 3.0))).unwrap();
-        // the two are joined where they are drawn
+        // the two are joined where they are drawn: marked while one of them is selected
+        app.sel.clear();
+        assert!(marks(&app).is_none());
+        app.select_modelled(one);
         assert_eq!(marks(&app).unwrap().marks.len(), 1);
         app.select_modelled(one);
         let _ = app.update(Message::HideSelection);
-        assert_eq!(marks(&app).map(|m| m.marks.len()), Some(1), "one of its members still shows");
         app.select_modelled(two);
+        assert_eq!(marks(&app).map(|m| m.marks.len()), Some(1), "one of its members still shows");
         let _ = app.update(Message::HideSelection);
         assert!(marks(&app).is_none());
     }

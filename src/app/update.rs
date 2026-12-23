@@ -752,7 +752,11 @@ pub impl App {
                     }
                     self.box_select = (!done).then_some(rect);
                     if done && !self.grid_end_box(rect,width,height,add) {
+                        let was = self.selected_modelled();
                         self.select_box(rect, width, height, add);
+                        if self.modeller.in_modeller {
+                            crate::app::modeller::GroupsExt::pick_whole_group(self, &was, false);
+                        }
                     }
                 }
                 Navigate::Hover { x, y, width, height } if self.rebar_hover(x, y, width, height) || self.rebar_area_hover(x, y, width, height) => {}
@@ -1091,7 +1095,7 @@ pub impl App {
             Message::AddNote(view, at, wording) => {
                 self.document.add_note(&view, at, &wording);
             }
-            Message::ShiftMark(view, pick, delta) => self.shift_mark(&view, pick, delta),
+            Message::ShiftMark(view, pick, delta) => self.shift_marks(&view, pick, delta),
             Message::MoveNote(view, k, at) => {
                 if self.document.move_view_tag(&view, k, at) {
                     self.tag_plans();
@@ -1126,6 +1130,16 @@ pub impl App {
                 self.document.remove_dimension_reference(&view, index, reference);
             }
             Message::FlipDimension => self.flip_dimension(),
+            Message::ShiftDimensionLine(view, index, d) => {
+                if let Some(dimension) = self.document.dimension_mut(&view, index) {
+                    dimension.shift_baseline(d);
+                }
+            }
+            Message::MoveDimensionReference(view, index, reference, at) => {
+                let (at, anchor) = self.hold_reference(&view, at);
+                self.document.move_dimension_reference(&view, index, reference, at, anchor);
+            }
+            Message::HoldDimension(view, index, on) => self.hold_dimension(&view, index, on),
             Message::DimensionLook(edit) => self.edit_dimension_look(edit),
             Message::DimensionTypeName(name) => self.modeller.dimension_type_name = Some(name),
             Message::DimensionTypeNameApply => self.apply_dimension_type_name(),
@@ -1227,7 +1241,7 @@ pub impl App {
                     // in the sketch of a floor: the picked line goes
                 } else if self.modeller.edit.is_some() {
                     // in edit mode Delete takes nothing: the element stays
-                } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_lines_picked() {
+                } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_marks_picked() | self.remove_lines_picked() {
                     // modelled elements selected, the picked grid lines of the modelled project
                     // and the picked lines drawn on the view: they go
                 } else if let Some(path) = self.picked_level_now().filter(|l| l.added).map(|l| l.path.clone()) {
@@ -1660,11 +1674,13 @@ pub impl App {
             }
             // in the Modeller a tool still on goes, back to Select, before the selection does
             Message::Escape if self.modeller.in_modeller && self.context_menu.is_none() && self.modeller_escape() => {}
+            Message::Escape if self.context_menu.is_none() && crate::app::modeller::GroupsExt::escape_group(self) => {}
             Message::Escape => {
                 if self.context_menu.take().is_some() {
                     return Task::none();
                 }
                 if !self.measure.escape() {
+                    self.pick_mark(None);
                     self.sel.clear();
                     self.selection_changed();
                     self.set_structural_selection(Vec::new());

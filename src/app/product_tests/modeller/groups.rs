@@ -10,6 +10,7 @@ use suite_modeller::{GroupsExt, ModelTool};
 /// Two walls of 4 m, 2 m apart, with no tool on.
 fn two_walls() -> crate::app::App {
     let mut app = modelling();
+    app.modeller.in_modeller = true;
     app.set_model_tool(Some((ModelTool::Wall, "Wall")));
     for y in [0.0, 2.0] {
         click(&mut app, 0.0, y);
@@ -49,7 +50,7 @@ fn the_selected_elements_become_one_group_in_one_step_and_come_apart_again() {
 }
 
 #[test]
-fn a_click_on_an_element_of_a_group_picks_the_group_and_a_second_click_that_element() {
+fn a_click_on_an_element_of_a_group_picks_the_group_and_tab_goes_into_it() {
     let mut app = two_walls();
     let walls = [ElementId(1), ElementId(2)];
     app.select_modelled_group(&walls);
@@ -58,13 +59,60 @@ fn a_click_on_an_element_of_a_group_picks_the_group_and_a_second_click_that_elem
     app.sel.clear();
     app.selection_changed();
     app.select_modelled(walls[1]);
-    assert!(app.pick_whole_group(&[]));
+    assert!(app.pick_whole_group(&[], false));
     assert_eq!(app.selected_modelled().len(), 2);
-    // with the group picked already, the click stays on that one
+    // again, with the group picked already: still the whole group
     let was = app.selected_modelled();
     app.select_modelled(walls[1]);
-    assert!(!app.pick_whole_group(&was));
+    assert!(app.pick_whole_group(&was, false));
+    assert_eq!(app.selected_modelled().len(), 2);
+    // Tab goes into it: nothing picked yet, and a click picks that element alone
+    assert!(app.wants_tab());
+    let _ = app.update(Message::EditProfile);
+    assert!(app.open_group().is_some() && app.selected_modelled().is_empty());
+    app.select_modelled(walls[1]);
+    assert!(!app.pick_whole_group(&[], false));
     assert_eq!(app.selected_modelled(), [walls[1]]);
+    // Tab on that element edits it, and the group stays open
+    let _ = app.update(Message::EditProfile);
+    assert!(app.modeller.sketch.is_some() || app.modeller.edit.is_some());
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.sketch.is_none() && app.modeller.edit.is_none() && app.open_group().is_some());
+    // Esc lets the element go, and once more leaves the group, picked whole
+    while !app.selected_modelled().is_empty() && app.open_group().is_some() {
+        let _ = app.update(Message::Escape);
+    }
+    let _ = app.update(Message::Escape);
+    assert!(app.open_group().is_none());
+    assert_eq!(app.selected_modelled().len(), 2);
+}
+
+#[test]
+fn an_element_outside_the_open_group_closes_it_and_shift_takes_a_group_as_one() {
+    let mut app = two_walls();
+    let walls = [ElementId(1), ElementId(2)];
+    let other = app.modeller.model.add(app.modeller.model.get(walls[0]).unwrap().clone()).unwrap();
+    app.show_modelled();
+    app.select_modelled_group(&walls);
+    assert!(app.group_selected());
+    assert!(app.wants_tab(), "{:?} of {:?}", app.selected_modelled(), app.modeller.model.groups());
+    let _ = app.update(Message::EditProfile);
+    assert!(app.open_group().is_some());
+    app.select_modelled(other);
+    app.pick_whole_group(&[], false);
+    assert!(app.open_group().is_none());
+    assert_eq!(app.selected_modelled(), [other]);
+    // with Shift one of its elements brings the group along, and takes it away again
+    let toggle = |app: &mut crate::app::App| {
+        let was = app.selected_modelled();
+        let shown = app.shown_modelled(walls[0]).unwrap();
+        app.click(Some(crate::selection::Pickable::Element(shown)), true);
+        app.pick_whole_group(&was, true);
+    };
+    toggle(&mut app);
+    assert_eq!(app.selected_modelled().len(), 3);
+    toggle(&mut app);
+    assert_eq!(app.selected_modelled(), [other]);
 }
 
 #[test]

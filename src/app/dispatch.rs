@@ -51,9 +51,9 @@ pub impl App {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (origin, dir) = self.screen(width, height).ray(Vec2::new(x, y));
         self.clicked = Some((self.clicked.map_or(1, |c| c.0 + 1), origin, dir));
-        // what was picked before: a click on an element of a group picks the group, unless the
-        // group was picked already (then that element alone)
-        let was = (self.modeller.in_modeller && !add && !self.modeller.model.groups().is_empty()).then(|| self.selected_modelled());
+        // what was picked before: a click on an element of a group picks the group, unless Tab went
+        // into it (then that element alone)
+        let was = (self.modeller.in_modeller && !self.modeller.model.groups().is_empty()).then(|| self.selected_modelled());
         // a click puts grabbed elements down
         if self.put_grab_down() {
             return;
@@ -219,14 +219,14 @@ pub impl App {
             if let Some(near) = self.element_near(x, y, width, height).and_then(|id| self.shown_modelled(id)) {
                 self.click(Some(Pickable::Element(near)), add);
                 if let Some(was) = &was {
-                    crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+                    crate::app::modeller::GroupsExt::pick_whole_group(self, was, add);
                 }
                 return;
             }
         }
         self.click(hit.map(|(l, t, _)| pickable_at(&model, l, t)), add);
         if let Some(was) = was.as_ref().filter(|_| self.modeller.rebar_tool.is_none()) {
-            crate::app::modeller::GroupsExt::pick_whole_group(self, was);
+            crate::app::modeller::GroupsExt::pick_whole_group(self, was, add);
         }
         // a reinforcement tool: what is clicked is reinforced, or its stretch or line starts there
         if let Some(tool) = self.modeller.rebar_tool {

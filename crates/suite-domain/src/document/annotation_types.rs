@@ -285,6 +285,34 @@ pub struct Annotations {
     pub views: Vec<ViewMarks>,
 }
 
+/// How far the tags of a floor plan were dragged: of spaces and members, of piles, and of piles
+/// labelled at their corner.
+pub type TagPlaces = (Value, std::collections::BTreeMap<u64, [f64; 2]>, Value);
+
+/// The keys of a plan's presentation that hold where its tags were dragged.
+const TAG_KEYS: [&str; 2] = ["tagOffsets", "pile_label_offsets"];
+
+fn tag_places(p: &PlanView) -> TagPlaces {
+    let [tags, corners] = TAG_KEYS.map(|k| p.presentation.get(k).cloned().unwrap_or(Value::Null));
+    (tags, p.pile_offsets.clone(), corners)
+}
+
+fn tag_places_are(p: &PlanView, then: &TagPlaces) -> bool {
+    let [tags, corners] = TAG_KEYS.map(|k| p.presentation.get(k).unwrap_or(&Value::Null));
+    *tags == then.0 && p.pile_offsets == then.1 && *corners == then.2
+}
+
+fn put_tag_places(p: &mut PlanView, then: &TagPlaces) {
+    p.pile_offsets.clone_from(&then.1);
+    for (key, value) in TAG_KEYS.into_iter().zip([&then.0, &then.2]) {
+        if !value.is_null() {
+            p.presentation[key] = value.clone();
+        } else if let Some(all) = p.presentation.as_object_mut() {
+            all.remove(key);
+        }
+    }
+}
+
 /// The marks of one view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewMarks {
@@ -293,6 +321,8 @@ pub struct ViewMarks {
     pub notes: Vec<Note>,
     pub labels: Vec<Label>,
     pub line_types: Vec<Option<String>>,
+    /// How far the tags a floor plan makes by itself were dragged off their places.
+    pub tags: TagPlaces,
     /// A section's type, kind, depth and scale.
     pub section: Option<(Option<String>, SectionKind, f64, f64)>,
 }
@@ -300,14 +330,17 @@ pub struct ViewMarks {
 impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
-        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), section: None });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)) });
+        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None });
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)) });
         Annotations { dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
     }
 
     /// Whether the marks and types are `then` (see [`Document::annotations`]), without copying.
     pub fn annotations_are(&self, then: &Annotations) -> bool {
         if self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
+            return false;
+        }
+        if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
             return false;
         }
         let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None));
@@ -331,6 +364,7 @@ impl Document {
         for v in &then.views {
             if let Some(p) = self.plans.iter_mut().find(|p| p.path == v.path) {
                 (p.dimensions, p.notes, p.labels, p.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
+                put_tag_places(p, &v.tags);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
                 (s.dimensions, s.notes, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.line_types.clone());
                 if let Some((ty, kind, depth, scale)) = &v.section {

@@ -42,6 +42,9 @@ impl Round {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Signs {
     pub lines: Vec<Segment>,
+    /// How thick the bar of each line is (metres), where that is known: else empty, and the
+    /// lines are drawn as what is cut.
+    pub thick: Vec<f32>,
     pub rounds: Vec<Round>,
 }
 

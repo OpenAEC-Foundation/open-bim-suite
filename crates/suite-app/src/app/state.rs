@@ -347,6 +347,8 @@ pub struct App {
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
     /// count only while that one is a line (see `App::lines_picked`).
     pub more_marks: Vec<usize>,
+    /// The dimensions and texts a selection box took (see `App::marks_picked`).
+    pub boxed_marks: Vec<crate::app::marks::MarkPick>,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
     pub collapsed_view_groups: HashSet<&'static str>,
@@ -672,6 +674,7 @@ impl Default for App {
             note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
+            boxed_marks: Vec::new(),
             open_layer_groups: HashSet::new(),
             collapsed_view_groups: HashSet::new(),
             open_sheets: Vec::new(),

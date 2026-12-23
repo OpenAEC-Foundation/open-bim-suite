@@ -94,7 +94,20 @@ impl CutJob {
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
         // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
-        if isometric { cut.below.extend(signs.lines) } else { cut.segments.extend(signs.lines) }
+        if isometric {
+            cut.below.extend(signs.lines);
+        } else if signs.thick.len() == signs.lines.len() {
+            // a bar no thicker than it is, or bars side by side would run into one
+            for (line, thick) in signs.lines.into_iter().zip(signs.thick) {
+                let ink = crate::drawing::cut::Ink { color: None, width: Some((thick * 1000.0 / scale as f32).clamp(0.13, 0.35)) };
+                match cut.inked.iter_mut().find(|i| i.cut && i.ink == ink) {
+                    Some(same) => same.lines.push(line),
+                    None => cut.inked.push(crate::drawing::cut::Inked { ink, cut: true, lines: vec![line] }),
+                }
+            }
+        } else {
+            cut.segments.extend(signs.lines);
+        }
         cut.rounds = signs.rounds;
         cut.below.extend(bars.plain);
         cut.faint_below.extend(bars.faint);

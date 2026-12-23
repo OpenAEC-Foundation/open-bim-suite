@@ -3,7 +3,9 @@
 //! can be picked as an end plate can by its plate. A fitting between service runs (a bend, a tee,
 //! a transition) is a body of its own and is picked by it, and so is a connector of slabs and
 //! walls: it gets a mark only while selected, so a network of pipes or a floor with its recesses
-//! is not hidden under its marks. Over a floor plan only the joins within
+//! is not hidden under its marks. The marks are those of the elements selected: in a building
+//! those of every join at once would lie over all there is to see. In 3D the ones behind the
+//! element, seen from where the camera stands, are left out. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 //!
 //! The joints of walls are told as the kernel made them ([`bim_core::Model::wall_joints`]): the
@@ -11,6 +13,7 @@
 //! joined (a wall end left square) is marked by a ring with a cross in the viewport, and said
 //! in the hint, as a refusal is.
 
+use crate::EditExt;
 use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::{Element, ElementId, PlanarDef, Shape, WallFinish, WallJointAt};
@@ -75,11 +78,31 @@ pub impl App {
             return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
         }
         let picked = self.selected_modelled();
+        let bodies: Vec<_> = picked.iter().map(|id| (*id, self.body_box(*id))).collect();
+        let eye = self.shown_view().is_none().then(|| matrix.inverse().transform_point3(self.camera.eye()));
+        // a join of what is selected, on the side of it that is seen
+        let of_picked = |id: ElementId, at: Vec3| {
+            let Some(Shape::Connection(c)) = self.modeller.model.get(id).map(|e| &e.shape) else { return false };
+            let members: Vec<ElementId> = c.members().collect();
+            bodies.iter().any(|(of, body)| members.contains(of) && eye.zip(*body).is_none_or(|(eye, body)| body.shows(at, eye)))
+        };
         let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
             let selected = picked.contains(&id);
-            (within(at) && (selected || !fitting) && !gone(id)).then_some((id, at, selected))
+            (within(at) && (selected || !fitting && of_picked(id, at)) && !gone(id)).then_some((id, at, selected))
         }).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
+    }
+
+    /// The box about an element as it is shown, along the way it runs.
+    fn body_box(&self, id: ElementId) -> Option<BodyBox> {
+        let scene = self.model.as_ref()?;
+        let points = crate::labels::read_points(scene, self.shown_modelled(id)?, &Mat4::IDENTITY);
+        let along = match self.modeller.model.get(id)?.shape_in_project(&self.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => (end - start).extend(0.0).as_vec3(),
+            Shape::Linear(line) => (line.end - line.start).as_vec3(),
+            _ => Vec3::X,
+        };
+        BodyBox::of(&points, along)
     }
 
     /// Where the members of a join of planar elements (walls, slabs) meet, in the project frame:
@@ -210,6 +233,53 @@ pub impl App {
     }
 }
 
+/// The box about an element's body: its axes, and how far it reaches along each.
+#[derive(Debug, Clone, Copy)]
+struct BodyBox {
+    axes: [Vec3; 3],
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl BodyBox {
+    fn of(points: &[Vec3], along: Vec3) -> Option<BodyBox> {
+        let u = along.try_normalize().unwrap_or(Vec3::X);
+        let v = Vec3::Z.cross(u).try_normalize().unwrap_or(Vec3::Y);
+        let axes = [u, v, u.cross(v)];
+        let own = |p: Vec3| Vec3::from_array(axes.map(|a| a.dot(p)));
+        let first = own(*points.first()?);
+        let (lo, hi) = points.iter().fold((first, first), |(lo, hi), p| (lo.min(own(*p)), hi.max(own(*p))));
+        Some(BodyBox { axes, lo, hi })
+    }
+
+    /// Whether a node at `at`, on or in the body, is on a side of it that `eye` sees: not much
+    /// more of the body lies between them than half of its thickness, as for a node on its axis.
+    fn shows(&self, at: Vec3, eye: Vec3) -> bool {
+        let own = |p: Vec3| Vec3::from_array(self.axes.map(|a| a.dot(p)));
+        let (from, to) = (own(at), own(eye));
+        let size = self.hi - self.lo;
+        let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(0);
+        // at an end or an edge a node is seen from every side, on whichever face its axis runs
+        if (0..3).any(|k| k != thin && (from[k] - self.lo[k]).min(self.hi[k] - from[k]) <= size[thin]) {
+            return true;
+        }
+        let Some(way) = (to - from).try_normalize() else { return true };
+        let (mut enters, mut leaves) = (0.0_f32, from.distance(to));
+        for k in 0..3 {
+            if way[k].abs() < 1e-6 {
+                if from[k] < self.lo[k] || from[k] > self.hi[k] {
+                    return true;
+                }
+                continue;
+            }
+            let (a, b) = ((self.lo[k] - from[k]) / way[k], (self.hi[k] - from[k]) / way[k]);
+            enters = enters.max(a.min(b));
+            leaves = leaves.min(a.max(b));
+        }
+        leaves - enters <= 0.6 * size[thin].max(0.01) / way[thin].abs().max(0.2)
+    }
+}
+
 /// Where a model point shows in a viewport of `size`, if in front of the camera.
 fn project(view_proj: &Mat4, size: Size, p: Vec3) -> Option<Point> {
     let c = view_proj.project_point3(p);
@@ -290,6 +360,42 @@ impl canvas::Program<Message> for JoinMarks {
         match cursor.position_in(bounds) {
             Some(p) if self.mark_at(bounds.size(), p).is_some() => mouse::Interaction::Pointer,
             _ => mouse::Interaction::None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_behind_a_panel_is_not_shown_and_one_on_its_edge_is() {
+        // a panel 7 long, 3.2 high and 0.2 thick, askew in plan
+        let turn = glam::Quat::from_rotation_z(0.5);
+        let corner = |k: usize| turn * Vec3::new([0.0, 7.0][k & 1], [-0.1, 0.1][k >> 1 & 1], [0.0, 3.2][k >> 2]);
+        let panel = BodyBox::of(&(0..8).map(corner).collect::<Vec<_>>(), turn * Vec3::X).unwrap();
+        let (front, back) = (turn * Vec3::new(20.0, -30.0, 15.0), turn * Vec3::new(20.0, 30.0, 15.0));
+        // where a floor lands on its back
+        let floor = turn * Vec3::new(3.0, 0.06, 1.6);
+        assert!(!panel.shows(floor, front) && panel.shows(floor, back));
+        // on its foot, in the middle of its thickness: seen from both sides, also from above
+        let foot = turn * Vec3::new(3.0, 0.0, 0.0);
+        assert!(panel.shows(foot, front) && panel.shows(foot, back));
+        // on an end, with the axis on its back
+        let end = turn * Vec3::new(7.0, 0.1, 1.6);
+        assert!(panel.shows(end, front) && panel.shows(end, back) && panel.shows(end, turn * Vec3::new(0.0, 0.0, 90.0)));
+        // just clear of it, before or behind
+        let clear = turn * Vec3::new(3.0, 0.3, 1.6);
+        assert!(!panel.shows(clear, front) && panel.shows(clear, back));
+    }
+
+    #[test]
+    fn a_node_on_the_axis_of_a_column_shows_from_every_side() {
+        let points: Vec<Vec3> = (0..8).map(|k| Vec3::new([-0.2, 0.2][k & 1], [-0.2, 0.2][k >> 1 & 1], [0.0, 3.0][k >> 2])).collect();
+        let column = BodyBox::of(&points, Vec3::Z).unwrap();
+        for k in 0..12 {
+            let (s, c) = (k as f32 * 0.5).sin_cos();
+            assert!(column.shows(Vec3::new(0.0, 0.0, 2.0), Vec3::new(20.0 * c, 20.0 * s, 9.0)), "{k}");
         }
     }
 }

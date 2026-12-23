@@ -719,7 +719,7 @@ pub mod tests {
     }
 
     #[test]
-    fn drawing_move_keeps_round_shapes_together_and_dimensions_anchored() {
+    fn drawing_move_keeps_round_shapes_together_and_takes_a_loose_dimension_whole() {
         use suite_app::app::drawings::marks::MarkPick;
         let (mut app,plan)=app_with_plan();
         let circle=crate::document::Circular { center:[1.,2.],radius:0.2,start:0.,sweep:std::f64::consts::TAU };
@@ -735,8 +735,7 @@ pub mod tests {
         app.shift_mark(&plan,MarkPick::Dimension(0),[0.,0.5]);
         let d=app.document.dimension_mut(&plan,0).unwrap();
         assert_eq!(d.measured_ends(),[[0.,0.5],[1.,0.5]]);
-        assert_eq!(d.from,[0.,0.]);
-        assert_eq!(d.to,[1.,0.]);
+        assert_eq!((d.from,d.to),([0.,0.5],[1.,0.5]));
     }
 
     #[test]

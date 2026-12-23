@@ -382,6 +382,7 @@ impl App {
             self.document.set_drawn(&step.drawn);
             self.mark_pick = None;
             self.more_marks.clear();
+            self.boxed_marks.clear();
         }
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {

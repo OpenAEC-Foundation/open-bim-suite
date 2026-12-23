@@ -2,6 +2,12 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.": "Vincolata al modello: i punti misurati seguono gli elementi. Sposta trasla la linea di quota.",
+    "Loose from the model: Move takes the whole dimension along.": "Libera dal modello: Sposta porta con sé l'intera quota.",
+    "Release": "Sgancia",
+    "In the group: click an element, Tab to edit it · Esc: out of the group": "Nel gruppo: fare clic su un elemento, Tab per modificarlo · Esc: uscire dal gruppo",
+    "Group: Tab to go into it and edit its elements": "Gruppo: Tab per entrare e modificarne gli elementi",
+    "Fix to the model": "Vincola al modello",
     "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "La pagina della piattaforma BIM si apre qui in un riquadro web. Se resta vuoto, la pagina non è raggiungibile o manca la vista web del sistema.",
     "The BIM platform: look at the project as on the web, with a light interface": "La piattaforma BIM: guardare il progetto come sul web, con un’interfaccia leggera",
     "Hairpin area": "Zona a forcelle",

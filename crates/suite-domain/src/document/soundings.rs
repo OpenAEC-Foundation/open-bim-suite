@@ -1,5 +1,5 @@
 //! Site plan symbols from measured cone penetration test coordinates in the plan presentation.
-use super::{Align, Note, PlanView, NOTE_HEIGHT};
+use super::{Align, Note, PlanView, TagTarget, NOTE_HEIGHT};
 use bim_gis::{
     rd::{Frame, Rd},
     sounding::Sounding,
@@ -59,8 +59,12 @@ impl PlanView {
                     && (n.at[0] - x).hypot(n.at[1] - y) <= self.scale * 0.02
             });
             if !authored {
+                // where it was dragged to on this plan
+                let key = format!("sounding.{}", sounding.id.trim());
+                let [dx, dy] = serde_json::from_value::<[f64; 2]>(self.presentation["tagOffsets"][key.as_str()].clone()).unwrap_or_default();
+                self.tag_targets.push((self.tags.len(), TagTarget::Offset(key)));
                 self.tags.push(Note {
-                    at: [x + radius * 1.65, y - radius * 0.5],
+                    at: [x + radius * 1.65 + dx, y - radius * 0.5 + dy],
                     text: sounding.id,
                     size: NOTE_HEIGHT,
                     angle: 0.,
