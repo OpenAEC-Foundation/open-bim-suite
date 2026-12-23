@@ -37,7 +37,9 @@ impl Document {
                 let style = if d.style == 0 { Value::Null } else { json!(self.dimension_style(d.style).name) };
                 if let Some(chain) = &d.chain {
                     let refs: Vec<_> = d.references().map(|(at, anchor)| json!([at, anchor.map(Anchor::to_ifcx)])).collect();
-                    return json!({"references":refs, "axis":chain.axis, "baseline":chain.baseline, "offset":chain.offset, "style":style});
+                    let mut v = json!({"references":refs, "axis":chain.axis, "baseline":chain.baseline, "offset":chain.offset, "style":style});
+                    if !chain.shifts.is_empty() { v["shifts"] = json!(chain.shifts); }
+                    return v;
                 }
                 match (d.style, d.anchors) {
                     (0, [None, None]) => json!([d.from, d.to]),
@@ -254,7 +256,7 @@ impl Document {
                     let mut dimension = Dimension { from: refs[0].0, to: refs.last()?.0, style: style(d.get("style")), anchors: [None, None], chain: None };
                     let axis = axis.map(|x| x / length);
                     let offset = d.get("offset").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.006);
-                    dimension.chain = Some(DimensionChain { axis, baseline: d.get("baseline").and_then(pair), offset, inner: Vec::new() });
+                    dimension.chain = Some(DimensionChain { axis, baseline: d.get("baseline").and_then(pair), offset, inner: Vec::new(), shifts: d.get("shifts").and_then(|s| serde_json::from_value::<Vec<f64>>(s.clone()).ok()).unwrap_or_default() });
                     dimension.set_references(&refs, axis);
                     Some(dimension)
                 } else {

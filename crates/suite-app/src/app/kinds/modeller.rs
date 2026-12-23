@@ -206,6 +206,19 @@ pub struct Modeller {
     pub numbering: Option<crate::app::kinds::modeller::numbering::NumberingUi>,
     /// The length being typed for the picked dimension (see `dim_refs`).
     pub dimension_value: Option<String>,
+    /// What is being typed for the sign or the region picked on a drawing, and in which field.
+    pub mark_typed: Option<(crate::signs::edit::Field, String)>,
+    /// The signs as their tools place them next: what was set for each, while it differs from
+    /// what the tool starts with.
+    pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
+    /// What is being typed for the look of a view: which view, which field.
+    pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
+    /// What is being typed for a size of the picked dimension's type.
+    pub dimension_typed: Option<(crate::app::drawings::view_looks::DimensionSize, String)>,
+    /// What is being typed for the place of a view on a sheet: across or up.
+    pub place_typed: Option<(bool, String)>,
+    /// What is being typed for the place of a figure of a dimension: the dimension, the figure.
+    pub figure_typed: Option<(usize, usize, String)>,
     /// The name being typed for the type of the picked dimension.
     pub dimension_type_name: Option<String>,
     /// What a click of the dimension tool on a wall or a grid line holds on to (see `dim_refs`).
@@ -571,7 +584,7 @@ impl ModelTool {
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
-            (ModelTool::Void, _) => l.text("Klik op een wand waar de sparing komt · Esc: stoppen", "Click a wall where the opening goes · Esc: stop"),
+            (ModelTool::Void, _) => l.text("Klik op een wand of vloer waar de sparing komt · Esc: stoppen", "Click a wall or floor where the opening goes · Esc: stop"),
             (ModelTool::Stair, 0) => l.text("Klik de voet van de trap · Esc: stoppen", "Click the foot of the stair · Esc: stop"),
             (ModelTool::Stair, _) => l.text("Klik de richting waarin de trap omhoog loopt · Esc: opnieuw", "Click the way the stair climbs · Esc: start again"),
             (ModelTool::Slab, 0) => l.text("Klik een hoek van de vloer · Esc: stoppen", "Click a corner of the slab · Esc: stop"),
@@ -1079,6 +1092,11 @@ pub enum ElementField {
     VoidDraft,
     VoidAngle,
     VoidClearance,
+    /// Where the middle of an opening element is: along its wall, from the wall's start, or in the
+    /// project of one through a floor (metres).
+    VoidAlong,
+    VoidX,
+    VoidY,
     /// Of a recess (mm): its width along the edge, how far it reaches in, how deep it is, and the
     /// width and the length of its neck.
     RecessWidth,
@@ -1637,6 +1655,8 @@ pub enum PlaceMessage {
     CastIn(bim_core::CastInKind),
     /// The Door tool hangs its doors the other way, or as usual.
     Mirrored(bool),
+    /// The Opening tool makes round openings, or rectangles.
+    Round(bool),
     /// The Stair tool gives its stairs a railing, or none.
     Railing(bool),
     Chain(bool),
@@ -2768,7 +2788,12 @@ pub enum VoidMessage {
     Around,
     /// Select this element: the opening of a frame, or the frame of an opening.
     Select(ElementId),
-    /// The wide face of the opening selected is the interior of its wall (its left).
+    /// Make an opening in the middle of each wall and floor selected: a round one, or a rectangle.
+    In(bool),
+    /// The opening selected is round, or a rectangle.
+    Round(bool),
+    /// The wide face of the opening selected is the interior of its wall (its left), or the
+    /// underside of its floor.
     WideLeft(bool),
     /// The opening selected follows its door or window no more.
     LetGo,

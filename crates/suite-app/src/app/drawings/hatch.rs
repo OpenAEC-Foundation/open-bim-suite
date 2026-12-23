@@ -37,7 +37,7 @@ pub(in crate::app) fn draw_rounds(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f
     for size in sizes {
         let radius = size * per_metre;
         let mut round = cut.rounds.iter().filter(|r| r.radius == size && r.within(crop)).filter_map(|r| to(r.at.map(f64::from)));
-        if radius < 1.5 {
+        if radius < 1.5 || cut.dots {
             // too small to be open: a dot
             pen.dots(&mut round, radius.max(0.6), color);
             continue;

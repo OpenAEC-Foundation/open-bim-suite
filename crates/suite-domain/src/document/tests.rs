@@ -477,6 +477,36 @@ fn dimension_chain_edits_keep_order_anchors_and_independent_totals_on_reopen() {
 }
 
 #[test]
+fn a_figure_moved_along_its_line_and_a_ring_style_come_back_from_a_file() {
+    let mut doc = Document::default();
+    doc.add_level("Ground", 0.0).unwrap();
+    let level = doc.levels()[0].path.clone();
+    let plan = doc.add_plan(&level).unwrap();
+    let ring = DimensionStyle { name: "Ring".into(), tick: Tick::Ring, witness_lines: false, overshoot: 0.0018, label_gap: 0.00186, opaque: true, ..DimensionStyle::standard() };
+    doc.set_dimension_style(ring.clone());
+    let mut chain = Dimension { chain: None, from: [0.0, 0.0], to: [3.0, 0.0], style: 1, anchors: [None, None] };
+    chain.set_references(&[([0.0, 0.0], None), ([1.0, 0.0], None), ([3.0, 0.0], None)], [1.0, 0.0]);
+    assert!(chain.set_figure_shift(0, -0.004));
+    assert!(!chain.set_figure_shift(2, 0.001), "there are two figures");
+    // as long as it measures the same stretches the figure stays where it was put
+    let refs: Vec<_> = chain.references().collect();
+    chain.set_references(&refs, [1.0, 0.0]);
+    assert_eq!((chain.figure_shift(0), chain.figure_shift(1)), (-0.004, 0.0));
+    doc.plans[0].dimensions.push(chain.clone());
+
+    let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut read = Document::default();
+    read.add_level("Ground", 0.0).unwrap();
+    read.adopt_ifcx(&nodes);
+    let back = &read.plan(&plan).unwrap().dimensions[0];
+    assert_eq!(back, &chain);
+    assert_eq!(read.dimension_style(back.style), &ring);
+    // back in the middle nothing of it is kept
+    assert!(chain.set_figure_shift(0, 0.0));
+    assert_eq!(chain.figure_shift(0), 0.0);
+}
+
+#[test]
 fn floor_plans_keep_their_dimensions() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();

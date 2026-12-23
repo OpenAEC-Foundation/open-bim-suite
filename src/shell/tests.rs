@@ -950,13 +950,13 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     let _ = studio.update(Msg::RibbonTab(1));
     assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
     let groups = studio.ribbon_groups();
-    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Draw", "Annotate", "Modify", "Edit"]);
+    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Draw", "Signs", "Annotate", "Modify", "Edit"]);
     let ids: Vec<&str> = groups
         .iter()
         .flat_map(|g| &g.1)
         .flat_map(RibbonPart::ids)
         .collect();
-    for kind in crate::app::DrawKind::ALL {
+    for kind in crate::app::DrawKind::ALL.into_iter().chain(crate::app::DrawKind::signs()) {
         assert!(ids.contains(&kind.command()) && studio.command(kind.command()).enabled, "{kind:?}");
     }
     for id in &ids {
@@ -2588,6 +2588,8 @@ fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
     let made = studio.panels_made;
     let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Orbit { dx: 10.0, dy: 0.0 })));
     assert_eq!(studio.panels_made, made, "a move of the camera makes no panel again");
+    let _ = studio.update(Msg::App(Message::NavigateSheet { zoom: 1.2, pan: [0.0; 2] }));
+    assert_eq!(studio.panels_made, made, "nor does a step of the wheel over a sheet");
     let (cache, after) = frame(&studio, cache, 0.0);
     assert_eq!(after, by);
     let _ = studio.update(Msg::App(Message::ModelTool(None)));

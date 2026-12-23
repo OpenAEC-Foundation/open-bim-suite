@@ -194,7 +194,7 @@ impl Face {
             return self.fill_tabbed(frame, text);
         }
         if !self.underline && !wide {
-            frame.fill_text(text);
+            fill_text(frame, text);
             return;
         }
         let at = text.position;
@@ -232,7 +232,7 @@ impl Face {
             if wide {
                 frame.scale_nonuniform(Vector::new(self.width, 1.0));
             }
-            frame.fill_text(canvas::Text { position: Point::ORIGIN, ..text });
+            fill_text(frame, canvas::Text { position: Point::ORIGIN, ..text });
             for (x, w, y) in rules {
                 frame.stroke(&Path::line(Point::new(x, y), Point::new(x + w, y)), Stroke::default().with_color(color).with_width((size * 0.06).max(1.0)));
             }
@@ -284,6 +284,42 @@ impl Face {
     }
 }
 
+/// The size in pixels above which the letters of a drawing are filled as shapes. Up to it a letter
+/// is a small picture on the graphics card, made once for each size it is written in; a drawing
+/// that is zoomed in far would have pictures as large as the window made at every step, until
+/// there is no room for those of the panels.
+pub const LETTERS: f32 = 48.0;
+
+/// Writes a text of a drawing: in the letters of the screen, or as shapes when it is larger than
+/// [`LETTERS`].
+pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
+    if text.size.0 > LETTERS {
+        text.draw_with(|letter, color| frame.fill(&letter, color));
+    } else {
+        frame.fill_text(text);
+    }
+}
+
+/// Whether a text at `at` may show in a `frame` that is not turned or scaled: always for one in
+/// ordinary letters, and for a larger one unless it lies far beside the frame. Zoomed in far most
+/// texts do, and each would be filled as shapes for nothing.
+pub fn may_show(frame: &Frame, at: Point, wording: &str, size: f32) -> bool {
+    size <= LETTERS || comes_near(frame.size(), at, reach(wording, size))
+}
+
+/// How far a text reaches from the point it is written at, at most, whichever way it is turned.
+fn reach(wording: &str, size: f32) -> f32 {
+    let (lines, longest) = wording.lines().fold((0, 0), |(n, most), line| (n + 1, most.max(line.chars().count() + 8 * line.matches('\t').count())));
+    size * (longest as f32 * 1.2 + lines as f32 * 1.5)
+}
+
+/// Whether what reaches `reach` around `at` comes within a frame's `size` of the frame. (A frame
+/// may be kept wider than it shows, its origin up to a third within it.)
+fn comes_near(size: iced::Size, at: Point, reach: f32) -> bool {
+    let near = |at: f32, long: f32| at + reach >= -long && at - reach <= 2.0 * long;
+    near(at.x, size.width) && near(at.y, size.height)
+}
+
 /// The family and PostScript names supplied by the installed Swiss condensed face.
 pub const SWISS_CONDENSED: &str = "Swis721 Cn BT";
 pub const SWISS_POSTSCRIPT: &str = "Swiss721BT-RomanCondensed";
@@ -313,6 +349,16 @@ pub fn calibri(bold: bool) -> Option<&'static [u8]> {
         BOLD.get_or_init(|| installed_ttf("calibrib.ttf", "Calibri-Bold")).as_deref()
     } else {
         REGULAR.get_or_init(|| installed_ttf("calibri.ttf", "Calibri")).as_deref()
+    }
+}
+
+/// Segoe UI upright or in italics, where the system has it.
+pub fn segoe_ui_of(bold: bool, italic: bool) -> Option<&'static [u8]> {
+    static ITALIC: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    if italic && !bold {
+        ITALIC.get_or_init(|| installed_ttf("segoeuii.ttf", "SegoeUI-Italic")).as_deref()
+    } else {
+        segoe_ui(bold)
     }
 }
 
@@ -363,6 +409,7 @@ fn family(name: &str) -> Option<&'static str> {
             for bold in [false, true] {
                 if let Some(bytes) = segoe_ui(bold) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
             }
+            if let Some(bytes) = segoe_ui_of(false, true) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
         }
         let spelled = fonts.raw().db().faces().flat_map(|f| f.families.iter()).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, _)| n.clone());
         // a name lives as long as the app: the fonts of a file are few
@@ -375,6 +422,19 @@ fn family(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_text_far_beside_the_view_is_not_drawn() {
+        let size = iced::Size::new(800.0, 600.0);
+        let far = reach("wall 12", 100.0);
+        assert!(comes_near(size, Point::new(400.0, 300.0), far));
+        // one that starts beside the view and runs into it
+        assert!(comes_near(size, Point::new(-300.0, 300.0), far));
+        assert!(!comes_near(size, Point::new(-5000.0, 300.0), far));
+        assert!(!comes_near(size, Point::new(400.0, 9000.0), far));
+        // the same point, for a text long enough to reach it
+        assert!(comes_near(size, Point::new(-5000.0, 300.0), reach(&"long ".repeat(12), 100.0)));
+    }
 
     #[test]
     fn a_face_keeps_what_it_says_as_an_attribute() {

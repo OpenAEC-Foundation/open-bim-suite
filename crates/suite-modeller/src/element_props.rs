@@ -1640,6 +1640,7 @@ pub impl App {
             return Some(self.void_rows(e, rows, p, l).into());
         }
         rows = self.frame_void_row(e, rows, p, l);
+        rows = self.host_void_rows(e, rows, p, l);
         if let Some(sort) = self.bar_sort_row(p, l) { rows = rows.push(sort); }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {

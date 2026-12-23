@@ -84,7 +84,7 @@ pub impl App {
                 MarkPick::Line(_) => ModelKey::DrawLine,
                 MarkPick::Section(_) => ModelKey::Section,
                 // an image has no tool that draws one like it: it is laid from a file
-                MarkPick::Image(_) => return self.no_similar(l),
+                MarkPick::Image(_) | MarkPick::Sign(_) | MarkPick::Fill(_) | MarkPick::Crop => return self.no_similar(l),
             };
             return crate::key_actions::KeyActionsExt::model_key(self, key, l);
         }
@@ -195,7 +195,10 @@ pub impl App {
                     s.depth = d.size.y;
                 }
                 if let Some(form) = e.void_form() {
-                    (s.depth, s.mirrored) = (form.draft, form.left);
+                    (s.depth, s.mirrored, s.round) = (form.draft, form.left, form.round);
+                    if form.lying {
+                        s.height = Some(d.size.y);
+                    }
                 }
                 if tool == ModelTool::Appliance {
                     (s.appliance, s.service) = (d.role, e.service);
@@ -357,6 +360,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         ],
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
+        ModelTool::Void if round => vec![(F::Width, l.text("Diameter", "Diameter")), (F::Sill, l.text("Borstwering", "Sill")), (F::Depth, l.text("Lossing", "Draft"))],
         ModelTool::Void => vec![width, height, (F::Sill, l.text("Borstwering", "Sill")), (F::Depth, l.text("Lossing", "Draft"))],
     }
 }
@@ -533,6 +537,7 @@ pub impl App {
             PlaceMessage::CastIn(kind) => s = Settings { offset: s.offset, ..s.of_cast_in(kind) },
             PlaceMessage::Railing(on) => s.railing = on,
             PlaceMessage::Mirrored(on) => s.mirrored = on,
+            PlaceMessage::Round(on) => s.round = on,
             PlaceMessage::Role(role) => {
                 if s.role != role {
                     s.role = role;
@@ -974,6 +979,9 @@ pub impl App {
             bar = bar.push(sketch).push(railing);
         }
         if tool == ModelTool::Void {
+            let round = s.round;
+            let shape = button(text(l.text("Rond", "Round")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(round, st)).on_press(Message::Place(PlaceMessage::Round(!round)));
+            bar = bar.push(shape);
             // which face of the wall it is widest at
             let on = s.mirrored;
             let wide = button(text(l.text("Wijde kant binnen", "Wide side inside")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(PlaceMessage::Mirrored(!on)));

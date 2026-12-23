@@ -80,6 +80,24 @@ pub fn pieces(model: &Model, standard: DrawingStandard) -> std::collections::Has
     out
 }
 
+/// The pieces of a model that is cast in one: every element hatched alike is of one piece with the
+/// others, whether the file says they are joined or not (an element to its piece, from 1).
+pub fn pieces_alike(model: &Model, standard: DrawingStandard) -> std::collections::HashMap<u64, u32> {
+    let mut kinds: Vec<Pattern> = Vec::new();
+    let mut out = std::collections::HashMap::new();
+    for (layer, l) in model.layers.iter().enumerate() {
+        for e in &l.elements {
+            let pattern = pattern_of(model, layer, Some(e.0), standard);
+            let piece = kinds.iter().position(|k| *k == pattern).unwrap_or_else(|| {
+                kinds.push(pattern);
+                kinds.len() - 1
+            });
+            out.insert(e.0, piece as u32 + 1);
+        }
+    }
+    out
+}
+
 /// The hatch of an element's cut: the cut pattern of its material where the file brought one (a
 /// Revit model), else the hatch `standard` gives what it is made of.
 pub fn pattern_of(model: &Model, layer: usize, element: Option<u64>, standard: DrawingStandard) -> Pattern {
@@ -559,6 +577,14 @@ mod tests {
         hatch(&mut joined, &model, DrawingStandard::Nen47, 100.0);
         assert!(between(&joined) < 1e-3, "joined: the line is gone ({})", between(&joined));
         assert_eq!(joined.fills.iter().map(|f| f.element).collect::<Vec<_>>(), [Some(1), Some(2)], "the elements stay apart");
+        // cast in one, it goes without the file saying so
+        model.project.joins.clear();
+        let mut cast = cut_at(&model, Shown::all(), 1.5);
+        hatch(&mut cast, &model, DrawingStandard::Nen47, 100.0);
+        cast.join_alike();
+        assert!(between(&cast) < 1e-3, "cast in one: the line is gone ({})", between(&cast));
+        let pieces = pieces_alike(&model, DrawingStandard::Nen47);
+        assert_eq!(pieces[&1], pieces[&2]);
         // of another material the line stays, joined or not
         let mut brick = box_layer("Wanden metselwerk");
         brick.elements = vec![(1, 0, 36)];
@@ -572,6 +598,10 @@ mod tests {
         let mut mixed = cut_at(&model, Shown::all(), 1.5);
         hatch(&mut mixed, &model, DrawingStandard::Nen47, 100.0);
         assert!(between(&mixed) > 1.9, "brick against concrete: {}", between(&mixed));
+        mixed.join_alike();
+        assert!(between(&mixed) > 1.9, "cast in one only what is hatched alike");
+        let pieces = pieces_alike(&model, DrawingStandard::Nen47);
+        assert_ne!(pieces[&1], pieces[&2]);
     }
 
     #[test]

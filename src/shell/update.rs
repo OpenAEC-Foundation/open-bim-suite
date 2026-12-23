@@ -7,7 +7,7 @@ impl Studio {
         // other input and whenever navigation changes the projection.
         use crate::viewport::Navigate;
         let moving = matches!(&message, Msg::App(m) | Msg::Project(_, m) if matches!(m,
-            Message::Tick | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
+            Message::Tick | Message::NavigateSheet { .. } | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
         ));
         self.tell_keys();
         let ortho = self.app.camera.ortho;

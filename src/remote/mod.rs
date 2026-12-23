@@ -1813,6 +1813,10 @@ pub impl App {
             if self.mark_pick.is_some() && self.mark_pick != before {
                 return Ok(json!({ "hit": true, "mark": format!("{:?}", self.mark_pick), "messages": sent, "note": "a mark of the drawing shown was picked" }));
             }
+            // (a level line takes the click too)
+            if sent.iter().any(|m| m.starts_with("PickLevel(Some")) {
+                return Ok(json!({ "hit": true, "messages": sent, "note": "a level of the drawing shown was picked" }));
+            }
         }
         if self.measure.tool == Some(crate::measure::Tool::Dimension) && flag(a, "select").unwrap_or(false) {
             let before = (self.measure.picks.len(), self.document.dimensions_3d.len());

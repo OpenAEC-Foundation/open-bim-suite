@@ -1073,6 +1073,8 @@ pub impl App {
             }
             Message::LevelCopyCancel => self.level_copy = None,
             Message::LevelEnd(view, level, right, u) => self.set_level_end(&view, &level, right, u),
+            Message::GridRun(view, end, by) => self.move_grid_runs(&view, end, by),
+            Message::GridRunHeads(heads) => self.set_grid_run_heads(heads),
             Message::LevelAreaReset(level) => {
                 self.modeller.touched |= self.document.set_level_area(&level, None);
             }
@@ -1113,6 +1115,7 @@ pub impl App {
             Message::DrawTool(kind) => {
                 // the same tool again switches it off
                 self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
+                self.modeller.mark_typed = None;
                 if self.draw_tool.is_some() {
                     self.dimension_tool = false;
                     self.section_tool = false;
@@ -1129,6 +1132,14 @@ pub impl App {
                     None => self.document.add_view_lines(&view, &lines),
                 };
             }
+            Message::AddSign(view, sign, points) => self.add_sign_at(&view, sign, &points),
+            Message::AddLeader => self.add_leader(),
+            Message::MakeDetail => self.make_detail(),
+            Message::NewEmptyView(name, laps) => self.new_empty_view(name, laps),
+            Message::ViewLook(view, field, typed) => self.set_view_look(&view, field, typed),
+            Message::DimensionSize(size, typed) => self.type_dimension_size(size, typed),
+            Message::FigureShift(view, k, figure, typed) => self.type_figure_shift(&view, k, figure, typed),
+            Message::PlacedTyped(sheet, k, up, typed) => self.type_placed(&sheet, k, up, typed),
             Message::AddNote(view, at, wording) => {
                 self.document.add_note(&view, at, &wording);
             }
@@ -1141,6 +1152,13 @@ pub impl App {
                 }
             }
             Message::PickMark(pick) => self.pick_mark(pick),
+            Message::PickUnder { x, y, width, height } => {
+                self.pick_mark(None);
+                return self.update(Message::from(crate::viewport::Navigate::Pick { x, y, width, height, add: false }));
+            }
+            Message::DragMark(view, pick, grip, by) => self.drag_mark(&view, pick, grip, by),
+            Message::DragDone => self.end_typing(),
+            Message::TypeMark(field, typed) => self.type_mark(field, typed),
             Message::RemoveMark => self.remove_mark(),
             Message::ExplodeDrawn => {
                 self.explode_drawn();

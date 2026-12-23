@@ -634,7 +634,9 @@ pub impl App {
             let on = |level: &Option<String>| level.as_deref().is_none_or(|l| l == own_level);
             let line = plan.scale * NOTE_HEIGHT * 1.6;
             let mut notes = Vec::new();
-            for s in spaces.iter().filter(|s| on(&s.level)) {
+            // (a plan with the spaces off says no names of them either)
+            let named = plan.layers.get("IfcSpace") != Some(&false);
+            for s in spaces.iter().filter(|s| named && on(&s.level)) {
                 let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
                 let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None };
                 // (dragged on this plan: the two keep together)

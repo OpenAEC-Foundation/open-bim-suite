@@ -624,7 +624,7 @@ impl Studio {
             .icon(small("draw.dimension"), large("draw.dimension"))
             .enabled(plan_shown.is_some()),
         );
-        for kind in crate::app::DrawKind::ALL {
+        for kind in crate::app::DrawKind::ALL.into_iter().chain(crate::app::DrawKind::signs()) {
             let icon = kind.icon();
             let on = app.draw_tool == Some(kind);
             let drawable = app.shown_drawing().is_some();
@@ -659,6 +659,14 @@ impl Studio {
         list.push(
             Command::new("project.isometric", l.text("Isometrie", "Isometric"), go(Message::NewIsometric(l.text("Isometrie", "Isometric")))).icon(small("view.isometric"), large("view.isometric")).enabled(loaded)
                 .detail(l.text("Maakt een isometrie van het model, om op een blad te zetten", "Makes an isometric view of the model, to place on a sheet")),
+        );
+        list.push(
+            Command::new("project.empty-view", l.text("Leeg aanzicht", "Empty view"), go(Message::NewEmptyView(l.text("Leeg aanzicht", "Empty view"), false))).icon(small("drawing.sheet-new"), large("drawing.sheet-new")).enabled(!app.document.levels().is_empty())
+                .detail(l.text("Een weergave zonder model, om een renvooi of een toelichting op te tekenen.", "A view without the model, to draw a legend or a note on.")),
+        );
+        list.push(
+            Command::new("project.lap-table", l.text("Renvooi wapening", "Reinforcement legend"), go(Message::NewEmptyView(l.text("Renvooi wapening", "Reinforcement legend"), true))).icon(small("view.grid"), large("view.grid")).enabled(!app.document.levels().is_empty())
+                .detail(l.text("De tabel met overlappingslengten; de lengten vul je zelf in.", "The table of lap lengths; you fill in the lengths yourself.")),
         );
         list.push(
             Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))

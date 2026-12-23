@@ -47,7 +47,8 @@ pub impl App {
         };
         // the grid lines and levels where the view shown draws them
         let paper_view = self.on_paper() && self.shown_view().is_some();
-        let mut datums = if clean || paper_view { Vec::new() } else { self.datums() };
+        // (a view that says itself how they look draws them with its marks)
+        let mut datums = if clean || paper_view || self.own_look().is_some() { Vec::new() } else { self.datums() };
         // the grid lines the agents still have to draw
         let builds = self.crew.builds();
         if builds {

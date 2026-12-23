@@ -381,6 +381,334 @@ fn a_grid_line_in_a_section_has_its_bubble_at_the_top_only() {
 }
 
 #[test]
+fn where_a_level_and_a_grid_line_cross_the_nearest_is_picked() {
+    use suite_modeller::{Cursor3dExt, GridsExt};
+    let mut app = two_walls();
+    app.viewport_size = (1000.0, 800.0);
+    app.add_grid_line(glam::DVec2::new(1.0, -3.0), glam::DVec2::new(1.0, 9.0)).unwrap();
+    app.show_modelled();
+    let section = app.document.add_section("Section A", [-1.0, -1.0], [6.0, -1.0], 12.0).unwrap();
+    assert!(app.document.set_view_presentation(&section, serde_json::json!({ "look": { "grid": { "heads": "high" } } })));
+    let _ = app.update(Message::OpenPlan(section.as_str().into()));
+    if let Some((_, to, _)) = app.anim.take() {
+        app.camera = to;
+    }
+    app.settle_modelled();
+    let lines = app.view_datums(&section);
+    let level = lines.iter().find(|d| d.level.is_some()).unwrap().a[1];
+    let cross = drawing_px(&app, [lines.iter().find(|d| d.level.is_none()).unwrap().a[0], level]);
+    let click = |app: &mut App, x: f32, y: f32| {
+        let _ = app.update(Message::PickLevel(None));
+        app.pick_grid(None);
+        app.click_marks(&[(x, y)]);
+        if app.picked_level.is_none() {
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        }
+        (app.picked_level.is_some(), app.picked_grid)
+    };
+    assert_eq!(click(&mut app, cross.x + 5.0, cross.y + 1.0), (true, None), "the level is nearer");
+    assert_eq!(click(&mut app, cross.x + 1.0, cross.y - 5.0), (false, Some(0)), "the grid line is nearer (it ends at this level)");
+    // nothing of the 3D view lies over the drawing
+    assert!(app.cursor3d_overlay().is_none());
+    assert!(app.grid_series_overlay(app.theme.palette(), English).is_none());
+}
+
+/// Two walls with grid lines 1 and 2 on a plan that says itself how they look: 1 runs 2 m there
+/// with its bubble below, 2 as the model has it.
+fn short_grids() -> (App, std::sync::Arc<str>) {
+    let mut app = two_walls();
+    for x in [1.0, 3.0] {
+        app.add_grid_line(glam::DVec2::new(x, -3.0), glam::DVec2::new(x, 9.0)).unwrap();
+    }
+    app.show_modelled();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    let first = app.modeller.model.grids()[0].name.clone();
+    assert!(app.document.set_view_presentation(&plan, serde_json::json!({ "look": { "runs": { first: [[1.0, 0.0], [1.0, 2.0]] }, "grid": { "heads": "low" } } })));
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    app.settle_modelled();
+    (app, plan.as_str().into())
+}
+
+#[test]
+fn a_short_grid_line_of_a_view_is_picked_and_changed_as_it_is_drawn() {
+    use iced::mouse;
+    use iced::widget::canvas::Program;
+    use openaec_ui::iced;
+    let (mut app, plan) = short_grids();
+    let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(1000.0, 800.0));
+    let run = |app: &App, k: usize| crate::signs::runs(&app.document, &plan, &app.view_datums(&plan))[k].clone();
+    let lines = app.modeller.model.grids().to_vec();
+    let before = run(&app, 0);
+    assert_eq!((before.ends, before.heads), ([[1.0, 0.0], [1.0, 2.0]], [true, false]));
+    for on_paper in [true, false] {
+        app.drawing_on_paper = on_paper;
+        let at = |app: &App, q: [f64; 2]| {
+            let layer = app.marks_layer(app.theme.palette(), English).unwrap();
+            layer.px(&layer.screen(bounds), q).unwrap()
+        };
+        // the line is taken where the view draws it, not further on where the model has it
+        let (on, past) = (at(&app, [1.0, 1.0]), at(&app, [1.0, 6.0]));
+        assert_eq!(app.grid_within(on.x, on.y, 1000.0, 800.0, None, 5.0), Some(0));
+        assert_eq!(app.grid_within(past.x, past.y, 1000.0, 800.0, None, 5.0), None);
+        app.pick_grid(Some(0));
+        assert!(!suite_modeller::GridsExt::can_edit_grid_ends(&app), "Tab does not open the ends of the model");
+        let message = {
+            let layer = app.marks_layer(app.theme.palette(), English).unwrap();
+            let grips = layer.run_grips(&layer.screen(bounds));
+            assert_eq!(grips.len(), 2, "one at either end");
+            let (from, to) = (grips[1].2, at(&app, [1.0, 2.8]));
+            let mut state = Default::default();
+            let mut send = |event: mouse::Event, at: iced::Point| layer.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(at));
+            assert!(send(mouse::Event::ButtonPressed(mouse::Button::Left), from).is_some());
+            for share in [0.3, 0.6, 1.0] {
+                let position = iced::Point::new(from.x + (to.x - from.x) * share + 4.0, from.y + (to.y - from.y) * share);
+                let moved = send(mouse::Event::CursorMoved { position }, position).expect("it follows").into_inner().0;
+                assert!(moved.is_none(), "no step while it is dragged");
+            }
+            send(mouse::Event::ButtonReleased(mouse::Button::Left), to).expect("the drag is put down").into_inner().0.expect("a message")
+        };
+        let _ = app.update(message);
+        let after = run(&app, 0);
+        assert_eq!(after.ends[0], [1.0, 0.0]);
+        assert!(after.ends[1][0] == 1.0 && (after.ends[1][1] - 2.8).abs() < 0.03, "along the line: {after:?}");
+        assert_eq!(app.modeller.model.grids(), lines, "the model keeps its length");
+        let _ = app.update(Message::Undo);
+        assert_eq!(run(&app, 0), before, "one step back");
+        assert_eq!(app.modeller.history.can_undo(), false, "and no more than one");
+        let _ = app.update(Message::Redo);
+        assert_eq!(run(&app, 0), after);
+        let _ = app.update(Message::Undo);
+    }
+}
+
+#[test]
+fn the_bubble_of_a_grid_line_goes_to_the_side_chosen_on_one_view() {
+    let (mut app, plan) = short_grids();
+    let heads = |app: &App| crate::signs::runs(&app.document, &plan, &app.view_datums(&plan)).into_iter().map(|r| r.heads).collect::<Vec<_>>();
+    app.pick_grid(Some(0));
+    for (chosen, before) in [([false, true], [true, false]), ([true, true], [true, false])] {
+        let _ = app.update(Message::GridRunHeads(chosen));
+        assert_eq!(heads(&app), [chosen, [true, false]], "the other line keeps its own");
+        let _ = app.update(Message::Undo);
+        assert_eq!(heads(&app)[0], before);
+        assert!(!app.modeller.history.can_undo());
+    }
+    // a locked line keeps its ends, and what is changed is kept in the file
+    let _ = app.update(Message::GridRunHeads([false, true]));
+    assert_eq!(crate::signs::runs(&round_trip(&app).document, &plan, &app.view_datums(&plan))[0].heads, [false, true]);
+    let _ = app.update(Message::GridLock);
+    app.pick_grid(Some(0));
+    let layer = app.marks_layer(app.theme.palette(), English).unwrap();
+    assert!(layer.run_grips(&layer.screen(openaec_ui::iced::Rectangle::new(openaec_ui::iced::Point::ORIGIN, openaec_ui::iced::Size::new(1000.0, 800.0)))).is_empty());
+}
+
+/// A plan with one sign of each kind, a region filled, a dimension and a crop, away from the
+/// walls; and where on it each sign is clicked.
+fn drawn_plan() -> (App, std::sync::Arc<str>, Vec<[f64; 2]>) {
+    use serde_json::json;
+    let mut app = two_walls();
+    app.viewport_size = (1000.0, 800.0);
+    app.show_modelled();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    let signs = [
+        (json!({"kind": "line", "points": [[0.0, -1.0], [2.0, -1.0]]}), [1.0, -1.0]),
+        (json!({"kind": "dots", "points": [[3.0, -1.0], [3.5, -1.0]], "size": 2.0}), [3.5, -1.0]),
+        (json!({"kind": "leader", "text": "bars", "at": [0.0, -2.0], "size": 4.0, "lines": [[[1.0, -2.0], [2.0, -2.0]]]}), [1.4, -2.0]),
+        (json!({"kind": "leader", "text": "loose", "at": [3.0, -2.0], "size": 4.0}), [3.1, -1.95]),
+        (json!({"kind": "net", "at": [0.5, -4.0], "text": "8-150"}), [1.3, -4.0]),
+        (json!({"kind": "slab", "at": [3.0, -4.0], "text": ["250", "0"]}), [3.0, -4.0]),
+        (json!({"kind": "section", "at": [5.0, -4.0], "looks": [0.0, 1.0]}), [5.0, -3.95]),
+        (json!({"kind": "callout", "from": [5.5, -3.0], "to": [6.5, -2.0]}), [6.0, -3.0]),
+        (json!({"kind": "level", "at": [4.5, -1.0]}), [4.9, -1.0]),
+        (json!({"kind": "area", "points": [[7.0, -4.0], [8.0, -4.0], [8.0, -3.0], [7.0, -3.0]]}), [7.5, -3.5]),
+    ];
+    let all: Vec<_> = signs.iter().map(|(s, _)| s.clone()).collect();
+    assert!(app.document.set_view_presentation(&plan, json!({ "signs": all })));
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    if let Some((_, to, _)) = app.anim.take() {
+        app.camera = to;
+    }
+    // all of the drawing in the window
+    app.camera.target = glam::Vec3::new(4.0, 1.0, app.camera.target.z);
+    app.camera.distance = 9.0 / (app.camera.fov_y * 0.5).tan();
+    app.settle_modelled();
+    (app, plan.as_str().into(), signs.iter().map(|(_, at)| *at).collect())
+}
+
+fn mouse_bounds() -> openaec_ui::iced::Rectangle {
+    openaec_ui::iced::Rectangle::new(openaec_ui::iced::Point::ORIGIN, openaec_ui::iced::Size::new(1000.0, 800.0))
+}
+
+fn drawing_px(app: &App, q: [f64; 2]) -> openaec_ui::iced::Point {
+    let marks = app.marks_layer(app.theme.palette(), English).unwrap();
+    marks.px(&marks.screen(mouse_bounds()), q).unwrap()
+}
+
+/// What the layer of marks does with the mouse or a key: the message of it is handled.
+fn on_marks(app: &mut App, state: &mut crate::app::marks::MarksState, event: openaec_ui::iced::Event, at: openaec_ui::iced::Point) -> Option<Message> {
+    use iced::widget::canvas::Program;
+    use openaec_ui::iced;
+    let layer = app.marks_layer(app.theme.palette(), English).unwrap();
+    let message = layer.update(state, &event, mouse_bounds(), iced::mouse::Cursor::Available(at)).and_then(|a| a.into_inner().0);
+    if let Some(m) = &message {
+        let _ = app.update(m.clone());
+    }
+    message
+}
+
+/// A press at `from`, the pointer to `to` in a few moves, and the button let go.
+fn drag_on_drawing(app: &mut App, state: &mut crate::app::marks::MarksState, from: [f64; 2], to: [f64; 2]) {
+    use openaec_ui::iced::{mouse, Event, Point};
+    let (a, b) = (drawing_px(app, from), drawing_px(app, to));
+    on_marks(app, state, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), a);
+    for t in [0.3, 0.7, 1.0] {
+        let position = Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        on_marks(app, state, Event::Mouse(mouse::Event::CursorMoved { position }), position);
+    }
+    on_marks(app, state, Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), b);
+}
+
+#[test]
+fn every_sign_on_a_drawing_is_picked_dragged_removed_and_taken_back() {
+    use crate::app::marks::{MarkPick, MarksState};
+    let (mut app, plan, at) = drawn_plan();
+    let before = app.document.view_signs(&plan).to_vec();
+    for (k, q) in at.into_iter().enumerate() {
+        let mut state = MarksState::default();
+        let kind = before[k]["kind"].clone();
+        let p = drawing_px(&app, q);
+        app.click_marks(&[(p.x, p.y)]);
+        assert_eq!(app.mark_pick, Some(MarkPick::Sign(k)), "{kind}");
+        assert!(app.view_mark_properties(app.theme.palette(), English).is_some());
+        // dragged: that sign alone, in one step
+        drag_on_drawing(&mut app, &mut state, q, [q[0] + 0.5, q[1] + 0.3]);
+        let now = app.document.view_signs(&plan).to_vec();
+        assert!((0..now.len()).all(|i| (now[i] != before[i]) == (i == k)), "{kind} moved: {now:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_signs(&plan), before, "{kind}");
+        assert!(!app.modeller.history.can_undo(), "{kind}: one step");
+        // removed
+        let _ = app.update(Message::PickMark(Some(MarkPick::Sign(k))));
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.document.view_signs(&plan).len(), before.len() - 1, "{kind}");
+        assert_eq!(app.mark_pick, None);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_signs(&plan), before, "{kind}");
+    }
+}
+
+#[test]
+fn a_point_of_a_sign_is_dragged_and_its_words_are_typed_in_one_step() {
+    use crate::app::marks::{MarkPick, MarksState};
+    use crate::signs::edit::Field;
+    let (mut app, plan, _) = drawn_plan();
+    let before = app.document.view_signs(&plan).to_vec();
+    let _ = app.update(Message::PickMark(Some(MarkPick::Sign(2))));
+    drag_on_drawing(&mut app, &mut MarksState::default(), [2.0, -2.0], [2.5, -2.5]);
+    let tip = app.document.view_signs(&plan)[2]["lines"][0].clone();
+    assert_eq!(tip[0], before[2]["lines"][0][0], "the other end stays");
+    assert!((tip[1][0].as_f64().unwrap() - 2.5).abs() < 0.02 && (tip[1][1].as_f64().unwrap() + 2.5).abs() < 0.02, "{tip}");
+    let _ = app.update(Message::Undo);
+    // typed a letter at a time
+    let _ = app.update(Message::PickMark(Some(MarkPick::Sign(2))));
+    for typed in ["bars ", "bars 8", "bars 8-", "bars 8-1"] {
+        let _ = app.update(Message::TypeMark(Field::Text(0), typed.into()));
+    }
+    assert_eq!(app.document.view_signs(&plan)[2]["text"], "bars 8-1");
+    // a size that says nothing yet leaves the sign as it is
+    let _ = app.update(Message::TypeMark(Field::Size, "".into()));
+    assert_eq!(app.document.view_signs(&plan)[2]["size"], 4.0);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.view_signs(&plan), before);
+    assert!(!app.modeller.history.can_undo(), "one step");
+}
+
+#[test]
+fn tab_goes_on_to_what_lies_under_the_mark_picked() {
+    use crate::app::marks::{MarkPick, MarksState};
+    use openaec_ui::iced::{keyboard, mouse, Event};
+    let (mut app, plan, _) = drawn_plan();
+    // a line over a wall, and a region filled under both
+    let wall = app.modeller.model.iter().next().unwrap().id;
+    let signs = serde_json::json!({"signs": [{"kind": "line", "points": [[2.0, -1.0], [2.0, 1.0]]}, {"kind": "line", "points": [[1.9, -1.0], [2.1, 1.0]]}]});
+    assert!(app.document.set_view_presentation(&plan, signs));
+    let mut state = MarksState::default();
+    let p = drawing_px(&app, [2.0, 0.0]);
+    let tab = || Event::Keyboard(keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        modified_key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Tab),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    on_marks(&mut app, &mut state, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), p);
+    let first = app.mark_pick.expect("the line on top");
+    on_marks(&mut app, &mut state, tab(), p).expect("the next");
+    let second = app.mark_pick.expect("the line under it");
+    assert!(first != second && matches!((first, second), (MarkPick::Sign(_), MarkPick::Sign(_))), "{first:?} {second:?}");
+    on_marks(&mut app, &mut state, tab(), p).expect("the model");
+    assert_eq!((app.mark_pick, app.selected_modelled()), (None, vec![wall]));
+    on_marks(&mut app, &mut state, tab(), p).expect("round again");
+    assert_eq!((app.mark_pick, app.selected_modelled().len()), (Some(first), 0));
+    // something else picked since: Tab is what it was
+    let _ = app.update(Message::PickMark(None));
+    assert!(on_marks(&mut app, &mut state, tab(), p).is_none());
+}
+
+#[test]
+fn the_crop_a_dimension_and_a_line_of_a_drawing_are_picked_and_dragged_in_one_step() {
+    use crate::app::marks::{MarkPick, MarksState};
+    let (mut app, plan, _) = drawn_plan();
+    let mut state = MarksState::default();
+    let crop = ([-1.0, -5.0], [9.0, 7.0]);
+    assert!(app.document.set_crop(&plan, Some(crop)));
+    app.settle_modelled();
+    // its edge picks the crop; dragged from there that side goes along
+    let p = drawing_px(&app, [9.0, 3.0]);
+    app.click_marks(&[(p.x, p.y)]);
+    assert_eq!(app.mark_pick, Some(MarkPick::Crop));
+    drag_on_drawing(&mut app, &mut state, [9.0, 3.0], [8.5, 3.0]);
+    assert!((app.shown_crop().unwrap().1[0] - 8.5).abs() < 0.03, "{:?}", app.shown_crop());
+    let side = app.shown_crop().unwrap().1[0];
+    drag_on_drawing(&mut app, &mut state, [side, 3.0], [8.2, 3.0]);
+    let _ = app.update(Message::Undo);
+    assert!((app.shown_crop().unwrap().1[0] - 8.5).abs() < 0.03, "each drag is a step");
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.shown_crop(), Some(crop));
+    assert!(!app.modeller.history.can_undo());
+    let _ = app.update(Message::DeletePicked);
+    assert_eq!(app.shown_crop(), None, "Delete shows all");
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.shown_crop(), Some(crop));
+    // a dimension, picked by its witness line and dragged off
+    assert!(app.document.add_dimension(&plan, [0.0, 6.0], [4.0, 6.0]));
+    app.settle_modelled();
+    let _ = app.update(Message::PickMark(Some(MarkPick::Dimension(0))));
+    let kept = app.document.view_marks(&plan).unwrap().0[0].clone();
+    let marks = app.marks_layer(app.theme.palette(), English).unwrap();
+    let screen = marks.screen(mouse_bounds());
+    let (a, b) = marks.dimension_line(&screen, 0).unwrap();
+    let middle = marks.at(&screen, openaec_ui::iced::Point::new(a.x * 0.8 + b.x * 0.2, a.y * 0.8 + b.y * 0.2)).unwrap();
+    drag_on_drawing(&mut app, &mut state, middle, [middle[0], middle[1] - 0.5]);
+    assert_ne!(app.document.view_marks(&plan).unwrap().0[0], kept);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.view_marks(&plan).unwrap().0[0], kept);
+    // a line drawn on the view, by one of its ends
+    app.document.add_view_lines(&plan, &[[[0.0, 5.0], [2.0, 5.0]]]);
+    app.settle_modelled();
+    let _ = app.update(Message::PickMark(Some(MarkPick::Line(0))));
+    drag_on_drawing(&mut app, &mut state, [2.0, 5.0], [3.0, 5.5]);
+    let line = app.document.view_lines(&plan)[0];
+    assert!(line[0] == [0.0, 5.0] && (line[1][0] - 3.0).abs() < 0.03 && (line[1][1] - 5.5).abs() < 0.03, "{line:?}");
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.view_lines(&plan)[0], [[0.0, 5.0], [2.0, 5.0]]);
+}
+
+#[test]
 fn a_free_face_is_pushed_up_to_a_body_by_a_typed_height() {
     use crate::app::kinds::modeller::sketch::SketchTool;
     let mut app = two_walls();
@@ -592,4 +920,131 @@ fn the_origin_of_a_group_is_moved_and_goes_along() {
     let _ = app.update(Message::Explorer(ExplorerMessage::Group(GroupMessage::ResetOrigin(1))));
     assert_eq!(origin(&app), None);
     let _ = middle;
+}
+
+/// A click at `q` of the drawing with the layer of marks.
+fn click_drawing(app: &mut App, state: &mut crate::app::marks::MarksState, q: [f64; 2]) {
+    use openaec_ui::iced::{mouse, Event};
+    let position = drawing_px(app, q);
+    on_marks(app, state, Event::Mouse(mouse::Event::CursorMoved { position }), position);
+    on_marks(app, state, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), position);
+    on_marks(app, state, Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), position);
+}
+
+#[test]
+fn every_sign_is_placed_with_its_tool_in_one_step() {
+    use crate::app::marks::{DrawKind, MarksState};
+    use crate::signs::place::SignKind;
+    use openaec_ui::iced::{keyboard, Event};
+    let (mut app, plan, _) = drawn_plan();
+    let before = app.document.view_signs(&plan).to_vec();
+    let kinds = ["leader", "net", "slab", "section", "callout", "level", "dots", "line", "line", "area"];
+    for (tool, kind) in SignKind::ALL.into_iter().zip(kinds) {
+        let mut state = MarksState::default();
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Sign(tool))));
+        assert!(app.view_mark_properties(app.theme.palette(), English).is_some(), "{tool:?}");
+        for q in [[1.0, -2.6], [2.2, -3.4], [3.1, -2.7]] {
+            click_drawing(&mut app, &mut state, q);
+            if app.document.view_signs(&plan).len() > before.len() {
+                break;
+            }
+        }
+        // what goes on until it is ended ends with Enter
+        if app.document.view_signs(&plan).len() == before.len() {
+            let named = keyboard::Key::Named(keyboard::key::Named::Enter);
+            let enter = Event::Keyboard(keyboard::Event::KeyPressed { key: named.clone(), modified_key: named, physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter), location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(), text: None, repeat: false });
+            let at = drawing_px(&app, [3.1, -2.7]);
+            on_marks(&mut app, &mut state, enter, at);
+        }
+        let now = app.document.view_signs(&plan).to_vec();
+        assert_eq!(now.len(), before.len() + 1, "{tool:?}");
+        assert_eq!(now.last().unwrap()["kind"], kind, "{tool:?}");
+        assert!(!crate::signs::edit::one(&app.document, now.last().unwrap(), 100.0).is_empty(), "{tool:?} is drawn");
+        let _ = app.update(Message::DrawTool(None));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_signs(&plan), before, "{tool:?}");
+        assert!(!app.modeller.history.can_undo(), "{tool:?}: one step");
+    }
+}
+
+#[test]
+fn what_is_set_for_a_sign_s_tool_holds_for_the_next_it_places() {
+    use crate::app::marks::{DrawKind, MarkPick, MarksState};
+    use crate::signs::edit::Field;
+    use crate::signs::place::SignKind;
+    let (mut app, plan, at) = drawn_plan();
+    let n = app.document.view_signs(&plan).len();
+    let _ = app.update(Message::DrawTool(Some(DrawKind::Sign(SignKind::Slab))));
+    for (field, typed) in [(Field::Text(0), "140"), (Field::Text(1), "-2450")] {
+        let _ = app.update(Message::TypeMark(field, typed.into()));
+    }
+    assert!(!app.modeller.history.can_undo(), "setting a tool is no step");
+    click_drawing(&mut app, &mut MarksState::default(), [2.0, -3.0]);
+    assert_eq!(app.document.view_signs(&plan)[n]["text"], serde_json::json!(["140", "-2450"]));
+    // a detail made of a frame is a view of what that stands round, and the frame knows it
+    let _ = app.update(Message::DrawTool(None));
+    let callout = at.iter().position(|q| *q == [6.0, -3.0]).unwrap();
+    let _ = app.update(Message::PickMark(Some(MarkPick::Sign(callout))));
+    let plans = app.document.plans().len();
+    let _ = app.update(Message::MakeDetail);
+    assert_eq!(app.document.plans().len(), plans + 1);
+    let detail = app.document.plans().last().unwrap().clone();
+    assert_eq!((detail.crop, detail.scale), (Some(([5.5, -3.0], [6.5, -2.0])), 20.0));
+    assert_eq!(app.document.view_signs(&plan)[callout]["view"], detail.path.as_str());
+    assert!(app.document.view_signs(&detail.path).is_empty());
+    let _ = app.update(Message::Undo);
+    assert!(app.document.view_signs(&plan)[callout]["view"].is_null());
+}
+
+#[test]
+fn a_view_is_given_a_look_of_its_own_a_step_at_a_time() {
+    use crate::drawing::view_look::Field;
+    let (mut app, plan, _) = drawn_plan();
+    let look = |app: &App| app.document.view_presentation(&plan).clone();
+    let first = look(&app);
+    for typed in ["0", "0.", "0.3", "0.35"] {
+        let _ = app.update(Message::ViewLook(plan.clone(), Field::Cut, typed.into()));
+    }
+    assert_eq!(look(&app)["drawingStyle"]["cut_mm"], 0.35);
+    let _ = app.update(Message::ViewLook(plan.clone(), Field::Caption, "on".into()));
+    let _ = app.update(Message::ViewLook(plan.clone(), Field::CaptionText, "Bovenaanzicht".into()));
+    assert_eq!((&look(&app)["caption"]["text"], &look(&app)["sheet_caption"]), (&serde_json::json!("Bovenaanzicht"), &serde_json::json!(false)));
+    let _ = app.look_rows(&plan, app.theme.palette(), English);
+    for _ in 0..3 {
+        let _ = app.update(Message::Undo);
+    }
+    let plain = |mut v: serde_json::Value| { v.as_object_mut().unwrap().retain(|_, v| !v.is_null() && *v != serde_json::json!({})); v };
+    assert_eq!(plain(look(&app)), plain(first));
+    assert!(!app.modeller.history.can_undo(), "three steps");
+}
+
+#[test]
+fn an_empty_view_and_the_lap_table_are_made_opened_and_placed_on_a_sheet() {
+    let (mut app, _, _) = drawn_plan();
+    let _ = app.update(Message::NewEmptyView("Legend", true));
+    let path = app.document.plans().last().unwrap().path.clone();
+    assert_eq!((app.shown_view(), app.document.view_scale(&path)), (Some(path.as_str()), Some(1.0)));
+    assert!(app.document.view_signs(&path).len() > 100);
+    let sheet = app.document.add_sheet("Sheet");
+    let _ = app.update(Message::PlaceOnSheet(sheet.as_str().into(), path.as_str().into()));
+    for (up, typed) in [(false, "105.5"), (true, "80")] {
+        let _ = app.update(Message::PlacedTyped(sheet.as_str().into(), 0, up, typed.into()));
+    }
+    let at = app.document.sheet(&sheet).unwrap().views[0].at;
+    assert!((at[0] - 0.1055).abs() < 1e-9 && (at[1] - 0.08).abs() < 1e-9, "{at:?}");
+}
+
+#[test]
+fn a_figure_of_a_dimension_is_put_aside_as_one_step() {
+    let (mut app, plan, _) = drawn_plan();
+    assert!(app.document.add_dimension(&plan, [0.0, 0.0], [2.0, 0.0]));
+    let k = app.document.view_marks(&plan).unwrap().0.len() - 1;
+    let _ = app.update(Message::PickMark(Some(crate::app::marks::MarkPick::Dimension(k))));
+    let shift = |app: &App| app.document.view_marks(&plan).unwrap().0[k].figure_shift(0);
+    for typed in ["-", "-4", "-4.5"] {
+        let _ = app.update(Message::FigureShift(plan.clone(), k, 0, typed.into()));
+    }
+    assert!((shift(&app) + 0.0045).abs() < 1e-9);
+    let _ = app.update(Message::Undo);
+    assert_eq!(shift(&app), 0.0, "one step");
 }

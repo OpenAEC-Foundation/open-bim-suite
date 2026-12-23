@@ -14,6 +14,9 @@ pub mod raster;
 pub mod typeface;
 pub mod colour_fill;
 pub mod bars;
+pub mod signs;
+pub mod shade;
+pub mod view_look;
 
 pub mod cut;
 pub use cut::*;

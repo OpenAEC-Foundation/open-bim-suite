@@ -125,6 +125,10 @@ pub impl App {
                     |read| Message::House(HouseMessage::BrandRead(read)),
                 );
             }
+            HouseMessage::OpenLogo => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
+                return Task::perform(async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
+            }
             HouseMessage::SaveBrand => {
                 let text = self.house.brand();
                 let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").set_file_name("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
@@ -192,7 +196,13 @@ pub impl App {
             }
             HouseMessage::Terminator(terminator) => self.house.dimensions.terminator = terminator,
             // (the dialogs are opened in `house_update`)
-            HouseMessage::OpenBrand | HouseMessage::SaveBrand => {}
+            HouseMessage::OpenBrand | HouseMessage::SaveBrand | HouseMessage::OpenLogo => {}
+            HouseMessage::LogoRead(None) => {}
+            HouseMessage::LogoRead(Some(bytes)) => match crate::raster::data_uri(&bytes) {
+                Ok(uri) => (self.house.logo, self.house_view.refused) = (Some(uri), None),
+                Err(why) => self.house_view.refused = Some(why),
+            },
+            HouseMessage::RemoveLogo => self.house.logo = None,
             HouseMessage::BrandRead(read) => {
                 let taken = match read {
                     None => return,
@@ -360,6 +370,11 @@ pub impl App {
         fields = fields.push(caption(l.text("Arceringen", "Hatches")));
         fields = fields.push(row![text(hatch_name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, hatch_name)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         fields = fields.push(caption(l.text("Titelblok", "Title block")));
+        let mut logo = row![act(l.text("Logo kiezen…", "Choose logo…"), HouseMessage::OpenLogo)].spacing(4);
+        if style.logo.is_some() {
+            logo = logo.push(act(l.text("Logo weghalen", "Remove logo"), HouseMessage::RemoveLogo));
+        }
+        fields = fields.push(logo.push(Space::new().width(Fill)));
         fields = fields.push(typed(Typed::BlockWidth, mm(style.title_block.width), l.text("Breedte (mm)", "Width (mm)")));
         // the name, the colours and the typefaces to and from a brand.yaml of the OpenAEC Blueprint
         fields = fields.push(caption(l.text("Huisstijl van OpenAEC Blueprint (brand.yaml)", "House style of OpenAEC Blueprint (brand.yaml)")));

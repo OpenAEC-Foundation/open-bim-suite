@@ -552,7 +552,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 if font == 0.0 {
                     continue;
                 }
-                frame.fill_text(canvas::Text {
+                crate::typeface::fill_text(&mut frame, canvas::Text {
                     content: grid.name.clone(),
                     position: c,
                     align_x: alignment::Horizontal::Center.into(),
