@@ -207,6 +207,11 @@ pub enum Message {
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
     /// The same while it is dragged: one for every move of the pointer, one step together.
     DragOnSheet(Arc<str>, usize, [f64; 2]),
+    /// Move the title of a placed view: sheet, the view's index on it, how far from its place
+    /// under the view (paper metres).
+    MoveTitle(Arc<str>, usize, [f64; 2]),
+    /// Give the title of a placed view a type, by name.
+    SetTitleType(Arc<str>, usize, String),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
     /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
@@ -698,6 +703,10 @@ pub enum Message {
     SetDivision(bim_core::Division),
     /// The element drawings of the selected system: ask for a folder, then write them there.
     ElementDrawings(openaec_ui::Language),
+    /// The same drawings on sheets of the project.
+    ElementSheets(openaec_ui::Language),
+    /// The whole drawing set of the project's framed building on sheets.
+    FramedSet(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
     Top(crate::app::kinds::modeller::tops::TopMessage),

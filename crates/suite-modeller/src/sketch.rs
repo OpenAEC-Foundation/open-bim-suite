@@ -1057,6 +1057,9 @@ pub impl App {
                     let dir = (s.end - s.start).try_normalize().unwrap_or(DVec2::X);
                     let at = |u: f64, v: f64| s.start + dir * u + dir.perp() * v;
                     let holes = s.openings.iter().filter(|o| !o.framing.is_some_and(|f| f.round)).map(|o| vec![at(o.along, o.sill), at(o.along + o.width, o.sill), at(o.along + o.width, o.sill + o.height), at(o.along, o.sill + o.height)]).collect();
+                    if s.slopes() {
+                        rise = Some((s.start, dir.perp() * s.pitch.tan()));
+                    }
                     let (outline, bulges) = with_arcs(&outline);
                     (outline, holes, s.base, bulges)
                 }
@@ -1932,10 +1935,24 @@ pub impl App {
                     let mut made = Vec::new();
                     for (plane, slope) in planes {
                         let mut part = shape.clone();
-                        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, slope: rises, .. }, .. }) = &mut part else { return };
-                        (*outline, *rises) = (plane, slope);
-                        holes.clear();
-                        bulges.clear();
+                        match &mut part {
+                            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, slope: rises, .. }, .. }) => {
+                                (*outline, *rises) = (plane, slope);
+                                holes.clear();
+                                bulges.clear();
+                            }
+                            // a building system: its line is the plane's eave, the plane to its left
+                            Shape::System(s) => {
+                                let n = plane.len();
+                                let edge = slope.map_or(0, |s| s.edge);
+                                (s.start, s.end) = (plane[edge % n], plane[(edge + 1) % n]);
+                                s.pitch = slope.map_or(0.0, |s| s.angle);
+                                let up = (s.end - s.start).normalize_or_zero().perp();
+                                s.height = plane.iter().map(|p| (*p - s.start).dot(up)).fold(0.0, f64::max);
+                                s.outline = plane;
+                            }
+                            _ => return,
+                        }
                         match self.add_element(name, level.clone(), part) {
                             Ok(id) => made.push(id),
                             // a plane the kernel cannot make: none of the roof is made

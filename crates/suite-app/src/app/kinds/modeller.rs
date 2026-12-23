@@ -47,6 +47,11 @@ pub struct JoinSight {
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
+    /// The drawing sets made in one go: the paths of their views and sheets, and those
+    /// themselves while the set is taken back.
+    pub drawing_sets: Vec<(std::collections::HashSet<String>, crate::document::Pages)>,
+    /// Which of them are in the document.
+    pub drawing_sets_there: Arc<Vec<usize>>,
     /// Source file and local element id to project profile id. Rebuilt on opening.
     pub member_types: std::collections::HashMap<(u64,u64), String>,
     pub components: Vec<Arc<serde_json::Value>>,
@@ -393,7 +398,7 @@ pub struct SystemPreset {
 }
 
 impl SystemPreset {
-    pub const ALL: [SystemPreset; 11] = {
+    pub const ALL: [SystemPreset; 12] = {
         use bim_library::SystemGroup::*;
         const fn of(id: &'static str, group: bim_library::SystemGroup, nl: &'static str, en: &'static str, icon: &'static str) -> SystemPreset {
             SystemPreset { id, group, nl, en, icon }
@@ -410,6 +415,7 @@ impl SystemPreset {
             of("system.window-frame", Frame, "Kozijnpui", "Window wall", "system.window-frame"),
             of("system.floor", Floor, "Systeemvloer", "Floor system", "system.floor"),
             of("system.ceiling", Ceiling, "Systeemplafond", "Ceiling system", "system.ceiling"),
+            of("system.roof", Roof, "Daksysteem", "Roof system", "system.roof"),
         ]
     };
 
@@ -639,6 +645,8 @@ pub struct Step {
     /// The design options and variants, with the elements the variant shown leaves out: a
     /// variant shown or an element put in an option is a step too.
     pub options: Arc<bim_core::options::DesignOptions>,
+    /// The drawing sets that are in the document: places in [`Modeller::drawing_sets`].
+    pub drawing_sets: Arc<Vec<usize>>,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of
@@ -2195,6 +2203,8 @@ pub struct Bound {
     pub a: DVec2,
     pub b: DVec2,
     pub half: f64,
+    /// How far its layers reach from its axis: a wall that ends against its lining meets it.
+    pub reach: f64,
 }
 
 /// A name given to a space: it stands at a point, and the space around that point on its level

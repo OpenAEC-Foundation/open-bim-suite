@@ -219,6 +219,7 @@ impl SystemType {
             SystemGroup::MetalStud => "22",
             SystemGroup::Cladding => "41",
             SystemGroup::Floor => "23",
+            SystemGroup::Roof => "27",
             SystemGroup::Ceiling => "45",
         }
     }

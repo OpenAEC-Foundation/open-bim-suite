@@ -207,6 +207,9 @@ pub struct PlanView {
     pub symbol_hits: Vec<SymbolHit>,
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
+    /// The pens of the lines it draws by itself, in their order: so many lines, their colour and
+    /// their width (millimetres on paper). Lines past them have the usual pen.
+    pub symbol_pens: Vec<(usize, [u8; 3], f64)>,
     pub symbol_fills: Vec<Fill>,
     /// What its colour scheme (kept in its presentation) fills and says, made again from the model
     /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes
@@ -329,6 +332,27 @@ pub struct SectionView {
     pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
+    /// What it says and draws by itself, made again from the model with every change.
+    pub own: OwnMarks,
+}
+
+/// Plans, sections and sheets that were made in one go: a drawing set (see
+/// [`Document::take_pages`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pages {
+    pub plans: Vec<PlanView>,
+    pub sections: Vec<SectionView>,
+    pub sheets: Vec<Sheet>,
+}
+
+/// What a section or an elevation says and draws by itself: its texts, its lines with their pens
+/// (as [`PlanView::symbol_pens`]) and its fills.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnMarks {
+    pub tags: Vec<Note>,
+    pub symbols: Vec<[[f64; 2]; 2]>,
+    pub pens: Vec<(usize, [u8; 3], f64)>,
+    pub fills: Vec<Fill>,
 }
 
 impl SectionView {

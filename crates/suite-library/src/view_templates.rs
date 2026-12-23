@@ -144,6 +144,11 @@ pub impl App {
                                 template.scale = scale;
                             }
                         }
+                        Field::Address => {
+                            if let Some(sheet) = &mut template.sheet {
+                                sheet.address = typed.trim().to_string();
+                            }
+                        }
                         // taken once every word is a part; until then it stays as typed
                         Field::Sheet if typed.trim().is_empty() => template.sheet = None,
                         Field::Sheet => {
@@ -360,6 +365,10 @@ pub impl App {
             let typed = self.view_template_view.typing.as_ref().filter(|(f, _)| *f == Field::Sheet).map_or(words, |(_, typed)| typed.clone());
             pane = pane.push(text_input(l.text("plattegrond, isometrie / langsdoorsnede", "plan, isometric view / long section"), &typed).on_input(|typed| Message::ViewTemplate(ViewTemplateMessage::Typed(Field::Sheet, typed))).size(12).padding([3, 6]));
             if let Some(sheet) = &template.sheet {
+                if sheet.rows.iter().flatten().any(|p| *p == bim_library::template::SheetPart::Code) {
+                    pane = pane.push(caption(l.text("QR-code opent (leeg: de gegevens zelf)", "QR code opens (empty: the data itself)")));
+                    pane = pane.push(text_input("https://…/{project}/{element}", &sheet.address).on_input(|typed| Message::ViewTemplate(ViewTemplateMessage::Typed(Field::Address, typed))).size(12).padding([3, 6]));
+                }
                 pane = pane.push(tick(l.text("maatketens", "chains of dimensions"), sheet.chains, Flag::Chains));
                 pane = pane.push(tick(l.text("wapening labelen", "label the reinforcement"), sheet.label_bars, Flag::LabelBars));
                 pane = pane.push(tick(l.text("instortvoorzieningen labelen", "label what is cast in"), sheet.label_cast_in, Flag::LabelCastIn));

@@ -52,6 +52,8 @@ pub enum Mark {
     Line(String, usize),
     /// The mark of a section or an elevation (its place among the document's).
     Section(usize),
+    /// The title of a view on a sheet: the sheet's path, the view's index on it.
+    ViewTitle(String, usize),
 }
 
 /// What the selector types: whatever is selected.
@@ -177,7 +179,7 @@ fn look_at(item: crate::app::kinds::library::base::Item) -> Message {
 }
 
 /// The providers, in the order they are asked.
-pub static PROVIDERS: [&dyn TypeProvider; 9] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions, &crate::type_marks::Texts, &crate::type_marks::Lines, &crate::type_marks::Sections, &crate::type_marks::Grids];
+pub static PROVIDERS: [&dyn TypeProvider; 10] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions, &crate::type_marks::Texts, &crate::type_marks::Lines, &crate::type_marks::Sections, &crate::type_marks::Grids, &crate::type_marks::ViewTitles];
 
 /// `e` as another element with `shape`.
 fn reshaped(e: &Element, shape: Shape) -> Retyped {
@@ -716,6 +718,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
         }
         Subject::Mark(Mark::Line(..)) => return l.text("Lijn", "Line").to_string(),
         Subject::Mark(Mark::Section(_)) => return l.text("Doorsnede", "Section").to_string(),
+        Subject::Mark(Mark::ViewTitle(..)) => return l.text("Beeldtitel", "View title").to_string(),
         Subject::Grid(_) => return l.text("Stramien", "Grid line").to_string(),
         Subject::FileFloor { role, .. } => return match role {
             Role::Ceiling => l.text("Plafond","Ceiling"),
@@ -954,6 +957,11 @@ pub impl App {
         }
         if let Some((view, k)) = self.picked_dimension() {
             return vec![Subject::Mark(Mark::Dimension(view, k))];
+        }
+        if let (Some(sheet), Some(suite_app::app::drawings::paper::SheetPick::Title(i))) = (&self.active_doc_sheet, self.sheet_pick) {
+            if self.document.sheet(sheet).is_some_and(|s| i < s.views.len()) {
+                return vec![Subject::Mark(Mark::ViewTitle(sheet.clone(), i))];
+            }
         }
         if let (Some(view), true) = (self.shown_view(), self.annotates) {
             let mark = match self.mark_pick {

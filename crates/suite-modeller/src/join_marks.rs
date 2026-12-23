@@ -49,7 +49,7 @@ pub struct JoinMarks {
 
 #[easy_ext::ext(JoinMarksExt)]
 pub impl App {
-    /// The marks of the modelled joins; none while a tool or edit mode is on.
+    /// The marks of the joins of what is selected; none while a tool or edit mode is on.
     fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
         let _timed = crate::frame_log::canvas("join marks");
         if self.models.iter().any(|entry| Some(entry.model.id) == self.modeller.shown && !entry.visible) {

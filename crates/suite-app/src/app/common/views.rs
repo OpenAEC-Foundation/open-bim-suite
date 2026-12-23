@@ -531,7 +531,7 @@ impl App {
             }
             let mut any = false;
             for level in document.levels().iter().rev() {
-                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && self.assembly_of_view(&plan.path).is_none()) {
+                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && !self.is_workshop_view(&plan.path) && self.assembly_of_view(&plan.path).is_none()) {
                     any = true;
                     let active = self.active_plan.as_deref() == Some(plan.path.as_str());
                     let name = text(plan.name.clone())

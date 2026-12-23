@@ -235,6 +235,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => Some(*base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => Some(*top),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => Some(slope.map_or(0.0, |s| s.angle.to_degrees())),
+        (Shape::System(s), F::Slope) if s.lies() => Some(s.pitch.to_degrees()),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope: Some(s), outline, .. }, .. }), F::Eave) => Some((s.edge % outline.len().max(1) + 1) as f64),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, .. }, .. }), F::Height) => Some(*height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, .. }, .. }), F::Base) => Some(*base),
@@ -392,6 +393,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => set(height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => set(base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => set(top),
+        (Shape::System(s), F::Slope) if s.lies() && (0.0..=85.0).contains(&v) => s.pitch = v.to_radians(),
         // no slope: it lies level again; its eave stays the edge it was
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => {
             let edge = slope.map_or(0, |s| s.edge);
@@ -1801,6 +1803,7 @@ pub impl App {
             // the plan its slabs are laid from
             let label = l.text("Legplan…", "Laying plan…");
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, label));
+            rows = rows.push(sheets_button(p, l.text("Legplan op blad", "Laying plan on a sheet"), l));
         }
         if let (false, Some((openings, _))) = (lying, openings_of(&shape)) {
             for i in 0..openings.len() {
@@ -1859,7 +1862,9 @@ pub impl App {
                 rows = rows.push(add);
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
-                rows = rows.push(draw);
+                rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
+                let set = l.text("Hele tekeningset op bladen", "Whole drawing set on sheets");
+                rows = rows.push(a11y::named(button(text(set).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FramedSet(l)), a11y::Role::Button, set));
             }
         }
         // a run, a fitting or an appliance of the building services: its connectors and its network
@@ -1874,6 +1879,11 @@ pub impl App {
         rows = rows.push(prop_row(p, l.text("Basiselement", "Base element").to_string(), base.to_string()));
         Some(rows.into())
     }
+}
+
+/// The button that puts the workshop's drawings of the selected system on sheets of the project.
+fn sheets_button(p: Palette, label: &'static str, l: Language) -> iced::Element<'static, Message> {
+    a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementSheets(l)), a11y::Role::Button, label).into()
 }
 
 /// A value to type in: its label, and a field that sends what is typed.

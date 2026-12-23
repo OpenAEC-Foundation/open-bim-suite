@@ -31,7 +31,7 @@ impl Document {
             name = format!("{base} ({n})");
         }
         let path = self.new_path("plan", level);
-        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -92,6 +92,33 @@ impl Document {
         self.plans.len() < before
     }
 
+    /// The paths of the plans, sections and sheets there are.
+    pub fn page_paths(&self) -> std::collections::HashSet<String> {
+        self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).chain(self.sheets.iter().map(|s| &s.path)).cloned().collect()
+    }
+
+    /// Takes the plans, sections and sheets named in `paths` out of the document.
+    pub fn take_pages(&mut self, paths: &std::collections::HashSet<String>) -> Pages {
+        fn split<T>(all: &mut Vec<T>, out: impl Fn(&T) -> bool) -> Vec<T> {
+            let (gone, kept) = std::mem::take(all).into_iter().partition(out);
+            *all = kept;
+            gone
+        }
+        Pages {
+            plans: split(&mut self.plans, |p| paths.contains(&p.path)),
+            sections: split(&mut self.sections, |s| paths.contains(&s.path)),
+            sheets: split(&mut self.sheets, |s| paths.contains(&s.path)),
+        }
+    }
+
+    /// Puts plans, sections and sheets taken out with [`Document::take_pages`] back, after the
+    /// others.
+    pub fn put_pages(&mut self, pages: &Pages) {
+        self.plans.extend(pages.plans.iter().cloned());
+        self.sections.extend(pages.sections.iter().cloned());
+        self.sheets.extend(pages.sheets.iter().cloned());
+    }
+
     /// The sections and elevations, in the order they were made.
     pub fn sections(&self) -> &[SectionView] {
         &self.sections
@@ -116,7 +143,7 @@ impl Document {
             return None;
         }
         let path = self.new_path("section", name);
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default(), own: OwnMarks::default() });
         Some(path)
     }
 
@@ -427,6 +454,7 @@ impl Document {
             p.symbol_fills.clear();
             p.corner_labels = false;
             p.office_symbol_lines = 0;
+            p.symbol_pens.clear();
             (p.tags, p.symbols) = of(p);
             // what its colour scheme says stays
             let legend = p.scheme_notes.clone();
@@ -467,11 +495,28 @@ impl Document {
         true
     }
 
+    /// Gives every section and elevation what it says and draws by itself: `of` makes it.
+    pub fn set_section_marks(&mut self, of: impl Fn(&SectionView) -> OwnMarks) {
+        for s in &mut self.sections {
+            s.own = of(s);
+        }
+    }
+
+    /// How far the texts and lines of a view reach: its crop, and for a detail the room round it
+    /// where its dimensions and texts stand.
+    pub fn marks_crop(&self, path: &str) -> Option<([f64; 2], [f64; 2])> {
+        let (lo, hi) = self.view_marks(path)?.1?;
+        let room = &self.view_presentation(path)["workshop"]["room"];
+        let by = |i: usize| room[i].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        Some(([lo[0] - by(0), lo[1] - by(1)], [hi[0] + by(2), hi[1] + by(3)]))
+    }
+
     /// The regions of a view filled in one colour that are no model, drawn under its lines.
     pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
-        authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+        let own = self.section(path).map(|s| s.own.fills.as_slice()).unwrap_or_default();
+        authored.iter().chain(own).chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
     }
 
     /// The colour scheme of a floor plan: what its rooms or areas are filled by.
@@ -539,6 +584,12 @@ impl Document {
         let mut pens: Vec<_> = starts.iter().enumerate().map(|(i, &(at, rgb, width))| (at..starts.get(i+1).map_or(count, |p| p.0), rgb, width)).collect();
         if let Some(plan) = self.plan(path).filter(|p| p.office_symbol_lines > 0) {
             pens.push((count..count + plan.office_symbol_lines, [0,0,0], 0.18));
+        } else if let Some(own) = self.plan(path).map(|p| &p.symbol_pens).or_else(|| self.section(path).map(|s| &s.own.pens)) {
+            let mut from = count;
+            for &(lines, colour, width) in own {
+                pens.push((from..from + lines, colour, width));
+                from += lines;
+            }
         }
         pens
     }

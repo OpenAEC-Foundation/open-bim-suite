@@ -561,6 +561,30 @@ fn a_grid_line_holds_a_grid_type() {
     assert_eq!(app.document.grid_type_of(&name).bubble, 6.0);
 }
 
+#[test]
+fn the_title_of_a_view_on_a_sheet_holds_a_type() {
+    let mut app = model();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    let sheet = app.document.add_sheet("Sheet");
+    app.document.place_plan(&sheet, &plan).unwrap();
+    let _ = app.update(Message::OpenDocSheet(std::sync::Arc::from(sheet.as_str())));
+    let _ = app.update(Message::PickOnSheet(Some(suite_app::app::drawings::paper::SheetPick::Title(0))));
+    let choices = app.type_choices(Language::English).unwrap();
+    assert!(choices.off.is_none() && matches!(&choices.current, Current::Type(c) if c.name == "Standard"), "{choices:?}");
+    assert_eq!(choices.options.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Standard", "With line", "Name only"]);
+    let held = |app: &App| { let v = &app.document.sheet(&sheet).unwrap().views[0]; app.document.view_title_type_of(v).clone() };
+    pick_type(&mut app, "With line");
+    assert!(held(&app).line > 0.0);
+    let _ = app.update(Message::Undo);
+    assert_eq!(held(&app).name, "Standard");
+    let _ = app.update(Message::Redo);
+    assert_eq!(held(&app).name, "With line");
+    // picked by its view, the type can be given there too
+    let _ = app.update(Message::SetTitleType(std::sync::Arc::from(sheet.as_str()), 0, "Name only".into()));
+    assert_eq!(held(&app).scale_size, 0.0);
+}
+
 // ---- the link of a project type to the general library
 
 const GENERAL: &str = bim_library::link::GENERAL;

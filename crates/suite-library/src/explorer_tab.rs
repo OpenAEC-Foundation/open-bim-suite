@@ -622,6 +622,7 @@ pub(crate) fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
+        SystemGroup::Roof => l.text("Sporen en balken", "Rafters and joists"),
         SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
     }
 }
@@ -650,7 +651,7 @@ pub fn elevation(t: &SystemType, lib: &Library, line: Color) -> Elevation {
     let rows = (0.9 / t.grid.row).ceil().clamp(1.0, 8.0);
     let (length, height) = (bays * t.grid.bay, rows * t.grid.row);
     let upright = SystemType { lying: None, layers: Vec::new(), ..t.clone() };
-    let face = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(length, 0.0), base: 0.0, height, spacing: glam::DVec2::ONE, member: glam::DVec2::ONE, panel: 1.0, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let face = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(length, 0.0), base: 0.0, height, spacing: glam::DVec2::ONE, member: glam::DVec2::ONE, panel: 1.0, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     let typed = face.typed(&upright);
     let window = bim_core::Opening { along: (length - 1.2) / 2.0, sill: 0.9, width: 1.2, height: 1.2, framing: None };
     let with_window = typed.clone().filter(|_| t.members.framing.is_some()).map(|s| SystemDef { openings: vec![window], ..s });

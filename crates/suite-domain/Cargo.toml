@@ -62,6 +62,8 @@ ifcx-core = { git = "https://github.com/OpenAEC-Foundation/ifcx-rs", rev = "46a5
 rfd = "0.17"
 # std::time::Instant / SystemTime that also work in the browser (MIT OR Apache-2.0)
 web-time = "1"
+# QR codes on drawings: the squares of a code (MIT)
+qrcodegen = "1.8"
 # PNG for the window icon and window screenshots (MIT OR Apache-2.0)
 png = "0.18"
 # The widths of the house font's letters, for reports set in it (MIT OR Apache-2.0; already built for the fonts of iced)

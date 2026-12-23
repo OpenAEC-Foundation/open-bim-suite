@@ -19,4 +19,5 @@ pub mod element_drawing;
 pub mod assembly_drawing;
 pub mod sheet_snap;
 pub(crate) mod element_drawings;
+pub(crate) mod framed_set;
 pub(crate) mod level_marks;

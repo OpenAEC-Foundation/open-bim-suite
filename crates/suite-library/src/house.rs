@@ -56,6 +56,7 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
         Typed::Phone => next.company.phone = text,
         Typed::Email => next.company.email = text,
         Typed::Website => next.company.website = text,
+        Typed::Slogan => next.company.slogan = text,
         Typed::Registration => next.company.registration = text,
         Typed::TextFont => next.fonts.text = text,
         Typed::HeadingFont => next.fonts.heading = text,
@@ -322,6 +323,7 @@ pub impl App {
             (Typed::Phone, &c.phone, l.text("Telefoon", "Phone")),
             (Typed::Email, &c.email, l.text("E-mail", "E-mail")),
             (Typed::Website, &c.website, l.text("Website", "Website")),
+            (Typed::Slogan, &c.slogan, l.text("Slogan", "Slogan")),
             (Typed::Registration, &c.registration, l.text("KvK-nummer", "Trade register")),
         ] {
             fields = fields.push(typed(field, now.clone(), label));

@@ -284,6 +284,16 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
             }
             props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
         }
+        Shape::System(s) => {
+            if let Some(t) = s.system_type.as_ref().and_then(|t| library.system_type(&t.id)) {
+                type_name = library.system_name(&t.id, lang).unwrap_or_default();
+                code = t.nlsfb();
+            }
+            props.push(("Thickness".into(), format!("{:.3} m", s.thickness())));
+            props.push(("Length".into(), format!("{:.3} m", s.start.distance(s.end))));
+            props.push(("LoadBearing".into(), s.group().carries().to_string()));
+            props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
+        }
         _ => {}
     }
     if let Some(grade) = &element.grade {

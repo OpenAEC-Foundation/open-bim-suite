@@ -389,6 +389,7 @@ pub fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
         SystemGroup::SandwichPanel => l.text("Sandwichpanelen", "Sandwich panels"),
         SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
         SystemGroup::Floor => l.text("Vloeren", "Floors"),
+        SystemGroup::Roof => l.text("Daken", "Roofs"),
         SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
     }
 }
@@ -1123,6 +1124,8 @@ pub enum Field {
     Scale,
     /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
     Sheet,
+    /// What the QR code on that sheet opens.
+    Address,
 }
 
 /// Something of the picked template that is on or off.
@@ -1236,6 +1239,7 @@ pub enum Typed {
     Phone,
     Email,
     Website,
+    Slogan,
     Registration,
     TextFont,
     HeadingFont,
@@ -1388,6 +1392,8 @@ pub enum SystemMessage {
     Members(Part, Lie),
     /// How many plates lie at a frame's head (`true`) or its foot.
     Plates(Part, bool, u8),
+    /// The top plates of a framed part between its end studs, or over them.
+    TopBetween(Part, bool),
     /// A layer more at the exterior (`true`) or the interior, against the outermost there.
     AddLayer(bool),
     RemoveLayer(usize),

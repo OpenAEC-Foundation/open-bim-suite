@@ -74,6 +74,7 @@ pub fn svg(id: &str, size: Size) -> &'static str {
         "system.cladding" => return include_str!("../../../../assets/icons/system-cladding.svg"),
         "system.window-frame" => return include_str!("../../../../assets/icons/system-window-frame.svg"),
         "system.floor" => return include_str!("../../../../assets/icons/system-floor.svg"),
+        "system.roof" => return include_str!("../../../../assets/icons/system-roof.svg"),
         "system.ceiling" => return include_str!("../../../../assets/icons/system-ceiling.svg"),
         "sketch.copy" => return include_str!("../../../../assets/icons/sketch-copy.svg"),
         _ => {}

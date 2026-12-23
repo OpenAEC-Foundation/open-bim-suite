@@ -1526,7 +1526,7 @@ pub impl App {
         add(self, "Wall", wall(p(0.0, 0.0), p(10.0, 0.0), vec![door, window]));
         let side = add(self, "Wall", wall(p(10.0, 0.0), p(10.0, 6.0), Vec::new()));
         add(self, "Wall", wall(p(0.0, 6.0), p(0.0, 0.0), Vec::new()));
-        add(self, "Curtain wall", Shape::System(SystemDef { start: p(10.0, 6.0), end: p(0.0, 6.0), base: 0.0, height: 3.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }));
+        add(self, "Curtain wall", Shape::System(SystemDef { start: p(10.0, 6.0), end: p(0.0, 6.0), base: 0.0, height: 3.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }));
         // a pergola beside it: two columns and three beams in a U; the joins come by themselves
         // (butts at the columns, mitres at the far corners), and one butt becomes an end plate
         let column = |at: DVec2| Shape::Linear(LinearDef { start: at.extend(0.0), end: at.extend(3.0), profile: ProfileDef::Rectangle { width: COLUMN, height: COLUMN }, roll: 0.0, role: Default::default() });
@@ -1687,6 +1687,13 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 }
             }
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+            // a roof of a building system: laid level here, its sketch gives its planes their pitch
+            if let Some(t) = crate::placement::roof_system(library, s) {
+                let level = SystemDef { start: lo, end: outline[1], base: slab_top(z, storey, s), height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
+                if let Some(laid) = level.laid(t) {
+                    return Shape::System(laid);
+                }
+            }
             let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: slab_top(z, storey, s), bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
             Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
         }
@@ -1704,14 +1711,14 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 openings: Vec::new(),
                 breaks: Vec::new(),
                 outline: Vec::new(), grid: None,
-                division: None,
+                division: None, pitch: 0.0,
             };
             // a lying type (a floor, a ceiling) is laid in the rectangle between the two clicks, as a
             // slab is: its line along the rectangle's near side, its width to the far one, its top
             // at the height its type lies above the level
             if let Some((t, above)) = s.kind.as_deref().and_then(|id| library.system_type(id)).and_then(|t| Some((t, t.lying?))) {
                 let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
-                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: base + above, height: hi.y - lo.y, ..generic.clone() };
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: base + above, height: hi.y - lo.y, pitch: t.pitch.unwrap_or(0.0).to_radians(), ..generic.clone() };
                 if let Some(laid) = rectangle.laid(t) {
                     return Shape::System(laid);
                 }
@@ -2035,10 +2042,8 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     }
     let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
-    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
+    let system = matches!(&element.shape, Shape::System(s) if s.group() == bim_library::SystemGroup::CurtainWall && s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
-            // (nor has a wall of timber or concrete panels, whose joints are no mullions)
-            && !library.system_type(&t.id).is_some_and(|t| matches!(t.group, bim_library::SystemGroup::MassTimber | bim_library::SystemGroup::Precast))
     }));
     let mut pieces: Vec<Shown> = Vec::new();
     // of each piece, where the prefab unit under way begins in it
@@ -2230,7 +2235,13 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         Shape::System(s) => {
             put("Length", m((s.end - s.start).length()));
             put("Height", m(s.height));
+            put("Thickness", m(s.thickness()));
             put("Parts", parts.len().to_string());
+            put("Building system", s.group().name(bim_library::Lang::En).into());
+            let predefined = s.group().ifc_type().1;
+            if predefined != "NOTDEFINED" {
+                put("PredefinedType", predefined.into());
+            }
             // the prefab units it is made of, by their marks
             let units = bim_core::system::assemblies(model, e, parts).unwrap_or_default();
             if !units.is_empty() {
@@ -2238,11 +2249,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
             }
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
-                // a system is a curtain wall by class, which carries nothing: its type's group
-                // says whether it does, and so whether a structural plan draws it
-                if let Some(group) = library.system_type(&t.id).map(|t| t.group) {
-                    put("LoadBearing", group.carries().to_string());
-                }
+                // its group says whether it carries, and so whether a structural plan draws it
+                put("LoadBearing", s.group().carries().to_string());
             }
         }
         Shape::Connection(c) => {

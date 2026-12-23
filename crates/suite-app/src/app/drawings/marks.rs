@@ -596,6 +596,7 @@ impl App {
         Some(ViewMarks {
             view: Arc::from(view),
             frame,
+            marks_crop: self.document.marks_crop(view),
             camera: self.camera,
             scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
             styles: self.document.dimension_styles().to_vec(),
@@ -1459,6 +1460,8 @@ pub struct ViewMarks {
     pub fills: Vec<crate::document::Fill>,
     /// The view's lines, to snap to.
     pub cut: Option<Arc<Cut>>,
+    /// How far its texts and lines reach.
+    pub marks_crop: Option<([f64; 2], [f64; 2])>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// The crop stands as a frame, with a grip on each side that a drag takes along.
@@ -2848,7 +2851,7 @@ impl canvas::Program<Message> for ViewMarks {
                 frame.stroke(&faces(filled), Stroke::default().with_color(p.accent).with_width(2.0));
             }
         }
-        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.marks_crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
         // where the pointer is
         let through = |lines: &[[[f64; 2]; 2]]| {
@@ -3131,7 +3134,9 @@ pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shap
     let mut start = 0;
     for (range, [r, g, b], width) in pens {
         draw(start..range.start, ink, base);
-        draw(range.clone(), Color::from_rgb8(*r, *g, *b), crate::pen::thin(*width as f32 * px_per_mm));
+        // (black is the ink of the paper, which is light on a dark one)
+        let color = if [*r, *g, *b] == [0; 3] { ink } else { Color::from_rgb8(*r, *g, *b) };
+        draw(range.clone(), color, crate::pen::thin(*width as f32 * px_per_mm));
         start = range.end;
     }
     draw(start..lines.len(), ink, base);

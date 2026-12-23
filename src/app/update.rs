@@ -357,6 +357,8 @@ pub impl App {
             Message::AddRecess(round) => self.add_recess(round),
             Message::SetDivision(division) => self.set_division(division),
             Message::RemoveBreak(index) => self.remove_break(index),
+            Message::ElementSheets(l) => self.element_sheets_shown(l),
+            Message::FramedSet(l) => self.framed_set_shown(l),
             Message::ElementDrawings(l) => return self.element_drawings_dialog(l),
             Message::ElementDrawingsTo(folder, l) => {
                 if let Some(folder) = folder {
@@ -1296,12 +1298,24 @@ pub impl App {
             }
             Message::RemovePicked => self.remove_picked(),
             Message::SetPlacedTitle(sheet, i, show) => self.document.set_placed_title(&sheet, i, show),
+            Message::MoveTitle(sheet, i, offset) => {
+                self.document.move_placed_title(&sheet, i, offset);
+            }
+            Message::SetTitleType(sheet, i, name) => {
+                self.document.set_placed_title_type(&sheet, i, &name);
+            }
             Message::SetScale(sheet, i, scale) => {
                 self.scale_placed_view(&sheet, i, scale);
             }
             Message::ProjectAddress(value) => self.document.set_project_address(value),
             Message::SheetRevision(sheet, row, date, value) => self.document.set_revision(&sheet, row, date, value),
-            Message::SheetField(sheet, field, value) => self.document.set_title_value(&sheet, field, value),
+            Message::SheetField(sheet, field, value) => {
+                self.document.set_title_value(&sheet, field, value);
+                // (what the cover and the codes on the element drawings say)
+                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber) {
+                    self.tag_plans();
+                }
+            }
             Message::SetPaper(sheet, paper) => {
                 self.document.set_paper(&sheet, paper);
             }

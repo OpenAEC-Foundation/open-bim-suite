@@ -394,7 +394,7 @@ impl Studio {
                         other(
                             "systems.more",
                             &[
-                                "system.mass-timber", "system.steel-frame", "system.metal-stud", "system.masonry", "system.precast", "system.sandwich-panel", "system.cladding", "system.window-frame", "system.floor", "system.ceiling",
+                                "system.mass-timber", "system.steel-frame", "system.metal-stud", "system.masonry", "system.precast", "system.sandwich-panel", "system.cladding", "system.window-frame", "system.floor", "system.ceiling", "system.roof",
                                 "model.curtain-line", "model.curtain-panel", "model.curtain-member",
                             ],
                         ),

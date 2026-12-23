@@ -1020,7 +1020,7 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
 const DEPTH_PIXELS: f32 = 2048.0;
 
 /// The parts of `edges` (u, v, depth) that no triangle of `faces` covers.
-fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
+pub(crate) fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
     sorted(faces, edges).0
 }
 

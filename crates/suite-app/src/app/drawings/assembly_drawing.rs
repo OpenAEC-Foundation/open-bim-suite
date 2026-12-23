@@ -191,7 +191,7 @@ impl App {
         if drawings.is_empty() {
             // (a project whose templates say nothing of a sheet)
             let rows = vec![vec![SheetPart::Plan], vec![SheetPart::LongSection, SheetPart::CrossSection]];
-            drawings.push((trade.to_string(), String::new(), SheetLayout { rows, chains: true, label_bars: true, label_cast_in: true }));
+            drawings.push((trade.to_string(), String::new(), SheetLayout { rows, chains: true, label_bars: true, label_cast_in: true, ..Default::default() }));
         }
         // several drawings of one piece are told apart by their names
         let several = drawings.len() > 1;
@@ -400,6 +400,8 @@ impl App {
             SheetPart::Isometric => isometric.clone(),
             SheetPart::BarSchedule => bar_schedule.clone(),
             SheetPart::CastInSchedule => cast_in_schedule.clone(),
+            // (of a prefab unit: see `framed_set`)
+            _ => None,
         };
         let rows: Vec<Vec<(SheetPart, String)>> = layout.rows.iter().map(|row| row.iter().filter_map(|part| Some((*part, of(*part)?))).collect()).collect();
         let captions = [
@@ -516,7 +518,7 @@ impl App {
                     SheetPart::Plan => [0.0, BUBBLES, BUBBLES, CAPTION],
                     SheetPart::LongSection | SheetPart::CrossSection => [0.0, BUBBLES, names, CAPTION],
                     SheetPart::Isometric => [0.0, 0.0, 0.0, CAPTION],
-                    SheetPart::BarSchedule | SheetPart::CastInSchedule => [0.0; 4],
+                    _ => [0.0; 4],
                 };
                 placed.push(Placed { part, view, size, room });
             }

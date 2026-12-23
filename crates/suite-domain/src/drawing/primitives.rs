@@ -541,7 +541,7 @@ impl Drawing2d {
     }
 
     fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
-        let crop = doc.view_marks(view).and_then(|(_, crop)| crop);
+        let crop = doc.marks_crop(view);
         let pens = doc.detail_pens(view);
         let lines = doc.view_lines(view).iter().chain(doc.view_symbols(view));
         for (index, &[a, b]) in lines.enumerate() {
@@ -582,7 +582,7 @@ impl Drawing2d {
     /// of the view's drawing per paper metre (its scale), drawn as `rules` say.
     /// `to` keeps lengths but for that scale (it moves, turns and scales alike both ways).
     #[allow(clippy::too_many_arguments)]
-    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note]), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
+    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note], Option<([f64; 2], [f64; 2])>), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
         if let Some(cut) = cut {
             // the hatch lines of the cut faces, at least 0.7 mm apart on paper, where the view's
             // kind of drawing hatches what is cut
@@ -632,7 +632,7 @@ impl Drawing2d {
                 }
             }
         }
-        let (dimensions, notes) = marks;
+        let (dimensions, notes, room) = marks;
         for d in dimensions {
             let style = doc.dimension_style(d.style);
             let height = if style.label_family().is_some() { style.paper_font_size() } else { rules.text };
@@ -643,7 +643,7 @@ impl Drawing2d {
             }
         }
         for n in notes {
-            if crop_segment(n.at, n.at, crop).is_none() { continue; }
+            if crop_segment(n.at, n.at, room).is_none() { continue; }
             let align = match n.align {
                 crate::document::Align::Left => Align::Left,
                 crate::document::Align::Center => Align::Center,
@@ -824,7 +824,7 @@ pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Opt
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
     d.images.extend(doc.view_images(path).iter().filter_map(|i| i.placed(crop, |q| q)));
     d.view_fills(doc, path, &|q| q);
-    d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
+    d.view(Some(cut), crop, (dimensions, &notes, doc.marks_crop(path)), doc, &|q| q, scale, scale, rules);
     d.view_details(doc, path, &|q| q);
     Some(d)
 }
@@ -868,7 +868,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         let drawn = c.as_ref().is_some_and(|c| crate::drawing::drawn(c).next().is_some());
         let rules = rules(&v.plan, v.scale);
         d.view_fills(doc, &v.plan, &to);
-        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes), doc, &to, 1.0, v.scale, &rules);
+        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes, doc.marks_crop(&v.plan)), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
@@ -885,9 +885,13 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
             d.text(pos, note.size, note.text, Align::Left);
             continue;
         }
-        let name = doc.view_name(&v.plan).unwrap_or_default().to_string();
-        d.text([lo[0], lo[1] - 0.009], 0.003, name, Align::Left);
-        d.text([lo[0], lo[1] - 0.0135], 0.0022, format!("1:{}", v.scale), Align::Left);
+        let Some(title) = doc.placed_title(v, lo) else { continue };
+        for (at, size, words) in title.rows {
+            d.text(at, size, words, Align::Left);
+        }
+        if let Some((a, b, width)) = title.line {
+            d.lines.push(Line2d { width, ..Line2d::new(Pen::Frame, a, b) });
+        }
     }
     Some(d)
 }
@@ -941,7 +945,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
         };
         let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
         d.view_fills(doc, path, &to);
-        d.view(c.as_deref(), crop, (dimensions, &notes), doc, &to, 1.0, per_metre, &Rules::default());
+        d.view(c.as_deref(), crop, (dimensions, &notes, crop), doc, &to, 1.0, per_metre, &Rules::default());
         d.view_details(doc, path, &to);
         // its title, where the sheet has it
         if let Some(label) = v.label {
@@ -1138,6 +1142,53 @@ mod tests {
         // the right wall is outside; the lower and upper walls are cut back to x = 4
         assert_eq!(count(&d, Pen::Cut), 3);
         assert!(d.lines.iter().all(|l| l.a[0] <= 4.0 + 1e-9 && l.b[0] <= 4.0 + 1e-9), "{:?}", d.lines);
+    }
+
+    #[test]
+    fn a_title_looks_as_its_type_has_it_and_goes_where_its_view_goes() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Blad");
+        doc.place_plan(&sheet, &plan).unwrap();
+        doc.put_placed(&sheet, 0, [0.09, 0.12]);
+        let render = |doc: &Document| sheet_drawing(doc, &sheet, &|_| None, &|_| vec![], &|_, _| Rules::default()).unwrap();
+        let name = doc.view_name(&plan).unwrap().to_owned();
+        let at = |d: &Drawing2d, words: &str| d.texts.iter().find(|t| t.text == words).map(|t| t.at);
+        let plain = render(&doc);
+        let first = at(&plain, &name).unwrap();
+        // moved, it keeps its distance to the view when that moves
+        assert!(doc.move_placed_title(&sheet, 0, [0.02, -0.01]));
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.02, first[1] - 0.01]));
+        doc.put_placed(&sheet, 0, [0.19, 0.17]);
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.12, first[1] + 0.04]));
+        // a type with a line under the name, and one without the scale
+        assert!(!doc.set_placed_title_type(&sheet, 0, "No such type"));
+        assert!(doc.set_placed_title_type(&sheet, 0, "With line"));
+        let lined = render(&doc);
+        assert_eq!(lined.lines.len(), plain.lines.len() + 1);
+        let scale = format!("1:{}", doc.sheet(&sheet).unwrap().views[0].scale);
+        // (the title block says the scale too)
+        let scales = |d: &Drawing2d| d.texts.iter().filter(|t| t.text == scale).count();
+        let with = scales(&lined);
+        assert_eq!(scales(&plain), with);
+        // kept in the file, with a type taken away there staying away
+        assert!(doc.remove_view_title_type("Name only"));
+        doc.set_view_title_type(crate::document::ViewTitleType { name: "Large".into(), size: 0.005, scale_size: 0.0, line: 0.5, row: String::new() });
+        doc.set_placed_title_type(&sheet, 0, "Large");
+        let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut reopened = Document::default();
+        reopened.add_level("Begane grond", 0.0).unwrap();
+        reopened.adopt_ifcx(&nodes);
+        assert_eq!(reopened.sheet(&sheet).unwrap().views, doc.sheet(&sheet).unwrap().views);
+        assert_eq!(reopened.view_title_types(), doc.view_title_types());
+        let large = render(&reopened);
+        assert_eq!(scales(&large), with - 1);
+        assert_eq!(large.texts.iter().find(|t| t.text == name).unwrap().height, 0.005);
+        // named otherwise the title follows; removed, it is of the standard type
+        assert!(reopened.rename_view_title_type("Large", "Office"));
+        assert_eq!(reopened.sheet(&sheet).unwrap().views[0].title_type.as_deref(), Some("Office"));
+        assert!(reopened.remove_view_title_type("Office") && !reopened.remove_view_title_type("Standard"));
+        assert_eq!(scales(&render(&reopened)), with);
     }
 
     #[test]

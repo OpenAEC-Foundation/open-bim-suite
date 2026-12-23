@@ -26,6 +26,8 @@ use glam::{DVec2, DVec3};
 
 /// How far past a lying system its cutting solids reach up and down (metres).
 const THROUGH: f64 = 5.0;
+/// The steepest a system slopes: 86 degrees (radians).
+const STEEPEST: f64 = 1.501;
 /// How far a cut that removes a joint beside an opening reaches past the joint (metres).
 const PAST: f64 = 1e-4;
 
@@ -176,6 +178,59 @@ fn core_edge(lines: &[f64], whole: f64, w: f64, mid: f64) -> f64 {
     let bay = lines.iter().rposition(|u| *u <= mid).unwrap_or(0).min(lines.len() - 2);
     let from = if bay == 0 && lines[1] - lines[0] < whole - LINEAR_TOLERANCE { lines[1] - whole } else { lines[bay] };
     from + w / 2.0 + EDGE
+}
+
+/// The parts of lying system `s` that slopes: it is made level, as long up its slope as its plan
+/// asks, tipped about its line (the eave) and cut plumb along its outline, so two planes meet at
+/// their ridge, a hip or a valley. At the eave its layers end square to the slope.
+pub(super) fn sloped(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
+    if !(s.pitch > 0.0 && s.pitch < STEEPEST) {
+        return Err(Refusal::NotPositive);
+    }
+    let dir = (s.end - s.start).try_normalize().ok_or(Refusal::ZeroLength)?;
+    let up = dir.perp();
+    let (sin, cos) = s.pitch.sin_cos();
+    let (plan, ring) = match bounded(s)? {
+        Some(bounded) => bounded,
+        None => {
+            let (length, p) = (s.start.distance(s.end), DVec2::new);
+            (s.clone(), vec![p(0.0, 0.0), p(length, 0.0), p(length, s.height), p(0.0, s.height)])
+        }
+    };
+    let stretched = |o: &Opening| match round(o) {
+        true => Opening { sill: (o.sill + o.width / 2.0) / cos - o.width / 2.0, ..*o },
+        false => Opening { sill: o.sill / cos, height: o.height / cos, ..*o },
+    };
+    // the foot of its rectangle, as far up the slope as it lies from the line in plan
+    let from = up * ((plan.start - s.start).dot(up) * (1.0 / cos - 1.0));
+    let level = SystemDef { start: plan.start + from, end: plan.end + from, height: plan.height / cos, openings: plan.openings.iter().map(stretched).collect(), pitch: 0.0, ..plan.clone() };
+    let mut parts = super::parts(&level)?;
+    let axis = s.start.extend(s.base);
+    let (along, across) = (dir.extend(0.0), up.extend(0.0));
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in parts.iter_mut().flat_map(|part| &mut part.solid.positions) {
+        let q = *p - axis;
+        let (u, v, z) = (q.dot(along), q.dot(across), q.z);
+        *p = axis + along * u + across * (v * cos - z * sin) + DVec3::Z * (v * sin + z * cos);
+        (lo, hi) = (lo.min(p.z), hi.max(p.z));
+    }
+    let edge = {
+        let axes = Axes::new(plan.start.extend(lo - 1.0), along, DVec3::Z)?;
+        Solid::extrude(&Profile::new(ring.clone(), Vec::new())?, &axes, hi - lo + 2.0)?
+    };
+    let mut made = Vec::with_capacity(parts.len());
+    for part in parts {
+        match lies(footprint(&plan, dir, &part.solid), &ring) {
+            Lies::Inside => made.push(part),
+            Lies::Outside => {}
+            Lies::Across => match boolean(&part.solid, &edge, BooleanOp::Intersection) {
+                Ok(solid) => made.push(PartSolid { solid, ..part }),
+                Err(Refusal::Empty) => {}
+                Err(refusal) => return Err(refusal),
+            },
+        }
+    }
+    Ok(made)
 }
 
 /// The slabs' seams either side of opening `o` in a face whose bays lie between `lines`, with
@@ -539,7 +594,7 @@ mod tests {
 
     /// A floor of type `id`, `length` along x from the origin and `width` to its left, its top at 3.0.
     fn floor(length: f64, width: f64, id: &str) -> SystemDef {
-        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 3.0, height: width, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 3.0, height: width, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0, grid: None };
         let mut s = generic.laid(Library::starter().system_type(id).unwrap()).unwrap();
         // solid slabs, so volumes say what was cut; [`hollow`] is the slabs as they are
         s.system_type.as_mut().unwrap().cores = None;
@@ -676,6 +731,73 @@ mod tests {
                 assert!(crate::Mesh::of(&part.solid).is_ok(), "{id}");
             }
         }
+    }
+
+    /// A plane of roof type `id` over `outline`, its eave from `start` to `end` at 3 m.
+    fn plane(id: &str, start: DVec2, end: DVec2, outline: &[DVec2], degrees: f64) -> SystemDef {
+        let level = floor(1.0, 1.0, "system.hollow-core-200");
+        let s = SystemDef { start, end, height: 1.0, outline: outline.to_vec(), openings: Vec::new(), pitch: degrees.to_radians(), ..level };
+        s.laid(Library::starter().system_type(id).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_sloping_plane_rises_from_its_eave_and_is_cut_plumb_at_the_ridge() {
+        let p = DVec2::new;
+        let base = floor(1.0, 1.0, "system.hollow-core-200").base;
+        for (id, degrees) in [("system.roof-tiles-clay", 45.0), ("system.roof-sandwich-steel-pir-100", 30.0)] {
+            // 6 long and 3 deep in plan, its eave on y = 0
+            let s = plane(id, p(0.0, 0.0), p(6.0, 0.0), &[p(0.0, 0.0), p(6.0, 0.0), p(6.0, 3.0), p(0.0, 3.0)], degrees);
+            let made = parts(&s).unwrap();
+            let (lo, hi) = made.iter().map(|part| part.solid.bounds()).fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), b| (lo.min(b.0), hi.max(b.1)));
+            let rise = 3.0 * f64::to_radians(degrees).tan();
+            assert!(lo.y > -1e-6 && (hi.y - 3.0).abs() < 1e-6, "{id}: from the eave to the ridge: {lo} {hi}");
+            assert!(hi.z <= base + rise + 1e-6 && hi.z > base + rise - 0.05, "{id}: {} up to {}", hi.z, base + rise);
+            // the underside at the ridge lies its thickness, measured plumb, under the top
+            let foot = made.iter().flat_map(|part| &part.solid.positions).filter(|q| q.y > 3.0 - 1e-6).map(|q| q.z).fold(f64::INFINITY, f64::min);
+            let deep = s.thickness() / f64::to_radians(degrees).cos();
+            assert!((foot - (base + rise - deep)).abs() < 1e-6, "{id}: {foot}");
+            assert!(made.iter().all(|part| crate::Mesh::of(&part.solid).is_ok()), "{id}");
+        }
+        // the outline leaves the volume of what its layers cover in plan, per sheet of insulation
+        let s = plane("system.roof-sandwich-steel-pir-100", p(0.0, 0.0), p(5.999, 0.0), &[p(0.0, 0.0), p(6.0, 0.0), p(3.0, 3.0)], 30.0);
+        let made = parts(&s).unwrap();
+        assert!(made.iter().all(|part| part.solid.volume() > 0.0));
+        // too steep, or falling, is refused
+        for pitch in [-0.2, 1.55] {
+            assert_eq!(parts(&SystemDef { pitch, ..s.clone() }), Err(Refusal::NotPositive));
+        }
+    }
+
+    #[test]
+    fn tiles_lap_and_keep_their_volume() {
+        let mut s = floor(3.0, 3.45, "system.hollow-core-200").laid(Library::starter().system_type("system.roof-tiles-clay").unwrap()).unwrap();
+        s.openings.clear();
+        let lapped = parts(&s).unwrap();
+        let tiles = of(&lapped, "roof-tile");
+        // ten rows of 345; each tile's foot lies its thickness above its head
+        assert_eq!(tiles.len(), 10 * 15);
+        let foot = |t: &PartSolid| {
+            let (lo, _) = t.solid.bounds();
+            t.solid.positions.iter().filter(|q| q.y < lo.y + 1e-6).map(|q| q.z).fold(f64::INFINITY, f64::min)
+        };
+        let (lo, hi) = tiles[0].solid.bounds();
+        assert!((foot(tiles[0]) - lo.z - 0.018).abs() < 1e-9 && (hi.z - lo.z - 0.036).abs() < 1e-9);
+        assert!((hi.z - s.base).abs() < 1e-9, "the highest edge is the system's top");
+        for layer in &mut s.system_type.as_mut().unwrap().layers {
+            layer.lapped = false;
+        }
+        assert!((volume(&of(&parts(&s).unwrap(), "roof-tile")) - volume(&tiles)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_opening_in_a_slope_is_measured_in_plan() {
+        let p = DVec2::new;
+        let mut s = plane("system.roof-sandwich-steel-pir-100", p(0.0, 0.0), p(6.0, 0.0), &[p(0.0, 0.0), p(6.0, 0.0), p(6.0, 3.0), p(0.0, 3.0)], 60.0);
+        let whole = volume(&of(&parts(&s).unwrap(), "insulation-pir"));
+        s.openings = vec![Opening { along: 1.2, sill: 1.0, width: 0.6, height: 0.5, framing: None }];
+        let cut = volume(&of(&parts(&s).unwrap(), "insulation-pir"));
+        // 0.5 in plan is 1.0 up a slope of 60 degrees
+        assert!((whole - cut - 0.6 * 1.0 * 0.1).abs() < 1e-6, "{}", whole - cut);
     }
 
     fn of<'a>(parts: &'a [PartSolid], material: &str) -> Vec<&'a PartSolid> {

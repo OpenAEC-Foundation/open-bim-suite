@@ -330,6 +330,13 @@ fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &S
                 ]
                 .spacing(10),
             );
+            fields = fields.push(
+                iced::widget::checkbox(framing.top_between)
+                    .label(l.text("Bovenregels tussen de eindstijlen", "Top plates between the end studs"))
+                    .on_toggle(move |on| SystemMessage::TopBetween(part, on))
+                    .size(14)
+                    .text_size(12),
+            );
             fields = fields.push(stacked(
                 p,
                 l.text("Prefab-elementen tot (leeg: in één stuk)", "Prefab units up to (empty: in one piece)"),
@@ -445,6 +452,13 @@ pub impl App {
                 change(&mut self.library, id, |t| {
                     if let Some((_, Some(Members { framing: Some(framing), .. }), _)) = part_mut(t, part) {
                         *(if top { &mut framing.top_plates } else { &mut framing.bottom_plates }) = count;
+                    }
+                })
+            }),
+            SystemMessage::TopBetween(part, between) => picked.as_deref().map(|id| {
+                change(&mut self.library, id, |t| {
+                    if let Some((_, Some(Members { framing: Some(framing), .. }), _)) = part_mut(t, part) {
+                        framing.top_between = between;
                     }
                 })
             }),

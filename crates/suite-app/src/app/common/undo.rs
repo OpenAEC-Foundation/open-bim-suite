@@ -71,6 +71,8 @@ pub enum Typing {
     Standard(Setting, Field, Lang),
     /// A view (its place on the sheet) dragged over a sheet.
     PlacedView(Arc<str>, usize),
+    /// The title of a view dragged over a sheet.
+    PlacedTitle(Arc<str>, usize),
     /// A field of a sheet's title block.
     SheetField(Arc<str>, bim_library::house::Field),
     /// A row of a sheet's revisions, its date or its text.
@@ -92,6 +94,7 @@ impl App {
     /// The field `message` types into, when it is one that takes every keystroke.
     pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
+            Message::MoveTitle(sheet, i, _) => Some(Typing::PlacedTitle(sheet.clone(), *i)),
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
@@ -200,6 +203,7 @@ impl App {
             return;
         }
         let typing = self.step_typing.take();
+        self.look_at_setup();
         let setup_changed = self.setup_changed();
         // a type that follows the general library is changed there, not here: a step that changed
         // one is taken back at once, with the elements that followed it, and the status says why
@@ -212,7 +216,7 @@ impl App {
         // a line drawn on a view, moved or removed: a step as a change of the model is
         let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
             || self.document.dimensions_3d != self.modeller.base.dimensions_3d;
-        if !self.modeller.touched && !setup_changed && !drawn_changed {
+        if !self.modeller.touched && !setup_changed && !drawn_changed && self.modeller.drawing_sets_there == self.modeller.base.drawing_sets {
             // the levels changed without the model (a level of the form, a file added): no step,
             // and what later steps are measured against has them
             if self.document.levels() != self.modeller.base.levels.as_slice() {
@@ -224,7 +228,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -274,6 +278,7 @@ impl App {
             dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
+            drawing_sets: self.modeller.drawing_sets_there.clone(),
         }
     }
 
@@ -435,6 +440,8 @@ impl App {
             self.more_marks.clear();
             self.boxed_marks.clear();
         }
+        // the drawing sets that were there: one made since goes, one taken back comes again
+        self.restore_drawing_sets(&step.drawing_sets);
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);
