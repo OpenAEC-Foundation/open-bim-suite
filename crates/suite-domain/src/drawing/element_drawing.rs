@@ -1178,9 +1178,9 @@ mod tests {
             assert!(cut.iter().filter(|l| l.pen == Pen::Cut).count() >= 5 * 4 && cut.iter().any(|l| l.pen == Pen::Beyond), "unit {k}");
             let across = cut.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, l| (acc.0.min(l.a[1]).min(l.b[1]), acc.1.max(l.a[1]).max(l.b[1])));
             assert!(across.1 - across.0 > 0.14 && d.dimensions.iter().any(|x| (x.value - (across.1 - across.0)).abs() < 1e-6), "unit {k}: {across:?}");
-            // every member has its number in the list beside it: 1 the studs, 2 the plates
+            // every member has its number in the list beside it: 1 the end studs, 2 those between them, 3 and 4 the plates
             let numbers = |n: &str| d.texts.iter().filter(|t| t.text == n).count();
-            assert_eq!((numbers("1"), numbers("2")), (1 + 5, 1 + 2), "unit {k}");
+            assert_eq!(["1", "2", "3", "4"].map(numbers), [1 + 2, 1 + 3, 1 + 1, 1 + 1], "unit {k}");
             assert!(d.name == format!("Frame {}-{}", id.0, k + 1) && d.texts.iter().any(|t| t.text.starts_with(&d.name)), "unit {k}");
             // drawn from its own corner, whatever its place and direction in the model
             let (lo, hi) = d.extent().unwrap();
@@ -1189,8 +1189,9 @@ mod tests {
             let values: Vec<i64> = d.dimensions.iter().map(|x| mm(x.value)).collect();
             assert!(values.contains(&2400) && values.contains(&2700) && values.iter().filter(|v| **v == 600).count() >= 2, "unit {k}: {values:?}");
             // the list: the plates, the studs
-            assert!(d.texts.iter().any(|t| t.text == "2 × 38×140 L=2400"), "unit {k}: {:?}", d.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
-            assert!(d.texts.iter().any(|t| t.text == "5 × 38×140 L=2624"), "unit {k}");
+            for line in ["1 × 38×140 L=2400", "1 × 38×140 L=2324", "2 × 38×140 L=2662", "3 × 38×140 L=2624"] {
+                assert!(d.texts.iter().any(|t| t.text == line), "unit {k} without {line}: {:?}", d.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
+            }
             assert!(d.texts[0].text.contains(&format!("{}/3", k + 1)) && d.texts[0].text.contains("2400 × 2700"));
         }
     }

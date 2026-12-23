@@ -15,7 +15,7 @@
 //! stopping against the other, which reaches the corner, or both mitred.
 //!
 //! Framed members (a timber frame's) lie inside the face, square cut: the plates run through along
-//! its foot and its head, the studs stand between them, one at either end and one at every bay's
+//! its foot and its head (or those at the head between the end studs, which then reach it), the studs stand between them, one at either end and one at every bay's
 //! centre from the start, and noggins stand between the studs at every row up from the foot. A
 //! line on an edge member needs no member of its own, and a stud or a noggin that would overlap an
 //! edge member stands against it, so a board's seam always has timber behind it.
@@ -1057,9 +1057,12 @@ impl Frame<'_> {
             frame.track(v, from, end, w, k + 1 == framing.bottom_plates)?;
         }
         for k in 0..framing.top_plates {
-            frame.rail(height - (f64::from(k) + 0.5) * w, start, end, w)?;
+            // over the end studs, or between them
+            let inset = if framing.top_between { w } else { 0.0 };
+            frame.rail(height - (f64::from(k) + 0.5) * w, start + inset, end - inset, w)?;
         }
-        frame.stud(start + w / 2.0, bottom, top)?;
+        let ends_at = if framing.top_between { height } else { top };
+        frame.stud(start + w / 2.0, bottom, ends_at)?;
         let mut from = start + w;
         if let Some(d) = back[0] {
             frame.fill(from, start + d, bottom, top)?;
@@ -1111,7 +1114,7 @@ impl Frame<'_> {
             frame.stud(end - d - w / 2.0, bottom, top)?;
             frame.fill(end - d, end - w, bottom, top)?;
         }
-        frame.post(end - w / 2.0, bottom, top, true)
+        frame.post(end - w / 2.0, bottom, ends_at, true)
     }
 }
 
@@ -1488,7 +1491,7 @@ impl Frame<'_> {
         };
         let (w, seat) = (self.size.x, self.size.x - g.thickness);
         let on_plate = self.plates.0 > 0 && (from - f64::from(self.plates.0) * w).abs() < tol;
-        let under_none = self.plates.1 == 0 && (to - self.line.height).abs() < tol;
+        let under_none = (to - self.line.height).abs() < tol;
         let (lo, hi) = (if on_plate { from - seat } else { from }, if under_none { to } else { to + seat });
         let mut piece = self.line.vertical(self.face, self.size, u, lo, hi)?;
         piece.member.profile = c_section(w, self.size.y - 2.0 * g.thickness, g, turned)?;
@@ -1652,11 +1655,29 @@ mod tests {
     }
 
     #[test]
+    fn the_top_plate_of_a_timber_frame_stands_between_its_end_studs() {
+        let (w, d) = (0.038, 0.14);
+        let members = frame(&parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap(), d);
+        let has = |r: [f64; 4]| members.iter().filter(|m| near(**m, r)).count() == 1;
+        // the bottom plate runs through under the studs; the end studs run up to the head and the
+        // top plate lies between them
+        assert!(has([0.0, 0.0, 2.5, w]) && has([w, 2.7 - w, 2.5 - w, 2.7]), "{members:?}");
+        assert!(has([0.0, w, w, 2.7]) && has([2.5 - w, w, 2.5, 2.7]), "{members:?}");
+        // as much timber as with both plates through, in as many pieces
+        let mut over = typed(2.5, 2.7, "system.timber-frame-140");
+        over.system_type.as_mut().unwrap().framing.as_mut().unwrap().top_between = false;
+        let through = frame(&parts(&over).unwrap(), d);
+        let area = |m: &[[f64; 4]]| m.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<f64>();
+        assert!(through.len() == members.len() && (area(&through) - area(&members)).abs() < 1e-9);
+        assert!(through.iter().any(|r| near(*r, [0.0, 2.7 - w, 2.5, 2.7])));
+    }
+
+    #[test]
     fn a_timber_frame_has_plates_through_and_studs_from_its_start() {
         // 2.5 m by 2.7 m at 600: studs at either end and at 600, 1200, 1800 and 2400, the last
-        // against the end stud
+        // against the end stud; here with the top plate over the end studs too
         let (w, d) = (0.038, 0.14);
-        let parts = parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap();
+        let parts = parts(&reframed(typed(2.5, 2.7, "system.timber-frame-140"), |f| Framing { top_between: false, ..f })).unwrap();
         let members = frame(&parts, d);
         let plates: Vec<_> = members.iter().filter(|r| (r[2] - r[0] - 2.5).abs() < 1e-9).collect();
         assert_eq!(plates.len(), 2, "a bottom and a top plate through the length");
@@ -2020,7 +2041,7 @@ mod tests {
         // each unit has its own plates and end studs there
         let (w, d) = (0.038, 0.14);
         let members = frame(&parts(&asked).unwrap(), d);
-        assert!(members.iter().any(|m| near(*m, [3.0 - w, w, 3.0, 2.7 - w])) && members.iter().any(|m| near(*m, [3.0, w, 3.0 + w, 2.7 - w])), "end studs either side of the joint asked for");
+        assert!(members.iter().any(|m| near(*m, [3.0 - w, w, 3.0, 2.7])) && members.iter().any(|m| near(*m, [3.0, w, 3.0 + w, 2.7])), "end studs either side of the joint asked for");
         // also in a frame its type makes in one piece
         let whole = SystemDef { breaks: vec![3.0], ..typed(7.2, 2.7, "system.timber-frame-internal-89") };
         assert!(near_all(&units(&whole).unwrap(), &[3.0, 4.2]), "{:?}", units(&whole));
@@ -2116,7 +2137,7 @@ mod tests {
         assert!(bottom.len() == 3 && near(*bottom[1], [2.4, 0.0, 4.8, w]), "{bottom:?}");
         for joint in [2.4, 4.8] {
             let has = |r: [f64; 4]| members.iter().any(|m| near(*m, r));
-            assert!(has([joint - w, w, joint, 2.7 - w]) && has([joint, w, joint + w, 2.7 - w]), "end studs either side of {joint}");
+            assert!(has([joint - w, w, joint, 2.7]) && has([joint, w, joint + w, 2.7]), "end studs either side of {joint}");
             for material in ["plywood", "gypsum-board", "breather-membrane", "vapour-control-membrane"] {
                 assert!(rects(&parts, material).iter().all(|r| r[2] <= joint + 1e-9 || r[0] >= joint - 1e-9), "{material} across {joint}");
             }

@@ -1336,6 +1336,8 @@ pub enum SystemMessage {
     Members(Part, Lie),
     /// How many plates lie at a frame's head (`true`) or its foot.
     Plates(Part, bool, u8),
+    /// The top plates of a framed part between its end studs, or over them.
+    TopBetween(Part, bool),
     /// A layer more at the exterior (`true`) or the interior, against the outermost there.
     AddLayer(bool),
     RemoveLayer(usize),
