@@ -240,6 +240,10 @@ impl Studio {
                 .icon(small("panel.model-tree"), large("panel.model-tree"))
                 .toggle(app.ifc.shown)
                 .enabled(loaded),
+            // (its button opens the list of models, each shown or not)
+            Command::new("view.models", l.text("Modellen", "Models"), Msg::RibbonFold(Some("view.models")))
+                .icon(small("object.show"), large("object.show"))
+                .enabled(app.models.len() > 1),
             Command::new("view.explode", l.text("Uit elkaar", "Explode"), go(Message::ToggleExplode))
                 .icon(small("transform.explode"), large("transform.explode"))
                 .toggle(app.explode_on)

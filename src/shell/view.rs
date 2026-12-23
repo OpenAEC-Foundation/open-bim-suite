@@ -325,6 +325,7 @@ impl Studio {
             vec![
                 (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
+                (l.text("Zichtbaar", "Visible"), vec![large("view.models")]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["object.reveal-hidden", "object.unhide"]), smalls(&["selection.layer", "selection.instances", "selection.instances-view"])]),
@@ -614,6 +615,32 @@ impl Studio {
             .zip(icons.iter().zip(&folded))
             .map(|(group, (icons, folded))| {
                 let (label, parts) = group;
+                // the models: a button that opens them as a list, each shown or not; it stays open
+                // to set several
+                if group_key(group) == "view.models" {
+                    let c = look.color;
+                    let open = self.ribbon_open == Some("view.models") && self.app.models.len() > 1;
+                    let mut rows = column![];
+                    for (i, entry) in self.app.models.iter().enumerate().filter(|_| open) {
+                        let (shown, set) = (entry.visible, move |on| Msg::App(Message::ModelVisible(i, on)));
+                        let name = entry.model.path.file_name().map_or_else(|| "3D".to_string(), |n| n.to_string_lossy().into_owned());
+                        rows = rows.push(
+                            iced::widget::button(row![w::checkbox(look, "", shown, Some(set)), iced::widget::text(name).size(look.text.body).color(if shown { c.text } else { c.text_secondary })].spacing(4).align_y(iced::Alignment::Center))
+                                .width(Length::Fill)
+                                .padding([4, 8])
+                                .style(move |_, status| palette(look).row_button(status))
+                                .on_press(set(!shown)),
+                        );
+                    }
+                    let menu = container(iced::widget::scrollable(rows)).padding(4).width(320).max_height(420).style(move |_| container::Style {
+                        background: Some(c.raised.into()),
+                        border: iced::Border { color: c.border_strong, width: 1.0, radius: 6.0.into() },
+                        shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
+                        ..Default::default()
+                    });
+                    let anchor = cm::ribbon_large(look, command("view.models"));
+                    return w::ribbon_group(look, label, vec![openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None))]);
+                }
                 if *folded {
                     let key = group_key(group);
                     let ids: Vec<&'static str> = parts.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
