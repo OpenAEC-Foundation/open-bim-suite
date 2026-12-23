@@ -429,7 +429,7 @@ pub mod dim_refs {
     }
 
     /// The two walls with their floor plan open in its tab (no dimension yet): the plan's name.
-    fn plan_open() -> (App, Arc<str>) {
+    pub(super) fn plan_open() -> (App, Arc<str>) {
         let (mut app, _) = dimensioned();
         let level = app.document.levels()[0].path.clone();
         let _ = app.update(Message::NewPlan(Arc::from(level.as_str())));
@@ -3691,7 +3691,8 @@ pub mod placement {
             assert_eq!(SystemPreset::ALL.iter().filter(|p| p.group == group).count(), usize::from(group != SystemGroup::CurtainWall), "{group:?}");
         }
         let name = ModelTool::System.label(Language::Dutch);
-        for preset in SystemPreset::ALL {
+        // (slabs of a floor are laid in an outline sketched: a test of their own)
+        for preset in SystemPreset::ALL.into_iter().filter(|p| p.group != SystemGroup::Floor) {
             let mut app = modelling();
             let _ = app.update(Message::SystemTool(preset.group, name));
             assert_eq!((app.modeller.tool.map(|t| t.0), app.system_group()), (Some(ModelTool::System), preset.group));
@@ -3709,6 +3710,88 @@ pub mod placement {
             let _ = app.update(Message::Undo);
             assert_eq!(app.modeller.model.len(), 0, "{}", preset.id);
         }
+    }
+
+    #[test]
+    fn the_floor_button_lays_slabs_in_an_outline_and_no_solid_floor_is_called_a_slab_floor() {
+        use bim_core::Shape;
+        use bim_library::SystemGroup;
+        let mut app = modelling();
+        let floor = |app: &mut App| { let _ = app.update(Message::SystemTool(SystemGroup::Floor, "Vliesgevel")); };
+        floor(&mut app);
+        assert!(app.modeller.sketch.is_some() && app.system_tool_on(SystemGroup::Floor));
+        let picked = app.modeller.placement.of(ModelTool::Slab).kind.unwrap();
+        assert!(app.library.system_type(&picked).unwrap().whole, "{picked}");
+        // the slabs go first in the list, and what is only of their material is not in it
+        let names: Vec<String> = app.kinds(ModelTool::Slab, Language::English).unwrap().into_iter().map(|c| c.name).collect();
+        assert!(names[1].starts_with("Hollow-core slab") && names[1].contains("1200"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "Hollow-core slab 200"), "{names:?}");
+        for p in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.8), (0.0, 4.8), (0.0, 0.0)] {
+            app.sketch_place_at(DVec2::new(p.0, p.1));
+        }
+        let _ = app.update(Message::EditMode);
+        assert!(matches!(&app.modeller.model.iter().next().unwrap().shape, Shape::System(s) if s.lies() && s.base == 0.0), "{:?}", app.modeller.refusal);
+        // pressed once more it is off
+        app.start_model_tool(None);
+        floor(&mut app);
+        floor(&mut app);
+        assert!(app.modeller.tool.is_none() && app.modeller.sketch.is_none());
+        // a wall of a system is called what it is while it is drawn
+        let _ = app.update(Message::SystemTool(SystemGroup::TimberFrame, "Vliesgevel"));
+        assert_ne!(app.placed_name(ModelTool::System, "Vliesgevel"), "Vliesgevel");
+    }
+
+    #[test]
+    fn what_does_not_show_in_the_plan_open_says_so_in_the_hint() {
+        let (mut app, _) = crate::app::product_tests::modeller::dim_refs::plan_open();
+        // a slab lies on the level of the plan: it shows
+        assert_eq!(app.unseen_note(ModelTool::Slab, Language::English), "");
+        // a beam with its top far above the cut does not
+        let beam = ModelTool::Linear(bim_core::LinearKind::Beam);
+        let mut s = app.modeller.placement.of(beam);
+        s.height = Some(3.0);
+        app.modeller.placement.set(beam, s.clone());
+        assert!(app.unseen_note(beam, Language::English).contains("3000 mm above the level"), "{}", app.unseen_note(beam, Language::English));
+        s.height = Some(0.0);
+        app.modeller.placement.set(beam, s);
+        assert_eq!(app.unseen_note(beam, Language::English), "");
+    }
+
+    #[test]
+    fn a_length_is_shown_and_typed_in_millimetres() {
+        use suite_modeller::element_props::{shown_mm, typed_mm};
+        assert_eq!((shown_mm("0.2605").as_str(), shown_mm("-3.000").as_str(), shown_mm("").as_str()), ("260.5", "-3000", ""));
+        // what is typed stays as it is typed, and is read as metres
+        assert_eq!(shown_mm(&typed_mm("26,")), "26,");
+        for (typed, metres) in [("260", 0.26), ("260,5", 0.2605), ("260 mm", 0.26), ("-120", -0.12)] {
+            assert!((crate::document::parse_elevation(&typed_mm(typed)).unwrap() - metres).abs() < 1e-12, "{typed}");
+        }
+        // half of the unit typed is no length yet
+        assert!(crate::document::parse_elevation(&typed_mm("260 m")).is_none());
+        // an empty field stays empty: a height left out means up to the next level
+        assert_eq!(typed_mm(""), "");
+    }
+
+    #[test]
+    fn a_floor_of_one_piece_is_laid_with_slabs_by_picking_their_type() {
+        use bim_core::Shape;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Slab, "Vloer")));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.8, 7.2);
+        app.set_model_tool(None);
+        app.select_modelled(ElementId(1));
+        let choices = app.type_choices(Language::English).unwrap();
+        assert!(choices.options.iter().any(|c| c.id.as_deref() == Some("system.hollow-core-260")));
+        let _ = app.update(Message::TypeSelect(suite_modeller::type_select::TypeSelectMessage::Pick(Some("system.hollow-core-260".into()))));
+        let made = app.modeller.model.get(ElementId(1)).unwrap().shape_in_project(&app.modeller.model.grid);
+        let Shape::System(s) = made else { panic!("{:?}", app.modeller.refusal) };
+        // over the same outline, its slabs the short way: six of 1200 on a side of 7.2
+        assert!((s.start.distance(s.end) - 7.2).abs() < 1e-9 && (s.height - 4.8).abs() < 1e-9 && s.base == 0.0, "{s:?}");
+        let count = |app: &App| app.modeller.model.evaluate(ElementId(1)).unwrap().iter().filter(|p| p.material.as_deref() == Some("hollow-core-concrete")).count();
+        assert_eq!(count(&app), 6);
+        let _ = app.update(Message::Undo);
+        assert!(matches!(app.modeller.model.get(ElementId(1)).unwrap().shape, Shape::Planar(_)));
     }
 
     #[test]
@@ -3736,7 +3819,7 @@ pub mod placement {
         let volume = |id: &str, s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap_or_else(|e| panic!("{id}: {e}")).iter().map(|p| p.solid.volume()).sum::<f64>();
         for t in &app.library.system_types {
             let mut a = modelling();
-            let _ = a.update(Message::SystemTool(t.group, "Curtain wall"));
+            a.set_model_tool(Some((ModelTool::System, "Curtain wall")));
             place(&mut a, PlaceMessage::Kind(Some(t.id.clone())));
             click(&mut a, 0.0, 0.0);
             click(&mut a, 4.8, if t.lying.is_some() { 3.6 } else { 0.0 });
@@ -6204,14 +6287,15 @@ pub mod structure {
         let short = SystemDef { start: DVec2::new(5.0, 0.0), end: DVec2::new(7.4, 0.0), height: 4.0, ..generic.clone() };
         app.add_element("Floor", app.work_plane().2, Shape::System(short.laid(&t).unwrap())).unwrap();
         let planks = planks(&app.modeller.model, &app.library, &path);
-        // Standard-width planks retain the edge half-joints and a narrower closing plank.
+        // Standard-width planks are 3 apart at their foot, and a narrower one closes the floor.
         let first: Vec<&Plank> = planks.iter().filter(|p| p.floor == floor).collect();
         assert_eq!(first.len(), 4, "{planks:?}");
-        assert_eq!(first.iter().map(|p| p.sizes).collect::<Vec<_>>(), [[6000,1190,200],[6000,1180,200],[6000,1180,200],[6000,590,200]]);
+        assert_eq!(first.iter().map(|p| p.sizes).collect::<Vec<_>>(), [[6000,1197,200],[6000,1197,200],[6000,1197,200],[6000,599,200]]);
         assert!(first.iter().all(|p| p.turned) && first[1].mark == first[2].mark);
         let other: Vec<&Plank> = planks.iter().filter(|p| p.floor != floor).collect();
         assert!(!other.is_empty() && other.iter().all(|p| p.sizes[0] == 4000 && p.mark != first[0].mark), "{planks:?}");
-        assert_eq!(planks.iter().map(|p| p.mark).max(), Some(4));
+        // whole and narrow of 6 m, and whole of 4 m
+        assert_eq!(planks.iter().map(|p| p.mark).collect::<std::collections::BTreeSet<_>>(), [1, 2, 3].into(), "{planks:?}");
         // a wide-slab floor: its planks of 60 count, its joints and its topping do not
         let wide = app.library.system_type("system.wide-slab-200").unwrap().clone();
         let slab = SystemDef { start: DVec2::new(10.0, 0.0), end: DVec2::new(14.8, 0.0), ..generic.clone() };
@@ -8056,6 +8140,17 @@ pub mod type_follow {
         let _ = app.update(Message::Undo);
         assert_eq!(profile(&app, a), ProfileDef::Catalogue { designation: name.clone(), shape: t.profile.clone() });
         assert_eq!(app.type_use(TypeRef::Linear(&first)), Use { elements: vec![a], stale: Vec::new() });
+    }
+
+    #[test]
+    fn a_column_of_a_concrete_type_is_of_concrete_and_looks_so() {
+        let mut app = project();
+        let concrete = app.library.linear_types_of(LinearRole::Column).find(|t| t.material == "concrete").unwrap().id.clone();
+        let id = app.add_element("Column", None, column(&app, 0.0, &concrete)).unwrap();
+        let shown = app.modeller.kept.shown[&id].clone().expect("a column shows");
+        let grey = app.library.material("concrete").unwrap().colour;
+        assert_eq!(shown[0].colours[0][..3], grey[..3]);
+        assert!(shown[0].props.contains("\"Material\":\"concrete\""), "{}", shown[0].props);
     }
 
     #[test]
@@ -10818,6 +10913,34 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn a_beam_picked_with_the_columns_at_both_its_ends_gets_a_corbel_on_each() {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut add = |start: [f64; 3], end: [f64; 3], height: f64| {
+            app.add_element("member", None, Shape::Linear(LinearDef { start: start.into(), end: end.into(), profile: ProfileDef::Rectangle { width: 0.4, height }, roll: 0.0, role: Default::default() })).unwrap()
+        };
+        let ids = [add([0.0; 3], [0.0, 0.0, 4.0], 0.4), add([5.0, 0.0, 0.0], [5.0, 0.0, 4.0], 0.4), add([0.2, 0.0, 3.0], [4.8, 0.0, 3.0], 0.5)];
+        app.annotates = true;
+        app.select_modelled_all(&ids);
+        let shows = |app: &App, key: &str| {
+            let entry = bim_library::joint::entry(key).unwrap();
+            let mut ui = crate::app::test_ui(app, iced::Size::new(1400.0, 900.0));
+            ui.find(entry.en.as_str()).is_ok() || ui.find(entry.nl.as_str()).is_ok()
+        };
+        let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("on a corbel with a dowel".into())));
+        assert!(shows(&app, "precast.corbel.dapped"), "one of two elements, with three selected");
+        // what cannot be made of these three is shown too, instead of that nothing was found
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("four short slots".into())));
+        assert!(shows(&app, "precast.slot.four"));
+        pick_connector(&mut app, "precast.corbel.dowel");
+        assert_eq!(connectors(&app).len(), 2, "refused: {:?}", app.modeller.refusal);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step");
+    }
+
+    #[test]
     fn a_connector_is_picked_from_the_catalogue_and_its_sizes_are_typed_in_millimetres() {
         use bim_library::joint::Param;
         use crate::app::kinds::modeller::connectors::ConnectorMessage;
@@ -11139,10 +11262,10 @@ pub mod join_finishes {
         let _ = app.update(Message::JoinFinish(EdgeFinish::Bevel));
         // a bevel as far out as the corner reaches is a plain mitre
         assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Mitre);
-        // the distance shows once it is a bevel, and is typed in metres
+        // the distance shows once it is a bevel, in millimetres
         {
             let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-            assert!(ui.find("Bevel distance (m)").is_ok());
+            assert!(ui.find("Bevel distance (mm)").is_ok());
         }
         let _ = app.update(Message::ElementField(ElementField::Bevel, "0,05".into()));
         assert_eq!(line_of(&app, join).1, bim_core::LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) });

@@ -81,8 +81,11 @@ words! {
         Hammer "hammer" "Hamerkopsparing" "Hammerhead recess",
         Slot "slot" "Sleufsparing met koppelstaaf" "Slot with a coupling bar",
         Ducts "ducts" "Stekken in gaines" "Starter bars in grouted ducts",
+        Infill "infill" "Gestorte strook op de oplegging" "Cast strip on the support",
         SeamBar "seam_bar" "Koppelstaaf in de voeg" "Coupling bar in the joint",
         WeldPlates "weld_plates" "Gelaste koppelplaten" "Welded coupling plates",
+        WallSeam "wall_seam" "Gestorte wandvoeg met lussen" "Cast wall joint with loops",
+        CrossBars "cross_bars" "Bijlegstaven over de naad" "Bars across the joint",
     }
 }
 
@@ -249,13 +252,17 @@ impl Param {
     }
 }
 
+/// With how many elements a cast strip on a support is made at most: the support, the floors on
+/// it and what stands through them.
+pub const MOST_ON_SUPPORT: u8 = 24;
+
 /// A connector: its form, what it is made for and its sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Kept", into = "Kept")]
 pub struct Joint {
     pub form: Form,
     pub place: Place,
-    /// How many members it joins: 1 to 4.
+    /// How many members it joins: 1 to 4, for a cast strip on a support up to [`MOST_ON_SUPPORT`].
     pub members: u8,
     /// The material of the members it is made for.
     pub of: Material,
@@ -328,8 +335,11 @@ impl Form {
             Form::Hammer => &[(Number, 1.0), (Pitch, 1200.0), (Neck, 150.0), (NeckLength, 115.0), (HeadLength, 450.0), (HeadWidth, 100.0), (Depth, 150.0), (Sides, 2.0), (Stirrups, 2.0), (Stirrup, 12.0), (Bar, 8.0), (Length, 440.0), (Cover, 20.0), (Anchor, 100.0)],
             Form::Slot => &[(Number, 2.0), (Pitch, 600.0), (Width, 100.0), (Length, 600.0), (Depth, 120.0), (Bar, 12.0), (Cover, 25.0), (RingBars, 3.0), (Ring, 16.0), (Strip, 40.0)],
             Form::Ducts => &[(Pitch, 800.0), (Edge, 120.0), (Bar, 20.0), (Duct, 60.0), (Length, 650.0), (Anchor, 550.0)],
+            Form::Infill => &[(RingBars, 4.0), (Ring, 16.0), (Stirrup, 6.0), (Pitch, 300.0), (Cover, 25.0)],
             Form::SeamBar => &[(Number, 1.0), (Pitch, 2400.0), (Bar, 12.0), (Length, 1200.0), (Height, 80.0)],
             Form::WeldPlates => &[(Number, 2.0), (Width, 100.0), (Height, 200.0), (Thickness, 10.0), (Sides, 1.0)],
+            Form::WallSeam => &[(Width, 120.0), (Pitch, 400.0), (Stirrup, 8.0), (Length, 300.0), (Ring, 12.0), (Cover, 30.0)],
+            Form::CrossBars => &[(Bar, 8.0), (Pitch, 200.0), (Length, 1000.0), (Height, 60.0)],
         }
     }
 
@@ -367,8 +377,11 @@ impl Form {
             Form::Hammer => &[Number, Pitch, Offset, Seam, Sides, Neck, NeckLength, HeadLength, HeadWidth, Depth, Stirrups, Stirrup, Bar, Length, Cover, Anchor],
             Form::Slot => &[Number, Pitch, Offset, Width, Length, Depth, Bar, Cover, RingBars, Ring, Strip, Anchor],
             Form::Ducts => &[Pitch, Edge, Inset, Flip, Bar, Duct, Length, Anchor],
+            Form::Infill => &[RingBars, Ring, Stirrup, Pitch, Cover],
             Form::SeamBar => &[Number, Pitch, Offset, Seam, Bar, Length, Height],
             Form::WeldPlates => &[Number, Width, Height, Thickness, Sides],
+            Form::WallSeam => &[Width, Pitch, Stirrup, Length, Ring, Cover],
+            Form::CrossBars => &[Seam, Bar, Pitch, Length, Height],
         }
     }
 }
@@ -481,6 +494,10 @@ impl Joint {
     /// nothing over 3 m. Of recesses along a joint there may be 60.
     pub fn check(&self) -> Result<(), &'static str> {
         use Param::*;
+        // a strip on a support takes all that lies on it
+        if self.form == Form::Infill && (2..=MOST_ON_SUPPORT).contains(&self.members) {
+            return Ok(());
+        }
         if !(1..=4).contains(&self.members) {
             return Err("one to four members");
         }
@@ -594,10 +611,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn the_catalogue_has_a_hundred_and_ten_of_steel_twenty_of_timber_and_twenty_three_precast() {
+    fn the_catalogue_has_connectors_of_steel_of_timber_and_of_precast_concrete() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 20, 23));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 20, 30));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");

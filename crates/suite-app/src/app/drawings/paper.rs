@@ -787,8 +787,8 @@ impl App {
             if let Some((_, typed)) = &self.cut_edit {
                 rows = rows.push(
                     row![
-                        label(l.text("Snijhoogte (m)", "Cut height (m)")),
-                        iced::widget::text_input("1.200", typed).on_input(Message::CutText).on_submit(Message::ApplyCut).size(12).padding([3, 6]).width(64),
+                        label(l.text("Snijhoogte (mm)", "Cut height (mm)")),
+                        iced::widget::text_input("1200", &crate::document::shown_mm(typed)).on_input(|s| Message::CutText(crate::document::typed_mm(&s))).on_submit(Message::ApplyCut).size(12).padding([3, 6]).width(64),
                     ]
                     .spacing(8)
                     .align_y(Center),

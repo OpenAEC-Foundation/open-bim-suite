@@ -230,8 +230,8 @@ pub impl App {
         } else if let Some((tool, _)) = self.modeller.tool {
             let hint = tool.hint(l, self.modeller.points.len());
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", tool.label(l), refusal_text(refusal, l), hint),
-                None => format!("{}: {}", tool.label(l), hint),
+                Some(refusal) => format!("{}: {} · {}", self.placed_name(tool, tool.label(l)), refusal_text(refusal, l), hint),
+                None => format!("{}: {}{}", self.placed_name(tool, tool.label(l)), hint, self.unseen_note(tool, l)),
             })
         } else if let Some(refusal) = self.modeller.refusal {
             Some(refusal_text(refusal, l).to_string())

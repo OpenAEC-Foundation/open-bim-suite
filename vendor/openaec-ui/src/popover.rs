@@ -1,6 +1,6 @@
 //! A reusable anchored overlay for application-owned controls.
 use iced::{
-    advanced::{layout, mouse, overlay, renderer::{self, Renderer as _}, widget::Tree, Clipboard, Layout, Shell, Widget},
+    advanced::{layout, mouse, overlay, renderer::{self, Renderer as _}, widget::{Operation, Tree}, Clipboard, Layout, Shell, Widget},
     Event,
     Element, Length, Point, Rectangle, Size, Vector,
 };
@@ -49,6 +49,11 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Popover<'_, M> {
         viewport: &Rectangle) {
         self.anchor.as_widget_mut().update(&mut tree.children[0], event, layout, cursor,
             renderer, clipboard, shell, viewport)
+    }
+
+    // the anchor keeps its name and its place in the order of the Tab key
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+        self.anchor.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor,
@@ -118,6 +123,10 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PopoverOverl
         }
         self.content.as_widget_mut().update(self.tree, event, layout, cursor, renderer,
             clipboard, shell, &Rectangle::with_size(Size::INFINITE))
+    }
+
+    fn operate(&mut self, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+        self.content.as_widget_mut().operate(self.tree, layout, renderer, operation);
     }
 
     fn mouse_interaction(&self, layout: Layout<'_>, cursor: mouse::Cursor,

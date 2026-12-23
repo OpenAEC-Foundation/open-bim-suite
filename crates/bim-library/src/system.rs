@@ -522,7 +522,8 @@ impl Division {
 }
 
 /// The cores of a hollow slab: `count` of them side by side over a whole slab's width, each
-/// `width` wide and `height` high with round ends up and down, running the slab's length.
+/// `width` wide and `height` high, running the slab's length: round ends up and down on one
+/// higher than it is wide, round sides on one wider than it is high.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Cores {
     pub count: u32,
@@ -536,7 +537,7 @@ impl Cores {
     }
 
     fn fits(&self) -> bool {
-        self.count > 0 && self.width.is_finite() && self.width > 0.0 && self.height.is_finite() && self.height >= self.width
+        self.count > 0 && self.width.is_finite() && self.width > 0.0 && self.height.is_finite() && self.height > 0.0
     }
 }
 
@@ -1093,7 +1094,7 @@ pub fn starter() -> Vec<SystemType> {
         blocks("system.concrete-blocks-140", "concrete-block", 0.14, 0.4, 0.2, 0.01, "mortar"),
     ];
     types.extend([0.15, 0.2, 0.26, 0.32, 0.4].map(hollow_core));
-    types.extend([0.2, 0.26, 0.3].map(wide_slab));
+    types.extend([0.2, 0.24, 0.26, 0.3].map(wide_slab));
     // floors of whole panels laid edge to edge: cross-laminated timber, and solid precast slabs
     // with their joints grouted
     let panels_laid = |id: &str, material: &str, depth: f64, bay: f64, row: f64, joint: f64, binder: &str| SystemType {
@@ -1154,7 +1155,7 @@ mod tests {
     #[test]
     fn the_starter_types_check_and_have_names_of_their_own() {
         let types = starter();
-        assert_eq!(types.len(), 76);
+        assert_eq!(types.len(), 77);
         for t in &types {
             t.check(&materials()).unwrap_or_else(|e| panic!("{}: {e}", t.id));
             // a floor or a ceiling lies, the others stand

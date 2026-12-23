@@ -138,10 +138,10 @@ pub impl App {
         let sizes = [(l.text("Breedte (m)", "Width (m)"), F::Width), (l.text("Hoogte (m)", "Height (m)"), F::Height), (l.text("Borstwering (m)", "Sill (m)"), F::VoidSill)];
         for (label, f) in sizes {
             // around a door or a window it has the sizes that gives
-            rows = rows.push(if frame.is_some() { prop_row(p, label.into(), self.element_field_text(e, f)) } else { field(label, f) });
+            rows = rows.push(if frame.is_some() { crate::element_props::given_row(p, label, self.element_field_text(e, f)) } else { field(label, f) });
         }
         if let Shape::Point(point) = &e.shape {
-            rows = rows.push(prop_row(p, l.text("Lengte door de wand (m)", "Length through the wall (m)").into(), format!("{:.3}", point.size.y)));
+            rows = rows.push(crate::element_props::given_row(p, l.text("Lengte door de wand (m)", "Length through the wall (m)"), format!("{:.4}", point.size.y)));
         }
         rows = rows
             .push(field(l.text("Lossing (mm)", "Draft (mm)"), F::VoidDraft))

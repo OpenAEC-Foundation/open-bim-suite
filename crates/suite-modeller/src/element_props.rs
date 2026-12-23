@@ -1459,11 +1459,11 @@ pub impl App {
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
             let edit = l.text("Sweep bewerken", "Edit sweep");
-            let label = l.text("Lengte (m)", "Length (m)");
+            let label = l.text("Lengte (mm)", "Length (mm)");
             let length = axis.start.distance(axis.end);
             return Some(column![
                 a11y::named(button(text(edit).size(12)).on_press(Message::EditMode), a11y::Role::Button, edit),
-                prop_row(p, label.into(), format!("{length:.4}")),
+                prop_row(p, label.into(), shown_mm(&format!("{length:.4}"))),
                 prop_row(p, l.text("Profiel", "Profile").into(), axis.profile.name()),
             ].spacing(5).into());
         }
@@ -1501,7 +1501,7 @@ pub impl App {
                 rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), F::Depth));
             }
             // a sleeve is as long as its host is thick
-            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (m)", "Length (m)").into(), self.element_field_text(e, F::Height))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
+            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (mm)", "Length (mm)").into(), shown_mm(&self.element_field_text(e, F::Height)))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
             return Some(rows.into());
         }
@@ -1585,6 +1585,14 @@ pub impl App {
                 rows = rows.push(prop_row(p, l.text("Wanden ertegenaan", "Frames against it").to_string(), tees.sides.len().to_string()));
             }
         }
+        // a floor of slabs lies: what is a wall's height is how far its slabs span, and its base is
+        // where its top is
+        let lies = matches!(&shape, Shape::System(s) if s.lies());
+        let fields = fields.map(|(f, label)| match f {
+            F::Height if lies => (f, l.text("Overspanning (m)", "Span (m)")),
+            F::Base if lies => (f, l.text("Bovenkant (m)", "Top (m)")),
+            _ => (f, label),
+        });
         for (f, label) in fields.into_iter().filter(|(f, _)| has(*f) && !(e.surface.is_some() && matches!(f, F::Slope | F::Eave))) {
             // what the type gives is shown, not typed (the selector at the top names the type)
             let fixed = match f {
@@ -1592,7 +1600,7 @@ pub impl App {
                 F::Height => e.top.is_some(),
                 _ => crate::type_select::type_defined(e, f),
             };
-            rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
+            rows = if fixed { rows.push(given_row(p, label, self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
         }
         // a wall: up to the roof or floor above it, or let go of it
         if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
@@ -1987,12 +1995,26 @@ pub impl App {
     }
 }
 
-/// A value to type in: its label, and a field that sends what is typed.
+pub use crate::document::{shown_mm, typed_mm};
+
+/// A value that is given and not typed, as [`field_row`] shows it: a length in millimetres.
+pub(crate) fn given_row(p: Palette, label: &str, value: String) -> Widget<'static, Message> {
+    let value = if label.contains("(m)") { shown_mm(&value) } else { value };
+    prop_row(p, label.replace("(m)", "(mm)"), value)
+}
+
+/// A value to type in: its label, and a field that sends what is typed. A length the label gives
+/// in metres is shown and typed in millimetres; a level (of a pile, a zone) stays in metres.
 pub(crate) fn field_row(p: Palette, label: &str, value: String, field: ElementField) -> Widget<'static, Message> {
+    use ElementField as F;
+    let level = matches!(field, F::PileHead(_) | F::PileTip(_) | F::ZoneHead(_) | F::ZoneTip(_));
+    let metres = label.contains("(m)") && !level;
+    let label = &*if metres { label.replace("(m)", "(mm)") } else { label.to_string() };
+    let value = if metres { shown_mm(&value) } else { value };
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
         container(a11y::node(
-            text_input("", &value).on_input(move |typed| Message::ElementField(field, typed)).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
+            text_input("", &value).on_input(move |typed| Message::ElementField(field, if metres { typed_mm(&typed) } else { typed })).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
             a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
         ))
         .width(Length::FillPortion(3)),

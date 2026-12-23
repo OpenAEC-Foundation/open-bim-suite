@@ -2300,6 +2300,19 @@ fn the_model_tab_begins_with_what_is_built_and_ends_with_the_changes() {
     }
 }
 
+/// Groups that do not fit fold up into one button: that has the group's name too, for a screen
+/// reader and for the Tab key.
+#[test]
+fn a_group_folded_into_one_button_has_its_name() {
+    let mut studio = modeller();
+    studio.width = 1100.0;
+    let _ = studio.update(Msg::RibbonFold(None));
+    let names = accessibility(&studio).summary();
+    for group in ["Foundation", "Connection", "Reinforcement"] {
+        assert!(names.iter().any(|n| n.contains(&format!("Button: {group}"))), "{group}: {names:?}");
+    }
+}
+
 #[test]
 fn a_group_and_a_tab_are_dragged_to_another_place_and_put_back() {
     let mut studio = modeller();

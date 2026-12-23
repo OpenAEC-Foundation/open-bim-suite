@@ -12,9 +12,11 @@ use crate::section::{SectionBox, SectionPlane};
 use glam::Mat4;
 use std::sync::Arc;
 
-/// A model with more triangles than this keeps the plain cut fill: cutting it again at every
-/// move of the section would hold the view up.
+/// A model with more triangles than this keeps the plain cut fill where its cut faces are made
+/// between two frames: cutting it again at every move of the section would hold the view up.
 pub(crate) const MOST_TRIANGLES: usize = 3_000_000;
+/// The same where they are made on a worker thread: a whole building with its reinforcement.
+pub(crate) const MOST_TRIANGLES_ASIDE: usize = 40_000_000;
 
 /// What the cut faces were made from: the section box, the plane, the layers shown, and which
 /// model and hidden elements (by their addresses).
@@ -31,7 +33,8 @@ impl App {
         let model = self.model.as_ref()?;
         let (section, plane) = (self.active_section(), self.plane);
         let drawn = self.section_fill && (section.is_some() || plane.is_some()) && self.shown_view().is_none() && self.model_matrix() == Mat4::IDENTITY;
-        (drawn && model.triangle_count() <= MOST_TRIANGLES).then(|| (section, plane, self.visible.clone(), Arc::as_ptr(model) as usize, Arc::as_ptr(&self.hidden) as usize))
+        let most = if self.background_cuts { MOST_TRIANGLES_ASIDE } else { MOST_TRIANGLES };
+        (drawn && model.triangle_count() <= most).then(|| (section, plane, self.visible.clone(), Arc::as_ptr(model) as usize, Arc::as_ptr(&self.hidden) as usize))
     }
 
     /// After any change: the cut faces made again when what they are made from changed. In the

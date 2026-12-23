@@ -744,6 +744,26 @@ pub(crate) fn nearly_in_line(first: &Member, second: &Member, turn: f64) -> Resu
     Ok(((e0, e1), (q0 + q1) / 2.0, along))
 }
 
+/// As [`in_line`], also for two members drawn with a joint of at most `apart` between their ends (a
+/// column on a bed of mortar): the point is then the first's end, and last comes how wide that
+/// joint is, zero where they meet.
+pub(crate) fn over_a_joint(first: &Member, second: &Member, apart: f64) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3, f64), Refusal> {
+    let near = match in_line(first, second) {
+        Ok((ends, p, n)) => return Ok((ends, p, n, 0.0)),
+        Err(why) => why,
+    };
+    let ends = [MemberEnd::Start, MemberEnd::End];
+    for (e0, e1) in ends.iter().flat_map(|&p| ends.iter().map(move |&s| (p, s))) {
+        let ((q0, into0), (q1, n)) = (first.end_of(e0), second.end_of(e1));
+        let between = q1 - q0;
+        let wide = between.dot(n);
+        if into0.cross(n).length() < 1e-6 && into0.dot(n) < 0.0 && wide > 0.0 && wide < apart + 1e-6 && (between - n * wide).length() < JOIN_TOLERANCE {
+            return Ok(((e0, e1), q0, n, wide));
+        }
+    }
+    Err(near)
+}
+
 /// A splice of two members in one line: each stops a plate's thickness short of where they meet;
 /// the two plates, as large as the larger profile and `margin` more on every side, lie against
 /// each other; two rows of bolts sit in the margin past the profile's height (an I's flanges),

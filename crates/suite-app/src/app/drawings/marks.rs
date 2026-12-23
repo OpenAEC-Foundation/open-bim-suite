@@ -681,10 +681,10 @@ impl App {
             }
             Some(MarkPick::Section(k)) => {
                 if let Some(section) = self.document.sections().get(k) {
-                    let depth = self.modeller.section_depth.clone().unwrap_or_else(|| format!("{:.2}", section.depth));
+                    let depth = self.modeller.section_depth.clone().unwrap_or_else(|| section.depth.to_string());
                     rows = rows.push(text(section.name.clone()).size(12));
-                    rows = rows.push(hint(l.text("Kijkdiepte (m)", "View depth (m)")));
-                    rows = rows.push(text_input("", &depth).on_input(Message::SectionDepth).on_submit(Message::SectionDepthApply).size(12).padding([3, 6]));
+                    rows = rows.push(hint(l.text("Kijkdiepte (mm)", "View depth (mm)")));
+                    rows = rows.push(text_input("", &crate::document::shown_mm(&depth)).on_input(|s| Message::SectionDepth(crate::document::typed_mm(&s))).on_submit(Message::SectionDepthApply).size(12).padding([3, 6]));
                     rows = rows.push(choices(vec![
                         tool(l.text("Andere kijkrichting", "Flip direction"), false, Message::FlipSection(k)),
                         tool(l.text("Doorsnede openen", "Open section"), false, Message::OpenSection(k)),

@@ -1889,7 +1889,10 @@ fn recoded_members(model: &bim_core::Model, before: &bim_library::Library, now: 
     }
     let mut same: std::collections::HashMap<String, bool> = Default::default();
     let changed = |e: &&Element| match &e.shape {
-        Shape::Linear(l) => !*same.entry(l.profile.name()).or_insert_with(|| nlsfb_of(e, before) == nlsfb_of(e, now)),
+        Shape::Linear(l) => !*same.entry(l.profile.name()).or_insert_with(|| {
+            let of = |library| linear_type_of(e, library).map(|t| (t.nlsfb(), t.material.clone()));
+            of(before) == of(now)
+        }),
         _ => false,
     };
     Some(model.iter().filter(changed).map(|e| e.id).collect())
@@ -2137,6 +2140,9 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         Shape::Point(p) if p.opening.is_some_and(|k| k != bim_core::OpeningKind::Void) && parts.len() > 1 => Some(parts.len() - 1),
         _ => None,
     };
+    // a column or a beam of a type: of what the type is made of
+    let linear = linear_type_of(element, library);
+    let own = linear.and_then(|t| library.material(&t.material));
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
         let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
@@ -2157,7 +2163,10 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         if filling == Some(n) {
             shown.symbol = Some((base, mesh.positions.len() as u32));
         }
-        let material = part.material.as_deref().and_then(|key| library.material(key));
+        let material = match part.material.as_deref() {
+            Some(key) => library.material(key),
+            None => own.filter(|_| part.class == element.class()),
+        };
         // of a service: in its colour, so the systems are told apart
         let plain = element.service.map_or_else(|| class_colour(part.class), service_colour);
         let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
@@ -2188,16 +2197,24 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
     let first = pieces.first_mut()?;
     let bolts = model.bolts(element.id);
-    (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, library));
+    (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, linear, library));
     first.bolts = bolts;
     first.rows = crate::element_props::bars_of(model, element).and_then(Result::ok).unwrap_or_default();
     Some(pieces)
 }
 
+/// A member's type in the library, found by the name its profile has; none for what is no member
+/// or of no such type.
+fn linear_type_of<'a>(e: &Element, library: &'a bim_library::Library) -> Option<&'a bim_library::LinearType> {
+    let Shape::Linear(l) = &e.shape else { return None };
+    let name = l.profile.name();
+    library.linear_types.iter().find(|t| library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(name.as_str()))
+}
+
 /// The NL-SfB code of an element: of its build-up, its linear type (found by the name its
 /// profile has) or its system type as the library has it; of a type the library lacks, the
 /// rule's for its layers. None for what has no type.
-fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
+fn nlsfb_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Option<String> {
     match &e.shape {
         Shape::Planar(p) => {
             let b = p.build_up.as_ref()?;
@@ -2208,17 +2225,14 @@ fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
             let of = library.buildup(&b.id).cloned().unwrap_or_else(|| bim_library::BuildUp::new(&b.id, role, b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect()));
             Some(of.nlsfb(&library.materials))
         }
-        Shape::Linear(l) => {
-            let name = l.profile.name();
-            library.linear_types.iter().find(|t| library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(name.as_str())).map(|t| t.nlsfb())
-        }
+        Shape::Linear(_) => linear.map(|t| t.nlsfb()),
         Shape::System(s) => library.system_type(&s.system_type.as_ref()?.id).map(|t| t.nlsfb()),
         _ => None,
     }
 }
 
 /// An element's properties as a flat JSON object.
-fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, library: &bim_library::Library) -> String {
+fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
     let m = |v: f64| format!("{v:.3} m");
     let mut props = serde_json::Map::new();
@@ -2354,7 +2368,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         }
     }
     // its NL-SfB code: that of its type in the library, else the rule's for what it is
-    if let Some(code) = nlsfb_of(e, library) {
+    if let Some(code) = nlsfb_of(e, linear, library) {
         put(crate::export::ifc::NLSFB, code);
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
@@ -2365,6 +2379,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     } else if e.reinforcement.is_some() || e.nets.is_some() {
         // of no material told, with bars in it: reinforced concrete, and cut as concrete
         put("Material", "Reinforced concrete".into());
+    } else if let Some(m) = linear.and_then(|t| library.material(&t.material)) {
+        put("Material", m.name(bim_library::Lang::En).to_string());
     }
     // what is round in it (a round column, a bowed slab edge) measured on its true curves, not
     // on the chords it is drawn in
@@ -2394,7 +2410,7 @@ mod tests {
         let kind_of = |kind: ConnectionKind| {
             let shape = Shape::Connection(ConnectionDef::new(kind, ElementId(1), ElementId(2)));
             let element = Element::in_project(&model.grid, "Connection", None, shape);
-            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], &[], None, &library)).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], &[], None, None, &library)).unwrap();
             json["Kind"].as_str().unwrap().to_string()
         };
         assert_eq!(kind_of(ConnectionKind::Butt), "Butt");

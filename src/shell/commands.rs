@@ -652,7 +652,7 @@ impl Studio {
         // the building systems: the generator of the curtain wall with the types of one group
         list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
             use crate::app::modeller::ModelTool;
-            let on = app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == p.group;
+            let on = app.system_tool_on(p.group);
             Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
                 .icon(small(p.icon), large(p.icon))
                 .mode(on)

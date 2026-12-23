@@ -185,10 +185,10 @@ pub mod tests {
     #[test]
     fn the_view_section_has_fields_for_what_can_be_typed() {
         let (mut app, _) = app_with_plan();
-        assert!(shows(&app, "Cut height (m)"));
-        assert!(shows(&app, "View depth (m)"));
+        assert!(shows(&app, "Cut height (mm)"));
+        assert!(shows(&app, "View depth (mm)"));
         let _ = app.update(Message::SelectTab(0));
         assert!(shows(&app, "3D view"));
-        assert!(!shows(&app, "Cut height (m)"), "the 3D view has none");
+        assert!(!shows(&app, "Cut height (mm)"), "the 3D view has none");
     }
 }

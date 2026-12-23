@@ -74,7 +74,8 @@ pub type SectionBlock = (glam::DVec2, glam::DVec2);
 
 /// The blocks a stepped section is made of: every rectangle in it that cannot be made larger, the
 /// one that reaches lowest first (the widest of those). A rectangle is one block, an L or a T two,
-/// a beam with a nib three. `None` for a section with a hole, a slope or a round side.
+/// a beam with a nib three. Of a section with a slope (the haunch under a nib) they are the blocks
+/// that fit in it clear of that. `None` for a section with a hole, or in which none fits.
 pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
     const MOST: usize = 24;
     let outer = profile.outer();
@@ -82,10 +83,8 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
     if !profile.holes().is_empty() || outer.len() < 4 || outer.len() > MOST {
         return None;
     }
-    let sides = (0..outer.len()).map(|i| (outer[i], outer[(i + 1) % outer.len()]));
-    if sides.clone().any(|(a, b)| !level(a.x, b.x) && !level(a.y, b.y)) {
-        return None;
-    }
+    let sides: Vec<_> = (0..outer.len()).map(|i| (outer[i], outer[(i + 1) % outer.len()])).collect();
+    let slopes: Vec<_> = sides.iter().filter(|(a, b)| !level(a.x, b.x) && !level(a.y, b.y)).collect();
     let lines = |of: fn(&glam::DVec2) -> f64| {
         let mut at: Vec<f64> = outer.iter().map(of).collect();
         at.sort_by(f64::total_cmp);
@@ -93,11 +92,11 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
         at
     };
     let (xs, ys) = (lines(|p| p.x), lines(|p| p.y));
-    // whether the cell between two lines each way lies in the section
-    let upright: Vec<_> = sides.filter(|(a, b)| level(a.x, b.x)).collect();
+    // whether the cell between two lines each way lies in the section, whole
     let filled = |i: usize, j: usize| {
         let (x, y) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
-        upright.iter().filter(|(a, b)| a.x > x && a.y.min(b.y) < y && a.y.max(b.y) > y).count() % 2 == 1
+        let cut = slopes.iter().any(|(a, b)| a.min(*b).cmplt(glam::DVec2::new(xs[i + 1], ys[j + 1]) - 1e-7).all() && a.max(*b).cmpgt(glam::DVec2::new(xs[i], ys[j]) + 1e-7).all());
+        !cut && sides.iter().filter(|(a, b)| a.y.min(b.y) < y && a.y.max(b.y) > y && a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) > x).count() % 2 == 1
     };
     let all = |i0: usize, i1: usize, j0: usize, j1: usize| (i0..i1).all(|i| (j0..j1).all(|j| filled(i, j)));
     let (nx, ny) = (xs.len() - 1, ys.len() - 1);
@@ -115,7 +114,7 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
         }
     }
     blocks.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then((b.1.x - b.0.x).total_cmp(&(a.1.x - a.0.x))));
-    Some(blocks)
+    (!blocks.is_empty()).then_some(blocks)
 }
 
 /// The fewest bars that make a round cage.
@@ -406,7 +405,7 @@ impl Reinforcement {
     /// and its stirrups (a row with no bars is left out). A stepped section has a stirrup round
     /// each of its blocks (see [`section_blocks`]) at every place, a row for each, and bars in
     /// their corners. In a round section its bottom bars are all its bars, spread round it inside
-    /// round stirrups. Refused when the section has a slope, a size is not positive, or the bars
+    /// round stirrups. Refused when no block fits in the section, a size is not positive, or the bars
     /// do not fit beside each other in it.
     pub fn bars(&self, profile: &Profile, length: f64) -> Result<Vec<BarRow>, Refusal> {
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
@@ -978,7 +977,8 @@ impl Reinforcement {
 
 /// What a cut leaves of a member near one of its ends: from `from` to `to` along it (metres from
 /// its start; before the start or past the end where it reaches on there) only the concrete
-/// between the heights `lo` and `hi` of its section is left, as in beams halved onto each other.
+/// between the heights `lo` and `hi` of its section is left, as in beams halved onto each other;
+/// nothing where those are one, as of a beam cut off at the side of another.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tongue {
     pub from: f64,
@@ -990,6 +990,11 @@ pub struct Tongue {
 }
 
 impl Tongue {
+    /// Whether anything is left there.
+    pub fn is_left(&self) -> bool {
+        self.hi > self.lo
+    }
+
     /// Whether it is at the start of a member `length` long.
     fn first(&self, length: f64) -> bool {
         self.from + self.to < length
@@ -1648,6 +1653,16 @@ mod tests {
         let (_, stirrup) = solids.iter().find(|(k, _)| *k == BarKind::Stirrup).unwrap();
         let size = stirrup.bounds().1 - stirrup.bounds().0;
         assert!((size - glam::DVec3::new(0.008, 0.24, 0.44)).abs().max_element() < 1e-9, "{size}");
+    }
+
+    #[test]
+    fn a_nib_on_a_haunch_has_its_cage_in_the_block_over_that() {
+        let of = |ring: &[(f64, f64)]| section_blocks(&Profile::new(ring.iter().copied().map(glam::DVec2::from).collect(), Vec::new()).unwrap());
+        let nib = of(&[(0.0, 0.0), (0.2, 0.05), (0.2, 0.25), (0.0, 0.25)]).unwrap();
+        assert_eq!(nib, [(glam::DVec2::new(0.0, 0.05), glam::DVec2::new(0.2, 0.25))]);
+        // a beam with splayed sides: what stands over its foot
+        assert_eq!(of(&[(0.0, 0.0), (0.4, 0.0), (0.3, 0.5), (0.1, 0.5)]).unwrap(), [(glam::DVec2::new(0.1, 0.0), glam::DVec2::new(0.3, 0.5))]);
+        assert_eq!(of(&[(0.0, 0.0), (0.4, 0.0), (0.0, 0.4)]), None, "no block fits in a triangle");
     }
 
     #[test]

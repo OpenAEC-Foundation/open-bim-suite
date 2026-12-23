@@ -6,7 +6,7 @@
 
 use crate::app::layers::LayersOf;
 use crate::app::{App, Message};
-use crate::document::parse_elevation;
+use crate::document::{parse_elevation, shown_mm, typed_mm};
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::{node as named, Node, Role};
@@ -150,11 +150,15 @@ pub fn pick_row<'a>(p: Palette, label: &str, pick: Element<'a, Message>) -> Elem
 
 /// A property to type in: its label, and a field that sends what is typed.
 pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> Element<'static, Message> {
+    // a length the label gives in metres is shown and typed in millimetres
+    let metres = label.contains("(m)");
+    let label = &*label.replace("(m)", "(mm)");
+    let value = if metres { shown_mm(&value) } else { value };
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
         named(
             text_input("", &value)
-                .on_input(move |typed| Message::ViewField(field, typed))
+                .on_input(move |typed| Message::ViewField(field, if metres { typed_mm(&typed) } else { typed }))
                 .on_submit(Message::ViewFieldDone)
                 .size(12)
                 .padding([2, 6])

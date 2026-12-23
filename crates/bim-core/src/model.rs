@@ -637,10 +637,11 @@ impl Model {
         *self.index().volumes.get_or_init(|| {
             let (mut walls, mut slabs) = (0.0, 0.0);
             for e in self.iter() {
-                let Shape::Planar(p) = &e.shape else { continue };
-                let sum = match p.form {
-                    PlanarForm::Wall { .. } => &mut walls,
-                    PlanarForm::Slab { .. } => &mut slabs,
+                let sum = match &e.shape {
+                    Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => &mut walls,
+                    Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => &mut slabs,
+                    // (a floor laid of slabs)
+                    Shape::System(s) if s.lies() => &mut slabs,
                     _ => continue,
                 };
                 *sum += self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum());

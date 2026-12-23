@@ -531,9 +531,26 @@ fn laying_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, named:
             d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
-    // over it the seams between its slabs, under it its length, to its left its width
+    // over it the seams between its slabs, under it its length, to its left its width: on the
+    // grid the slabs are laid on, from the middle of a joint to that of the next and from edge to
+    // edge of the floor (its slabs are a few millimetres narrower than their grid)
+    let length = (s.end - s.start).length();
+    if lo[0].abs() < 0.005 {
+        lo[0] = 0.0;
+    }
+    if (hi[0] - length).abs() < 0.005 {
+        hi[0] = length;
+    }
     seams.sort_by(f64::total_cmp);
-    seams.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+    let mut grid = vec![lo[0]];
+    for joint in seams.chunk_by(|a, b| b - a < 0.05) {
+        let middle = (joint[0] + joint[joint.len() - 1]) / 2.0;
+        if middle - lo[0] > 0.05 && hi[0] - middle > 0.05 {
+            grid.push(middle);
+        }
+    }
+    grid.push(hi[0]);
+    let seams = grid;
     if seams.len() > 2 && seams.len() <= SEAMS + 8 {
         for pair in seams.windows(2) {
             dim(&mut d, [pair[0], hi[1]], [pair[1], hi[1]], 1.0);
@@ -1265,9 +1282,9 @@ mod tests {
         assert!(d.lines.iter().filter(|l| l.pen == Pen::Cut).count() > 5 * 4 + 8);
         assert_eq!(d.lines.iter().filter(|l| l.pen == Pen::Detail).count(), 2 * 4);
         let values: Vec<i64> = d.dimensions.iter().map(|x| mm(x.value)).collect();
-        assert!(values.contains(&4800) && values.contains(&6000) && values.iter().filter(|v| **v == 1200).count() >= 2, "{values:?}");
+        assert!(values.contains(&4800) && values.contains(&6000) && values.iter().filter(|v| **v == 1200).count() == 4, "{values:?}");
         let texts: Vec<&str> = d.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(texts[0].contains("hollow-core-concrete 200") && texts[0].contains("1:50"), "{texts:?}");
-        assert!(texts.contains(&"2 × 200 × 1190 × 6000") && texts.contains(&"1 × 200 × 1180 × 6000") && texts.contains(&"1 × 200 × 1180 × 3000") && texts.contains(&"2 × steel L=1180"), "{texts:?}");
+        assert!(texts[0].contains("4800 × 6000 mm") && texts[0].contains("hollow-core-concrete 200") && texts[0].contains("1:50"), "{texts:?}");
+        assert!(texts.contains(&"3 × 200 × 1197 × 6000") && texts.contains(&"1 × 200 × 1197 × 3000") && texts.contains(&"2 × steel L=1180"), "{texts:?}");
     }
 }

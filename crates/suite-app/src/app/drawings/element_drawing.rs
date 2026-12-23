@@ -343,6 +343,11 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     let length = (l.end - l.start).length();
     for t in tongues {
         let at_start = t.from + t.to < length;
+        if !t.is_left() {
+            // cut off: it is that much shorter
+            if at_start { found.from = found.from.max(frame.lo.x + t.to) } else { found.to = found.to.min(frame.lo.x + t.from) }
+            continue;
+        }
         // the height of the cut: the side of what is left that is not a side of the section
         let cut = frame.lo.y + if t.lo > low + 1e-3 { t.lo } else { t.hi } - low;
         found.cuts.push(frame.lo.x + t.cut);
@@ -1053,7 +1058,7 @@ impl App {
         let coupled = coupling(&self.modeller.model, e.id, &frame);
         // a level member with halved ends or bars out of its top is seen from above too
         let above = match &shape {
-            Shape::Linear(l) if (l.end.z - l.start.z).abs() < 1e-6 && !(tongues.is_empty() && coupled.starters.is_empty()) => {
+            Shape::Linear(l) if (l.end.z - l.start.z).abs() < 1e-6 && !(ends.cuts.is_empty() && coupled.starters.is_empty()) => {
                 l.profile.profile().ok().map(|profile| (profile, dowels(&self.modeller.model, e.id, &frame, &ends)))
             }
             _ => None,

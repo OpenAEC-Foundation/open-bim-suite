@@ -71,7 +71,7 @@ fn material(m: Material, l: Language) -> &'static str {
 /// column head, which is made on every column that carries as many.
 fn joins(entry: &Entry, count: usize) -> bool {
     let members = usize::from(entry.joint.members);
-    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line || members > 1 && entry.joint.form == joint::Form::Head)
+    count == members || count > members && bim_core::Model::connects_many(&entry.joint)
 }
 
 /// A value to pick for a size, as it is typed, and what it is called.
@@ -239,7 +239,10 @@ pub impl App {
             }
             use bim_library::ProfileShape as P;
             // a beam with ledges or of a concrete grade is of concrete, a rolled section of steel
-            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
+            // (and one of a type of the library that is of concrete)
+            let links = suite_app::app::type_follow::linear_links(&self.library);
+            let of_type = |e: &bim_core::Element| suite_app::app::type_follow::link_of(&links, e).and_then(|link| self.library.linear_type(&link.id)).is_some_and(|t| t.material.contains("concrete"));
+            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| of_type(e) || matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
             let rolled = |l: &bim_core::LinearDef| match &l.profile {
                 ProfileDef::Catalogue { shape, designation } => !matches!(shape, P::Rectangle { .. } | P::Circle { .. } | P::Ledge { .. }) || bim_library::profile::steel(designation).is_some(),
                 ProfileDef::ISection { .. } => true,
@@ -254,6 +257,11 @@ pub impl App {
         let mut found = joint::find(members, of, &pick.typed);
         if pick.members.is_none() && members.is_some() {
             found.extend(joint::find(None, of, &pick.typed).into_iter().filter(|e| Some(e.joint.members) != members && joins(e, ids.len())));
+        }
+        // none for as many as are selected: those there are, each says how many it needs
+        if found.is_empty() && pick.members.is_none() && members.is_some() {
+            found = joint::find(None, of, &pick.typed);
+            return (None, of, found);
         }
         (members, of, found)
     }
