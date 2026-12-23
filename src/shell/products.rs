@@ -457,14 +457,31 @@ impl Studio {
     }
 }
 
-/// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
-/// The page of the BIM platform, when the environment names one in `O3V_PLATFORM_URL`: the
-/// platform tab then shows that page in the web frame, as the web shows it, and not the app's own
-/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server. A
-/// development build without that name takes the page of that server on this computer
+/// The page of the BIM platform (`web/platform`), which the platform tab shows in the web frame
+/// instead of the app's own drawing of it: the one the environment names in `O3V_PLATFORM_URL`,
+/// else the built page beside this program, served from here ([`own_platform`]). A development
+/// build without either takes the page of its development server on this computer
 /// ([`DEV_PLATFORM_URL`]), so the platform shows as it is being built.
 pub(crate) fn platform_url() -> Option<String> {
-    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty()).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
+    let named = std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty());
+    named.or_else(own_platform).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
+}
+
+/// The address of the page this program serves itself, from the first time it is asked for. Only
+/// where there is a web frame to show it in.
+fn own_platform() -> Option<String> {
+    #[cfg(all(windows, feature = "planner", not(test)))]
+    {
+        static SERVED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        SERVED
+            .get_or_init(|| {
+                let (page, projects) = (bim_platform::page_beside_program()?, bim_platform::projects_folder()?);
+                bim_platform::serve(page, projects).map_err(|e| eprintln!("the platform's page: {e}")).ok()
+            })
+            .clone()
+    }
+    #[cfg(not(all(windows, feature = "planner", not(test))))]
+    None
 }
 
 /// Where the development server of `web/platform` serves the page of the BIM platform.

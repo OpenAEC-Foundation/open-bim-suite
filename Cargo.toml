@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 
 [lib]
 name = "open_3d_viewer"
@@ -206,6 +206,8 @@ ifc-lite-geometry = "=25.0.1"
 easy-ext = "1.0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The page of the BIM platform and its projects, served to the web frame of the Platform product
+bim-platform = { path = "crates/bim-platform" }
 # The Validator product: rule sets, clash and room checks, issues (BCF), work packages and reports
 suite-validator = { path = "crates/suite-validator", default-features = false, optional = true }
 # The Pointcloud product: its jobs on an open cloud (meshes, exports, section drawings) and the scan project files

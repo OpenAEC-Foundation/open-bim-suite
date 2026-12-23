@@ -460,6 +460,14 @@ name = "bim-nl"
 version = "0.1.0"
 
 [[package]]
+name = "bim-platform"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "bim-structural"
 version = "0.1.0"
 dependencies = [
@@ -4561,6 +4569,7 @@ dependencies = [
  "bim-docs",
  "bim-gis",
  "bim-library",
+ "bim-platform",
  "bim-structural",
  "bim-validator-core",
  "bytemuck",
