@@ -66,7 +66,7 @@ mod shaped;
 mod tee;
 
 pub(crate) use corner::{connection, connection_node, joined_parts};
-pub use lying::{deck, planks, slab_seams};
+pub use lying::{deck, deck_holes, planks, slab_seams};
 pub use lying::turned;
 pub use assembly::{assemblies, mark, Assembly};
 pub use corner::{corners, joined_frame, joined_units, Meeting};

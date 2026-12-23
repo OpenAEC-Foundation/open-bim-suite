@@ -710,22 +710,131 @@ fn the_gis_and_geo_tabs_of_the_right_pane_are_only_in_gic() {
     assert!(iced_test::simulator(studio.view()).find("Properties").is_ok());
 }
 
+/// Key `c`, without anything held.
+fn letter(studio: &mut Studio, c: char) {
+    let _ = studio.update(Msg::Key(KeyPress { key: iced::keyboard::Key::Character(c.to_string().into()), modifiers: Default::default() }));
+}
+
 #[test]
-fn the_shortcuts_page_of_the_modeller_lists_its_keys() {
-    let mut studio = Studio::new(App::default());
+fn the_shortcuts_page_lists_every_function_and_finds_it_by_name_or_key() {
+    let mut studio = modeller();
     studio.dialog = Some(Dialog::Settings);
     studio.settings_page = SettingsPage::Shortcuts;
-    studio.prefs.language = Language::English;
-    assert!(iced_test::simulator(studio.view()).find("MV").is_err(), "not in the Viewer");
-    studio.set_product(Product::Modeller);
-    // the dialog scrolls: its first rows show, the list itself has them all
-    let mut ui = iced_test::simulator(studio.view());
-    for label in ["MODELLER", "MV", "Move", "Select"] {
-        assert!(ui.find(label).is_ok(), "{label}");
+    let seen = accessibility(&studio);
+    assert!(seen.unnamed.is_empty(), "{:?}", seen.unnamed);
+    let names = seen.summary();
+    for name in ["Button: Change: Wall", "Button: Take away WA: Wall", "Button: Add: Wall", "Button: Take away PgUp: Level up", "Button: Change: Terrain mesh", "Button: Take away LI: Line"] {
+        assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
     }
-    let mut list = iced_test::simulator(crate::app::modeller::key_actions::key_list::<Msg>(studio.look(), Language::English));
-    for label in ["S", "W", "CL", "FL", "PgUp", "PgDn", "Level up"] {
-        assert!(list.find(label).is_ok(), "{label}");
+    let shown = |studio: &Studio| accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Button: Change: ")).collect::<Vec<_>>();
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Search("mv".into())));
+    assert_eq!(shown(&studio), ["Button: Change: Move"]);
+    // those without a key, and those changed
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Search(String::new())));
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Show(2)));
+    assert!(!shown(&studio).is_empty() && shown(&studio).iter().all(|n| n != "Button: Change: Move"));
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Show(1)));
+    assert!(shown(&studio).is_empty());
+}
+
+#[test]
+fn no_two_functions_come_with_the_same_key() {
+    let studio = modeller();
+    let entries = studio.key_entries();
+    for (i, a) in entries.iter().enumerate() {
+        assert!(entries[..i].iter().all(|b| b.id != a.id), "{} twice", a.id);
+    }
+    // a set of keys read back as it was written is no change, so nothing was there twice
+    let (map, told) = Keymap::import(&Keymap::default().export(&entries), &entries, Language::English).unwrap();
+    assert_eq!((told.read, told.unknown, told.unread, told.double), (entries.len(), 0, 0, 0));
+    assert_eq!(map, Keymap::default());
+}
+
+#[test]
+fn a_function_of_the_modeller_takes_other_letters_and_a_key_with_ctrl() {
+    use crate::app::modeller::ModelTool;
+    let mut studio = modeller();
+    let record = |studio: &mut Studio, id: &'static str, add: bool| { let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record(id, add))); };
+    // the wall by QQ, and by Ctrl+Shift+W beside it
+    record(&mut studio, "model.wall", false);
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    record(&mut studio, "model.wall", true);
+    let ctrl_w = KeyPress { key: iced::keyboard::Key::Character("W".into()), modifiers: iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT };
+    let _ = studio.update(Msg::Key(ctrl_w.clone()));
+    let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
+    assert_eq!(tool(&studio), None, "recording runs nothing");
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    let _ = studio.update(Msg::Key(ctrl_w));
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    // WA draws no wall any more, the tooltip names the new letters
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!(tool(&studio), None);
+    let wall = studio.command("model.wall");
+    assert!(wall.description().contains("(QQ)") && wall.shortcut_label().is_some(), "{}", wall.description());
+    // and back to what it came with
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Reset("model.wall")));
+    studio.keys.clear();
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!(tool(&studio), Some(ModelTool::Wall));
+    assert_eq!(studio.keymap, Keymap::default());
+}
+
+#[test]
+fn a_key_another_function_has_is_asked_about_before_it_moves() {
+    let mut studio = modeller();
+    let keys = |studio: &Studio, id: &str| {
+        let entries = studio.key_entries();
+        studio.keymap.of(entries.iter().find(|e| e.id == id).unwrap()).iter().map(|k| k.label()).collect::<Vec<_>>()
+    };
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.roof", false)));
+    letter(&mut studio, 'w');
+    letter(&mut studio, 'a');
+    assert_eq!((keys(&studio, "model.roof"), keys(&studio, "model.wall")), (vec!["RF".to_string()], vec!["WA".to_string(), "W".to_string()]), "not yet");
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Take));
+    assert_eq!((keys(&studio, "model.roof"), keys(&studio, "model.wall")), (vec!["WA".to_string()], vec!["W".to_string()]));
+    // one letter alone, taken by the button
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.ramp", false)));
+    letter(&mut studio, 'u');
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Accept));
+    assert_eq!(keys(&studio, "model.ramp"), ["U"]);
+    // a key of the interface itself is refused
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.ramp", true)));
+    let _ = studio.update(Msg::Key(KeyPress { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Home), modifiers: Default::default() }));
+    assert!(studio.shortcuts.notice.is_some() && keys(&studio, "model.ramp") == ["U"]);
+}
+
+#[test]
+fn a_set_of_keys_goes_to_a_file_and_comes_back_on_another_computer() {
+    let mut studio = modeller();
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.wall", false)));
+    letter(&mut studio, 'q');
+    letter(&mut studio, 'q');
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Remove("view.grid", 0)));
+    let file = studio.keymap.export(&studio.key_entries());
+    assert!(file.contains("\"Wall\"") && file.contains("\"qq\""), "a person can read it");
+    let dir = std::env::temp_dir().join(format!("o3v-keys-{}", std::process::id()));
+    let mut other = Studio::new(App::default()).with_settings_in(dir.clone());
+    let _ = other.update(Msg::Shortcuts(ShortcutsMsg::Imported(Some(Ok(file)))));
+    assert_eq!(other.keymap, studio.keymap);
+    // it is kept for the next time
+    assert_eq!(Studio::new(App::default()).with_settings_in(dir.clone()).keymap, studio.keymap);
+    let _ = std::fs::remove_dir_all(&dir);
+    // what cannot be used is left out and counted; a file of something else changes nothing
+    let entries = studio.key_entries();
+    let odd = r#"{"model.wall": ["zz", "home"], "model.slab": "zz", "no.such": "f9"}"#;
+    let (_, told) = Keymap::import(odd, &entries, Language::English).unwrap();
+    assert_eq!((told.read, told.unknown, told.unread, told.double), (2, 1, 1, 1));
+    let kept = studio.keymap.clone();
+    for wrong in ["", "[1]", r#"{"a": 1}"#] {
+        let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Imported(Some(Ok(wrong.into())))));
+        assert!(studio.keymap == kept && studio.shortcuts.notice.is_some(), "{wrong}");
     }
 }
 

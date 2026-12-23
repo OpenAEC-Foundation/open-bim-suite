@@ -115,31 +115,10 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
 /// alone ("WA, W"). None when no key gives it.
 pub fn aliases_of(id: &str) -> Option<String> {
     let pairs = super::keys::PAIRS.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(p, _)| p.to_ascii_uppercase());
+    let pairs = pairs.chain(super::keys::COMMANDS.iter().filter(|(_, c)| *c == id).map(|(p, _)| p.to_ascii_uppercase()));
     let singles = super::keys::SINGLE.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(c, _)| c.to_ascii_uppercase().to_string());
     let all: Vec<String> = pairs.chain(singles).collect();
     (!all.is_empty()).then(|| all.join(", "))
-}
-
-/// The Modeller's keys for the shortcuts page: each letter, pair and page key with what it does.
-pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced::Element<'a, M> {
-    use openaec_ui::design::widgets as w;
-    let mut rows = iced::widget::column![w::mono_label(look, "MODELLER")].spacing(4);
-    let keys = super::keys::SINGLE.iter().map(|(c, k)| (c.to_ascii_uppercase().to_string(), *k));
-    let pairs = super::keys::PAIRS.iter().map(|(p, k)| (p.to_ascii_uppercase(), *k));
-    let pages = [("PgUp".to_string(), ModelKey::LevelUp), ("PgDn".to_string(), ModelKey::LevelDown)];
-    for (key, command) in keys.chain(pairs).chain(pages) {
-        rows = rows.push(w::property_row(look, command.label(l), w::secondary(look, key).into()));
-    }
-    // the 3D cursor has its own gestures (see `cursor3d`)
-    let cursor = [
-        (l.text("3D-cursor plaatsen", "Place the 3D cursor"), l.text("Shift + rechtermuisknop", "Shift + right button")),
-        (l.text("3D-cursor naar de oorsprong", "3D cursor home"), "Shift+C"),
-        (l.text("Roteren om de 3D-cursor", "Rotate about the 3D cursor"), "RO, Enter"),
-    ];
-    for (what, key) in cursor {
-        rows = rows.push(w::property_row(look, what, w::secondary(look, key).into()));
-    }
-    rows.into()
 }
 
 /// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a

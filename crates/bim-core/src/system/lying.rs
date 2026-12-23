@@ -75,6 +75,18 @@ pub fn deck(s: &SystemDef) -> Option<Block> {
     Some(Block::new(outline, middle - s.panel / 2.0, middle + s.panel / 2.0))
 }
 
+/// The openings of lying system `s` in plan, each as the rectangle about it.
+pub fn deck_holes(s: &SystemDef) -> Vec<Vec<DVec2>> {
+    let Some(dir) = (s.end - s.start).try_normalize().filter(|_| s.lies()) else { return Vec::new() };
+    let up = dir.perp();
+    let one = |o: &Opening| {
+        let at = |x: f64, y: f64| s.start + dir * x + up * y;
+        let deep = if round(o) { o.width } else { o.height };
+        vec![at(o.along, o.sill), at(o.along + o.width, o.sill), at(o.along + o.width, o.sill + deep), at(o.along, o.sill + deep)]
+    };
+    s.openings.iter().map(one).collect()
+}
+
 /// Lying system `s` with its line along `dir`: what it covers stays, its slabs run square to
 /// `dir` and are divided from where it starts that way. Its openings keep their middle.
 pub fn turned(s: &SystemDef, dir: DVec2) -> Option<SystemDef> {

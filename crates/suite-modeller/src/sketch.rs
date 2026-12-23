@@ -1626,6 +1626,14 @@ pub impl App {
         true
     }
 
+    /// The two letters of the sketch's commands: as they come, or as the user set them.
+    fn sketch_pairs(&self) -> Vec<(String, SketchKey)> {
+        match &self.modeller.sketch_pairs {
+            Some(own) => own.iter().filter_map(|(letters, k)| Some((letters.clone(), KEY_PAIRS.get(*k)?.1))).collect(),
+            None => KEY_PAIRS.iter().map(|(letters, k)| (letters.to_string(), *k)).collect(),
+        }
+    }
+
     /// A key in the sketch. The tools take two letters, as elsewhere in the Modeller: LI line, RC
     /// rectangle, CI circle, AR arc, EL ellipse, SP spline, PK pick lines, TR trim, CO copy and
     /// LP a stair's climb line (the same pair again lets the tool go); CL closes a chain of lines
@@ -1633,6 +1641,7 @@ pub impl App {
     /// Esc lets it go. H, alone, takes the slope of the picked line of a roof's outline away or
     /// gives it back.
     fn sketch_key(&mut self, key: char) {
+        let pairs = self.sketch_pairs();
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
         if let Some(m) = &mut sketch.moving {
             m.motion.key(key);
@@ -1654,17 +1663,17 @@ pub impl App {
             return;
         }
         let Some(first) = sketch.pending.take() else {
-            sketch.pending = KEY_PAIRS.iter().any(|(pair, _)| pair.starts_with(key)).then_some(key);
+            sketch.pending = pairs.iter().any(|(pair, _)| pair.starts_with(key)).then_some(key);
             return;
         };
         let pair: String = [first, key].iter().collect();
-        match KEY_PAIRS.iter().find(|(p, _)| *p == pair) {
+        match pairs.iter().find(|(p, _)| *p == pair) {
             Some((_, SketchKey::Close)) => {
                 sketch.close_chain();
             }
             Some((_, SketchKey::Tool(tool))) => self.sketch_set_tool(*tool),
             // no such pair: the second letter may start one of its own
-            None => sketch.pending = KEY_PAIRS.iter().any(|(p, _)| p.starts_with(key)).then_some(key),
+            None => sketch.pending = pairs.iter().any(|(p, _)| p.starts_with(key)).then_some(key),
         }
     }
 

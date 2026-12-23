@@ -184,6 +184,12 @@ pub struct Modeller {
     /// The command run last (a tool or an edit, as its message was), which Enter and Space run
     /// again.
     pub last_command: Option<crate::app::Message>,
+    /// The two letters of the sketch's commands as the user set them, each with its place in the
+    /// sketch's own list; `None` as they come.
+    pub sketch_pairs: Option<Arc<Vec<(String, usize)>>>,
+    /// The keys of the commands as they are now, for the menus over the drawing; `None` as they
+    /// come.
+    pub key_labels: Option<Arc<std::collections::BTreeMap<&'static str, String>>>,
     /// The names given to spaces, each at a point of its space (see `spaces`).
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.

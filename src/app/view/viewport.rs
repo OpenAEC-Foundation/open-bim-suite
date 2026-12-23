@@ -304,7 +304,8 @@ pub impl App {
                     ..Default::default()
                 }));
             }
-            let right = if cube.is_some() { 144.0 } else { 12.0 };
+            // clear of the view cube, and in a plan of the choice of display and the scale
+            let right = 144.0;
             container(over).padding(iced::Padding { right, ..iced::Padding::from(12) }).align_top(Fill).center_x(Fill)
         });
         // Grid heads and dimensions follow the camera on every frame, including wheel zoom.
@@ -434,7 +435,26 @@ pub impl App {
         use openaec_ui::design::command::{Shortcut, ShortcutKey};
         let key = |c: char| Shortcut { key: ShortcutKey::Char(c), ctrl: false, shift: false, alt: false }.label();
         let selected = self.has_selection();
+        let own = self.modeller.key_labels.clone();
         let item = |label: &'static str, keys: &'static str, item: MenuItem, on: bool| -> Element<'static, Message> {
+            // the key the user gave the function, else the one it comes with
+            let id = match item {
+                MenuItem::Hide => "object.hide",
+                MenuItem::Isolate => "object.isolate",
+                MenuItem::ShowAll => "object.show-all",
+                MenuItem::RevealHidden => "object.reveal-hidden",
+                MenuItem::Unhide => "object.unhide",
+                MenuItem::SelectInstances => "selection.instances",
+                MenuItem::SelectInstancesInView => "selection.instances-view",
+                MenuItem::CreateSimilar => "key.similar",
+                MenuItem::SelectLayer => "selection.layer",
+                MenuItem::Undo => "edit.undo",
+                _ => "",
+            };
+            let keys = match &own {
+                Some(own) if !id.is_empty() => own.get(id).cloned().unwrap_or_default(),
+                _ => keys.to_string(),
+            };
             let color = if on { p.text } else { p.text_muted };
             button(row![text(label).size(12).color(color).width(Fill), text(keys).size(11).color(p.text_muted)].spacing(24))
                 .width(Fill)

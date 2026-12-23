@@ -8947,6 +8947,18 @@ pub mod modeller_lib {
         app.show_modelled();
         app.camera.ortho = true;
         assert_eq!(heights(&mut app), [10, 27, 40]);
+        // a floor of hollow-core slabs hides as a cast one does, and is seen through at its opening
+        app.modeller.model.remove(floor);
+        let generic = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(9.0, 0.0), base: 3.2, height: 9.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let mut laid = generic.laid(app.library.system_type("system.hollow-core-200").unwrap()).unwrap();
+        let slabs = app.add_element("Slab", None, Shape::System(laid.clone())).unwrap();
+        assert_eq!(heights(&mut app), [27, 40]);
+        laid.openings.push(bim_core::Opening { along: 0.5, sill: 0.5, width: 4.0, height: 4.0, framing: None });
+        let mut e = app.modeller.model.get(slabs).unwrap().clone();
+        e.shape = Shape::System(laid);
+        app.modeller.model.replace(e).unwrap();
+        app.show_modelled();
+        assert_eq!(heights(&mut app), [10, 27, 40]);
     }
 
     #[test]

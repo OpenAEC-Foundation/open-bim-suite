@@ -62,12 +62,22 @@ pub impl App {
                 Some((e.id, at.as_vec3(), own || c.kind.is_fitting()))
             }).collect();
             geometry.floors = self.modeller.model.iter().filter_map(|e| {
-                let Shape::Planar(d) = e.shape_in_project(&self.modeller.model.grid) else { return None };
-                let thick = d.total_thickness();
-                let PlanarForm::Slab { outline, holes, top, slope: None, .. } = d.form else { return None };
+                let (outline, holes, bottom, top) = match e.shape_in_project(&self.modeller.model.grid) {
+                    Shape::Planar(d) => {
+                        let thick = d.total_thickness();
+                        let PlanarForm::Slab { outline, holes, top, slope: None, .. } = d.form else { return None };
+                        (outline, holes, top - thick, top)
+                    }
+                    // a floor of slabs (hollow-core); a ceiling is no floor
+                    Shape::System(s) if s.system_type.as_ref().is_some_and(|t| !t.ceiling) => {
+                        let deck = bim_core::system::deck(&s)?;
+                        (deck.outline, bim_core::system::deck_holes(&s), deck.bottom, deck.top)
+                    }
+                    _ => return None,
+                };
                 let first = *outline.first()?;
                 let bounds = outline.iter().fold([first; 2], |[lo, hi], p| [lo.min(*p), hi.max(*p)]);
-                Some(Floor { id: e.id, outline, holes, bounds, bottom: top - thick, top })
+                Some(Floor { id: e.id, outline, holes, bounds, bottom, top })
             }).collect();
             geometry
         });

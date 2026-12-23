@@ -1103,14 +1103,6 @@ impl Studio {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
-                let groups = [
-                    ("file", l.text("Bestand", "File")),
-                    ("view", l.text("Weergave", "Display")),
-                    ("camera", l.text("Camera", "Camera")),
-                    ("section", l.text("Doorsnede", "Section")),
-                    ("measure", l.text("Meten", "Measure")),
-                    ("app", l.text("Programma", "Application")),
-                ];
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
                 let statusbars = options(&STATUSBARS, l, self.prefs.statusbar());
@@ -1198,13 +1190,7 @@ impl Studio {
                         }
                         iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
                     }
-                    // in the Modeller its own keys follow the commands' shortcuts
-                    SettingsPage::Shortcuts => settings_scrolled(
-                        column![sc::page(look, &self.shortcuts, &self.commands(), &self.keymap, &groups, Msg::Shortcuts)]
-                            .push((self.product() == Product::Modeller).then(|| crate::app::modeller::key_actions::key_list(look, l)))
-                            .spacing(14)
-                            .into(),
-                    ),
+                    SettingsPage::Shortcuts => self.shortcuts_page(look),
                 };
                 w::dialog(
                     look,
