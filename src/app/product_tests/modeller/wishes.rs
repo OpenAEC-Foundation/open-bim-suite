@@ -85,6 +85,42 @@ fn the_bars_are_a_layer_of_their_own_apart_from_the_concrete() {
 }
 
 #[test]
+fn a_change_to_a_beam_leaves_the_bars_of_the_walls_as_they_are() {
+    let mut app = two_walls();
+    let mut wall = app.modeller.model.get(WALLS[0]).unwrap().clone();
+    wall.nets = Some(Nets { cover: 0.03, bottom: Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+    app.modeller.model.replace(wall).unwrap();
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
+    click(&mut app, 0.0, 6.0);
+    click(&mut app, 4.0, 6.0);
+    app.select_tool();
+    let beam = app.modeller.model.iter().find(|e| e.class() == "IfcBeam").unwrap().id;
+    let mut reinforced = app.modeller.model.get(beam).unwrap().clone();
+    reinforced.reinforcement = Some(bim_core::reinforcement::Reinforcement::default());
+    app.modeller.model.replace(reinforced).unwrap();
+    app.show_modelled();
+    // the bars of each kind of element are a layer of their own
+    let of_walls = layer(&app, "IfcWall › IfcReinforcingBar");
+    let of_beams = layer(&app, "IfcBeam › IfcReinforcingBar");
+    assert_ne!(of_walls, of_beams);
+    let indices = |app: &App, name: &str| app.model.as_ref().unwrap().layers[layer(app, name)].indices.clone();
+    let (walls, beams) = (indices(&app, "IfcWall › IfcReinforcingBar"), indices(&app, "IfcBeam › IfcReinforcingBar"));
+    let mut closer = app.modeller.model.get(beam).unwrap().clone();
+    closer.reinforcement.as_mut().unwrap().spacing /= 2.0;
+    app.modeller.model.replace(closer).unwrap();
+    app.show_modelled();
+    assert!(indices(&app, "IfcBeam › IfcReinforcingBar").len() > beams.len());
+    assert_eq!(indices(&app, "IfcWall › IfcReinforcingBar"), walls);
+    // and they go off apart from each other, and from the concrete
+    let of_beams = layer(&app, "IfcBeam › IfcReinforcingBar");
+    let _ = app.update(Message::Layer(of_beams, false));
+    let shown = ["IfcBeam › IfcReinforcingBar", "IfcWall › IfcReinforcingBar", "IfcWall"].map(|name| {
+        app.visible[app.model.as_ref().unwrap().layers.iter().position(|l| l.name == name || l.name.ends_with(&format!(" / {name}"))).unwrap()]
+    });
+    assert_eq!(shown, [false, true, true]);
+}
+
+#[test]
 fn the_mullions_and_the_panels_of_a_curtain_wall_go_off_on_their_own() {
     let (mut app, _) = super::curtain::wall();
     let (members, panels) = (layer(&app, "IfcMember"), layer(&app, "IfcPlate"));

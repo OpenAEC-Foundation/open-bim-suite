@@ -405,9 +405,9 @@ mod tests {
         let count = |m: &Model, class: &str| m.evaluate(joint).unwrap().iter().filter(|p| p.class == class).count();
         // two joints between three slabs, two recesses in each: two stirrups and four bars in one
         assert_eq!(count(&m, "IfcReinforcingBar"), 24);
-        assert_eq!(m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("concrete")).count(), 4);
+        assert_eq!(m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).count(), 4);
         // at a quarter and three quarters of the span
-        let at: Vec<f64> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("concrete")).map(|p| { let (lo, hi) = p.solid.bounds(); (lo.y + hi.y) / 2.0 }).collect();
+        let at: Vec<f64> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| { let (lo, hi) = p.solid.bounds(); (lo.y + hi.y) / 2.0 }).collect();
         assert!(at.iter().all(|y| (y - 1.5).abs() < 1e-6 || (y - 4.5).abs() < 1e-6), "{at:?}");
         // only in the second joint
         let mut one = m.get(joint).unwrap().clone();

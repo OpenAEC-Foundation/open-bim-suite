@@ -2474,6 +2474,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
             (_, "timber") => [222.0, 184.0, 134.0],
             (_, "hardwood") => [150.0, 100.0, 60.0],
             (_, "concrete") => [196.0, 197.0, 194.0],
+            (_, crate::precast::IN_SITU) => [138.0, 148.0, 156.0],
             (_, "grout") => [170.0, 166.0, 156.0],
             (_, "rubber") => [60.0, 60.0, 64.0],
             (_, "aluminium") => [168.0, 190.0, 206.0],
@@ -2753,7 +2754,7 @@ mod tests {
                 let bolts: Vec<&PartSolid> = rest.iter().filter(|p| p.class == BOLT).collect();
                 for (i, bolt) in bolts.iter().enumerate() {
                     let (lo, hi) = bolt.solid.bounds();
-                    for other in parts.iter().filter(|o| !std::ptr::eq(*o, *bolt) && o.material.as_deref() != Some("concrete") && o.material.as_deref() != Some("grout")).filter(|o| o.class != BOLT || !bolts[..i].iter().any(|b| std::ptr::eq(*b, *o))) {
+                    for other in parts.iter().filter(|o| !std::ptr::eq(*o, *bolt) && !matches!(o.material.as_deref(), Some("concrete" | "grout" | crate::precast::IN_SITU))).filter(|o| o.class != BOLT || !bolts[..i].iter().any(|b| std::ptr::eq(*b, *o))) {
                         let (a, b) = other.solid.bounds();
                         if (a - hi).max(lo - b).max_element() > -1e-6 {
                             continue;

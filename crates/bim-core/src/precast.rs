@@ -25,6 +25,8 @@ use glam::{DVec2, DVec3};
 use std::borrow::Cow;
 
 pub(crate) const PART: &str = "IfcBuildingElementPart";
+/// What the recesses and the strips between precast parts are filled with on site.
+pub(crate) const IN_SITU: &str = "in-situ-concrete";
 const PLATE: &str = "IfcPlate";
 /// How far apart two faces may be to be joined.
 const REACH: f64 = 0.1;
@@ -441,7 +443,7 @@ impl Make<'_> {
                 tee(slab, -mid)
             };
             let solid = Self::flat(round(fill), top - deep, top)?;
-            self.part(PART, "concrete", solid);
+            self.part(PART, IN_SITU, solid);
             // the stirrups in the neck, round the bars in the heads (or in the edge beside)
             let (hi, lo) = (top - cover - d / 2.0, top - deep + cover + d / 2.0);
             let far = mid + reach - cover - d / 2.0;
@@ -511,13 +513,13 @@ impl Make<'_> {
             let (x0, x1) = (x - wide / 2.0, x + wide / 2.0);
             self.r.removals.push((1, Self::flat(rect(x0, -long, x1, PAST), top - deep, top + PAST)?));
             let fill = Self::flat(rect(x0, -long, x1, 0.0), top - deep, top)?;
-            self.part(PART, "concrete", fill);
+            self.part(PART, IN_SITU, fill);
             let p = |y: f64, z: f64| s.point(from + x, y).extend(z);
             let (hi, back) = (top - cover - d / 2.0, -long + cover);
             if decks.len() > 1 {
                 self.r.removals.push((2, Self::flat(rect(x0, strip - PAST, x1, strip + long), top - deep, top + PAST)?));
                 let fill = Self::flat(rect(x0, strip, x1, strip + long), top - deep, top)?;
-                self.part(PART, "concrete", fill);
+                self.part(PART, IN_SITU, fill);
                 self.steel(&[p(back, hi), p(strip + long - cover, hi)], d, false)?;
             } else if strip > cover + d + 0.02 {
                 // hooked down behind the bars of the strip
@@ -529,7 +531,7 @@ impl Make<'_> {
         }
         if strip > 0.01 {
             let fill = Self::flat(rect(0.0, 0.0, to - from, strip), support.top, top)?;
-            self.part(PART, "concrete", fill);
+            self.part(PART, IN_SITU, fill);
             let ring_d = self.get(P::Ring);
             if ring_d > 0.0 && strip > 2.0 * cover + ring_d {
                 // the tie along the edge: a bar up, one halfway and one down
@@ -572,7 +574,7 @@ impl Make<'_> {
                     let shape = |past: f64| Block::new(vec![plank.at(l, back), plank.at(r, back), plank.at(r, er + out * past), plank.at(l, el + out * past)], 0.0, 1.0).outline;
                     self.r.removals.push((0, Self::flat(shape(PAST), top - deep, top + PAST)?));
                     let fill = Self::flat(shape(0.0), top - deep, top)?;
-                    self.part(PART, "concrete", fill);
+                    self.part(PART, IN_SITU, fill);
                     let (hi, lo) = (top - cover - d / 2.0, top - deep + cover + d / 2.0);
                     let tip = (el + er) / 2.0 + out * (over - cover - d / 2.0);
                     let mut path = vec![plank.at(u, back + out * cover).extend(hi), plank.at(u, tip).extend(hi)];

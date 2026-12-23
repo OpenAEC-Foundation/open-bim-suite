@@ -397,14 +397,18 @@ impl App {
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
         // the modelled elements hidden in the view: their bars are too
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
+        // (of what kinds of elements the layer with their bars is off)
+        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)).map(|(l, _)| crate::app::layer_group(&l.name).0);
+        let kinds: Vec<&str> = switched(false).flatten().filter_map(|group| group.rsplit(" / ").next()).collect();
         let without = |app: &App| -> std::collections::HashSet<u64> {
+            let of_kinds = app.modeller.model.iter().filter(|e| !kinds.is_empty() && kinds.contains(&e.class())).map(|e| e.id.0);
             app.document.view_hidden(path).into_iter().flat_map(|h| h.iter()).filter_map(|k| match k {
                 crate::units::UnitKey::Element(k) if k.model == slot => Some(k.source),
                 _ => None,
-            }).collect()
+            }).chain(of_kinds).collect()
         };
-        // (the bars' layer switched off in the view: no signs of them)
-        let off = model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS));
+        // (every layer with bars switched off in the view: no signs of them)
+        let off = switched(false).next().is_some() && switched(true).next().is_none();
         let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
         let signs = match &kind {
             _ if off => Default::default(),

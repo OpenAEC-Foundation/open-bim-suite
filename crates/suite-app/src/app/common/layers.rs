@@ -112,8 +112,10 @@ impl App {
         if data["legend"].is_object() || data["schedule"].is_object() { return vec![false;model.layers.len()]; }
         let own = self.document.view_layers(path);
         model.layers.iter().map(|l| {
-            // a layer of parts without a switch of its own follows that of what they are parts of
-            let whole = layer_group(&l.name).0;
+            // a layer of parts without a switch of its own follows that of what they are parts of;
+            // bars that of all reinforcement, so they still show with the concrete off
+            let bars = bim_core::reinforcement::BAR_CLASS;
+            let whole = layer_group(&l.name).0.map(|group| if l.name.ends_with(bars) { bars } else { group });
             for name in std::iter::once(l.name.as_str()).chain(whole) {
                 // A linked layer may acquire another filename prefix after Save As.
                 let mut key = name;

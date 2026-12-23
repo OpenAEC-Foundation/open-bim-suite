@@ -160,18 +160,12 @@ fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> 
         found.extend(of(e).into_iter().map(|(at, sizes, turned)| (type_id.clone(), Plank { floor: e.id, mark: 0, at, sizes, turned })));
     }
     found.sort_by(|a, b| b.1.at.y.total_cmp(&a.1.at.y).then(a.1.at.x.total_cmp(&b.1.at.x)));
-    let mut marks: Vec<(String, [i64; 3])> = Vec::new();
+    let mut marks: std::collections::HashMap<(String, [i64; 3]), usize> = Default::default();
     found
         .into_iter()
         .map(|(type_id, mut plank)| {
-            let key = (type_id, plank.sizes);
-            plank.mark = match marks.iter().position(|m| *m == key) {
-                Some(k) => k + 1,
-                None => {
-                    marks.push(key);
-                    marks.len()
-                }
-            };
+            let next = marks.len() + 1;
+            plank.mark = *marks.entry((type_id, plank.sizes)).or_insert(next);
             plank
         })
         .collect()
@@ -352,18 +346,22 @@ pub impl crate::app::App {
         let words = if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words };
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
+        // (a type is numbered among all of its group: named once, not for every mark)
+        let mut names: std::collections::HashMap<&str, String> = Default::default();
         for level in self.document.levels() {
             let planks = marked_planks(&self.modeller.model, &level.path, |e| kept_planks(&self.modeller.kept.shown, &self.modeller.model, &self.library, e));
             // what was kept is what making them now gives
             if suite_app::testing::active() {
                 assert!(planks == self::planks(&self.modeller.model, &self.library, &level.path), "the planks listed are not those of the model");
             }
-            let marks = planks.iter().map(|p| p.mark).max().unwrap_or(0);
-            for mark in 1..=marks {
-                let same: Vec<&Plank> = planks.iter().filter(|p| p.mark == mark).collect();
+            let mut by_mark: std::collections::BTreeMap<_, Vec<&Plank>> = Default::default();
+            for p in &planks {
+                by_mark.entry(p.mark).or_default().push(p);
+            }
+            for (mark, same) in by_mark {
                 let Some(first) = same.first() else { continue };
                 let kind = self.modeller.model.get(first.floor).and_then(|e| match &e.shape {
-                    Shape::System(s) => s.system_type.as_ref().map(|t| self.library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone())),
+                    Shape::System(s) => s.system_type.as_ref().map(|t| names.entry(&t.id).or_insert_with(|| self.library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone())).clone()),
                     _ => None,
                 });
                 let cells = [level.name.clone(), format!("P{mark}"), kind.unwrap_or_default(), first.sizes[0].to_string(), first.sizes[1].to_string(), first.sizes[2].to_string(), same.len().to_string()];
