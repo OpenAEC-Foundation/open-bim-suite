@@ -319,6 +319,12 @@ pub impl App {
         if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
+        // a tool on: its sizes and settings, right under its type and before those of the view
+        if let Some(rows) = self.placement_bar(p, l) {
+            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
+            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
+        }
+        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
@@ -384,12 +390,6 @@ pub impl App {
         if let Some(rows) = self.turn_options(p, l) {
             content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
         }
-        // a tool on: its type and sizes
-        if let Some(rows) = self.placement_bar(p, l) {
-            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
-            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
-        }
-        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
         // the connectors to pick from
         if let Some(rows) = self.connector_list(p, l) {
             content = content.push(section(l.text("Verbinding kiezen", "Pick a connector"))).push(rows).push(rule::horizontal(1));

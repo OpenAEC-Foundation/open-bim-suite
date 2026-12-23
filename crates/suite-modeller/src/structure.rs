@@ -392,6 +392,28 @@ pub impl crate::app::App {
         if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words }
     }
 
+    /// The bolt schedule, made again from the model: a row for the equal bolts of all its
+    /// connections, with their nuts, washers and weight. A click on a row selects the connections
+    /// they are in. It comes with the first bolt and stays, empty, when the last one goes.
+    fn list_bolts(&mut self) {
+        let l = crate::app::widgets::standalone_language();
+        let alone = self.models.len() <= 1;
+        let kept = &self.modeller.kept.shown;
+        let of = self.modeller.model.iter().filter_map(|e| Some((e.id.0, kept.get(&e.id)?.as_ref()?.first()?.bolts.as_slice())));
+        let rows: Vec<_> = tables::bolt_rows(of, l)
+            .into_iter()
+            .map(|(cells, elements)| crate::model::ScheduleRow { cells: cells.into_iter().map(Some).collect(), elements: if alone { elements } else { Vec::new() }, ..Default::default() })
+            .collect();
+        let name = l.text("Boutenstaat", "Bolt schedule").to_string();
+        let named = std::mem::replace(&mut self.modeller.bolt_schedule, name.clone());
+        let schedule = crate::model::Schedule { name: name.clone(), title: name, columns: tables::bolt_columns(l).map(str::to_string).to_vec(), rows, computed: true };
+        match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {
+            Some(listed) => *listed = schedule,
+            None if !schedule.rows.is_empty() => self.schedules.push(schedule),
+            None => self.modeller.bolt_schedule = named,
+        }
+    }
+
     /// The bar schedule (the bending schedule), made again from the model: a row for the top
     /// bars, the bottom bars and the stirrups of every reinforced member and for the equal bars
     /// of every net of a slab or a wall, marked 1, 2, 3 … through the project, with their shape

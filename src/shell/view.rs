@@ -381,7 +381,7 @@ impl Studio {
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
                 (l.text("Verbinding", "Connection"), vec![large("model.connector"), large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
-                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in"), large("model.void")]),
+                (l.text("Puntvormig", "Point"), vec![large("model.point"), large("model.cast-in"), large("model.void"), large("model.recess")]),
                 // what the building is set out on: its grid lines and its levels
                 (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
                 (l.text("Nummering", "Numbering"), vec![large("model.number")]),
@@ -1019,7 +1019,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), self.kept(move || Self::pane(self.app.explorer_body(palette(look), l)))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), self.kept_pane(move || Self::pane(self.app.explorer_body(palette(look), l)))),
         }
     }
 
@@ -1048,9 +1048,9 @@ impl Studio {
             .into();
         }
         if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
-            return self.kept(move || Self::pane(app.properties_body_for(p, l, geo)));
+            return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo)));
         }
-        self.kept(move || column![
+        self.kept_pane(move || column![
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),
@@ -1063,6 +1063,12 @@ impl Studio {
     /// of a large model takes longer to make than the model takes to draw.
     fn kept<'a>(&self, make: impl Fn() -> Element<'static, Msg> + 'a) -> Element<'a, Msg> {
         iced::widget::lazy(self.panels_made, move |_| make()).into()
+    }
+
+    /// As [`Self::kept`], for what fills a side panel: what is kept does not say that it fills its
+    /// place, and a pane parted in shares would become as long as all it holds.
+    fn kept_pane<'a>(&self, make: impl Fn() -> Element<'static, Msg> + 'a) -> Element<'a, Msg> {
+        container(self.kept(make)).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {

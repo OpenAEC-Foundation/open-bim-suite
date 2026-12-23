@@ -73,10 +73,13 @@ pub impl App {
             return true;
         }
         // a cast-in item aims at the face of the wall or slab under the cursor
-        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) {
+        if let Some((tool, _)) = self.modeller.tool.filter(|t| t.0.on_face()) {
             self.modeller.snap_mark = None;
             self.modeller.aim = None;
-            self.modeller.cursor = self.cast_in_hit(x, y, width, height).map(|h| h.point);
+            let hit = self.cast_in_hit(x, y, width, height);
+            self.modeller.cursor = hit.map(|h| h.point);
+            // a recess is shown where it would come, at the edge it opens at
+            self.modeller.recess = hit.filter(|_| tool == ModelTool::Recess).and_then(|h| self.recess_on(&h).ok()).map(Box::new);
             return true;
         }
         if let Some(p) = self.origin_corner(x, y, width, height) {
@@ -107,7 +110,7 @@ pub impl App {
 
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
-        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && *t != ModelTool::CastIn)?;
+        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && !t.on_face())?;
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;
@@ -202,6 +205,13 @@ pub impl App {
         let mut faces = Vec::new();
         if let Some(aim) = &self.modeller.aim {
             faces = aim.faces();
+        }
+        if let Some(recess) = self.modeller.recess.as_deref().filter(|_| self.modeller.tool.is_some_and(|t| t.0 == ModelTool::Recess)) {
+            let grid = self.modeller.model.grid;
+            let mut alone = bim_core::Model::new(grid);
+            if let Ok(parts) = alone.add(recess.clone()).and_then(|id| alone.evaluate(id)) {
+                parts.iter().for_each(|part| faces.extend(part_faces(&grid, part)));
+            }
         }
         if let Some(shape) = self.placing() {
             let grid = self.modeller.model.grid;

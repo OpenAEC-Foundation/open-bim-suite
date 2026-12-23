@@ -8,12 +8,14 @@
 //! [`finish`] then makes a member's body: its profile swept between its trims, with its additions
 //! united and its removals taken out.
 
+use crate::bolt;
 use crate::boolean::{boolean, BooleanOp};
 use crate::element::{linear_axes, LinearDef, PartSolid};
 use crate::model::JOIN_TOLERANCE;
 use crate::profile::Profile;
 use crate::solid::{Axes, Face, Plane, Solid};
 use crate::Refusal;
+use bim_library::bolt::{Bolt, Grade};
 use bim_library::meeting::Meeting;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -336,6 +338,32 @@ pub struct JoinResult {
     pub additions: Vec<(usize, Solid)>,
     /// The join's own parts (plates, bolts, welds).
     pub parts: Vec<PartSolid>,
+    /// Its bolts and anchors, for a schedule of them.
+    pub bolts: Vec<Bolt>,
+}
+
+impl JoinResult {
+    /// Adds `bolt`, holding what is between `from` and `to` along `dir` through `at`.
+    pub(crate) fn fasten(&mut self, bolt: Bolt, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        self.parts.push(bolt::part(&bolt, at, dir, from, to)?);
+        self.bolts.push(bolt);
+        Ok(())
+    }
+
+    /// A bolt of diameter `d` through what is between `from` and `to`, of the usual class; a
+    /// plain rod for a diameter no bolt has.
+    fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        match Bolt::for_grip(d, to - from, Grade::default(), (true, true), None) {
+            Some(bolt) => self.fasten(bolt, at, dir, from, to),
+            None => self.rod(d, at, dir, from - BOLT_OUT, to + BOLT_OUT),
+        }
+    }
+
+    fn rod(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        let axes = Axes::new(at + dir * from, dir.any_orthonormal_vector(), dir)?;
+        self.parts.push(PartSolid { class: bolt::CLASS, solid: Solid::extrude(&Profile::circle(d)?, &axes, to - from)?, material: Some(STEEL.to_string()) });
+        Ok(())
+    }
 }
 
 /// What a join of `kind` does to `members`, all in one frame. A mitre and a butt take two
@@ -446,12 +474,20 @@ fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut Joi
     let body = Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?;
     result.parts.push(PartSolid { class: "IfcPlate", solid: body, material: steel() });
     // the bolts, through the plate and into the first member, which gets their holes
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = face.point + u * c.x + v * c.y;
         let into = Axes::new(at - n * BOLT_IN, u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &into, BOLT_IN + plate.thickness + BOLT_OUT)?, material: steel() });
+        // through a flange or a wall, or a hand deep into a solid member
+        let grip = crate::connector::steel_under(first, at, n);
+        if grip > 0.0 && grip < BOLT_IN - 0.005 {
+            result.bolted(plate.bolt, at, n, -grip, plate.thickness)?;
+        } else {
+            match bolt::ending(plate.bolt, BOLT_IN, plate.thickness, Grade::default(), true) {
+                Some(b) => result.fasten(b, at, n, -BOLT_IN, plate.thickness)?,
+                None => result.rod(plate.bolt, at, n, -BOLT_IN, plate.thickness + BOLT_OUT)?,
+            }
+        }
         result.removals.push((0, Solid::extrude(&hole, &into, BOLT_IN + 0.005)?));
     }
     // the welds that hold the second on the plate
@@ -521,12 +557,10 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
     // the bolts: through the web and the plate, their heads and nuts past both
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = axes.point(c);
-        let through = Axes::new(at - across * (2.0 * web + BOLT_OUT), n, across)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * web + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        result.bolted(plate.bolt, at, across, -2.0 * web, plate.thickness)?;
         let drilled = Axes::new(at - across * (2.0 * web + 0.005), n, across)?;
         result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * web + 0.01)?));
     }
@@ -602,12 +636,10 @@ fn gusset(first: &Member, second: &Member, plate: &Gusset, result: &mut JoinResu
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
     // the bolts: through the brace's web (or the whole of a hollow brace) and the plate
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = axes.point(c);
-        let through = Axes::new(at - w * (2.0 * side + BOLT_OUT), into, w)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * side + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        result.bolted(plate.bolt, at, w, -2.0 * side, plate.thickness)?;
         let drilled = Axes::new(at - w * (2.0 * side + 0.005), into, w)?;
         result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * side + 0.01)?));
     }
@@ -752,11 +784,8 @@ fn splice(first: &Member, second: &Member, plate: &EndPlate, result: &mut JoinRe
     for from in [p - n * plate.thickness, p] {
         result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&outline, &Axes::new(from, u, n)?, plate.thickness)?, material: steel() });
     }
-    let bolt = Profile::circle(plate.bolt)?;
     for c in spots {
-        let at = p + u * c.x + v * c.y;
-        let through = Axes::new(at - n * (plate.thickness + BOLT_OUT), u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * (plate.thickness + BOLT_OUT))?, material: steel() });
+        result.bolted(plate.bolt, p + u * c.x + v * c.y, n, -plate.thickness, plate.thickness)?;
     }
     // each member welded to its own plate
     let (at, into) = axis_on(first, e0, p - n * plate.thickness, n);
@@ -802,11 +831,12 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline.clone(), holes)?, &Axes::new(foot + n * plate.grout, u, n)?, plate.thickness)?, material: steel() });
     result.parts.push(PartSolid { class: "IfcBuildingElementPart", solid: Solid::extrude(&Profile::new(outline, Vec::new())?, &Axes::new(foot, u, n)?, plate.grout)?, material: Some(GROUT.to_string()) });
-    let anchor = Profile::circle(plate.bolt)?;
     for c in spots {
         let at = foot + u * c.x + v * c.y;
-        let through = Axes::new(at - n * plate.length, u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&anchor, &through, plate.length + lift + BOLT_OUT)?, material: steel() });
+        match bolt::anchor(plate.bolt, plate.length, lift, Grade::default(), true) {
+            Some(b) => result.fasten(b, at, n, -plate.length, lift)?,
+            None => result.rod(plate.bolt, at, n, -plate.length, lift + BOLT_OUT)?,
+        }
     }
     // the column welded to its plate
     let (at, into) = axis_on(second, which, foot + n * lift, n);
@@ -1291,7 +1321,9 @@ mod tests {
         // the bolts go through both plates, past the profile's height
         let bolt = r.parts.iter().find(|p| p.class == "IfcMechanicalFastener").unwrap();
         let (lo, hi) = bolt.solid.bounds();
-        assert!((lo.x - (4.0 - 0.04)).abs() < 1e-9 && (hi.x - 4.04).abs() < 1e-9, "{lo} {hi}");
+        // M20 × 60: 30 of plates, two washers, a nut and a thread; its head past the second plate
+        assert!((lo.x - (4.018 - 0.06)).abs() < 1e-9 && (hi.x - 4.0305).abs() < 1e-9, "{lo} {hi}");
+        assert_eq!(r.bolts.iter().map(Bolt::name).collect::<Vec<_>>(), ["M20 × 60"; 4]);
         assert!(lo.z.abs().min(hi.z.abs()) > 0.2, "outside the profile: {lo} {hi}");
         assert!(r.removals.is_empty());
         // members at an angle, or apart, are no splice
@@ -1317,9 +1349,10 @@ mod tests {
             assert!((r.parts[0].solid.volume() - (0.36 * 0.36 - 4.0 * hole) * 0.02).abs() < 1e-12);
             assert!((r.parts[1].solid.volume() - 0.36 * 0.36 * 0.03).abs() < 1e-12);
             assert_eq!(r.parts[1].material.as_deref(), Some(GROUT));
-            // an anchor: 400 into what is below, through grout and plate, 25 past for its nut
+            // an anchor M24 × 480: 400 into what is below, through grout and plate, with a washer,
+            // its nut and a thread past that
             let (lo, hi) = r.parts[2].solid.bounds();
-            assert!((lo.z - (top - 0.4)).abs() < 1e-9 && (hi.z - (top + 0.075)).abs() < 1e-9, "{lo} {hi}");
+            assert!((lo.z - (top - 0.4015)).abs() < 1e-9 && (hi.z - (top + 0.0785)).abs() < 1e-9, "{lo} {hi}");
             assert!(r.removals.is_empty() && r.additions.is_empty());
         };
         // on a pile in one line with it

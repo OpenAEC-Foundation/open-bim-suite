@@ -13,6 +13,7 @@
 //!
 //! The sizes are a detailer's starting sizes, not a checked structural design.
 
+use crate::bolt::Size;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -131,6 +132,8 @@ pub enum Unit {
     Count,
     /// 0 or 1.
     Switch,
+    /// One of [`Param::choices`], by its number.
+    Choice,
 }
 
 macro_rules! params {
@@ -169,6 +172,9 @@ params! {
     Columns "columns" Count "Bouten in de breedte" "Bolts across",
     Bolt "bolt" Length "Boutdiameter" "Bolt diameter",
     Hole "hole" Length "Gatdiameter" "Hole diameter",
+    BoltGrade "bolt_grade" Choice "Boutklasse" "Bolt class",
+    Washers "washers" Choice "Ringen" "Washers",
+    BoltTurn "bolt_turn" Switch "Kop aan de andere kant" "Head on the other side",
     Pitch "pitch" Length "Hart op hart" "Pitch",
     Edge "edge" Length "Randafstand" "Edge distance",
     Gauge "gauge" Length "Boutmaat in de breedte" "Gauge",
@@ -183,6 +189,9 @@ params! {
     Doubler "doubler" Length "Lijfplaat" "Web doubler",
     Ribs "ribs" Count "Ribben (paren)" "Ribs (pairs)",
     RibHeight "rib_height" Length "Ribhoogte" "Rib height",
+    PlateRibs "plate_ribs" Count "Ribben op de kopplaat (0, 1, 2)" "Ribs on the end plate (0, 1, 2)",
+    RibLength "rib_length" Length "Riblengte (0 = onder 30°)" "Rib length (0 = at 30°)",
+    RibThickness "rib_thickness" Length "Ribdikte (0 = als het lijf)" "Rib thickness (0 = as the web)",
     Flanges "flanges" Count "Flensplaten (0, 1, 2)" "Flange plates (0, 1, 2)",
     BraceBolts "brace_bolts" Count "Bouten per schoor" "Bolts per brace",
     Slotted "slotted" Switch "Plaat in een zaagsnede" "Plate in a slot",
@@ -218,6 +227,26 @@ params! {
     Duct "duct" Length "Gainediameter" "Duct diameter",
     Inset "inset" Length "Hart uit de buitenkant" "Centre from the outside",
     Flip "flip" Switch "Andere zijde" "Other side",
+}
+
+impl Param {
+    /// What there is to pick from, in Dutch and in English: the value is the number in this list.
+    /// Empty for a size that is typed.
+    pub fn choices(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Param::BoltGrade => &[
+                ("8.8", "8.8"),
+                ("4.6", "4.6"),
+                ("5.6", "5.6"),
+                ("10.9", "10.9"),
+                ("10.9 HV, voorgespannen", "10.9 HV, preloaded"),
+                ("Roestvast A2-70", "Stainless A2-70"),
+                ("Roestvast A4-80", "Stainless A4-80"),
+            ],
+            Param::Washers => &[("Onder kop en moer", "Under head and nut"), ("Alleen onder de moer", "Under the nut only"), ("Geen", "None")],
+            _ => &[],
+        }
+    }
 }
 
 /// A connector: its form, what it is made for and its sizes.
@@ -308,13 +337,13 @@ impl Form {
     fn sizes(self) -> &'static [Param] {
         use Param::*;
         match self {
-            Form::EndPlate => &[Thickness, Top, Bottom, Side, Rows, Columns, Gauge, Bolt, Hole, Weld, Haunch, HaunchDepth, HaunchBoth, Stiffeners, Doubler],
+            Form::EndPlate => &[Thickness, Top, Bottom, Side, Rows, Columns, Gauge, Bolt, Hole, Weld, PlateRibs, RibLength, RibThickness, Haunch, HaunchDepth, HaunchBoth, Stiffeners, Doubler],
             Form::FinPlate => &[Thickness, Rows, Columns, Pitch, Edge, Gap, Bolt, Hole, Sides, Weld, Stiffeners],
             Form::Cleats => &[Thickness, Leg, Rows, Pitch, Edge, Gap, Bolt, Hole, Sides],
             Form::Seat => &[Thickness, Leg, Edge, Gauge, Gap, Bolt, Hole, Sides, Ribs, Stiffeners],
             Form::Welded => &[Weld, Haunch, HaunchDepth, HaunchBoth, Stiffeners, Doubler, Thickness],
             Form::Gusset => &[Thickness, BraceBolts, Pitch, Edge, Gap, Bolt, Hole, Sides, Slotted, Corner, Weld],
-            Form::Splice => &[Thickness, Top, Bottom, Side, Rows, Columns, Gauge, Bolt, Hole, Weld, Round],
+            Form::Splice => &[Thickness, Top, Bottom, Side, Rows, Columns, Gauge, Bolt, Hole, Weld, PlateRibs, RibLength, RibThickness, Round],
             Form::Cover => &[Thickness, Rows, Columns, Pitch, Edge, Gap, Bolt, Hole, Sides, Flanges, Gauge],
             Form::Node => &[Thickness, Rows, Pitch, Edge, Gap, Bolt, Hole, Sides, Slotted],
             Form::Foot => &[Thickness, Top, Side, Rows, Columns, Gauge, Bolt, Hole, Length, Grout, Weld, Ribs, RibHeight, Key, Round, Slotted, Height, BraceBolts, Gap, AtStart],
@@ -383,13 +412,17 @@ impl Joint {
     pub fn typed(self, p: Param, shown: f64) -> Option<Self> {
         let value = match p.unit() {
             Unit::Length => shown / 1000.0,
-            Unit::Count if shown.fract() != 0.0 => return None,
+            Unit::Count | Unit::Choice if shown.fract() != 0.0 => return None,
             _ => shown,
         };
-        // a hole follows its bolt: as much wider as it was
+        // a hole follows its bolt: with the usual clearance if it had that, else as much wider
+        // as it was
         let mut set = self.with(p, value);
-        if p == Param::Bolt && self.get(Param::Hole) > 0.0 {
-            set = set.with(Param::Hole, value + (self.get(Param::Hole) - self.get(Param::Bolt)).max(0.0));
+        let (bolt, hole) = (self.get(Param::Bolt), self.get(Param::Hole));
+        if p == Param::Bolt && hole > 0.0 {
+            let usual = |d: f64| self.bolted() && Size::of(d).is_some();
+            let wider = if usual(bolt) && usual(value) && (hole - Size::hole(bolt)).abs() < 1e-6 { Size::hole(value) - value } else { (hole - bolt).max(0.0) };
+            set = set.with(Param::Hole, value + wider);
         }
         set.check().is_ok().then_some(set)
     }
@@ -400,6 +433,22 @@ impl Joint {
         if p.unit() == Unit::Length { (v * 1e5).round() / 100.0 } else { v }
     }
 
+    /// Whether it has bolts with a nut and washers, of a metric size and a class; not dowels,
+    /// screws or bars.
+    pub fn bolted(&self) -> bool {
+        match self.form {
+            Form::EndPlate | Form::FinPlate | Form::Cleats | Form::Seat | Form::Gusset | Form::Splice | Form::Cover | Form::Node | Form::Foot => true,
+            Form::Head | Form::Lap => self.of != Material::Precast,
+            Form::Step => self.get(Param::Bolt) > 0.0,
+            _ => false,
+        }
+    }
+
+    /// Whether its bolts can be a preloaded set: one is not made in every size, nor as an anchor.
+    pub fn preloadable(&self) -> bool {
+        self.form != Form::Foot && Size::of(self.get(Param::Bolt)).is_some_and(|s| s.preloaded.is_some())
+    }
+
     /// The sizes that say something for it, in the order a pane shows them.
     pub fn params(&self) -> Vec<Param> {
         let mut all = self.form.sizes().to_vec();
@@ -407,6 +456,18 @@ impl Joint {
         if self.form == Form::Lap {
             let timber = [Param::Length, Param::Tapered, Param::Rows, Param::Bolt, Param::Hole];
             all.retain(|p| if self.of == Material::Precast { *p != Param::Tapered } else { timber.contains(p) });
+        }
+        // what bolt it is, after its size; an anchor has no head to turn, and on timber the
+        // washers are what they must be
+        if self.bolted() {
+            let after = all.iter().position(|p| *p == Param::Hole).or(all.iter().position(|p| *p == Param::Bolt)).map_or(all.len(), |k| k + 1);
+            let more: &[Param] = match self.form {
+                Form::Step => &[Param::BoltGrade],
+                Form::Lap => &[Param::BoltGrade, Param::BoltTurn],
+                Form::Foot => &[Param::BoltGrade, Param::Washers],
+                _ => &[Param::BoltGrade, Param::Washers, Param::BoltTurn],
+            };
+            all.splice(after..after, more.iter().copied());
         }
         // a brace beside the beams of a joint: its bolts on its own gusset
         if self.members > 2 && matches!(self.form, Form::EndPlate | Form::FinPlate | Form::Cleats | Form::Welded) {
@@ -432,6 +493,7 @@ impl Joint {
                 Unit::Count if matches!(p, Number | Seam) => 60.0,
                 Unit::Count => 12.0,
                 Unit::Switch => 1.0,
+                Unit::Choice => p.choices().len() as f64 - 1.0,
             };
             if !v.is_finite() || v < least || v > most {
                 return Err("a size out of range");
@@ -442,6 +504,9 @@ impl Joint {
         }
         if self.get(Bolt) != 0.0 && !(0.002..=0.064).contains(&self.get(Bolt)) {
             return Err("bolts between 2 and 64 mm");
+        }
+        if self.bolted() && self.get(Bolt) > 0.0 && self.get(BoltGrade) == crate::bolt::Grade::Hv.code() && !self.preloadable() {
+            return Err("a preloaded set in a size it is made in");
         }
         if self.get(Hole) > 0.0 && self.get(Hole) < self.get(Bolt) - 1e-9 {
             return Err("holes no smaller than the bolts");
@@ -529,10 +594,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn the_catalogue_has_a_hundred_of_steel_twenty_of_timber_and_twenty_three_precast() {
+    fn the_catalogue_has_a_hundred_and_ten_of_steel_twenty_of_timber_and_twenty_three_precast() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (100, 20, 23));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 20, 23));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");
@@ -562,6 +627,23 @@ mod tests {
         assert_eq!((thick.get(Param::Thickness), thick.shown(Param::Thickness)), (0.02, 20.0));
         let m24 = joint.typed(Param::Bolt, 24.0).unwrap();
         assert!((m24.get(Param::Hole) - 0.026).abs() < 1e-12);
+        // of a larger one the hole has more clearance, as EN 1090-2 says; an anchor keeps its own
+        assert!((joint.typed(Param::Bolt, 30.0).unwrap().get(Param::Hole) - 0.033).abs() < 1e-12);
+        let foot = Joint::new(Form::Foot, Place::Base, 1, Material::Steel);
+        assert!((foot.typed(Param::Bolt, 30.0).unwrap().get(Param::Hole) - 0.036).abs() < 1e-12);
+        // a class is picked by its number, and there are as many as the bolts know
+        assert_eq!(Param::BoltGrade.choices().len(), crate::bolt::Grade::ALL.len());
+        for grade in crate::bolt::Grade::ALL {
+            assert!(Param::BoltGrade.choices()[grade.code() as usize].1.contains(grade.name()), "{}", grade.name());
+            assert_eq!(joint.typed(Param::BoltGrade, grade.code()).unwrap().get(Param::BoltGrade), grade.code());
+        }
+        // a preloaded set is made from M12 to M36, not in every size, and not as an anchor
+        let hv = joint.typed(Param::BoltGrade, crate::bolt::Grade::Hv.code()).unwrap();
+        assert!(hv.typed(Param::Bolt, 24.0).is_some() && hv.typed(Param::Bolt, 10.0).is_none() && hv.typed(Param::Bolt, 18.0).is_none());
+        assert!(joint.typed(Param::Bolt, 10.0).unwrap().typed(Param::BoltGrade, crate::bolt::Grade::Hv.code()).is_none());
+        assert!(foot.typed(Param::BoltGrade, crate::bolt::Grade::Hv.code()).is_none());
+        assert!(joint.typed(Param::BoltGrade, 7.0).is_none() && joint.typed(Param::BoltGrade, 0.5).is_none());
+        assert!(joint.params().contains(&Param::BoltGrade) && !Joint::new(Form::Screws, Place::BeamToBeam, 2, Material::Timber).params().contains(&Param::BoltGrade));
         assert!(joint.typed(Param::Rows, 2.5).is_none() && joint.typed(Param::Thickness, 500.0).is_none() && joint.typed(Param::Weld, -1.0).is_none());
         // read back from a file as it was, the sizes under their keys
         let text = serde_json::to_string(&m24).unwrap();

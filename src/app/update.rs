@@ -8,14 +8,18 @@ pub impl App {
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
+        let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
         let switches = shown.then(|| self.models.iter().map(|m| m.visible).collect::<Vec<_>>());
-        // typing in one field of a Library editor is one step to take back
+        // typing in one field of a Library editor or of an element is one step to take back
+        self.look_at_typing(&message);
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         self.remember_command(&message);
+        steps.done("before");
         let task = self.handle(message);
+        steps.done("the message");
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
@@ -36,12 +40,17 @@ pub impl App {
         if shown {
             self.keep_view_layers();
         }
+        steps.done("views");
         // a step that changed the modelled elements can be taken back
         self.keep_model_history();
+        steps.done("history");
         self.keep_views_in_3d();
         let faces = self.keep_cut_faces();
+        steps.done("cut faces");
         self.follow_selection();
+        steps.done("selection");
         self.refresh_numbering();
+        steps.done("numbering");
         // the view in its tab is cut, to show its cut faces in their hatch
         if let Some(view) = self.shown_view().filter(|v| !self.cuts.contains_key(*v)).map(str::to_string) {
             self.cut_view(&view);
@@ -50,7 +59,9 @@ pub impl App {
         if let Some(sheet) = self.active_doc_sheet.as_ref().map(|s| s.to_string()) {
             self.cut_placed_plans(&sheet);
         }
+        steps.done("cut views");
         self.refresh_hover();
+        steps.done("hover");
         // the structural hover goes when the camera moves (it no longer lies under the cursor) and
         // while measuring or placing a section plane
         if self.structural.note_camera(self.camera) || self.measure.tool.is_some() || self.plane_picking {

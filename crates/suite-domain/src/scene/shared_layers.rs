@@ -35,6 +35,23 @@ impl SharedLayer {
     }
 }
 
+/// A layer made ready for a scene once: every element has vertices of its own and a layer too large
+/// for a buffer is split. A copy shares it, so a scene that takes it over again after a change
+/// elsewhere holds the very same geometry, and what was derived from it stays.
+#[derive(Debug, Clone, Default)]
+pub struct Ready(pub(super) Vec<SharedLayer>);
+
+impl Ready {
+    /// The layers it is in the scene.
+    pub fn layers(&self) -> impl Iterator<Item = &Layer> {
+        self.0.iter().map(|l| l.data.as_ref())
+    }
+    /// Whether `other` holds the same geometry, not a copy of it.
+    pub fn same(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| Arc::ptr_eq(&a.data, &b.data))
+    }
+}
+
 impl Layers {
     pub fn push(&mut self, layer: Layer) {
         self.0.push(layer.into());

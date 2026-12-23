@@ -58,7 +58,7 @@ impl Loader for IfcxLoader {
             read_with_imports(source, &mut files, &mut seen, 0)?;
         }
         progress.set(Phase::Convert);
-        convert(&files)
+        convert(files)
     }
 }
 
@@ -645,13 +645,13 @@ impl Scene {
 }
 
 /// Composes the files (the later stronger) and draws the tree.
-fn convert(files: &[Read]) -> Result<Loaded, String> {
+fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     let mut flat: HashMap<String, Flat> = HashMap::new();
     // roots: top-level paths that no node holds or inherits; also not a child a stronger layer
     // took out (that one is gone, not a root of its own)
     let mut used = HashSet::new();
-    for read in files {
-        for node in &read.file.data {
+    for read in &mut files {
+        for node in &mut read.file.data {
             let targets = node.children.values().flatten();
             let targets = targets.chain(node.inherits.values().flatten());
             used.extend(targets.map(|t| head(t).to_string()));
@@ -665,8 +665,10 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
                     None => entry.inherits.remove(name),
                 };
             }
-            for (key, value) in &node.attributes {
-                entry.attributes.insert(key.clone(), Rc::new(value.clone()));
+            // (moved, not copied: the meshes are most of a file; the drawings are read again below)
+            for (key, value) in &mut node.attributes {
+                let value = if key.starts_with("o3v::") { value.clone() } else { value.take() };
+                entry.attributes.insert(key.clone(), Rc::new(value));
             }
         }
     }
@@ -745,7 +747,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     // the library a modelled project's file holds: its materials and types come back under their
     // own key, before the elements made of them
     if !definitions.is_empty() {
-        let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
+        let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().filter(|(k, _)| *k != "usd::usdgeom::mesh").map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
         nodes.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         if let Ok(library) = bim_library::ifcx::read(&serde_json::json!({ "data": nodes })) {
             if library != bim_library::Library::default() {

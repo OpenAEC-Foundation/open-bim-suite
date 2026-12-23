@@ -474,7 +474,7 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
-        if let Some(text) = self.void_field_text(e, field) {
+        if let Some(text) = self.void_field_text(e, field).or_else(|| crate::recesses::field_text(e, field)) {
             return text;
         }
         if let (ElementField::Joint(p), Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. })) = (field, &e.shape) {
@@ -572,6 +572,10 @@ pub impl App {
                 let mut renamed = e.clone();
                 renamed.name = name.to_string();
                 self.change_element(renamed);
+            }
+        } else if crate::recesses::is_field(field) {
+            if let Some(changed) = number(&typed).and_then(|v| crate::recesses::with_field(&e, field, v / 1000.0)).filter(|c| *c != e) {
+                self.change_element(changed);
             }
         } else if crate::voids::is_void_field(field) {
             self.type_void_field(&e, field, &typed);
@@ -1357,6 +1361,14 @@ pub impl App {
         if let (Some(cast), Shape::Point(point)) = (&e.cast_in, &shape) {
             let dutch = l == openaec_ui::Language::Dutch;
             let host = self.modeller.model.get(cast.host).map_or_else(|| "-".to_string(), |h| h.name.clone());
+            if cast.kind.recess() {
+                rows = rows.push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()));
+                for (f, name) in crate::recesses::rows(cast.kind, l) {
+                    rows = rows.push(field(name, f));
+                }
+                rows = rows.push(prop_row(p, l.text("Sparing in", "Recess in").into(), host));
+                return Some(rows.into());
+            }
             rows = rows
                 .push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()))
                 .push(prop_row(p, l.text("Aanduiding", "Designation").into(), cast.kind.designation(point.size)))

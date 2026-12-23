@@ -678,6 +678,23 @@ fn the_modellers_right_pane_shows_the_explorer_above_the_properties() {
 }
 
 #[test]
+fn a_long_model_explorer_leaves_the_properties_their_share_of_the_pane() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    studio.set_product(Product::Modeller);
+    for _ in 0..200 {
+        studio.app.modeller_insert_grid_for_test();
+    }
+    studio.app.modeller.explorer_open.insert("grids".into());
+    let mut ui = iced_test::simulator(studio.view());
+    assert!(ui.find("T3").is_ok(), "the grid lines are listed");
+    let explorer = ui.find("MODEL EXPLORER").unwrap().visible_bounds().expect("the explorer is seen");
+    let properties = ui.find("Properties").unwrap().visible_bounds().expect("the properties are seen under it");
+    assert!(properties.y > explorer.y && properties.y < 500.0, "{explorer:?} {properties:?}");
+}
+
+#[test]
 fn the_gis_and_geo_tabs_of_the_right_pane_are_only_in_gic() {
     let mut studio = Studio::new(App::default());
     studio.prefs.language = Language::English;

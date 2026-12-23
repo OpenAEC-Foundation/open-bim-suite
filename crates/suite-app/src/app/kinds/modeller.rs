@@ -105,6 +105,8 @@ pub struct Modeller {
     /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
     pub bar_words: [&'static str; 22],
     pub bar_schedule: String,
+    /// The name the bolt schedule has now; empty while there is none.
+    pub bolt_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
     pub plank_schedule: String,
@@ -199,6 +201,8 @@ pub struct Modeller {
     pub cursor: Option<DVec3>,
     /// Where a door or window would go, while the cursor is over a wall.
     pub aim: Option<crate::app::kinds::modeller::openings::Aim>,
+    /// The recess a click would make, while the cursor is over a floor or a wall.
+    pub recess: Option<Box<bim_core::Element>>,
     /// The type and sizes each tool places with, typed in the strip over the view.
     pub placement: crate::app::kinds::modeller::placement::Placement,
     /// The Modeller product is shown: there a selected wall of an opened file has grips, and a
@@ -287,6 +291,8 @@ pub enum ModelTool {
     /// What is cast into a concrete element: a click on a face of a wall or a slab puts a coupler,
     /// an anchor, a sleeve, a channel or a plate there, held by that element.
     CastIn,
+    /// A recess in a floor or a wall: a hammerhead or a slot (see `bim_core::recess`).
+    Recess,
     /// A stair: two clicks draw a straight one along the line between them; its sketch draws one
     /// in an outline or along a line with landings (see `sketch`).
     Stair,
@@ -403,7 +409,7 @@ impl ModelTool {
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
     /// The tools that place what is cast into concrete.
-    pub const CAST_INS: [ModelTool; 1] = [ModelTool::CastIn];
+    pub const CAST_INS: [ModelTool; 2] = [ModelTool::CastIn, ModelTool::Recess];
 
     /// The kind of linear element it places; none for a tool of another base element. The tools
     /// differ in how they are drawn, not in what they make: one linear element in another kind.
@@ -424,9 +430,15 @@ impl ModelTool {
         matches!(self, ModelTool::Door | ModelTool::Window | ModelTool::Void)
     }
 
+    /// Whether it places something held by the face clicked on: a cast-in item or a recess.
+    pub fn on_face(self) -> bool {
+        matches!(self, ModelTool::CastIn | ModelTool::Recess)
+    }
+
     /// Its command id.
     pub fn id(self) -> &'static str {
         match self {
+            ModelTool::Recess => "model.recess",
             ModelTool::Point => "model.point",
             ModelTool::Linear(kind) => LinearPreset::of(kind).id,
             ModelTool::Wall => "model.wall",
@@ -455,6 +467,7 @@ impl ModelTool {
             ModelTool::Void => l.text("Sparing", "Opening"),
             ModelTool::Appliance => l.text("Toestel", "Appliance"),
             ModelTool::CastIn => l.text("Instortvoorziening", "Cast-in item"),
+            ModelTool::Recess => l.text("Hamerkop of sleuf", "Hammerhead or slot"),
             ModelTool::Stair => l.text("Trap", "Stair"),
         }
     }
@@ -471,7 +484,7 @@ impl ModelTool {
             ModelTool::System => "curtain.new",
             ModelTool::Door => "frame.new-door",
             ModelTool::Window => "frame.new-turn-tilt",
-            ModelTool::Void => "draw.rectangle",
+            ModelTool::Void | ModelTool::Recess => "draw.rectangle",
         }
     }
 
@@ -479,7 +492,7 @@ impl ModelTool {
     pub fn base(self) -> bim_core::BaseKind {
         use bim_core::BaseKind;
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => BaseKind::Point,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess => BaseKind::Point,
             ModelTool::Linear(_) => BaseKind::Linear,
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => BaseKind::Planar,
             ModelTool::System => BaseKind::System,
@@ -489,7 +502,7 @@ impl ModelTool {
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Door | ModelTool::Window | ModelTool::Void => 1,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Door | ModelTool::Window | ModelTool::Void => 1,
             ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
@@ -506,6 +519,7 @@ impl ModelTool {
             (ModelTool::Point, _) => l.text("Klik waar het object staat · Esc: stoppen", "Click where the object stands · Esc: stop"),
             (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
             (ModelTool::CastIn, _) => l.text("Klik op een vlak van een wand of vloer · Esc: stoppen", "Click a face of a wall or slab · Esc: stop"),
+            (ModelTool::Recess, _) => l.text("Klik op een vloer of wand bij de rand waar de sparing komt · Esc: stoppen", "Click a floor or wall near the edge the recess opens at · Esc: stop"),
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
@@ -532,10 +546,35 @@ pub struct Kept {
     pub library: Option<bim_library::Library>,
     /// What each element shows, a piece per layer it is drawn on (the first has its properties).
     pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
+    /// The layers these were put together in: one whose elements all stayed as they are is taken
+    /// over as it is.
+    pub layers: Vec<KeptLayer>,
     /// What follows from the library alone: its nodes in the file, its materials' cut patterns
     /// and the materials of the parts.
     #[allow(clippy::type_complexity)]
     pub of_library: Option<(Vec<serde_json::Value>, std::collections::HashMap<String, crate::hatching::Pattern>, Vec<crate::hatching::PartMaterial>)>,
+}
+
+/// A layer of the model shown, and what of it other things point at (their places in the layer).
+#[derive(Debug, Clone)]
+pub struct KeptLayer {
+    pub name: String,
+    pub hidden: bool,
+    /// What it was put together from: an element's piece of this layer.
+    pub of: Vec<(ElementId, Arc<Vec<Shown>>, usize)>,
+    pub ready: crate::model::Ready,
+    pub parts: Vec<(u32, u32, u32)>,
+    pub assemblies: Vec<crate::model::Assembly>,
+    pub bars: Vec<(u32, u32)>,
+    pub symbolised: Vec<(u32, u32)>,
+}
+
+impl KeptLayer {
+    /// Whether it would be put together from the same pieces.
+    pub fn is_of(&self, name: &str, hidden: bool, of: &[(ElementId, Arc<Vec<Shown>>, usize)]) -> bool {
+        self.name == name && self.hidden == hidden && self.of.len() == of.len()
+            && self.of.iter().zip(of).all(|(a, b)| a.0 == b.0 && a.2 == b.2 && Arc::ptr_eq(&a.1, &b.1))
+    }
 }
 
 /// The modelled project at one step of its history: the elements, the walls taken over from
@@ -591,6 +630,8 @@ pub struct Shown {
     pub assemblies: Vec<crate::model::Assembly>,
     /// The planks of a precast floor.
     pub planks: Vec<PlankBox>,
+    /// The bolts and anchors of a connection.
+    pub bolts: Vec<bim_library::bolt::Bolt>,
     pub props: String,
 }
 
@@ -967,6 +1008,13 @@ pub enum ElementField {
     VoidDraft,
     VoidAngle,
     VoidClearance,
+    /// Of a recess (mm): its width along the edge, how far it reaches in, how deep it is, and the
+    /// width and the length of its neck.
+    RecessWidth,
+    RecessReach,
+    RecessDepth,
+    RecessNeckWidth,
+    RecessNeckLength,
     Along(usize),
     Sill(usize),
     OpeningWidth(usize),
@@ -1571,6 +1619,9 @@ pub enum PlaceField {
     Height,
     Offset,
     Sill,
+    /// The neck of a hammerhead recess: its width, and its length up to the head.
+    NeckWidth,
+    NeckLength,
 }
 
 /// Where a wall or a beam stands on the line drawn.
@@ -1662,6 +1713,8 @@ pub struct Settings {
     pub appliance: bim_core::PointRole,
     /// What the Cast-in tool places.
     pub cast_in: bim_core::CastInKind,
+    /// The neck of a hammerhead the Recess tool places.
+    pub neck: bim_core::Neck,
     /// The Stair tool gives its stairs a railing.
     pub railing: bool,
     /// The Door tool hangs its doors the other way: hinged at the end of their width.
@@ -1691,7 +1744,7 @@ impl Settings {
 
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;
@@ -1719,6 +1772,7 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
             ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
             ModelTool::CastIn => Settings::default_for(ModelTool::Point).of_cast_in(bim_core::CastInKind::Coupler),
+            ModelTool::Recess => Settings::default_for(ModelTool::Point).of_cast_in(bim_core::CastInKind::Hammerhead),
             ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
             // (an opening's depth is its draft)
             ModelTool::Window | ModelTool::Void => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },

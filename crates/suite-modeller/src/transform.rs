@@ -312,8 +312,10 @@ fn tipped(e: &bim_core::Element, grid: &bim_core::TileGrid, about: DVec3, axis: 
         let Some(mut shape) = transformed(&now, map) else { continue };
         let surface = mapped_surface(&out, grid, &mut shape, map);
         if let (Shape::Point(p), Shape::Point(was), Some(cast)) = (&mut shape, &now, &mut out.cast_in) {
+            let inward = crate::recesses::inward(was, cast, map);
             cast.axis = (map.point(was.at + cast.axis) - map.point(was.at)).normalize_or_zero();
             if cast.axis.z.abs() < 0.999 { p.rotation = was.rotation; }
+            if let Some(way) = inward { bim_core::recess::face(p, cast, way); }
         }
         out = out.reshaped(grid, shape);
         out.surface = surface;
@@ -1077,6 +1079,10 @@ pub impl App {
             if let Shape::Point(p) = &mut shape {
                 // a roll about a horizontal axis is not turned by the plan's turn
                 if axis.z.abs() < 0.999 { p.rotation = was.rotation; }
+                // a recess keeps opening at the edge it opened at
+                if let Some(way) = crate::recesses::inward(was, cast, map) {
+                    bim_core::recess::face(p, &bim_core::CastIn { axis, ..cast.clone() }, way);
+                }
             }
             let mut item = e.reshaped(&grid, shape);
             if !own { item.tilt = carried(&e, map); }

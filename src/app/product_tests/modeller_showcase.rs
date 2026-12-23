@@ -249,6 +249,51 @@ fn writes_the_systems_showcase() {
     write(&app, log, "SHOWCASE_OUT", "target/systems-showcase.ifcx");
 }
 
+/// Every steel connector of the catalogue whose names hold the words of `typed`, each on members
+/// of its own, ten beside each other.
+fn connectors(typed: &str) -> (App, Log) {
+    let mut app = super::modeller::modeller_lib::modelling();
+    let mut log = Log::default();
+    let level = app.work_plane().2;
+    let grid = app.modeller.model.grid.clone();
+    for (k, entry) in bim_library::joint::find(None, Some(bim_library::joint::Material::Steel), typed).into_iter().enumerate() {
+        let at = DVec3::new(4.0 * (k % 10) as f64, -4.0 * (k / 10) as f64, 1.5);
+        let ids: Vec<ElementId> = bim_core::connector::example(&entry.joint)
+            .into_iter()
+            .map(|l| {
+                let name = if l.start.truncate().distance(l.end.truncate()) < 1e-6 { "Column" } else { "Beam" };
+                let shape = Shape::Linear(LinearDef { start: l.start + at, end: l.end + at, ..l });
+                app.modeller.model.add(Element::in_project(&grid, name, level.clone(), shape)).expect("a member")
+            })
+            .collect();
+        match app.modeller.model.connect_with(&ids, &entry.joint, &entry.en) {
+            Ok(_) => log.placed += 1,
+            Err(refusal) => log.refused.push(format!("{}: {refusal:?}", entry.key)),
+        }
+    }
+    app.show_modelled();
+    (app, log)
+}
+
+/// The steel connectors as a project to open: `SHOWCASE_FIND` holds the words they are found by
+/// (all of them without).
+#[test]
+#[ignore = "writes a project file; run it by name"]
+fn writes_the_steel_connectors() {
+    let (app, log) = connectors(&std::env::var("SHOWCASE_FIND").unwrap_or_default());
+    write(&app, log, "SHOWCASE_OUT", "target/steel-connectors.ifcx");
+}
+
+#[test]
+fn the_ribbed_end_plates_are_made_in_a_project() {
+    let (app, log) = connectors("rib");
+    assert!(log.refused.is_empty() && log.placed >= 9, "{:?}", log.refused);
+    let model = &app.modeller.model;
+    for e in model.iter() {
+        assert!(!model.evaluate(e.id).unwrap().is_empty(), "{}", e.name);
+    }
+}
+
 /// Writes `app`'s project to the file environment variable `var` names (else `default`), and
 /// prints what the kernel made of it and what it refused.
 fn write(app: &App, mut log: Log, var: &str, default: &str) {

@@ -15,8 +15,10 @@
 //! - Geometry is derived from element definitions ([`element`]). Solids and meshes are never the
 //!   source of truth and never change the definitions.
 
+pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
+pub mod recess;
 pub mod void;
 pub mod datum;
 mod delta;
@@ -49,6 +51,7 @@ pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
 pub use cast_in::{CastIn, CastInKind, FaceHit};
+pub use recess::Neck;
 pub use void::VoidForm;
 pub use datum::GridDef;
 pub use group::Group;
