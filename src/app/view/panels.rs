@@ -319,7 +319,7 @@ pub impl App {
         }
         // a tool on: its sizes and settings, right under its type and before those of the view
         if let Some(rows) = self.placement_bar(p, l) {
-            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
+            let name = self.modeller.tool.map_or("", |(t, _)| self.placed_name(t, t.label(l)));
             content = content.push(section(name)).push(rows).push(rule::horizontal(1));
         }
         if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }

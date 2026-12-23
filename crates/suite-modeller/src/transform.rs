@@ -240,7 +240,10 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
             let was = l.clone();
             (l.start, l.end) = (map.point(l.start), map.point(l.end));
             let upright = (l.end - l.start).truncate().length() < 1e-9;
-            if map.flips() && !upright {
+            if map.flips() && !upright && l.profile.sided() {
+                // its profile cannot be mirrored: run the other way it is its own image
+                std::mem::swap(&mut l.start, &mut l.end);
+            } else if map.flips() && !upright {
                 l.roll = -l.roll;
             } else if !matches!(map, Map::Shift(_)) {
                 l.roll = rolled(&was, l, map).map_or(was.roll, |r| if (r - was.roll).abs() < 1e-12 { was.roll } else { r });
@@ -318,6 +321,20 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
         Shape::Connection(_) => return None,
     }
     Some(shape)
+}
+
+/// Whether a mirror turns `e` end for end (see [`transformed`]): a lying member whose profile has
+/// a left and a right side.
+fn ends_swap(e: &bim_core::Element) -> bool {
+    matches!(&e.shape, Shape::Linear(l) if (l.end - l.start).truncate().length() >= 1e-9 && l.profile.sided())
+}
+
+/// The reinforcement of `e` that is counted from its start, once a mirror turned it end for end.
+fn turn_extras(e: &mut bim_core::Element) {
+    if let (true, Shape::Linear(l)) = (ends_swap(e), &e.shape) {
+        let length = l.start.distance(l.end);
+        e.extras.iter_mut().for_each(|x| *x = x.turned_end_for_end(length));
+    }
 }
 
 /// The tilt of `e` once its definition has gone through `map`.
@@ -1204,6 +1221,7 @@ pub impl App {
                     (changed.bar_areas, changed.extras) = (e.bar_areas.clone(), e.extras.clone());
                     bim_core::reinforcement::carried(&mut changed.bar_areas, &mut changed.extras, &was.form, &now.form, |q| map.plan(q));
                 }
+                turn_extras(&mut changed);
             }
             let result = if copy {
                 // the next number of its name: Wall 3 copied is Wall 4 when there are three
@@ -1253,6 +1271,39 @@ pub impl App {
         self.show_modelled();
         self.select_modelled_all(&done);
         done
+    }
+
+    /// The members selected whose left and right side differ: those [`Self::flip_members`] flips.
+    fn members_to_flip(&self) -> Vec<ElementId> {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(ends_swap)).collect()
+    }
+
+    /// Flips each selected member about its own axis: what stood out at its left stands out at
+    /// its right. It stays where it is, with its reinforcement and its joints.
+    fn flip_members(&mut self) {
+        let (ids, before) = (self.members_to_flip(), self.modeller.model.clone());
+        let grid = before.grid;
+        for &id in &ids {
+            let Some(e) = before.get(id) else { continue };
+            let now = e.shape_in_project(&grid);
+            let Shape::Linear(l) = &now else { continue };
+            let Some(along) = (l.end - l.start).truncate().try_normalize() else { continue };
+            let map = Map::Flip { on: l.start.truncate(), along };
+            let Some(shape) = transformed(&now, &map) else { continue };
+            let mut flipped = e.reshaped(&grid, shape);
+            flipped.tilt = carried(e, &map);
+            turn_extras(&mut flipped);
+            if let Err(refusal) = self.modeller.model.replace(flipped) {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(refusal);
+                return;
+            }
+        }
+        if ids.is_empty() { return }
+        self.modeller.refusal = None;
+        self.joins_follow(&ids);
+        self.show_modelled();
+        self.select_modelled_all(&ids);
     }
 
     /// Selects the modelled elements `ids` as they are shown.

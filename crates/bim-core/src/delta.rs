@@ -53,6 +53,19 @@ fn near(a: &(DVec3, DVec3), b: &(DVec3, DVec3)) -> bool {
     (a.0 - NEAR).cmple(b.1).all() && (b.0 - NEAR).cmple(a.1).all()
 }
 
+/// Whether `now` and `was` differ in the bars in their concrete and in nothing else, and no
+/// other element looks at those: the starters of a wall stand on the top net of its floor.
+fn only_bars(now: &Element, was: &Element) -> bool {
+    let bars = |e: &Element| (e.reinforcement, e.nets, e.extras.clone());
+    let floor = matches!(&now.shape, Shape::Planar(p) if !matches!(p.form, PlanarForm::Wall { .. }));
+    if bars(now) == bars(was) || floor {
+        return false;
+    }
+    let mut same = was.clone();
+    (same.reinforcement, same.nets, same.extras) = bars(now);
+    same == *now
+}
+
 impl Model {
     /// The elements of this model whose solids, or whose connections, may differ from those they
     /// had in `before`: what was added or changed, what is near it or joined to it, and what a
@@ -70,7 +83,9 @@ impl Model {
             })
             .chain(before.iter().filter(|old| self.get(old.id).is_none()).map(|old| (None, Some(old))))
             .collect();
-        let mut touched: BTreeSet<ElementId> = BTreeSet::new();
+        // of what differs in its bars alone nothing but itself is made again
+        let (bars, changed): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(now, was)| now.zip(*was).is_some_and(|(now, was)| only_bars(now, was)));
+        let mut touched: BTreeSet<ElementId> = bars.iter().filter_map(|(now, _)| now.map(|e| e.id)).collect();
         if changed.is_empty() {
             return Some(touched);
         }
@@ -154,6 +169,16 @@ mod tests {
         // a wall at the corner of the first: both, and not the far one, the one above or a beam
         let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0)));
         assert_eq!(m.touched_since(&before), Some([a, b].into()));
+        // the bars in its concrete are its own: what it is joined to stays as it is
+        let mut reinforced = m.clone();
+        let mut e = reinforced.get(a).unwrap().clone();
+        e.nets = Some(crate::reinforcement::Nets { cover: Some(0.03), bottom: crate::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+        reinforced.replace(e.clone()).unwrap();
+        assert_eq!(reinforced.touched_since(&m), Some([a].into()));
+        // with something else of it changed too, its neighbours are made again
+        e.shape = m.get(b).unwrap().shape.clone();
+        reinforced.replace(e).unwrap();
+        assert!(reinforced.touched_since(&m).unwrap().contains(&b));
         // a door in the first wall: the wall it cuts, and the wall at its corner within reach
         let now = m.clone();
         let door = add(&mut m, Shape::Point(PointDef { at: DVec3::new(2.0, 0.0, 0.0), rotation: 0.0, size: DVec3::new(0.9, 0.04, 2.1), opening: Some(OpeningKind::Door), mirrored: false, role: Default::default() }));

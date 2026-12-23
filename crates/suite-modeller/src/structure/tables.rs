@@ -21,13 +21,17 @@ const TITLE: f64 = 0.0035;
 /// length of their centre line round their bends, and one longer than the stock as the pieces that
 /// lap (3a, 3b, …), by `rules` in the concrete of the element itself when it names one.
 pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+    bar_rows_of(model.iter().filter_map(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))), rules, words)
+}
+
+/// As `bar_rows`, of elements whose bars are counted already.
+pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
     use bim_core::reinforcement::{BarKind, BarShape};
     let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
     let (mut rows, mut mark) = (Vec::new(), 0);
-    for e in model.iter() {
-        let Some(Ok(bars)) = crate::element_props::bars_of(model, e) else { continue };
+    for (e, bars) in of {
         let rules = rules.in_concrete(e.grade.as_deref());
-        for bar in bars {
+        for bar in bars.as_ref() {
             mark += 1;
             // (an extra by what it is for: additional bars, a starter net)
             let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
@@ -39,6 +43,8 @@ pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) ->
                 BarKind::NetTop => words[15],
                 BarKind::Extra => words[17],
                 BarKind::Lying => words[20],
+                BarKind::Side if matches!(bar.shape, BarShape::Hairpin(..)) => crate::app::widgets::standalone_language().text("Onderstaaf dwars", "Bottom bar across"),
+                BarKind::Side => crate::app::widgets::standalone_language().text("Flankstaaf", "Side bar"),
                 BarKind::Standing => words[21],
             };
             // (of an area: with its name)
@@ -47,6 +53,7 @@ pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) ->
             let (form, legs) = match bar.shape {
                 BarShape::Straight => (words[16], None),
                 BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
+                BarShape::Hoop(d) => (words[13], Some((d, d))),
                 BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
                 BarShape::Starter(a, b) => (words[19], Some((a, b))),
             };

@@ -20,6 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
+use crate::ModellerExt3;
 use crate::{TakeOverExt, SelectExt, SketchExt};
 use crate::transform::TransformExt;
 use crate::type_select::TypeSelectExt;
@@ -592,6 +593,25 @@ pub impl App {
         if group == bim_library::SystemGroup::Roof {
             return self.start_roof_system(name);
         }
+        if group == bim_library::SystemGroup::Floor {
+            // slabs are laid as a floor is drawn: in an outline sketched, on its level
+            if self.system_tool_on(group) {
+                return self.start_model_tool(None);
+            }
+            let mut s = self.modeller.placement.of(ModelTool::Slab);
+            if self.floor_type(&s).is_none() {
+                let types = || self.library.system_types_of(group);
+                let Some(first) = types().find(|t| t.whole).or_else(|| types().next()) else { return };
+                s.kind = Some(first.id.clone());
+            }
+            s.role = bim_core::SlabRole::Floor;
+            self.modeller.placement.set(ModelTool::Slab, s);
+            if self.modeller.tool.is_none_or(|(t, _)| t != ModelTool::Slab) {
+                let l = Language::ALL.into_iter().find(|&l| ModelTool::System.label(l) == name).unwrap_or(Language::English);
+                self.start_model_tool(Some((ModelTool::Slab, ModelTool::Slab.label(l))));
+            }
+            return;
+        }
         let on = self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::System);
         if self.system_group() != group {
             // the generic curtain wall stays the curtain wall's own start
@@ -637,6 +657,57 @@ pub impl App {
         let language = Language::ALL.into_iter().find(|&l| ModelTool::System.label(l) == name);
         let name = language.map_or(name, |l| bim_library::SystemGroup::Roof.name(crate::app::kinds::library::explorer_tab::lang(l)));
         self.start_model_tool(Some((ModelTool::Slab, name)));
+    }
+
+    /// The type of slabs the Slab tool lays with settings `s`, if it is not one floor of layers.
+    fn floor_type(&self, s: &Settings) -> Option<&bim_library::SystemType> {
+        self.library.system_type(s.kind.as_deref()?).filter(|t| t.group == bim_library::SystemGroup::Floor)
+    }
+
+    /// Whether the button of `group` is on.
+    fn system_tool_on(&self, group: bim_library::SystemGroup) -> bool {
+        if group == bim_library::SystemGroup::Roof {
+            return self.roof_system_on();
+        }
+        match self.modeller.tool {
+            Some((ModelTool::System, _)) => self.system_group() == group,
+            Some((ModelTool::Slab, _)) if group == bim_library::SystemGroup::Floor => {
+                let s = self.modeller.placement.of(ModelTool::Slab);
+                s.role == bim_core::SlabRole::Floor && self.floor_type(&s).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `material` is what the hollow slabs of a floor are of: a floor of that alone is
+    /// drawn as one solid, without its joints and cores.
+    fn of_slabs(&self, material: &str) -> bool {
+        self.library.system_types_of(bim_library::SystemGroup::Floor).any(|t| t.cores.is_some() && t.panels.material == material)
+    }
+
+    /// Said behind the hint of `tool` where what it places next does not show in the floor plan
+    /// that is open: how high above its level it comes. Empty where it shows.
+    fn unseen_note(&self, tool: ModelTool, l: Language) -> String {
+        let range = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.plan_range(plan));
+        let Some((low, high)) = range else { return String::new() };
+        let level = self.work_plane().0;
+        let (bottom, top) = match self.shape_for(tool, DVec3::new(0.0, 0.0, level), DVec3::new(1.0, 1.0, level)) {
+            Shape::Linear(d) => {
+                let half = if d.start.truncate().distance(d.end.truncate()) < 1e-6 { 0.0 } else { d.profile.profile().map_or(0.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max)) };
+                (d.start.z.min(d.end.z) - half, d.start.z.max(d.end.z) + half)
+            }
+            Shape::Planar(d) => match d.form {
+                PlanarForm::Slab { top, .. } => (top - d.thickness, top),
+                _ => return String::new(),
+            },
+            Shape::System(d) if d.lies() => (d.base - d.panel, d.base),
+            _ => return String::new(),
+        };
+        if bottom <= high && top >= low {
+            return String::new();
+        }
+        let at = crate::element_props::shown_mm(&format!("{:.4}", top - level));
+        format!(" · {}", l.text("bovenkant {n} mm boven het niveau: niet te zien in deze plattegrond", "its top {n} mm above the level: not shown in this plan").replace("{n}", &at))
     }
 
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
@@ -798,7 +869,9 @@ pub impl App {
             // its cut is hatched as the material
             let lang = crate::app::kinds::library::explorer_tab::lang(l);
             let none = Choice { id: None, name: "-".to_string() };
-            let choices: Vec<Choice> = std::iter::once(none).chain(self.library.materials.iter().map(|m| Choice { id: Some(m.key.clone()), name: m.name(lang).to_string() })).collect();
+            let choices: Vec<Choice> = std::iter::once(none)
+                .chain(self.library.materials.iter().filter(|m| tool != ModelTool::Slab || !self.of_slabs(&m.key) || one_layer.as_ref().is_some_and(|(own, _)| *own == m.key)).map(|m| Choice { id: Some(m.key.clone()), name: m.name(lang).to_string() }))
+                .collect();
             let picked = choices.iter().find(|c| c.id == one_layer.as_ref().map(|(material, _)| material.clone())).cloned();
             let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Material(c.id))).text_size(12).padding([2, 6]).width(150);
             bar = bar.push(pair(label(l.text("Materiaal", "Material")), pick));
@@ -843,10 +916,14 @@ pub impl App {
                 _ => shown(&s, field),
             };
             let hint = if field == PlaceField::Height { l.text("tot niveau", "to level") } else if counted { l.text("uit hoogte", "from height") } else { "" };
+            // a length: in millimetres, as everywhere (a recess is typed in them as it is)
+            let length = !s.cast_in.recess() && !name.contains('°') && !name.contains("1:n") && !(tool == ModelTool::Stair && field == PlaceField::Sill);
+            let name = if length { format!("{name} (mm)") } else { name.to_string() };
+            let value = if length { crate::element_props::shown_mm(&value) } else { value };
             let input = text_input(hint, &value).size(12).padding([2, 6]).width(68);
-            let input = if fixed { input } else { input.on_input(move |t| Message::Place(PlaceMessage::Field(field, t))).on_submit(Message::Place(PlaceMessage::Done)) };
-            let named = openaec_ui::design::a11y::node(input.width(Fill), openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, name).value(value.clone()).disabled(fixed));
-            bar = bar.push(pair(label(name), named));
+            let input = if fixed { input } else { input.on_input(move |t| Message::Place(PlaceMessage::Field(field, if length { crate::element_props::typed_mm(&t) } else { t }))).on_submit(Message::Place(PlaceMessage::Done)) };
+            let named = openaec_ui::design::a11y::node(input.width(Fill), openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, name.clone()).value(value.clone()).disabled(fixed));
+            bar = bar.push(pair(text(name).size(12).color(p.text_secondary), named));
         }
         if tool == ModelTool::Slab {
             // a floor, a roof or a ceiling: made the same, classed and listed apart
@@ -947,15 +1024,21 @@ pub impl App {
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
                     (_, bim_core::SlabRole::Ramp) => bim_library::Role::Floor,
                 };
-                choices.extend(self.buildup_choices(role, l));
-                // a floor of slabs, a ceiling of tiles: systems laid in the outline sketched
+                // a floor of slabs, a ceiling of tiles: systems laid in the outline sketched. They go
+                // first, and in the place of a type that only has the slabs' material
                 let group = match role {
                     bim_library::Role::Floor => Some(bim_library::SystemGroup::Floor),
                     bim_library::Role::Ceiling => Some(bim_library::SystemGroup::Ceiling),
                     _ => None,
                 };
                 let laid = |c: &Choice| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_some_and(|t| Some(t.group) == group);
-                choices.extend(self.system_choices(Some(true), l).into_iter().filter(laid));
+                let mut systems: Vec<Choice> = self.system_choices(Some(true), l).into_iter().filter(laid).collect();
+                // (slabs before floors of joists)
+                systems.sort_by_key(|c| !c.id.as_deref().and_then(|id| self.library.system_type(id)).is_some_and(|t| t.whole));
+                choices.extend(systems);
+                let picked = self.modeller.placement.of(tool).kind;
+                let solid = |c: &Choice| c.id != picked && c.id.as_deref().and_then(|id| self.library.buildup(id)).is_some_and(|b| matches!(&b.layers[..], [one] if self.of_slabs(&one.material)));
+                choices.extend(self.buildup_choices(role, l).into_iter().filter(|c| !solid(c)));
                 // a roof can be made of a building system too: those go first when one is picked
                 if role == bim_library::Role::Roof {
                     let systems = self.library.system_types_of(bim_library::SystemGroup::Roof).map(|t| Choice { id: Some(t.id.clone()), name: self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone()) }).collect::<Vec<_>>();

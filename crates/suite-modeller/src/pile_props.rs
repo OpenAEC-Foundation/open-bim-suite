@@ -301,7 +301,7 @@ pub impl App {
             };
             rows = rows.push(value(head, F::PileHead(datum), head_given)).push(value(tip, F::PileTip(datum), tip_given));
         }
-        rows = rows.push(prop_row(p, l.text("Paallengte (m)", "Pile length (m)").to_string(), format!("{:.3}", values.levels.length())));
+        rows = rows.push(crate::element_props::given_row(p, l.text("Paallengte (m)", "Pile length (m)"), format!("{:.4}", values.levels.length())));
         rows = rows.push(value(l.text("Conusweerstand (sondering)", "Cone resistance (sounding)"), F::PileCone, cone_given));
         if head_given || tip_given || cone_given {
             rows = rows.push(text(l.text("Vergrendeld aan de zone: deze waarde komt van de zone.", "Locked to the zone: this value comes from the zone.")).size(11).color(p.text_secondary));

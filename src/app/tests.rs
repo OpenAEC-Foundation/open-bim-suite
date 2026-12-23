@@ -300,6 +300,52 @@ fn the_pick_index_skips_blocks_and_finds_the_same_triangle() {
     );
 }
 
+#[test]
+fn the_pick_index_finds_what_a_walk_past_every_triangle_finds_and_looks_at_few() {
+    use crate::model::Layer;
+    // three layers of triangles strewn about, from numbers that are the same every time
+    let mut seed = 7u32;
+    let mut next = move || { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 8) as f32 / (1u32 << 24) as f32 };
+    let layers: Vec<Layer> = (0..3).map(|l| {
+        let mut layer = Layer { name: format!("{l}"), ..Layer::default() };
+        for i in 0..12_000u32 {
+            let at = [100.0 * (i / 300) as f32 / 40.0 + next(), 100.0 * next(), 20.0 * next()];
+            for _ in 0..3 { layer.positions.extend(at.map(|v| v + 3.0 * next())); }
+            layer.indices.extend([3 * i, 3 * i + 1, 3 * i + 2]);
+        }
+        layer
+    }).collect();
+    let model = Model::new(PathBuf::from("strewn.obj"), "OBJ", layers);
+    let index = PickIndex::new(&model);
+    let still = |_: usize, _: u32| Vec3::ZERO;
+    let (looked, mut hits) = (std::cell::Cell::new(0usize), 0);
+    let hidden = |_: usize, _: u32| { looked.set(looked.get() + 1); false };
+    let all = |_: usize, _: u32| false;
+    for n in 0..300 {
+        let from = Vec3::new(150.0 * next() - 25.0, 150.0 * next() - 25.0, 40.0 * next() - 10.0);
+        let dir = Vec3::new(next() - 0.5, next() - 0.5, 0.4 * (next() - 0.5));
+        let visible = [true, n % 3 != 0, true];
+        let keep = |p: Vec3| n % 4 != 0 || p.x < 60.0;
+        let plain = pick_triangle(&model, &visible, from, dir, &still, &keep, &|_, _| false, None);
+        assert_eq!(pick_triangle(&model, &visible, from, dir, &still, &keep, &hidden, Some(&index)), plain, "ray {n}");
+        hits += usize::from(plain.is_some());
+        // whether something stands before a place on the ray: the nearest hit lies before it
+        let Some((l, t)) = plain else {
+            assert!(blocks_ray(&model, &visible, from, dir, &still, &keep, &all, Some(&index), f32::INFINITY).is_none(), "ray {n}");
+            continue;
+        };
+        let at = face_at(&model.layers[l], t, from, dir).unwrap().0;
+        let way = (at - from).dot(dir) / dir.length_squared();
+        for (until, stands) in [(way * 0.99, false), (way * 1.01, true)] {
+            for index in [Some(&index), None] {
+                assert_eq!(blocks_ray(&model, &visible, from, dir, &still, &keep, &all, index, until).is_some(), stands, "ray {n} until {until}");
+            }
+        }
+    }
+    assert!(hits > 50, "{hits}");
+    assert!(looked.get() < 300 * 36_000 / 4, "looked at {}", looked.get());
+}
+
 /// Two unit squares facing +Z side by side: element 10 at x 0..1, element 20 at x 2..3.
 fn two_squares() -> Arc<Model> {
     use crate::model::Layer;

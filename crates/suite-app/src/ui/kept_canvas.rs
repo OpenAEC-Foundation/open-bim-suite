@@ -54,7 +54,8 @@ pub fn key(numbers: &[f32], rest: &str) -> u64 {
 /// The size a text of `pixels` on a drawing is written in: the nearest of a ladder of sizes at
 /// most a few hundredths apart. A drawing that is zoomed has its texts in another size at every
 /// step, and each letter of each new size is drawn from its outline; off the ladder that takes
-/// half the time of a frame, on it the sizes come back and are had already.
+/// half the time of a frame, on it the sizes come back and are had already. None is larger than
+/// [`LARGEST_TEXT`]: of a text near the eye the size has no end.
 pub fn text_size(pixels: f32) -> iced::Pixels {
     let step = match pixels {
         p if p < 16.0 => 0.5,
@@ -62,8 +63,11 @@ pub fn text_size(pixels: f32) -> iced::Pixels {
         p if p < 100.0 => 2.0,
         _ => 4.0,
     };
-    iced::Pixels(((pixels / step).round() * step).max(0.5))
+    iced::Pixels(((pixels / step).round() * step).clamp(0.5, LARGEST_TEXT))
 }
+
+/// The largest text drawn (pixels): larger than a window shows, and still drawn at once.
+const LARGEST_TEXT: f32 = 1200.0;
 
 /// A drawing a [`moved`] layer shows: it lies on the screen by a scale and a shift, and is drawn
 /// anew only when something else about it changes.
@@ -264,6 +268,8 @@ mod tests {
         assert_eq!(text_size(57.2).0, 58.0);
         assert_eq!(text_size(203.0).0, 204.0);
         assert_eq!(text_size(0.1).0, 0.5, "never none");
+        assert_eq!(text_size(2.7e6).0, LARGEST_TEXT, "a letter of millions of pixels takes minutes to draw");
+        assert_eq!(text_size(f32::INFINITY).0, LARGEST_TEXT);
         for size in [3.0f32, 9.3, 15.9, 16.2, 39.9, 41.0, 99.0, 130.0] {
             assert!((text_size(size).0 / size - 1.0).abs() < 0.09, "{size}");
         }

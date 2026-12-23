@@ -52,6 +52,35 @@ pub mod tests {
     }
 
     #[test]
+    fn the_wheel_turned_out_quickly_takes_larger_steps_up_to_twice_as_large() {
+        let out = |ortho: bool, steps: f32, quick: bool| {
+            let mut app = floor();
+            app.camera.ortho = ortho;
+            let (start, eye) = (app.camera.distance, app.camera.eye());
+            for _ in 0..5 {
+                if !quick {
+                    app.nav.spin = None;
+                }
+                app.wheel_zoom(steps, 500.0, 400.0, 1000.0, 800.0);
+            }
+            // (a perspective moves about the point under the cursor, not about its target)
+            match app.nav.wheel.filter(|_| !ortho) {
+                Some(w) => ((app.camera.eye() - w.point).length() / (eye - w.point).length()).ln(),
+                None => (app.camera.distance / start).ln(),
+            }
+        };
+        for ortho in [false, true] {
+            let (slow, quick) = (out(ortho, -1.0, false), out(ortho, -1.0, true));
+            // steps of 1, 1.25, 1.5, 1.75 and then 2 times the usual one
+            assert!((quick / slow - 7.5 / 5.0).abs() < 0.01, "ortho {ortho}: {quick} against {slow}");
+            // inwards, and in the small parts of a touchpad, every step is the same
+            for steps in [1.0, -0.2] {
+                assert!((out(ortho, steps, true) - out(ortho, steps, false)).abs() < 1e-3, "ortho {ortho}, {steps}");
+            }
+        }
+    }
+
+    #[test]
     fn zooming_far_in_cuts_nothing_of_the_model_away() {
         // a small thing framed at a corner of the floor (as zooming to a selection does), looked
         // at nearly level: most of the floor then lies between the eye and it

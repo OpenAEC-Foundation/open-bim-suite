@@ -120,6 +120,8 @@ pub enum Refusal {
     /// An end plate's bolts do not fit beside the member's profile or along it, or a recess in a
     /// slab or a wall.
     BoltsDoNotFit,
+    /// Bars across a joint lie in the concrete on wide slabs, which these floors do not have.
+    NoTopping,
     /// A splice takes two members in one line, end to end.
     NotInLine,
     /// Reinforcement is given to a member with a rectangular section.
@@ -180,6 +182,7 @@ impl Refusal {
             Refusal::NoBody => "A connection has no body to cut with.",
             Refusal::TwoMembers => "This join takes two members.",
             Refusal::BoltsDoNotFit => "The bolts or the sizes of the connector do not fit.",
+            Refusal::NoTopping => "These bars lie in the concrete on wide slabs: pick a wide slab floor.",
             Refusal::NotInLine => "The members do not lie in one line.",
             Refusal::NotRectangular => "Only a section with square corners takes this reinforcement.",
             Refusal::BarsDoNotFit => "The bars do not fit in the section.",

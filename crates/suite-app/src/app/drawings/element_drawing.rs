@@ -173,6 +173,10 @@ pub struct Slice {
     pub level: Option<f64>,
     /// Whether it stands over the elevation, else to the right of it.
     pub over: bool,
+    /// Whether it is what is seen from above, which the elevation has no letter for.
+    pub top: bool,
+    /// How far to the left the element reaches in it: a halved end stands out past `lo`.
+    pub left: f64,
     /// The element in its drawing, and how far to the right and up what is written there reaches.
     pub lo: DVec2,
     pub hi: DVec2,
@@ -188,14 +192,35 @@ impl Slice {
     fn upright(mark: char, near: DVec2, into: DVec2, thick: f64, depth: f64, (lo, hi): (f64, f64)) -> Self {
         let (from, to) = (near - into * BESIDE, near + into * (thick + BESIDE));
         let (lo, hi) = (DVec2::new(BESIDE, lo), DVec2::new(BESIDE + thick, hi));
-        Self { mark, from: from.to_array(), to: to.to_array(), depth, level: None, over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() }
+        Self { mark, from: from.to_array(), to: to.to_array(), depth, level: None, over: false, top: false, left: lo.x, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() }
     }
 
     /// Level at height `z` through what `frame` shows; `None` for what has no elevation.
     fn level(mark: char, frame: &Frame, z: f64, depth: f64) -> Option<Self> {
         let (from, to, deep) = frame.side?;
         let (lo, hi) = (DVec2::new(frame.lo.x, OUT), DVec2::new(frame.hi.x, deep - OUT));
-        Some(Self { mark, from, to, depth, level: Some(z), over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() })
+        Some(Self { mark, from, to, depth, level: Some(z), over: false, top: false, left: lo.x, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() })
+    }
+
+    /// A level member of section `profile` seen from above, whose ends are `ends`, with the bars
+    /// that stand in it at `bars` (along it and across it, in this view): its steps up its side,
+    /// and along its foot and up its other end where those bars are.
+    fn seen_from_above(frame: &Frame, ends: &Ends, profile: &bim_core::Profile, bars: &[DVec2], scale: f64) -> Option<Self> {
+        const OVER: f64 = 0.01;
+        let mut slice = Self::level('T', frame, frame.hi.y + OVER, frame.hi.y - frame.lo.y + OVER)?;
+        (slice.over, slice.top, slice.left) = (true, true, ends.from);
+        slice.hi.x = ends.to;
+        slice.reach = slice.hi;
+        let middle = (slice.lo.y + slice.hi.y) / 2.0;
+        let along = once(bars.iter().map(|b| b.x).chain([ends.from, ends.to]).collect());
+        slice.chains.push(along.into_iter().rev().map(|x| [x, slice.lo.y]).collect());
+        slice.chains.push(once(profile.outer().iter().map(|p| middle + p.x).collect()).into_iter().map(|y| [ends.from, y]).collect());
+        if !bars.is_empty() {
+            let across = once(bars.iter().map(|b| b.y).chain([slice.lo.y, slice.hi.y]).collect());
+            slice.chains.push(across.into_iter().rev().map(|y| [ends.to, y]).collect());
+            slice.reach.x += 1.5 * scale * STEP;
+        }
+        Some(slice)
     }
 }
 
@@ -257,6 +282,7 @@ pub fn kind_colour(kind: BarKind) -> (&'static str, &'static str, [u8; 3]) {
         BarKind::Bottom | BarKind::NetBottom => ("onder", "bottom", [205, 40, 60]),
         BarKind::Stirrup => ("beugel", "stirrup", [40, 150, 70]),
         BarKind::Lying => ("liggend", "lying", [225, 130, 0]),
+        BarKind::Side => ("flank", "side", [0, 150, 160]),
         BarKind::Standing => ("staand", "standing", [115, 70, 200]),
         BarKind::Extra => ("bijleg", "extra", [150, 85, 40]),
     }
@@ -321,6 +347,11 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     let length = (l.end - l.start).length();
     for t in tongues {
         let at_start = t.from + t.to < length;
+        if !t.is_left() {
+            // cut off: it is that much shorter
+            if at_start { found.from = found.from.max(frame.lo.x + t.to) } else { found.to = found.to.min(frame.lo.x + t.from) }
+            continue;
+        }
         // the height of the cut: the side of what is left that is not a side of the section
         let cut = frame.lo.y + if t.lo > low + 1e-3 { t.lo } else { t.hi } - low;
         found.cuts.push(frame.lo.x + t.cut);
@@ -409,7 +440,48 @@ pub fn coupling(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame)
     found
 }
 
+/// Where the bars of the connections of level member `id` stand in it, along it and across it in
+/// the view of it from above: the dowels of its halved ends and heads, not its starter bars.
+fn dowels(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame, ends: &Ends) -> Vec<DVec2> {
+    let mut found: Vec<DVec2> = Vec::new();
+    let Some((from, to, deep)) = frame.side else { return found };
+    let from = DVec2::from(from);
+    let along = (DVec2::from(to) - from).normalize_or_zero();
+    for c in model.connections_of(id) {
+        let Shape::Connection(def) = &c.shape else { continue };
+        if !matches!(&def.kind, bim_core::ConnectionKind::Joint(j) if j.form != bim_library::joint::Form::Ducts) {
+            continue;
+        }
+        for part in model.evaluate(c.id).unwrap_or_default() {
+            let (lo, hi) = part.solid.bounds();
+            let size = hi - lo;
+            // (a bar that stands, and goes into this member)
+            if size.z < 3.0 * size.x.max(size.y) || size.x.max(size.y) > 0.05 {
+                continue;
+            }
+            let at = model.grid.origin(part.tile);
+            let centre = ((lo + hi) / 2.0 + at).truncate() - from;
+            let p = DVec2::new(frame.lo.x + centre.dot(along), centre.dot(along.perp()));
+            let inside = p.x > ends.from && p.x < ends.to && p.y > OUT && p.y < deep - OUT && hi.z + at.z > frame.lo.y + 0.01 && lo.z + at.z < frame.hi.y - 0.01;
+            if inside && !found.iter().any(|q| q.distance(p) < 1e-3) {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
 impl Coupling {
+    /// Its starter bars as they are seen from above: rounds as thick as they are, at `place` in
+    /// the drawing.
+    fn rounds(&self, frame: &Frame, place: impl Fn(DVec3) -> DVec3) -> Vec<Segment> {
+        let around = |k: usize| glam::Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0) * (self.bar / 2.0) as f32;
+        self.starters.iter().flat_map(|x| {
+            let at = place(DVec3::new(*x, frame.hi.y, self.deep)).truncate().as_vec2();
+            (0..16).map(move |k| [(at + around(k)).to_array(), (at + around(k + 1)).to_array()])
+        }).collect()
+    }
+
     /// How far its starter bars are drawn out of the top (metres on paper).
     const OUT: f64 = 0.008;
 
@@ -488,9 +560,10 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };
     // its sizes: along its foot and up its side, through the steps of a stepped one
-    let blocks = bim_core::reinforcement::section_blocks(&profile)?;
+    let (blocks, round) = bim_core::reinforcement::caged(&profile)?;
     drawing.fine = blocks.len() > 1;
-    let outer = profile.outer();
+    let square = [blocks[0].0, blocks[0].1];
+    let outer = if round { &square[..] } else { profile.outer() };
     slice.chains.push(once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, slice.lo.y]).collect());
     slice.chains.push(once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [slice.lo.x, y]).collect());
     // what they are, beside the section and under each other: the top bars, the stirrups, the
@@ -503,15 +576,18 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     use bim_core::reinforcement::Extra;
     let stretches: Vec<&Extra> = e.extras.iter().filter(|x| matches!(x, Extra::Stirrups { .. } | Extra::Bars { .. })).collect();
     // (a stepped section: the bars in its corners before the stirrups, a row for each block)
-    let below = mark + usize::from(r.top.count > 0);
+    let tops = if round { 0 } else { r.top.count };
+    let below = mark + usize::from(tops > 0);
     let corner = below + usize::from(r.bottom.count > 0);
     let corners = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Lying);
-    let usual = corner + usize::from(corners.is_some());
+    let sides = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Side);
+    let side = corner + usize::from(corners.is_some());
+    let usual = side + usize::from(sides.is_some());
     let of = |x: &Extra| if matches!(x, Extra::Stirrups { .. }) { blocks.len() } else { 1 };
     let has_usual = rows.len() > usual - mark + stretches.iter().map(|x| of(x)).sum::<usize>();
     let marks = |first: usize, many: usize| if many > 1 { format!("({first}-{})", first + many - 1) } else { format!("({first})") };
     let mut texts = Vec::new();
-    if r.top.count > 0 {
+    if tops > 0 {
         texts.push(format!("({mark}) {}Ø{}", r.top.count, mm(r.top.diameter)));
     }
     if has_usual {
@@ -523,7 +599,15 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     if let Some(c) = corners {
         texts.push(format!("({corner}) {}Ø{}", c.count, mm(c.diameter)));
     }
+    if let Some(c) = sides {
+        texts.push(format!("({side}) {}Ø{}", c.count, mm(c.diameter)));
+    }
     let mut next = usual + if has_usual { blocks.len() } else { 0 };
+    // a pile cap: its top bars across, after its stirrups
+    if r.basket && tops > 0 {
+        texts.push(format!("({next}) {}Ø{}", r.top.count, mm(r.top.diameter)));
+        next += 1;
+    }
     for stretch in &stretches {
         let m = marks(next, of(stretch));
         next += of(stretch);
@@ -853,7 +937,8 @@ impl App {
     /// Nothing for another view, or an element of `without`.
     pub fn element_bars(&self, path: &str, without: &std::collections::HashSet<u64>, scale: f64) -> ElementBars {
         let shown = self.document.view_presentation(path);
-        let Some(id) = shown["element"].as_u64().filter(|id| shown["bars"] == true && !without.contains(id)) else { return Default::default() };
+        let from_above = shown["from_above"] == true;
+        let Some(id) = shown["element"].as_u64().filter(|id| (shown["bars"] == true || from_above) && !without.contains(id)) else { return Default::default() };
         let model = &self.modeller.model;
         let Some(e) = model.get(bim_core::ElementId(id)) else { return Default::default() };
         let mut shape = e.shape_in_project(&model.grid);
@@ -872,8 +957,11 @@ impl App {
             }
             _ => p,
         };
-        let drawing = self.drawn_bars(e, &shape, &frame, scale, 1, Language::Dutch);
         let coupled = coupling(model, e.id, &frame);
+        if from_above {
+            return ElementBars { plain: coupled.rounds(&frame, place), ..Default::default() };
+        }
+        let drawing = self.drawn_bars(e, &shape, &frame, scale, 1, Language::Dutch);
         let placed = |b: SeenBar| SeenBar { a: place(b.a), b: place(b.b), ..b };
         // each with its kind, and whether it is dashed as a line
         let mut bars: Vec<Picked> = coupled.bars(&frame, scale).into_iter().map(|b| Picked { bar: placed(b), kind: BarKind::Extra, dashed: false }).collect();
@@ -1046,7 +1134,19 @@ impl App {
         let mark = self.first_mark(e.id);
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
-        let draw = |scale: f64| self.drawn_bars(e, &shape, &frame, scale, mark, l);
+        // the ducts and starter bars of its connections with what stands under and on it
+        let coupled = coupling(&self.modeller.model, e.id, &frame);
+        // a level member with halved ends or bars out of its top is seen from above too
+        let above = match &shape {
+            Shape::Linear(l) if (l.end.z - l.start.z).abs() < 1e-6 && !(ends.cuts.is_empty() && coupled.starters.is_empty()) => {
+                l.profile.profile().ok().map(|profile| (profile, dowels(&self.modeller.model, e.id, &frame, &ends)))
+            }
+            _ => None,
+        };
+        let draw = |scale: f64| self.drawn_bars(e, &shape, &frame, scale, mark, l).map(|mut b| {
+            b.slices.extend(above.as_ref().and_then(|(profile, bars)| Slice::seen_from_above(&frame, &ends, profile, bars, scale)));
+            b
+        });
         let mut bars = draw(scale);
         if let Some(b) = bars.as_ref().filter(|b| !b.slices.is_empty()) {
             // with sections beside it and over it, the scale leaves room for them
@@ -1070,8 +1170,6 @@ impl App {
                 self.document.add_note(&view, *at, text);
             }
         }
-        // the ducts and starter bars of its connections with what stands under and on it
-        let coupled = coupling(&self.modeller.model, e.id, &frame);
         // a dimension's line lies to the left of the way it is measured, a step from its points:
         // along the foot it is measured from the end back, so its line lies under the element
         // along its foot: through its openings and its cut ends, then its whole length
@@ -1150,10 +1248,14 @@ impl App {
         // its sections, each at its place beside or over the elevation, which shows their marks
         let point = |p: [f64; 2]| DVec2::from(p);
         let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: l.text("Aanzicht", "Elevation").to_string() }];
+        let mut marks = Vec::new();
         for slice in bars.iter().flat_map(|b| &b.slices) {
             let span = if slice.level.is_some() { (lo.x, hi.x) } else { (lo.y, hi.y) };
             let Some(part) = self.slice_view(&name, e.id, slice, span, scale, l) else { continue };
             self.document.set_view_hidden(&part.view, others.clone());
+            if !slice.top {
+                marks.push(part.view.clone());
+            }
             // the first corner of the element in it straight over or beside that in the elevation
             let (own, all) = ((point(part.crop.0) - part.origin) / scale, (point(crop.1) - lo) / scale);
             let at = if slice.over { DVec2::new(0.0, all.y + BETWEEN + CAPTION - own.y) } else { DVec2::new(all.x + BETWEEN - own.x, 0.0) };
@@ -1173,7 +1275,6 @@ impl App {
             self.present(made, "drawing", view.as_str().into());
         }
         if parts.len() > 1 {
-            let marks: Vec<&String> = parts[1..].iter().map(|p| &p.view).collect();
             self.present(&view, "section_marks", serde_json::json!(marks));
         }
         // the tables beside each other under the elevation, in line with where the element starts
@@ -1228,7 +1329,7 @@ impl App {
     /// Makes the view of `slice` of element `id` in the drawing `name`: it cuts the model, and has
     /// what the bars are and the sizes written in it. Its mark runs over `span` of the elevation.
     fn slice_view(&mut self, name: &str, id: bim_core::ElementId, slice: &Slice, span: (f64, f64), scale: f64, l: Language) -> Option<Part> {
-        let word = format!("{} {m}-{m}", l.text("Doorsnede", "Section"), m = slice.mark);
+        let word = if slice.top { l.text("Bovenaanzicht", "Top view").to_string() } else { format!("{} {m}-{m}", l.text("Doorsnede", "Section"), m = slice.mark) };
         let view = self.document.add_section_of(SectionKind::Section, &format!("{name} · {word}"), slice.from, slice.to, slice.depth)?;
         if let Some(z) = slice.level {
             self.document.set_section_level(&view, z);
@@ -1244,6 +1345,9 @@ impl App {
         ] {
             self.present(&view, key, value);
         }
+        if slice.top {
+            self.present(&view, "from_above", true.into());
+        }
         for (at, text) in &slice.notes {
             self.document.add_note(&view, *at, text);
         }
@@ -1255,7 +1359,7 @@ impl App {
         let step = scale * STEP;
         let (foot, side) = (!slice.chains.is_empty(), slice.chains.len() > 1);
         let crop = (
-            [slice.lo.x - if side { 2.0 } else { 0.5 } * step, slice.lo.y - if foot { 2.0 } else { 0.5 } * step],
+            [slice.left.min(slice.lo.x) - if side { 2.0 } else { 0.5 } * step, slice.lo.y - if foot { 2.0 } else { 0.5 } * step],
             [slice.reach.x.max(slice.hi.x) + 0.5 * step, slice.reach.y.max(slice.hi.y) + 0.5 * step],
         );
         self.document.set_crop(&view, Some(crop));

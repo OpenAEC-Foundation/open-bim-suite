@@ -60,7 +60,7 @@ pub fn adopt_registered_symbols(
         heads.push((head, id.0, usize::from(member.end.z >= member.start.z)));
         let symbol = HeadSymbol::from_member(&member)?;
         let (mut edges, mut quarters) = (Vec::new(), Vec::new());
-        symbol.draw(head, 1.0, true, &mut edges, &mut quarters);
+        symbol.draw(head, 1.0, true, super::ShaftMark::Cross, &mut edges, &mut quarters);
         // The documented symbol consists of exactly four edges, two axes and a solid quarter.
         if edges.len() != 6 || quarters.len() != 1 {
             return None;
@@ -170,6 +170,7 @@ mod tests {
                 DVec2::ZERO,
                 1.0,
                 true,
+                crate::pile_symbols::ShaftMark::Cross,
                 &mut p.lines,
                 &mut p.fills,
             );

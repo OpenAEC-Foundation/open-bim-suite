@@ -1,6 +1,6 @@
 //! The placeable pile legend is regenerated from the same members and head symbols as a plan.
 mod office;
-use super::super::pile_symbols::HeadSymbol;
+use super::super::pile_symbols::{HeadSymbol, ShaftMark, ShaftMarks};
 use crate::document::{Align, NOTE_HEIGHT, Note, PlanView};
 use bim_core::{Model, ProfileDef, Shape};
 use glam::DVec2;
@@ -31,6 +31,7 @@ struct Row {
     size: [f64; 2],
     shaft: String,
     symbol: HeadSymbol,
+    mark: ShaftMark,
 }
 
 fn mm(metres: f64) -> i64 {
@@ -103,6 +104,59 @@ fn adopt_legend(plan: &mut PlanView) -> bool {
     true
 }
 
+/// A table in millimetres on paper from its upper left corner, down positive.
+struct Table {
+    texts: Vec<(f64, f64, String)>,
+    lines: Vec<[[f64; 2]; 2]>,
+    size: [f64; 2],
+}
+
+/// The piles as they are ordered and driven: a row per shaft and grade, a column per length, each
+/// up to the next half metre, with the totals of both. Gives for every row where its symbol goes.
+fn by_length<'a>(groups: &'a BTreeMap<Group, Row>, title: &str) -> (Table, Vec<(&'a Row, f64)>) {
+    const STEP: i64 = 500;
+    let ordered = |mm: i64| (mm - 1).div_euclid(STEP) * STEP + STEP;
+    let mut lengths: Vec<i64> = groups.keys().map(|g| ordered(g.length)).collect();
+    lengths.sort_unstable();
+    lengths.dedup();
+    let mut rows: BTreeMap<(i64, String), (&Row, BTreeMap<i64, usize>)> = BTreeMap::new();
+    for (g, r) in groups {
+        let shaft = if g.grade.is_empty() { r.shaft.clone() } else { format!("{} {}", r.shaft, g.grade) };
+        let area = mm(r.size[0]) * mm(r.size[1]);
+        *rows.entry((area, shaft)).or_insert_with(|| (r, BTreeMap::new())).1.entry(ordered(g.length)).or_insert(0) += r.count;
+    }
+    // the symbol and the shaft, the subtotal and the lengths
+    let mut x = vec![0.0, 40.0, 58.0];
+    x.extend(lengths.iter().enumerate().map(|(k, _)| 58.0 + 14.0 * (k + 1) as f64));
+    let (head, high) = (13.5, 8.5);
+    let line = |n: usize| head + high * n as f64;
+    let base = |n: usize| line(n) + 5.5;
+    let mut texts = vec![(1.0, 9.0, title.to_owned()), (1.5, base(0), "Paal [mm]".into()), (x[1] + 1.5, base(0), "Aantal".into())];
+    texts.extend(lengths.iter().enumerate().map(|(k, l)| (x[k + 2] + 1.5, base(0), format!("{} m", metres(*l, false)))));
+    let mut symbols = Vec::new();
+    let mut totals = vec![0; lengths.len()];
+    for (n, ((_, shaft), (row, counts))) in rows.iter().enumerate() {
+        let y = base(n + 1);
+        symbols.push((*row, y));
+        texts.push((11.0, y, shaft.clone()));
+        texts.push((x[1] + 1.5, y, counts.values().sum::<usize>().to_string()));
+        for (k, l) in lengths.iter().enumerate() {
+            let count = counts.get(l).copied().unwrap_or(0);
+            totals[k] += count;
+            texts.push((x[k + 2] + 1.5, y, if count == 0 { "–".into() } else { count.to_string() }));
+        }
+    }
+    let last = rows.len() + 1;
+    texts.push((1.5, base(last), "Totaal".into()));
+    texts.push((x[1] + 1.5, base(last), totals.iter().sum::<usize>().to_string()));
+    texts.extend(totals.iter().enumerate().map(|(k, t)| (x[k + 2] + 1.5, base(last), t.to_string())));
+    let (wide, low) = (x[x.len() - 1], line(last + 1));
+    texts.push((1.0, low + 4.5, "Paallengte naar boven afgerond op 0,5 m.".into()));
+    let mut lines: Vec<_> = x.iter().map(|x| [[*x, head], [*x, low]]).collect();
+    lines.extend((0..=last + 1).map(|n| [[0.0, line(n)], [wide, line(n)]]));
+    (Table { texts, lines, size: [wide, low + 6.0] }, symbols)
+}
+
 pub fn schedule_table(
     model: &Model,
     plan: &mut PlanView,
@@ -126,6 +180,7 @@ pub fn schedule_table(
         *legend = json!({"source":"openaec::element", "groupBy":["type","profile","length","toe","head"], "symbolSource":"pile profile"});
     }
 
+    let marks = ShaftMarks::of(model);
     let mut groups: BTreeMap<Group, Row> = BTreeMap::new();
     let mut ids = Vec::new();
     for e in model.iter().filter(|e| e.pile_number().is_some()) {
@@ -135,7 +190,7 @@ pub fn schedule_table(
         let Ok(profile) = member.profile.profile() else {
             continue;
         };
-        let Some(symbol) = HeadSymbol::from_member(&member) else {
+        let Some(symbol) = HeadSymbol::upright(&member.profile) else {
             continue;
         };
         let lo = profile
@@ -201,6 +256,7 @@ pub fn schedule_table(
                 size: size.to_array(),
                 shaft,
                 symbol,
+                mark: marks.mark(&member.profile),
             })
             .count += 1;
         ids.push(e.id.0);
@@ -230,6 +286,31 @@ pub fn schedule_table(
         ty: None,
         face: face.clone(),
     };
+    if legend["layout"] == "lengths" {
+        let (table, at) = by_length(&groups, title);
+        let place = |x: f64, y: f64| [left + x * unit, top - y * unit];
+        for (x, y, text) in table.texts {
+            let size = if y < 10.0 { 0.004 } else { NOTE_HEIGHT };
+            notes.push(note(x, y, text, size));
+        }
+        lines.extend(table.lines.iter().map(|[a, b]| [place(a[0], a[1]), place(b[0], b[1])]));
+        for (row, y) in at {
+            let centre = DVec2::from_array(place(6.0, y - 1.0));
+            row.symbol.draw(centre, unit * 2.0 / row.symbol.radius, false, row.mark, &mut lines, &mut plan.symbol_fills);
+        }
+        let bottom = top - table.size[1] * unit;
+        if let (Some(previous), true) = (legend["bodyBottom"].as_f64(), !plan.notes.is_empty()) {
+            for n in &mut plan.notes {
+                n.at[1] += bottom - previous;
+            }
+        }
+        let foot = plan.notes.iter().map(|n| n.at[1] - n.size * plan.scale).fold(bottom, f64::min);
+        plan.crop = Some(([left, foot - unit], [left + (table.size[0] + 1.0) * unit, top]));
+        legend["bodyBottom"] = json!(bottom);
+        legend["elementIds"] = json!(ids);
+        legend["rows"] = json!([]);
+        return (notes, lines);
+    }
     let headers = [
         "Type",
         "Symbool",
@@ -310,6 +391,7 @@ pub fn schedule_table(
             centre,
             unit * 2.0 / r.symbol.radius,
             office,
+            r.mark,
             &mut lines,
             &mut plan.symbol_fills,
         );

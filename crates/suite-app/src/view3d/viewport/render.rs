@@ -242,6 +242,8 @@ pub struct ScenePipeline {
     /// Counts the surfaces behind a cut, one layer to a bit of the stencil: eight layers a pass.
     face_count: [wgpu::RenderPipeline; 8],
     cap: wgpu::RenderPipeline,
+    /// As `cap`, leaving no depth: under cut faces that are drawn themselves.
+    cap_under: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     /// Flat coloured triangles, not cut by the section: the cut faces in their hatches.
     flat: wgpu::RenderPipeline,
@@ -573,15 +575,17 @@ impl ScenePipeline {
                 wgpu::ColorWrites::empty(),
             )
         });
-        let cap = special(
-            "o3v.cap",
-            "vs_cap",
-            "fs_cap",
-            false,
-            (wgpu::CompareFunction::LessEqual, true),
-            stencil(wgpu::CompareFunction::NotEqual, wgpu::StencilOperation::Keep),
-            wgpu::ColorWrites::ALL,
-        );
+        let [cap, cap_under] = [true, false].map(|depth| {
+            special(
+                "o3v.cap",
+                "vs_cap",
+                "fs_cap",
+                false,
+                (wgpu::CompareFunction::LessEqual, depth),
+                stencil(wgpu::CompareFunction::NotEqual, wgpu::StencilOperation::Keep),
+                wgpu::ColorWrites::ALL,
+            )
+        });
         let lines = make_pipeline(
             "o3v.lines",
             wgpu::PrimitiveTopology::LineList,
@@ -717,6 +721,7 @@ impl ScenePipeline {
             stencil_clear,
             face_count,
             cap,
+            cap_under,
             lines,
             flat,
             flat_lines,
@@ -1402,6 +1407,9 @@ impl ScenePipeline {
                 // the layers with solids, eight at a time: each counts in a bit of its own, and
                 // the face is filled where any of them is cut
                 let solids: Vec<&GpuLayer> = self.layers.iter().enumerate().filter(|(i, layer)| visible(*i) && layer.solid.as_ref().is_some_and(|(_, count)| *count > 0)).map(|(_, layer)| layer).collect();
+                // the fill is one square as large as the model, whose depth is not exact close by:
+                // under drawn cut faces it leaves none, so they always lie over it
+                let fill = if self.cut_faces.is_some() { &self.cap_under } else { &self.cap };
                 for face in faces {
                     for group in solids.chunks(self.face_count.len()) {
                         pass.set_pipeline(&self.stencil_clear);
@@ -1413,7 +1421,7 @@ impl ScenePipeline {
                             pass.set_index_buffer(solid.slice(..), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..*count, 0, face..face + 1);
                         }
-                        pass.set_pipeline(&self.cap);
+                        pass.set_pipeline(fill);
                         pass.draw(0..6, face..face + 1);
                     }
                 }

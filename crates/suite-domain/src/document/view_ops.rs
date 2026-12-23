@@ -361,6 +361,9 @@ impl Document {
             PileLegendField::Advice => legend["advice"] = value.into(),
             PileLegendField::Execution => legend["execution"] = value.into(),
             PileLegendField::Datum => legend["datum"] = value.into(),
+            PileLegendField::Layout => {
+                if value.is_empty() { legend.as_object_mut().map(|l| l.remove("layout")); } else { legend["layout"] = value.into(); }
+            }
             PileLegendField::Cutoff(key) | PileLegendField::Foot(key) | PileLegendField::Uncut(key) => {
                 if !legend["rows"].as_array().into_iter().flatten().any(|r| r["key"].as_str() == Some(key.as_str())) { return false; }
                 let property = match field { PileLegendField::Foot(_) => "foot", PileLegendField::Uncut(_) => "uncut", _ => "cutoffs" };

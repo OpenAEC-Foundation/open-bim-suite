@@ -679,11 +679,7 @@ impl Studio {
         // the building systems: the generator of the curtain wall with the types of one group
         list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
             use crate::app::modeller::ModelTool;
-            let on = match p.group {
-                // (a roof is sketched, with the Slab tool)
-                bim_library::SystemGroup::Roof => app.roof_system_on(),
-                group => app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == group,
-            };
+            let on = app.system_tool_on(p.group);
             Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
                 .icon(small(p.icon), large(p.icon))
                 .mode(on)

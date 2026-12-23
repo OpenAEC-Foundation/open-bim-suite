@@ -595,8 +595,12 @@ pub fn tools() -> Vec<Value> {
             }), &[], false),
         tool("open_drawing", "The project's own drawings: without a name, lists its floor plans, sections and elevations, and sheets; with one, opens that drawing in its tab (exact name, else the first that contains it).",
             json!({ "name": { "type": "string" } }), &[], false),
-        tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them.",
-            json!({ "sheet": { "type": "string" }, "view": { "type": "string" } }), &["sheet", "view"], false),
+        tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them. With at or scale a view already on the sheet is moved or drawn at that scale instead.",
+            json!({
+                "sheet": { "type": "string" }, "view": { "type": "string" },
+                "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The middle of the view, in millimetres from the lower left corner of the paper" },
+                "scale": { "type": "number", "description": "The 100 of 1 : 100" }
+            }), &["sheet", "view"], false),
         tool("hover", "Rest the pointer on a pixel of the last viewport screenshot, as moving the mouse there does: a tool's preview runs to it, and elements grabbed with G follow it.",
             json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
         tool("right_click", "Press the right button on a pixel of the last viewport screenshot, as the mouse does: in the Modeller it ends the command that runs (a tool, a chain of walls, a move or copy, a sketch's line) or makes the element of a sketch outline that closes; with nothing running it opens the menu. Tells whether the menu opened.",

@@ -404,14 +404,18 @@ impl App {
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
         // the modelled elements hidden in the view: their bars are too
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
+        // (of what kinds of elements the layer with their bars is off)
+        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)).map(|(l, _)| crate::app::layer_group(&l.name).0);
+        let kinds: Vec<&str> = switched(false).flatten().filter_map(|group| group.rsplit(" / ").next()).collect();
         let without = |app: &App| -> std::collections::HashSet<u64> {
+            let of_kinds = app.modeller.model.iter().filter(|e| !kinds.is_empty() && kinds.contains(&e.class())).map(|e| e.id.0);
             app.document.view_hidden(path).into_iter().flat_map(|h| h.iter()).filter_map(|k| match k {
                 crate::units::UnitKey::Element(k) if k.model == slot => Some(k.source),
                 _ => None,
-            }).collect()
+            }).chain(of_kinds).collect()
         };
-        // (the bars' layer switched off in the view: no signs of them)
-        let off = model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS));
+        // (every layer with bars switched off in the view: no signs of them)
+        let off = switched(false).next().is_some() && switched(true).next().is_none();
         let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
         let signs = match &kind {
             _ if off => Default::default(),
@@ -427,7 +431,8 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs, bars })
+        let joints = self.document.view_presentation(path)["floor_names"] != "span";
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -832,8 +837,8 @@ impl App {
             if let Some((_, typed)) = &self.cut_edit {
                 rows = rows.push(
                     row![
-                        label(l.text("Snijhoogte (m)", "Cut height (m)")),
-                        iced::widget::text_input("1.200", typed).on_input(Message::CutText).on_submit(Message::ApplyCut).size(12).padding([3, 6]).width(64),
+                        label(l.text("Snijhoogte (mm)", "Cut height (mm)")),
+                        iced::widget::text_input("1200", &crate::document::shown_mm(typed)).on_input(|s| Message::CutText(crate::document::typed_mm(&s))).on_submit(Message::ApplyCut).size(12).padding([3, 6]).width(64),
                     ]
                     .spacing(8)
                     .align_y(Center),
@@ -877,13 +882,16 @@ impl App {
                 for &field in fields {
                     let (nl, en) = field.label()?;
                     let path = key.clone();
-                    let input = iced::widget::text_input("", self.document.title_value(sheet, field))
-                        .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]);
+                    use openaec_ui::design::a11y::{node, Node, Role};
+                    let value = self.document.title_value(sheet, field);
+                    let input = node(iced::widget::text_input("", value)
+                        .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]), Node::new(Role::TextField, l.text(nl, en)).value(value));
                     rows = rows.push(row![container(label(l.text(nl, en))).width(92), input].align_y(Center).spacing(4));
                 }
             }
             rows = rows.push(row![container(label(l.text("Projectadres", "Project address"))).width(92),
-                    iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6])].align_y(Center).spacing(4));
+                    openaec_ui::design::a11y::node(iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6]),
+                        openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, l.text("Projectadres", "Project address")).value(self.document.project_address.clone()))].align_y(Center).spacing(4));
                 rows = rows.push(label(l.text("Revisies", "Revisions")));
                 for (i, revision) in sheet.revisions.iter().enumerate() {
                     let (a,b) = (key.clone(),key.clone());

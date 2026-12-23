@@ -252,6 +252,8 @@ pub enum PileLegendField {
     Advice,
     Execution,
     Datum,
+    /// How its table is laid out: `lengths` for a column per length, else a row per pile tip.
+    Layout,
     Foot(String),
     Uncut(String),
     Cutoff(String),

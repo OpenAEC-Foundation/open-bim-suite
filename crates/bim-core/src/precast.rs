@@ -11,25 +11,49 @@
 //!   other with the longest stretch in common. A hammerhead, a coupling bar and weld plates lie
 //!   along it, from the start of the stretch.
 //! - **Where a slab bears** ([`bears`]): its end face that lies over the support below it.
-//! - The infill is the recess itself. The concrete that runs on into an opened core as far as
-//!   its plug is not drawn.
+//! - **On a support** ([`Support`]): what lies open over a beam, a nib or a wall between the
+//!   floors on it, the upstand beside them and the columns through them is cast full, with bars
+//!   along it in stirrups.
+//! - The infill is the recess and what runs on from it into the core it opens, as far as the
+//!   plug in that core. A recess in a hollow slab lies at the core nearest to where it is asked.
 
+use crate::boolean::{boolean_whole, BooleanOp};
 use crate::element::{LinearDef, PartSolid};
-use crate::join::{ring, JoinResult, Member};
+use crate::join::{firmly, ring, JoinResult, Member};
 use crate::profile::{Profile, ProfileDef};
 use crate::reinforcement::{BAR_CLASS, BAR_MATERIAL};
-use crate::solid::{Axes, Face, Solid};
+use crate::solid::{Axes, Face, Plane, Solid};
+use crate::system::slab_side;
 use crate::Refusal;
 use bim_library::joint::{Form, Joint, Param as P};
 use glam::{DVec2, DVec3};
 use std::borrow::Cow;
 
 pub(crate) const PART: &str = "IfcBuildingElementPart";
+/// What the recesses and the strips between precast parts are filled with on site.
+pub(crate) const IN_SITU: &str = "in-situ-concrete";
 const PLATE: &str = "IfcPlate";
 /// How far apart two faces may be to be joined.
 const REACH: f64 = 0.1;
 /// How far a tool is taken past the face it opens.
 const PAST: f64 = 0.004;
+
+/// How far past a hammerhead the plugs in its core stand.
+const PLUG: f64 = 0.045;
+/// How far past a slot the plug in its core stands: there the bar bends down into the core.
+const SLOT_PLUG: f64 = 0.21;
+/// The core ends without a slot over the support are opened this far, and filled up to a plug.
+const OPEN: f64 = 0.1;
+const OPEN_PLUG: f64 = 0.09;
+/// How steep an end of a slab may lie to its width (one in one) before it is no end but a side,
+/// sawn along the slab.
+const SAWN: f64 = 1.0;
+/// The sides of the polygon the half round of a core is made as.
+const ARC: usize = 8;
+
+/// How far apart two walls may stand that are coupled with starter bars, without a floor between
+/// them: the joint filled on site between floors that end beside it.
+pub(crate) const DUCT_JOINT: f64 = 0.4;
 
 /// What a connector of this module joins: an outline in plan (against the clock) from `bottom`
 /// to `top`.
@@ -38,6 +62,91 @@ pub struct Block {
     pub outline: Vec<DVec2>,
     pub bottom: f64,
     pub top: f64,
+    /// The cores in it, halfway its height.
+    pub cores: Vec<Core>,
+}
+
+/// A core of a hollow slab: a point it runs through, the way it runs, its width and height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Core {
+    pub at: DVec2,
+    pub along: DVec2,
+    pub size: DVec2,
+}
+
+/// The section of a core `width` by `height` round `c`, against the clock: round ends up and
+/// down where it is higher than wide, round sides where it is wider.
+pub(crate) fn core_ring(c: DVec2, width: f64, height: f64) -> Vec<DVec2> {
+    let r = width.min(height) / 2.0;
+    let straight = DVec2::new(width, height) / 2.0 - r;
+    let quarter = ARC / 2;
+    let mut ring: Vec<DVec2> = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(q, (x, y))| {
+            let corner = c + straight * DVec2::new(x, y);
+            (0..=quarter).map(move |i| corner + DVec2::from_angle(std::f64::consts::FRAC_PI_2 * (q as f64 + i as f64 / quarter as f64)) * r)
+        })
+        .collect();
+    // two quarters with nothing straight between them share a point
+    ring.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    if ring.first().zip(ring.last()).is_some_and(|(a, b)| a.distance(*b) < 1e-9) {
+        ring.pop();
+    }
+    ring
+}
+
+/// What floors lie on: its outline and height under them, and what of it stands up beside them.
+#[derive(Debug, Clone)]
+pub struct Support {
+    pub base: Block,
+    pub stands: Vec<Block>,
+}
+
+impl Support {
+    /// A support that is level all over.
+    pub fn level(base: Block) -> Self {
+        Self { base, stands: Vec::new() }
+    }
+
+    /// Member `m`, lying level, under floors from `bottom` to `top`: the highest part of it they
+    /// can lie on, and the upstand beside that.
+    pub fn of(m: &Member, bottom: f64, top: f64) -> Option<Self> {
+        let box_ = Block::of(m)?;
+        if m.axes.z.z.abs() > 1e-6 {
+            return None;
+        }
+        if box_.top <= bottom + SEAT {
+            return Some(Self::level(box_));
+        }
+        let along = m.axes.z.truncate();
+        let side = along.perp();
+        // its section: across, up
+        let section: Vec<DVec2> = m.profile.outer().iter().map(|q| m.axes.origin + m.axes.x * q.x + m.axes.y * q.y).map(|p| DVec2::new(p.truncate().dot(side), p.z)).collect();
+        let shelf = section.iter().map(|p| p.y).filter(|z| *z <= bottom + SEAT).fold(f64::NEG_INFINITY, f64::max);
+        let (s, e) = (along * m.start().truncate().dot(along), along * m.end().truncate().dot(along));
+        let strip = |[a, b]: [f64; 2], low: f64, high: f64| Block::new(vec![s + side * a, e + side * a, e + side * b, s + side * b], low, high);
+        let under = across(&section, shelf - 1e-3);
+        let (a, b) = (under.first()?[0], under.last()?[1]);
+        let stands = across(&section, (bottom.max(shelf) + top.min(box_.top)) / 2.0).into_iter().map(|r| strip(r, shelf, box_.top)).collect();
+        Some(Self { base: strip([a, b], box_.bottom, shelf), stands })
+    }
+}
+
+/// How far the underside of a floor may lie under the top of what it lies on.
+pub(crate) const SEAT: f64 = 0.02;
+
+/// The stretches of the ring `section` along the level line at `z`.
+fn across(section: &[DVec2], z: f64) -> Vec<[f64; 2]> {
+    let n = section.len();
+    let mut hits: Vec<f64> = (0..n)
+        .filter_map(|i| {
+            let (a, b) = (section[i], section[(i + 1) % n]);
+            ((a.y > z) != (b.y > z)).then(|| a.x + (z - a.y) / (b.y - a.y) * (b.x - a.x))
+        })
+        .collect();
+    hits.sort_by(f64::total_cmp);
+    hits.chunks_exact(2).map(|c| [c[0], c[1]]).collect()
 }
 
 /// An upright face of a block: from `a` `length` along `t`, its outside to `n`.
@@ -56,7 +165,13 @@ impl Block {
         if (0..n).map(|i| outline[i].perp_dot(outline[(i + 1) % n])).sum::<f64>() < 0.0 {
             outline.reverse();
         }
-        Self { outline, bottom, top }
+        Self { outline, bottom, top, cores: Vec::new() }
+    }
+
+    pub(crate) fn moved(mut self, by: DVec3) -> Self {
+        self.outline.iter_mut().for_each(|p| *p += by.truncate());
+        self.cores.iter_mut().for_each(|c| c.at += by.truncate());
+        Self { bottom: self.bottom + by.z, top: self.top + by.z, ..self }
     }
 
     /// The strip `width` wide round the line from `start` to `end`.
@@ -87,7 +202,19 @@ impl Block {
         let (left, right) = span(&|c| c.truncate().dot(side));
         let s = along * m.start().truncate().dot(along);
         let e = along * m.end().truncate().dot(along);
-        Some(Self::new(vec![s + side * left, e + side * left, e + side * right, s + side * right], bottom, top))
+        let mut block = Self::new(vec![s + side * left, e + side * left, e + side * right, s + side * right], bottom, top);
+        // the holes in its section as cores, where it lies as a slab does
+        if m.axes.y.z.abs() > 1.0 - 1e-6 {
+            block.cores = m
+                .profile
+                .holes()
+                .iter()
+                .map(|h| h.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q))))
+                .filter(|(a, b)| ((a.y + b.y) - (lo.y + hi.y)).abs() < 0.01)
+                .map(|(a, b)| Core { at: at((a.x + b.x) / 2.0, 0.0, 0.0).truncate(), along: along.normalize_or_zero(), size: b - a })
+                .collect();
+        }
+        Some(block)
     }
 
     fn height(&self) -> f64 {
@@ -131,12 +258,19 @@ pub struct Plank {
     pub right: f64,
     /// Where its cores are, as `left`.
     pub cores: Vec<f64>,
+    /// How wide and how high they are.
+    pub bore: DVec2,
     pub ring: Vec<DVec2>,
     pub bottom: f64,
     pub top: f64,
 }
 
 impl Plank {
+    /// Its cores as a block has them.
+    pub(crate) fn bores(&self) -> impl Iterator<Item = Core> + '_ {
+        self.cores.iter().map(|u| Core { at: self.at(*u, 0.0), along: self.along, size: self.bore })
+    }
+
     fn at(&self, u: f64, v: f64) -> DVec2 {
         self.origin - self.along.perp() * u + self.along * v
     }
@@ -339,7 +473,7 @@ struct Make<'a> {
 
 /// Whether the connectors of `form` join blocks.
 pub fn joins_blocks(form: Form) -> bool {
-    matches!(form, Form::Hammer | Form::Slot | Form::Ducts | Form::SeamBar | Form::WeldPlates)
+    matches!(form, Form::Hammer | Form::Slot | Form::Infill | Form::Ducts | Form::SeamBar | Form::WeldPlates | Form::WallSeam | Form::CrossBars)
 }
 
 impl Make<'_> {
@@ -382,6 +516,18 @@ impl Make<'_> {
         Ok((0..n).map(|k| first + self.get(P::Pitch) * k as f64).collect())
     }
 
+    /// The infill `fill` with what runs on from it into a core, `run`: one piece, or two that lie in
+    /// each other where they cannot be made one.
+    fn with_core(&mut self, fill: Solid, run: Solid) -> Solid {
+        match firmly(boolean_whole, &fill, &run, BooleanOp::Union) {
+            Ok(one) => one,
+            Err(_) => {
+                self.part(PART, IN_SITU, run);
+                fill
+            }
+        }
+    }
+
     /// Hammerhead recesses along the seam of two slabs, or of a slab and the edge beside it.
     fn hammer(&mut self, blocks: &[Block]) -> Result<(), Refusal> {
         let [a, b] = blocks else { return Err(Refusal::TwoMembers) };
@@ -392,9 +538,18 @@ impl Make<'_> {
         let slab = if behind(0, &seam) >= behind(1, &seam) { 0 } else { 1 };
         let (neck, long, head, wide, deep) = (self.get(P::Neck), self.get(P::NeckLength), self.get(P::HeadWidth), self.get(P::HeadLength), self.get(P::Depth));
         let (d, cover) = (self.get(P::Stirrup), self.get(P::Cover));
-        let reach = long + head;
         let top = blocks[slab].top;
-        let fits = |k: usize| behind(k, &seam) > reach + 0.02 && deep <= 0.8 * blocks[k].height() + 1e-9;
+        // across the seam from the middle of the gap towards block k
+        let side = |k: usize| if k == 0 { -1.0 } else { 1.0 };
+        let mid = seam.gap / 2.0;
+        // the core the head opens in each, and how long the neck is to it
+        let cores = [0, 1].map(|k| {
+            let away = |c: &Core| (c.at - seam.point(0.0, mid)).dot(seam.n) * side(k);
+            let along = blocks[k].cores.iter().filter(|c| c.along.dot(seam.t).abs() > 0.999 && away(c) > mid + head / 2.0 + 0.03);
+            along.map(|c| (away(c), c.size)).min_by(|a, b| (a.0 - mid - long - head / 2.0).abs().total_cmp(&(b.0 - mid - long - head / 2.0).abs()))
+        });
+        let necks = cores.map(|c| c.map_or(long, |(away, _)| away - mid - head / 2.0));
+        let fits = |k: usize| behind(k, &seam) > necks[k] + head + 0.02 && deep <= 0.8 * blocks[k].height() + 1e-9;
         if !fits(slab) || both && !fits(1 - slab) || neck <= 0.0 || head <= 0.0 || wide < neck || deep < 2.0 * (cover + d) + 0.02 || deep > 0.8 * blocks[slab].height() {
             return Err(Refusal::BoltsDoNotFit);
         }
@@ -405,15 +560,12 @@ impl Make<'_> {
         if !both && behind(1 - slab, &seam) < hold + 0.01 {
             return Err(Refusal::BoltsDoNotFit);
         }
-        // across the seam from the middle of the gap towards block k
-        let side = |k: usize| if k == 0 { -1.0 } else { 1.0 };
-        let mid = seam.gap / 2.0;
         for place in self.places(self.j.count(P::Number), seam.length, wide / 2.0)? {
             let at = |along: f64, off: f64, k: usize| seam.point(place + along, mid + side(k) * off);
             // the T in slab k, from `from` before the seam's middle to the back of its head
             let tee = |k: usize, from: f64| {
-                let (h, w, r) = (neck / 2.0, wide / 2.0, mid + reach);
-                let l = mid + long;
+                let (h, w, l) = (neck / 2.0, wide / 2.0, mid + necks[k]);
+                let r = l + head;
                 [(-h, from), (h, from), (h, l), (w, l), (w, r), (-w, r), (-w, l), (-h, l)].map(|(x, y)| at(x, y, k)).to_vec()
             };
             let round = |mut o: Vec<DVec2>| {
@@ -431,35 +583,44 @@ impl Make<'_> {
             }
             // the infill, over the joint where both have a recess
             let fill = if both {
-                let (h, w, l, r) = (neck / 2.0, wide / 2.0, mid + long, mid + reach);
+                let (h, w) = (neck / 2.0, wide / 2.0);
                 let mut o = Vec::new();
                 for (k, flip) in [(0, 1.0), (1, -1.0)] {
+                    let (l, r) = (mid + necks[k], mid + necks[k] + head);
                     o.extend([(-h, l), (-w, l), (-w, r), (w, r), (w, l), (h, l)].map(|(x, y): (f64, f64)| at(x * flip, y, k)));
                 }
                 o
             } else {
                 tee(slab, -mid)
             };
-            let solid = Self::flat(round(fill), top - deep, top)?;
-            self.part(PART, "concrete", solid);
+            let mut fill = Self::flat(round(fill), top - deep, top)?;
+            for (k, core) in cores.iter().enumerate().filter(|(k, _)| both || *k == slab) {
+                let Some((away, size)) = *core else { continue };
+                let (from, to) = ((place - wide / 2.0 - PLUG).max(0.005), (place + wide / 2.0 + PLUG).min(seam.length - 0.005));
+                let middle = (blocks[k].bottom + blocks[k].top) / 2.0;
+                let axes = Axes::new(seam.point(from, mid + side(k) * away).extend(middle), seam.t.perp().extend(0.0), seam.t.extend(0.0))?;
+                let run = Solid::extrude(&Profile::new(core_ring(DVec2::ZERO, size.x, size.y), Vec::new())?, &axes, to - from)?;
+                fill = self.with_core(fill, run);
+            }
+            self.part(PART, IN_SITU, fill);
             // the stirrups in the neck, round the bars in the heads (or in the edge beside)
             let (hi, lo) = (top - cover - d / 2.0, top - deep + cover + d / 2.0);
-            let far = mid + reach - cover - d / 2.0;
-            let near = if both { far } else { mid + hold - d / 2.0 };
+            let far = |k: usize| mid + necks[k] + head - cover - d / 2.0;
+            let near = if both { far(1 - slab) } else { mid + hold - d / 2.0 };
             let n = self.j.count(P::Stirrups).max(1);
             let inner = neck / 2.0 - cover.min(neck / 4.0) - d / 2.0;
             for s in crate::connector::spread(n, -inner, inner) {
-                let (p, q) = (at(s, far, slab), at(s, near, 1 - slab));
+                let (p, q) = (at(s, far(slab), slab), at(s, near, 1 - slab));
                 self.steel(&[p.extend(hi), q.extend(hi), q.extend(lo), p.extend(lo)], d, true)?;
             }
             let bar_d = self.get(P::Bar);
             if bar_d > 0.0 {
                 let half = (self.get(P::Length) / 2.0).min(wide / 2.0 - 0.005);
-                let inside = far - (d + bar_d) / 2.0;
                 for k in 0..2 {
                     if !(both || k == slab) {
                         continue;
                     }
+                    let inside = far(k) - (d + bar_d) / 2.0;
                     let levels = [hi - (d + bar_d) / 2.0, lo + (d + bar_d) / 2.0];
                     for z in levels.iter().take(if both { 2 } else { 1 }) {
                         self.steel(&[at(-half, inside, k).extend(*z), at(half, inside, k).extend(*z)], bar_d, false)?;
@@ -507,29 +668,88 @@ impl Make<'_> {
             Block::new(o, 0.0, 1.0).outline
         };
         let top = deck.top;
-        for x in self.places(self.j.count(P::Number), to - from, wide / 2.0)? {
+        let mut places = self.places(self.j.count(P::Number), to - from, wide / 2.0)?;
+        // each at the core nearest to it, the other cores opened at their ends only
+        let cores: Vec<(f64, DVec2)> = deck
+            .cores
+            .iter()
+            .filter(|c| c.along.dot(s.n).abs() > 0.999)
+            .map(|c| ((c.at - s.at).dot(s.t) - from, c.size))
+            .filter(|(u, size)| u - size.x.max(wide) / 2.0 > 0.0 && u + size.x.max(wide) / 2.0 < to - from)
+            .collect();
+        let mut slotted: Vec<usize> = Vec::new();
+        for x in &mut places {
+            let free = (0..cores.len()).filter(|k| !slotted.contains(k));
+            if let Some(k) = free.min_by(|a, b| (cores[*a].0 - *x).abs().total_cmp(&(cores[*b].0 - *x).abs())) {
+                *x = cores[k].0;
+                slotted.push(k);
+            }
+        }
+        if !cores.is_empty() && places.len() > cores.len() {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let middle = (deck.bottom + top) / 2.0;
+        // a core at `u` between `y0` and `y1` across the support
+        let run = |u: f64, size: DVec2, y0: f64, y1: f64| -> Result<Solid, Refusal> {
+            let axes = Axes::new(s.point(from + u, y0).extend(middle), s.n.perp().extend(0.0), s.n.extend(0.0))?;
+            Solid::extrude(&Profile::new(core_ring(DVec2::ZERO, size.x, size.y), Vec::new())?, &axes, y1 - y0)
+        };
+        let room = decks.iter().map(|d| d.reach(s.n)).map(|(a, b)| b - a).fold(f64::INFINITY, f64::min);
+        let plug = |long: f64, on: f64| long + on.min(room / 2.0 - long - 0.01).max(0.0);
+        for (k, (u, size)) in cores.iter().enumerate() {
+            if slotted.contains(&k) {
+                continue;
+            }
+            for (deck, side) in (1..=decks.len()).zip([-1.0, 1.0]) {
+                let y = |into: f64| if side < 0.0 { -into } else { strip + into };
+                let span = |a: f64, b: f64| (y(a).min(y(b)), y(a).max(y(b)));
+                let (l, r) = (u - wide / 2.0, u + wide / 2.0);
+                let (y0, y1) = span(-PAST, OPEN);
+                self.r.removals.push((deck, Self::flat(rect(l, y0, r, y1), top - deep, top + PAST)?));
+                let (y0, y1) = span(0.0, OPEN);
+                let fill = Self::flat(rect(l, y0, r, y1), top - deep, top)?;
+                let (y0, y1) = span(0.0, plug(OPEN, OPEN_PLUG));
+                let fill = self.with_core(fill, run(*u, *size, y0, y1)?);
+                self.part(PART, IN_SITU, fill);
+            }
+        }
+        let bore = slotted.first().map(|k| cores[*k].1);
+        let end = plug(long, SLOT_PLUG);
+        for x in places {
             let (x0, x1) = (x - wide / 2.0, x + wide / 2.0);
             self.r.removals.push((1, Self::flat(rect(x0, -long, x1, PAST), top - deep, top + PAST)?));
-            let fill = Self::flat(rect(x0, -long, x1, 0.0), top - deep, top)?;
-            self.part(PART, "concrete", fill);
+            let mut fill = Self::flat(rect(x0, -long, x1, 0.0), top - deep, top)?;
+            if let Some(size) = bore {
+                fill = self.with_core(fill, run(x, size, -end, 0.0)?);
+            }
+            self.part(PART, IN_SITU, fill);
             let p = |y: f64, z: f64| s.point(from + x, y).extend(z);
-            let (hi, back) = (top - cover - d / 2.0, -long + cover);
+            let hi = top - cover - d / 2.0;
+            // bent down into the core behind the slot
+            let low = middle - bore.map_or(0.0, |b| b.y / 2.0) + cover + d / 2.0;
+            let bent = bore.is_some() && end - long > 0.1 && hi - low > 5.0 * d;
+            let tail = |y: &dyn Fn(f64) -> f64| if bent { vec![p(y(end - cover), low), p(y(long - 0.06), hi)] } else { vec![p(y(long - cover), hi)] };
+            let near = tail(&|into| -into);
             if decks.len() > 1 {
                 self.r.removals.push((2, Self::flat(rect(x0, strip - PAST, x1, strip + long), top - deep, top + PAST)?));
-                let fill = Self::flat(rect(x0, strip, x1, strip + long), top - deep, top)?;
-                self.part(PART, "concrete", fill);
-                self.steel(&[p(back, hi), p(strip + long - cover, hi)], d, false)?;
+                let mut fill = Self::flat(rect(x0, strip, x1, strip + long), top - deep, top)?;
+                if let Some(size) = bore {
+                    fill = self.with_core(fill, run(x, size, strip, strip + end)?);
+                }
+                self.part(PART, IN_SITU, fill);
+                let far = tail(&|into| strip + into);
+                self.steel(&near.into_iter().chain(far.into_iter().rev()).collect::<Vec<_>>(), d, false)?;
             } else if strip > cover + d + 0.02 {
                 // hooked down behind the bars of the strip
                 let out = strip - cover - d / 2.0;
-                self.steel(&[p(back, hi), p(out, hi), p(out, deck.bottom + cover + d / 2.0)], d, false)?;
+                self.steel(&near.into_iter().chain([p(out, hi), p(out, deck.bottom + cover + d / 2.0)]).collect::<Vec<_>>(), d, false)?;
             } else {
-                self.steel(&[p(back, hi), p(-cover, hi)], d, false)?;
+                self.steel(&near.into_iter().chain([p(-cover, hi)]).collect::<Vec<_>>(), d, false)?;
             }
         }
         if strip > 0.01 {
             let fill = Self::flat(rect(0.0, 0.0, to - from, strip), support.top, top)?;
-            self.part(PART, "concrete", fill);
+            self.part(PART, IN_SITU, fill);
             let ring_d = self.get(P::Ring);
             if ring_d > 0.0 && strip > 2.0 * cover + ring_d {
                 // the tie along the edge: a bar up, one halfway and one down
@@ -543,6 +763,131 @@ impl Make<'_> {
         self.bearing(support, &seams, decks)
     }
 
+    /// The strip cast on `support` between and beside the floors among `over`, as far as they lie
+    /// along it: all that is open there up to their top, clear of what else stands in it.
+    fn infill(&mut self, support: &Support, over: &[Block]) -> Result<(), Refusal> {
+        let base = &support.base;
+        let decks: Vec<&Block> = over.iter().filter(|b| b.height() < 0.6 && (-SEAT..=0.12).contains(&(b.bottom - base.top))).collect();
+        let (t, n) = base.axis().ok_or(Refusal::NotTouching)?;
+        let ((x0, x1), (y0, y1)) = (base.reach(t), base.reach(n));
+        let (from, to) = decks.iter().map(|d| d.reach(t)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (c, d)| (a.min(c), b.max(d)));
+        let (x0, x1) = (x0.max(from), x1.min(to));
+        let top = decks.iter().map(|d| d.top).fold(f64::INFINITY, f64::min);
+        if decks.is_empty() || x1 - x0 < 0.05 || y1 - y0 < 0.02 {
+            return Err(Refusal::NotTouching);
+        }
+        let at = |x: f64, y: f64| t * x + n * y;
+        let mut fill = Self::flat(Block::new(vec![at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], 0.0, 1.0).outline, base.top, top)?;
+        let beside: Vec<&Block> = over
+            .iter()
+            .chain(&support.stands)
+            .filter(|b| b.top > base.top + 0.005 && b.bottom < top - 0.005)
+            .filter(|b| {
+                let ((a, c), (d, e)) = (b.reach(t), b.reach(n));
+                a < x1 && c > x0 && d < y1 && e > y0
+            })
+            .collect();
+        for b in &beside {
+            let tool = Self::flat(b.outline.clone(), b.bottom.min(base.top) - 0.05, b.top.max(top) + 0.05)?;
+            fill = match firmly(boolean_whole, &fill, &tool, BooleanOp::Difference) {
+                Ok(left) => left,
+                Err(Refusal::Empty) => return Err(Refusal::NotTouching),
+                Err(why) => return Err(why),
+            };
+        }
+        // (a crack beside a floor that ends on the edge of its support is no strip)
+        if fill.volume() < 0.02 * (x1 - x0) * (top - base.top) {
+            return Err(Refusal::NotTouching);
+        }
+        self.part(PART, IN_SITU, fill);
+        // the widest open stretch across the support at `x`
+        let open = |x: f64| -> [f64; 2] {
+            let mut taken: Vec<[f64; 2]> = beside
+                .iter()
+                .flat_map(|b| across(&b.outline.iter().map(|p| DVec2::new(p.dot(n), p.dot(t))).collect::<Vec<_>>(), x))
+                .collect();
+            taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let (mut best, mut y) = ([y0, y0], y0);
+            for [a, b] in taken.into_iter().chain([[y1, y1]]) {
+                if a.min(y1) - y > best[1] - best[0] {
+                    best = [y, a.min(y1)];
+                }
+                y = y.max(b);
+            }
+            best
+        };
+        let (ring_d, d, cover) = (self.get(P::Ring), self.get(P::Stirrup), self.get(P::Cover));
+        let bars = self.j.count(P::RingBars);
+        let (lo, hi) = (base.top + cover, top - cover);
+        if bars == 0 || ring_d <= 0.0 || hi - lo < 2.0 * (ring_d + d) + 0.02 {
+            return Ok(());
+        }
+        // where it runs on evenly: from and to, with what is open at both
+        let steps = (((x1 - x0) / 0.1).ceil() as usize).clamp(1, 1000);
+        let mut runs: Vec<Vec<(f64, [f64; 2])>> = vec![Vec::new()];
+        for k in 0..=steps {
+            let x = x0 + 0.002 + (x1 - x0 - 0.004) * k as f64 / steps as f64;
+            let o = open(x);
+            let run = &mut runs[0];
+            let even = |i: usize| match run[..] {
+                [] => true,
+                [(_, a)] => (o[i] - a[i]).abs() < 0.05,
+                [.., (_, a), (_, b)] => ((o[i] - b[i]) - (b[i] - a[i])).abs() < 0.004,
+            };
+            let wide = o[1] - o[0] >= 2.0 * cover + ring_d;
+            if !wide || !even(0) || !even(1) {
+                runs.insert(0, Vec::new());
+            }
+            if wide {
+                runs[0].push((x, o));
+            }
+        }
+        let one_side = decks.iter().map(|b| b.reach(n)).map(|(a, b)| (a + b) / 2.0 > (y0 + y1) / 2.0);
+        let (mut low, mut high) = (false, false);
+        one_side.for_each(|h| if h { high = true } else { low = true });
+        for run in runs.into_iter().rev() {
+            let (Some(&(a, oa)), Some(&(b, ob))) = (run.first(), run.last()) else { continue };
+            let (a, b) = (a + cover, b - cover);
+            if b - a < 0.3 {
+                continue;
+            }
+            let share = |x: f64| [0, 1].map(|i| oa[i] + (ob[i] - oa[i]) * ((x - a + cover) / (b - a + 2.0 * cover)));
+            let narrow = run.iter().map(|(_, o)| o[1] - o[0]).fold(f64::INFINITY, f64::min);
+            let caged = d > 0.0 && narrow >= 2.0 * (cover + d + ring_d) + 0.02;
+            // (which side, where between down and up): on a support with floors on one side the
+            // outer side first
+            let outer = if low && !high { 1 } else { 0 };
+            let spots: Vec<(usize, f64)> = match (caged, low && high) {
+                (false, _) => Vec::new(),
+                (true, true) => vec![(0, 1.0), (1, 1.0), (0, 0.0), (1, 0.0), (0, 0.5), (1, 0.5)],
+                (true, false) => vec![(outer, 1.0), (outer, 0.0), (outer, 0.5), (1 - outer, 1.0), (1 - outer, 0.0), (1 - outer, 0.5)],
+            };
+            let inside = cover + if caged { d } else { 0.0 } + ring_d / 2.0;
+            let up = |s: f64| base.top + inside + (top - base.top - 2.0 * inside) * s;
+            let mut line = |y: &dyn Fn(f64) -> f64, z: f64| self.steel(&[at(a, y(a)).extend(z), at(b, y(b)).extend(z)], ring_d, false);
+            if caged {
+                for (side, s) in spots.into_iter().take(bars) {
+                    line(&|x| if side == 0 { share(x)[0] + inside } else { share(x)[1] - inside }, up(s))?;
+                }
+                let pitch = self.get(P::Pitch).max(0.05);
+                let many = ((b - a) / pitch).floor() as usize;
+                let first = (a + b - pitch * many as f64) / 2.0;
+                for k in 0..=many {
+                    let x = first + pitch * k as f64;
+                    let [l, r] = share(x);
+                    let (l, r) = (l + cover + d / 2.0, r - cover - d / 2.0);
+                    let path = [(l, lo + d / 2.0), (r, lo + d / 2.0), (r, hi - d / 2.0), (l, hi - d / 2.0)].map(|(y, z)| at(x, y).extend(z));
+                    self.steel(&path, d, true)?;
+                }
+            } else {
+                for z in crate::connector::spread(bars.min(3), up(1.0), up(0.0)) {
+                    line(&|x| (share(x)[0] + share(x)[1]) / 2.0, z)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Slots in the cores at both ends of a slab of a floor, a coupling bar in each that runs on
     /// past the end over what the slab bears on, hooked down there round the bars of the edge.
     fn slots(&mut self, plank: &Plank) -> Result<(), Refusal> {
@@ -552,32 +897,81 @@ impl Make<'_> {
         if deep > 0.8 * height + 1e-9 || deep < 2.0 * cover + d + 0.01 || wide < d + 0.02 || long < 2.0 * cover {
             return Err(Refusal::BoltsDoNotFit);
         }
+        let hollow = !plank.cores.is_empty();
+        let middle = (plank.bottom + plank.top) / 2.0;
+        // the core at `u` from its end, cut as `el` and `er` say, to `to`
+        let filled = |[l, r]: [f64; 2], [el, er]: [f64; 2], to: f64, out: f64| -> Result<Solid, Refusal> {
+            let u = (l + r) / 2.0;
+            let axes = Axes::new(plank.at(u, 0.0).extend(middle), plank.along.perp().extend(0.0), plank.along.extend(0.0))?;
+            let across = (plank.at(r, er) - plank.at(l, el)).normalize().perp().extend(0.0);
+            let end = Plane { point: plank.at(l, el).extend(middle), normal: across };
+            let plug = Plane { point: plank.at(u, to).extend(middle), normal: plank.along.extend(0.0) };
+            let (from, to) = if out < 0.0 { (end, plug) } else { (plug, end) };
+            Solid::sweep_between(&Profile::new(core_ring(DVec2::ZERO, plank.bore.x, plank.bore.y), Vec::new())?, &axes, from, to)
+        };
+        let slotted = plank.places(self.j.count(P::Number), self.get(P::Pitch), wide);
+        // whether the slab stops with a straight end over all of the core at `u`: not where it is
+        // sawn along its length, or where a corner of the floor lies in the core
+        let ended = |u: f64, k: usize, end: usize| {
+            let half = plank.bore.x.max(wide) / 2.0;
+            let at = |u: f64| plank.runs(u).get(k).map(|r| r[end]);
+            let (Some(l), Some(m), Some(r)) = (at(u - half), at(u), at(u + half)) else { return false };
+            (r - l).abs() <= 2.0 * half * SAWN && ((l + r) / 2.0 - m).abs() < 0.01
+        };
+        // every core is open at its ends and filled there, up to a plug
+        let others = plank.cores.iter().copied().filter(|c| slotted.iter().all(|u| (u - c).abs() > 1e-6));
         let mut fits = false;
-        for u in plank.places(self.j.count(P::Number), self.get(P::Pitch), wide) {
+        for (u, slot) in slotted.iter().map(|u| (*u, true)).chain(others.map(|u| (u, false))) {
             let (l, r) = (u - wide / 2.0, u + wide / 2.0);
             let (near, far) = (plank.runs(l), plank.runs(r));
             if near.len() != far.len() {
                 continue;
             }
-            for (a, b) in near.iter().zip(&far) {
+            for (k, (a, b)) in near.iter().zip(&far).enumerate() {
+                let room = a[1].min(b[1]) - a[0].max(b[0]);
                 // no more than a third of a short slab from each end
-                let long = long.min((a[1].min(b[1]) - a[0].max(b[0])) / 3.0);
-                if long < 0.15 {
+                let long = if slot { long } else { OPEN }.min(room / 3.0);
+                if slot && long < 0.15 || long < 0.05 {
                     continue;
                 }
-                fits = true;
+                let on = if slot { SLOT_PLUG } else { OPEN_PLUG }.min(room / 2.0 - long - 0.01);
                 for (end, out) in [(0, -1.0), (1, 1.0)] {
+                    if !ended(u, k, end) {
+                        continue;
+                    }
+                    fits |= slot;
                     let (el, er) = (a[end], b[end]);
                     let back = if out < 0.0 { el.max(er) + long } else { el.min(er) - long };
                     let shape = |past: f64| Block::new(vec![plank.at(l, back), plank.at(r, back), plank.at(r, er + out * past), plank.at(l, el + out * past)], 0.0, 1.0).outline;
                     self.r.removals.push((0, Self::flat(shape(PAST), top - deep, top + PAST)?));
-                    let fill = Self::flat(shape(0.0), top - deep, top)?;
-                    self.part(PART, "concrete", fill);
-                    let (hi, lo) = (top - cover - d / 2.0, top - deep + cover + d / 2.0);
+                    let mut fill = Self::flat(shape(0.0), top - deep, top)?;
+                    if hollow {
+                        fill = self.with_core(fill, filled([l, r], [el, er], back - out * on, out)?);
+                    }
+                    self.part(PART, IN_SITU, fill);
+                    if !slot {
+                        continue;
+                    }
+                    // in a core the bar has all of its height
+                    let low = if hollow { middle - plank.bore.y / 2.0 } else { top - deep };
+                    let (hi, lo) = (top - cover - d / 2.0, low + cover + d / 2.0);
                     let tip = (el + er) / 2.0 + out * (over - cover - d / 2.0);
-                    let mut path = vec![plank.at(u, back + out * cover).extend(hi), plank.at(u, tip).extend(hi)];
+                    let at = |v: f64, z: f64| plank.at(u, v).extend(z);
+                    let hooked = over > cover + 3.0 * d && hi - lo > 5.0 * d;
+                    // bent down into the core behind the slot, along its top, down round the bars of
+                    // the edge and back in under itself
+                    let mut path = Vec::new();
+                    if hollow && on > 0.1 && hi - lo > 5.0 * d {
+                        path.extend([at(back - out * (on - cover), lo), at(back + out * 0.06, hi)]);
+                    } else {
+                        path.push(at(back + out * cover, hi));
+                    }
+                    path.push(at(tip, hi));
                     if over > cover + 3.0 * d && hi - lo > 2.6 * d {
-                        path.push(plank.at(u, tip).extend(lo));
+                        path.push(at(tip, lo));
+                    }
+                    if hollow && hooked {
+                        path.push(at((el + er) / 2.0 - out * long.min(0.25), lo));
                     }
                     self.steel(&path, d, false)?;
                 }
@@ -604,13 +998,17 @@ impl Make<'_> {
     }
 
     /// Starter bars out of the block below in grouted ducts in the block above it, on a bed of
-    /// mortar; through the floor that lies between them where there is one.
+    /// mortar; through the floor that lies between them where there is one. Without a floor in
+    /// the joint the bed is as thick as a floor at most: the floors end beside the walls and the
+    /// joint between those is filled on site.
     fn ducts(&mut self, blocks: &[Block]) -> Result<(), Refusal> {
         let (below, above) = (&blocks[0], &blocks[1]);
         let floor = blocks.get(2);
-        let foot = floor.map_or(below.top, |f| f.top);
+        // a floor may be drawn a centimetre or two into the wall on it
+        let foot = floor.map_or(below.top, |f| if f.top - above.bottom < 0.02 { f.top.min(above.bottom) } else { f.top });
         let gap = above.bottom - foot;
-        if !(-0.005..=0.1).contains(&gap) || floor.is_some_and(|f| !(-0.005..=0.06).contains(&(f.bottom - below.top))) {
+        let most = if floor.is_some() { 0.1 } else { DUCT_JOINT };
+        if !(-0.005..=most).contains(&gap) || floor.is_some_and(|f| !(-0.005..=0.06).contains(&(f.bottom - below.top))) {
             return Err(Refusal::NotTouching);
         }
         let (t, n) = above.axis().ok_or(Refusal::NotTouching)?;
@@ -745,6 +1143,82 @@ impl Make<'_> {
     }
 }
 
+impl Make<'_> {
+    /// An upright joint of two walls cast in place: both kept back over its width, loops out of
+    /// each past those of the other, and a bar standing in either end of the loops.
+    fn wall_seam(&mut self, blocks: &[Block]) -> Result<(), Refusal> {
+        let [a, b] = blocks else { return Err(Refusal::TwoMembers) };
+        let s = meet(a, b)?;
+        let (d, long, cover, ring) = (self.get(P::Stirrup), self.get(P::Length), self.get(P::Cover), self.get(P::Ring));
+        let wide = self.get(P::Width).max(s.gap);
+        let (lo, hi) = (a.bottom.max(b.bottom), a.top.min(b.top));
+        // how far each wall is kept back, the loops from the faces of the wall, and their tips
+        let back = (wide - s.gap) / 2.0;
+        let (x0, x1) = (cover + d / 2.0, s.length - cover - d / 2.0);
+        let tip = wide - 0.02 - d / 2.0;
+        if d <= 0.0 || x1 - x0 < 6.0 * d.max(ring) || 2.0 * tip - wide < 2.0 * d + ring || hi - lo < 0.2 || a.behind(s.at, s.n) < back + long + 0.02 || b.behind(s.point(0.0, s.gap), -s.n) < back + long + 0.02 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let rect = |y0: f64, y1: f64, over: f64| Block::new([(-over, y0), (s.length + over, y0), (s.length + over, y1), (-over, y1)].map(|(x, y)| s.point(x, y)).to_vec(), 0.0, 1.0).outline;
+        if back > 1e-6 {
+            self.r.removals.push((0, Self::flat(rect(-back, PAST, PAST), lo - PAST, hi + PAST)?));
+            self.r.removals.push((1, Self::flat(rect(s.gap - PAST, s.gap + back, PAST), lo - PAST, hi + PAST)?));
+        }
+        let fill = Self::flat(rect(-back, s.gap + back, 0.0), lo, hi)?;
+        self.part(PART, IN_SITU, fill);
+        let pitch = self.get(P::Pitch).max(4.0 * d + 0.02);
+        let many = ((hi - lo - 0.1) / pitch + 1e-6).floor() as usize + 1;
+        if many > 100 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let first = (lo + hi - pitch * (many - 1) as f64) / 2.0;
+        for k in 0..many {
+            let z = first + pitch * k as f64;
+            // from the face of its wall on, one loop over the other
+            for (face, way, z) in [(-back, 1.0, z - d / 2.0), (s.gap + back, -1.0, z + d / 2.0)] {
+                let p = |x: f64, y: f64| s.point(x, face + way * y).extend(z);
+                self.steel(&[p(x0, -long), p(x0, tip), p(x1, tip), p(x1, -long)], d, false)?;
+            }
+        }
+        if ring > 0.0 {
+            for x in [x0 + (d + ring) / 2.0 + d, x1 - (d + ring) / 2.0 - d] {
+                let at = s.point(x, s.gap / 2.0);
+                self.steel(&[at.extend(lo + 0.03), at.extend(hi - 0.03)], ring, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Bars across the seam of two wide slabs, on their plates: in the concrete cast on them, or
+    /// lying free where only the plates are modelled.
+    fn cross_bars(&mut self, blocks: &[Block]) -> Result<(), Refusal> {
+        let [a, b] = blocks else { return Err(Refusal::TwoMembers) };
+        if !a.cores.is_empty() || !b.cores.is_empty() {
+            return Err(Refusal::NoTopping);
+        }
+        let s = meet(a, b)?;
+        let (d, long, pitch) = (self.get(P::Bar), self.get(P::Length), self.get(P::Pitch));
+        let z = a.bottom.max(b.bottom) + self.get(P::Height) + d / 2.0;
+        let top = a.top.min(b.top);
+        let covered = z + d / 2.0 + 0.015 <= top;
+        let free = z - d / 2.0 >= top - 1e-6 && z <= top + 0.05;
+        if d <= 0.0 || pitch < 2.0 * d || long < 20.0 * d || !(covered || free) || a.behind(s.at, s.n) < long / 2.0 || b.behind(s.point(0.0, s.gap), -s.n) < long / 2.0 || s.length < 0.1 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let many = ((s.length - 0.1) / pitch + 1e-6).floor() as usize + 1;
+        if many > 200 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let first = (s.length - pitch * (many - 1) as f64) / 2.0;
+        let mid = s.gap / 2.0;
+        for k in 0..many {
+            let p = |y: f64| s.point(first + pitch * k as f64, mid + y).extend(z);
+            self.steel(&[p(-long / 2.0), p(long / 2.0)], d, false)?;
+        }
+        Ok(())
+    }
+}
+
 /// What the connector `j` makes of `blocks`, as many as it is for.
 pub fn cuts(j: &Joint, blocks: &[Block]) -> Result<JoinResult, Refusal> {
     if blocks.len() != usize::from(j.members) || blocks.len() < 2 {
@@ -755,11 +1229,22 @@ pub fn cuts(j: &Joint, blocks: &[Block]) -> Result<JoinResult, Refusal> {
     match j.form {
         Form::Hammer => make.hammer(blocks)?,
         Form::Slot => make.slot(blocks)?,
+        Form::Infill => make.infill(&Support::level(blocks[0].clone()), &blocks[1..])?,
         Form::Ducts => make.ducts(blocks)?,
         Form::SeamBar => make.seam_bar(blocks)?,
         Form::WeldPlates => make.weld_plates(blocks)?,
+        Form::WallSeam => make.wall_seam(blocks)?,
+        Form::CrossBars => make.cross_bars(blocks)?,
         _ => return Err(Refusal::NotTouching),
     }
+    Ok(make.r)
+}
+
+/// The strip cast on `support` with the floors and what stands through them, `over` it.
+pub fn on_support(j: &Joint, support: &Support, over: &[Block]) -> Result<JoinResult, Refusal> {
+    j.check().map_err(|_| Refusal::NotPositive)?;
+    let mut make = Make { j, r: JoinResult::default() };
+    make.infill(support, over)?;
     Ok(make.r)
 }
 
@@ -842,18 +1327,18 @@ pub fn in_floor(j: &Joint, floor: &Floor) -> Result<JoinResult, Refusal> {
     if all.parts.is_empty() { Err(why) } else { Ok(all) }
 }
 
-/// A hollow-core slab of 1200 by 200 with seven cores, as the examples have it.
+/// A hollow-core slab of 1200 by 200 with four wide cores, as the examples have it.
 fn plank() -> ProfileDef {
-    let v = DVec2::new;
-    let (w, h, core) = (0.6, 0.1, DVec2::new(0.055, 0.069));
-    let holes = (0..7)
+    let (w, h) = (0.6, 0.1);
+    let holes = (0..4)
         .map(|k| {
-            let x = (f64::from(k) - 3.0) * 0.166;
-            // against the clock's hands turned round: a hole
-            [(-1.0, -0.6), (-1.0, 0.6), (-0.5, 1.0), (0.5, 1.0), (1.0, 0.6), (1.0, -0.6), (0.5, -1.0), (-0.5, -1.0)].map(|(a, b)| v(x + a * core.x, b * core.y)).to_vec()
+            let mut ring = core_ring(DVec2::new((f64::from(k) - 1.5) * 0.29, 0.0), 0.205, 0.145);
+            ring.reverse();
+            ring
         })
         .collect();
-    ProfileDef::Polygon { outer: vec![v(-w, -h), v(w, -h), v(w, h), v(-w, h)], holes }
+    let side = slab_side(2.0 * h).map(|q| DVec2::new(w - q.x + slab_side(2.0 * h)[0].x, q.y - h));
+    ProfileDef::Polygon { outer: side.into_iter().chain(side.into_iter().rev().map(|q| DVec2::new(-q.x, q.y))).collect(), holes }
 }
 
 /// Slabs and walls the connector `j` joins, round the origin: what its picture shows.
@@ -863,6 +1348,20 @@ pub fn example(j: &Joint) -> Vec<LinearDef> {
     match (j.form, j.members) {
         (Form::Hammer, 2) if j.count(P::Sides) < 2 => vec![line([-0.6, -1.0, -0.1], [-0.6, 1.0, -0.1], plank()), line([0.13, -1.0, -0.2], [0.13, 1.0, -0.2], solid(0.25, 0.4))],
         (Form::Hammer | Form::SeamBar, _) => vec![line([-0.602, -1.0, -0.1], [-0.602, 1.0, -0.1], plank()), line([0.602, -1.0, -0.1], [0.602, 1.0, -0.1], plank())],
+        (Form::CrossBars, _) => {
+            // the plates of the slabs, before anything is cast on them
+            let h = j.get(P::Height);
+            vec![line([-0.602, -0.6, -h / 2.0], [-0.602, 0.6, -h / 2.0], solid(1.2, h)), line([0.602, -0.6, -h / 2.0], [0.602, 0.6, -h / 2.0], solid(1.2, h))]
+        }
+        (Form::Infill, n) => {
+            // 100 of each floor on a beam, on strips 10 thick
+            let wide = if n > 2 { 0.5 } else { 0.3 };
+            let mut all = vec![line([-0.6, 0.0, -0.41], [0.6, 0.0, -0.41], solid(wide, 0.4)), line([0.0, -1.6, -0.1], [0.0, 0.1 - wide / 2.0, -0.1], plank())];
+            if n > 2 {
+                all.push(line([0.0, wide / 2.0 - 0.1, -0.1], [0.0, 1.6, -0.1], plank()));
+            }
+            all
+        }
         (Form::Slot, n) => {
             // on a wall 200 thick, 70 of it under each slab, on strips 10 thick
             let mut all = vec![line([-0.6, 0.0, -0.71], [0.6, 0.0, -0.71], solid(0.2, 1.0)), line([0.0, -1.6, -0.1], [0.0, -0.03, -0.1], plank())];

@@ -45,6 +45,25 @@ pub struct Reinforcement {
     /// stepped section, with a stirrup for each of its blocks, has them.
     #[serde(default = "corner_bar")]
     pub corner: f64,
+    /// Bars up each side of the section, spread between its top and its bottom bars (as many on
+    /// the left as on the right). None in a round section.
+    #[serde(default = "no_bars", skip_serializing_if = "Bars::none")]
+    pub side: Bars,
+    /// Laid as the basket of a pile cap, a block standing up: its bottom bars along the longer
+    /// side of its section and its side bars across them, both in its underside with their ends
+    /// bent up; its top bars both ways under its top; and its stirrups lying round it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub basket: bool,
+}
+
+impl Bars {
+    fn none(&self) -> bool {
+        self.count == 0
+    }
+}
+
+fn no_bars() -> Bars {
+    Bars { count: 0, diameter: 0.012 }
 }
 
 fn corner_bar() -> f64 {
@@ -56,7 +75,8 @@ pub type SectionBlock = (glam::DVec2, glam::DVec2);
 
 /// The blocks a stepped section is made of: every rectangle in it that cannot be made larger, the
 /// one that reaches lowest first (the widest of those). A rectangle is one block, an L or a T two,
-/// a beam with a nib three. `None` for a section with a hole, a slope or a round side.
+/// a beam with a nib three. Of a section with a slope (the haunch under a nib) they are the blocks
+/// that fit in it clear of that. `None` for a section with a hole, or in which none fits.
 pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
     const MOST: usize = 24;
     let outer = profile.outer();
@@ -64,10 +84,8 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
     if !profile.holes().is_empty() || outer.len() < 4 || outer.len() > MOST {
         return None;
     }
-    let sides = (0..outer.len()).map(|i| (outer[i], outer[(i + 1) % outer.len()]));
-    if sides.clone().any(|(a, b)| !level(a.x, b.x) && !level(a.y, b.y)) {
-        return None;
-    }
+    let sides: Vec<_> = (0..outer.len()).map(|i| (outer[i], outer[(i + 1) % outer.len()])).collect();
+    let slopes: Vec<_> = sides.iter().filter(|(a, b)| !level(a.x, b.x) && !level(a.y, b.y)).collect();
     let lines = |of: fn(&glam::DVec2) -> f64| {
         let mut at: Vec<f64> = outer.iter().map(of).collect();
         at.sort_by(f64::total_cmp);
@@ -75,11 +93,11 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
         at
     };
     let (xs, ys) = (lines(|p| p.x), lines(|p| p.y));
-    // whether the cell between two lines each way lies in the section
-    let upright: Vec<_> = sides.filter(|(a, b)| level(a.x, b.x)).collect();
+    // whether the cell between two lines each way lies in the section, whole
     let filled = |i: usize, j: usize| {
         let (x, y) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
-        upright.iter().filter(|(a, b)| a.x > x && a.y.min(b.y) < y && a.y.max(b.y) > y).count() % 2 == 1
+        let cut = slopes.iter().any(|(a, b)| a.min(*b).cmplt(glam::DVec2::new(xs[i + 1], ys[j + 1]) - 1e-7).all() && a.max(*b).cmpgt(glam::DVec2::new(xs[i], ys[j]) + 1e-7).all());
+        !cut && sides.iter().filter(|(a, b)| a.y.min(b.y) < y && a.y.max(b.y) > y && a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) > x).count() % 2 == 1
     };
     let all = |i0: usize, i1: usize, j0: usize, j1: usize| (i0..i1).all(|i| (j0..j1).all(|j| filled(i, j)));
     let (nx, ny) = (xs.len() - 1, ys.len() - 1);
@@ -97,7 +115,35 @@ pub fn section_blocks(profile: &Profile) -> Option<Vec<SectionBlock>> {
         }
     }
     blocks.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then((b.1.x - b.0.x).total_cmp(&(a.1.x - a.0.x))));
-    Some(blocks)
+    (!blocks.is_empty()).then_some(blocks)
+}
+
+/// The fewest bars that make a round cage.
+const LEAST_ROUND: u32 = 5;
+
+/// The sides of the ring a round stirrup is drawn with.
+const ROUND_SIDES: usize = 24;
+
+/// The diameter of a round section (its outline a circle, without a hole).
+pub fn round_section(profile: &Profile) -> Option<f64> {
+    let outer = profile.outer();
+    if outer.len() < 12 || !profile.holes().is_empty() {
+        return None;
+    }
+    let middle = outer.iter().sum::<glam::DVec2>() / outer.len() as f64;
+    let radius = outer[0].distance(middle);
+    outer.iter().all(|p| (p.distance(middle) - radius).abs() < radius * 1e-3).then_some(2.0 * radius)
+}
+
+/// The blocks a cage is made round, and whether it is a round one (then the square round it).
+pub fn caged(profile: &Profile) -> Option<(Vec<SectionBlock>, bool)> {
+    if let Some(d) = round_section(profile) {
+        let outer = profile.outer();
+        let middle = outer.iter().sum::<glam::DVec2>() / outer.len() as f64;
+        let half = glam::DVec2::splat(d / 2.0);
+        return Some((vec![(middle - half, middle + half)], true));
+    }
+    Some((section_blocks(profile)?, false))
 }
 
 /// The block that reaches highest (the widest of those): the top bars lie in it.
@@ -108,7 +154,7 @@ fn highest(blocks: &[SectionBlock]) -> SectionBlock {
 impl Default for Reinforcement {
     /// 30 mm cover, 2 Ø12 on top, 3 Ø16 below, stirrups Ø8 every 150 mm.
     fn default() -> Self {
-        Self { cover: 0.03, top: Bars { count: 2, diameter: 0.012 }, bottom: Bars { count: 3, diameter: 0.016 }, stirrup: 0.008, spacing: 0.15, corner: corner_bar() }
+        Self { cover: 0.03, top: Bars { count: 2, diameter: 0.012 }, bottom: Bars { count: 3, diameter: 0.016 }, stirrup: 0.008, spacing: 0.15, corner: corner_bar(), side: no_bars(), basket: false }
     }
 }
 
@@ -124,6 +170,8 @@ pub enum BarKind {
     /// A bar along or up through the cages of a wall; along a stepped member, one in a corner of a
     /// stirrup.
     Lying,
+    /// A bar up the side of a member.
+    Side,
     Standing,
     /// A bar drawn besides the usual ones: see [`Extra`].
     Extra,
@@ -135,6 +183,8 @@ pub enum BarShape {
     Straight,
     /// A closed stirrup: its width and its height on its centre line.
     Stirrup(f64, f64),
+    /// A round stirrup: its diameter on its centre line.
+    Hoop(f64),
     /// A hairpin, a U: the length of each leg, and how far they lie apart.
     Hairpin(f64, f64),
     /// An L, a starter bar: the length of the leg standing up and of the leg lying.
@@ -214,6 +264,30 @@ pub enum Extra {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sort: Option<BarSort>,
     },
+}
+
+impl Extra {
+    /// Of a member `length` long that runs the other way: its stretch counted from the other end.
+    pub fn turned_end_for_end(mut self, length: f64) -> Self {
+        if let Extra::Stirrups { from, to, .. } | Extra::Bars { from, to, .. } = &mut self {
+            (*from, *to) = (length - *to, length - *from);
+        }
+        self
+    }
+}
+
+impl Extra {
+    /// Of a member `length` long, for one `other` long: a stretch near the start stays as far from
+    /// the start, one near the end as far from the end. `None` when nothing of it is left.
+    pub fn along_another(mut self, length: f64, other: f64) -> Option<Self> {
+        if let Extra::Stirrups { from, to, .. } | Extra::Bars { from, to, .. } = &mut self {
+            for at in [&mut *from, &mut *to] {
+                *at = if *at > length / 2.0 { other - (length - *at) } else { *at };
+            }
+            if *to - *from < 1e-6 { return None }
+        }
+        Some(self)
+    }
 }
 
 /// What reinforcement is for, as a reinforcement drawing and a bar schedule name it.
@@ -333,14 +407,18 @@ impl Reinforcement {
     /// The bars of a member `length` long with section `profile`: its top bars, its bottom bars
     /// and its stirrups (a row with no bars is left out). A stepped section has a stirrup round
     /// each of its blocks (see [`section_blocks`]) at every place, a row for each, and bars in
-    /// their corners. Refused when the section has a slope or is round, a size is not positive, or
-    /// the bars do not fit beside each other in it.
+    /// their corners. In a round section its bottom bars are all its bars, spread round it inside
+    /// round stirrups. Refused when no block fits in the section, a size is not positive, or the bars
+    /// do not fit beside each other in it.
     pub fn bars(&self, profile: &Profile, length: f64) -> Result<Vec<BarRow>, Refusal> {
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
-        if ![self.cover, self.stirrup, self.spacing, length].into_iter().all(positive) || [self.top, self.bottom].iter().any(|b| b.count > 0 && !positive(b.diameter)) {
+        if ![self.cover, self.stirrup, self.spacing, length].into_iter().all(positive) || [self.top, self.bottom, self.side].iter().any(|b| b.count > 0 && !positive(b.diameter)) {
             return Err(Refusal::NotPositive);
         }
-        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
+        let (blocks, round) = caged(profile).ok_or(Refusal::NotRectangular)?;
+        if self.basket {
+            return self.basket_rows(&blocks, round, length);
+        }
         // inside the stirrups
         let inside = |b: SectionBlock| b.1 - b.0 - glam::DVec2::splat(2.0 * (self.cover + self.stirrup));
         let straight = length - 2.0 * self.cover;
@@ -348,6 +426,17 @@ impl Reinforcement {
             return Err(Refusal::BarsDoNotFit);
         }
         let mut rows = Vec::new();
+        let count = (straight / self.spacing + 1e-9).floor() as u32 + 1;
+        if round {
+            let (n, d) = (self.bottom.count, self.bottom.diameter);
+            let radius = (inside(blocks[0]).x - d) / 2.0;
+            if n < LEAST_ROUND || radius <= 0.0 || 2.0 * radius * (std::f64::consts::PI / f64::from(n)).sin() < d + d.max(CLEAR) - 1e-9 {
+                return Err(Refusal::BarsDoNotFit);
+            }
+            rows.push(BarRow { kind: BarKind::Bottom, diameter: d, count: n, length: straight, shape: BarShape::Straight, extra: None, area: None });
+            rows.push(self.stirrup_row(blocks[0], true, self.stirrup, count));
+            return Ok(rows);
+        }
         for (kind, bars, block) in [(BarKind::Top, self.top, highest(&blocks)), (BarKind::Bottom, self.bottom, blocks[0])] {
             if bars.count == 0 {
                 continue;
@@ -363,14 +452,104 @@ impl Reinforcement {
         if corners > 0 {
             rows.push(BarRow { kind: BarKind::Lying, diameter: self.corner, count: corners, length: straight, shape: BarShape::Straight, extra: None, area: None });
         }
-        let count = (straight / self.spacing + 1e-9).floor() as u32 + 1;
-        rows.extend(blocks.iter().map(|b| self.stirrup_row(*b, self.stirrup, count)));
+        let sides = self.side_bars(&blocks);
+        if self.side.count > 0 {
+            let apart = sides.windows(2).step_by(1).filter(|w| w[0].x == w[1].x).map(|w| (w[1].y - w[0].y).abs());
+            if sides.is_empty() || apart.fold(f64::MAX, f64::min) < self.side.diameter + self.side.diameter.max(CLEAR) - 1e-9 {
+                return Err(Refusal::BarsDoNotFit);
+            }
+            rows.push(BarRow { kind: BarKind::Side, diameter: self.side.diameter, count: sides.len() as u32, length: straight, shape: BarShape::Straight, extra: None, area: None });
+        }
+        rows.extend(blocks.iter().map(|b| self.stirrup_row(*b, false, self.stirrup, count)));
         Ok(rows)
     }
 
+    /// The bars of a basket in block `b`, `height` high, but its stirrups: what each is, its
+    /// diameter, and its centre line through its corners (the section's axes, and up).
+    fn basket_bars(&self, b: SectionBlock, height: f64) -> Vec<(BarKind, f64, Vec<glam::DVec3>)> {
+        use glam::DVec3;
+        let inset = self.cover + self.stirrup;
+        let long_x = b.1.x - b.0.x >= b.1.y - b.0.y;
+        // the ends of the bars in the underside stand up to under the top bars
+        let leg = height - 2.0 * self.cover - self.bottom.diameter - self.side.diameter - 2.0 * self.top.diameter;
+        // along the longer side, or across it: the bars `off` from the sides they lie beside
+        let mut all = Vec::new();
+        let mut lay = |kind: BarKind, bars: Bars, along: bool, off: f64, z: f64, up: f64| {
+            let (from, to, first, last) = if along == long_x { (b.0.x, b.1.x, b.0.y, b.1.y) } else { (b.0.y, b.1.y, b.0.x, b.1.x) };
+            let half = bars.diameter / 2.0;
+            let (from, to, first, last) = (from + inset + half, to - inset - half, first + inset + off + half, last - inset - off - half);
+            for i in 0..bars.count {
+                let at = if bars.count == 1 { (first + last) / 2.0 } else { first + (last - first) * f64::from(i) / f64::from(bars.count - 1) };
+                let point = |s: f64, z: f64| if along == long_x { DVec3::new(s, at, z) } else { DVec3::new(at, s, z) };
+                let mut path = vec![point(from, z), point(to, z)];
+                if up > crate::LINEAR_TOLERANCE {
+                    path.insert(0, point(from, z + up));
+                    path.push(point(to, z + up));
+                }
+                all.push((kind, bars.diameter, path));
+            }
+        };
+        let (bottom, across, top) = (self.bottom, self.side, self.top);
+        let of = |bars: Bars| if bars.count > 0 { bars.diameter } else { 0.0 };
+        // the legs of the one row stand between those of the other
+        lay(BarKind::Top, top, true, 0.0, height - self.cover - top.diameter / 2.0, 0.0);
+        lay(BarKind::Bottom, bottom, true, of(across), self.cover + bottom.diameter / 2.0, leg);
+        lay(BarKind::Side, across, false, of(bottom), self.cover + of(bottom) + across.diameter / 2.0, leg);
+        lay(BarKind::Top, top, false, 0.0, height - self.cover - 1.5 * top.diameter, 0.0);
+        all
+    }
+
+    /// The rows of a basket: its top bars along it, those in its underside along it and across,
+    /// its stirrups, and its top bars across.
+    fn basket_rows(&self, blocks: &[SectionBlock], round: bool, height: f64) -> Result<Vec<BarRow>, Refusal> {
+        let [block] = blocks else { return Err(Refusal::NotRectangular) };
+        if round {
+            return Err(Refusal::NotRectangular);
+        }
+        let inside = (block.1 - block.0).min_element() - 2.0 * (self.cover + self.stirrup + self.bottom.diameter + self.side.diameter);
+        let high = height - 2.0 * self.cover - self.bottom.diameter - self.side.diameter - 2.0 * self.top.diameter;
+        if inside <= crate::LINEAR_TOLERANCE || high <= crate::LINEAR_TOLERANCE {
+            return Err(Refusal::BarsDoNotFit);
+        }
+        let all = self.basket_bars(*block, height);
+        let mut rows: Vec<BarRow> = Vec::new();
+        for (n, (kind, bars)) in [(BarKind::Top, self.top), (BarKind::Bottom, self.bottom), (BarKind::Side, self.side), (BarKind::Top, self.top)].into_iter().enumerate() {
+            if n == 3 {
+                let count = self.stirrups(height).len() as u32;
+                rows.push(self.stirrup_row(*block, false, self.stirrup, count));
+            }
+            if bars.count == 0 {
+                continue;
+            }
+            let own: Vec<_> = all.iter().filter(|b| b.0 == kind).skip(if n == 3 { bars.count as usize } else { 0 }).take(bars.count as usize).collect();
+            if own.windows(2).any(|w| w[0].2[0].distance(w[1].2[0]) < bars.diameter + bars.diameter.max(CLEAR) - 1e-9) {
+                return Err(Refusal::BarsDoNotFit);
+            }
+            let path = &own[0].2;
+            let legs: Vec<f64> = path.windows(2).map(|w| w[0].distance(w[1])).collect();
+            let shape = if legs.len() == 3 { BarShape::Hairpin(legs[0], legs[1]) } else { BarShape::Straight };
+            rows.push(BarRow { kind, diameter: bars.diameter, count: bars.count, length: legs.iter().sum(), shape, extra: None, area: None });
+        }
+        Ok(rows)
+    }
+
+    /// The straight pieces of the bars of a basket, in the frame `axes` of its member; none of a
+    /// member that has a cage.
+    fn basket_legs(&self, blocks: &[SectionBlock], axes: &crate::solid::Axes, length: f64) -> Vec<BarLine> {
+        let Some(block) = blocks.first().filter(|_| self.basket) else { return Vec::new() };
+        let place = |p: glam::DVec3| axes.point(p.truncate()) + axes.z * p.z;
+        self.basket_bars(*block, length)
+            .into_iter()
+            .flat_map(|(kind, diameter, path)| path.windows(2).map(|w| BarLine { a: place(w[0]), b: place(w[1]), diameter, stirrup: false, kind }).collect::<Vec<_>>())
+            .collect()
+    }
+
     /// `count` stirrups round block `b`: each on its centre line, and its two hooks.
-    fn stirrup_row(&self, b: SectionBlock, diameter: f64, count: u32) -> BarRow {
+    fn stirrup_row(&self, b: SectionBlock, round: bool, diameter: f64, count: u32) -> BarRow {
         let size = b.1 - b.0 - glam::DVec2::splat(2.0 * self.cover + diameter);
+        if round {
+            return BarRow { kind: BarKind::Stirrup, diameter, count, length: std::f64::consts::PI * size.x + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Hoop(size.x), extra: None, area: None };
+        }
         BarRow { kind: BarKind::Stirrup, diameter, count, length: 2.0 * (size.x + size.y) + 2.0 * HOOK_DIAMETERS * diameter, shape: BarShape::Stirrup(size.x, size.y), extra: None, area: None }
     }
 
@@ -388,6 +567,44 @@ impl Reinforcement {
             }
         }
         centres
+    }
+
+    /// The bars up both sides of the block that reaches lowest, between the rows of its bottom
+    /// and of its top bars; those of one side after those of the other. One that has no room
+    /// beside a bar in a corner of a stepped section is left out.
+    fn side_bars(&self, blocks: &[SectionBlock]) -> Vec<glam::DVec2> {
+        if self.side.count == 0 {
+            return Vec::new();
+        }
+        let (lo, hi) = blocks[0];
+        let inset = self.cover + self.stirrup;
+        let half = self.side.diameter / 2.0;
+        let (first, last) = (lo.y + inset + self.bottom.diameter / 2.0, hi.y - inset - self.top.diameter / 2.0);
+        let mut taken = self.usual_bars(blocks);
+        taken.extend(self.corner_bars(blocks).into_iter().map(|c| (c, self.corner)));
+        [lo.x + inset + half, hi.x - inset - half]
+            .into_iter()
+            .flat_map(|x| (1..=self.side.count).map(move |i| glam::DVec2::new(x, first + (last - first) * f64::from(i) / f64::from(self.side.count + 1))))
+            .filter(|at| taken.iter().all(|(c, d)| c.distance(*at) >= (d + self.side.diameter) / 2.0))
+            .collect()
+    }
+
+    /// Every usual bar along the member: its place in the section, its diameter and what it is.
+    fn placed(&self, (blocks, round): (&[SectionBlock], bool)) -> Vec<(glam::DVec2, f64, BarKind)> {
+        // (nothing stands up in a basket but the ends of its bars)
+        if self.basket {
+            return Vec::new();
+        }
+        if round {
+            let (lo, hi) = blocks[0];
+            let (middle, d, n) = ((lo + hi) / 2.0, self.bottom.diameter, self.bottom.count);
+            let radius = (hi.x - lo.x) / 2.0 - self.cover - self.stirrup - d / 2.0;
+            return (0..n).map(|i| (middle + radius * glam::DVec2::from_angle(std::f64::consts::TAU * f64::from(i) / f64::from(n)), d, BarKind::Bottom)).collect();
+        }
+        let usual = self.usual_bars(blocks).into_iter().enumerate().map(|(i, (c, d))| (c, d, if (i as u32) < self.top.count { BarKind::Top } else { BarKind::Bottom }));
+        let corners = self.corner_bars(blocks).into_iter().map(|c| (c, self.corner, BarKind::Lying));
+        let sides = self.side_bars(blocks).into_iter().map(|c| (c, self.side.diameter, BarKind::Side));
+        usual.chain(corners).chain(sides).collect()
     }
 
     /// The corners of the stirrups of a stepped section without a bar of the top or the bottom
@@ -412,13 +629,22 @@ impl Reinforcement {
 
     /// The stirrups along a member `length` long: each its place along it, its diameter, and the
     /// ring its centre line makes. Those of a stepped section stand beside each other.
-    pub fn stirrup_rings(&self, profile: &Profile, length: f64, extras: &[Extra]) -> Vec<(f64, f64, Option<usize>, [glam::DVec2; 4])> {
-        self.rings(&section_blocks(profile).unwrap_or_default(), length, extras, &[]).into_iter().map(|(s, d, k, _, ring)| (s, d, k, ring)).collect()
+    pub fn stirrup_rings(&self, profile: &Profile, length: f64, extras: &[Extra]) -> Vec<(f64, f64, Option<usize>, Vec<glam::DVec2>)> {
+        let (blocks, round) = caged(profile).unwrap_or_default();
+        self.rings((&blocks, round), length, extras, &[]).into_iter().map(|(s, d, k, _, ring)| (s, d, k, ring)).collect()
     }
 
     /// As [`Reinforcement::stirrup_rings`], each with the block it is round (after the extra it is
     /// of), and only as high as `tongues` leave.
-    fn rings(&self, blocks: &[SectionBlock], length: f64, extras: &[Extra], tongues: &[Tongue]) -> Vec<(f64, f64, Option<usize>, usize, [glam::DVec2; 4])> {
+    fn rings(&self, (blocks, is_round): (&[SectionBlock], bool), length: f64, extras: &[Extra], tongues: &[Tongue]) -> Vec<(f64, f64, Option<usize>, usize, Vec<glam::DVec2>)> {
+        if is_round {
+            let (lo, hi) = blocks[0];
+            let circle = |d: f64| {
+                let radius = (hi.x - lo.x - d) / 2.0 - self.cover;
+                (0..ROUND_SIDES).map(|i| (lo + hi) / 2.0 + radius * glam::DVec2::from_angle(std::f64::consts::TAU * i as f64 / ROUND_SIDES as f64)).collect()
+            };
+            return self.stirrups_in(length, extras).into_iter().map(|(s, d, k)| (s, d, k, 0, circle(d))).collect();
+        }
         let ring = |(lo, hi): SectionBlock, diameter: f64| {
             let inset = glam::DVec2::splat(self.cover + diameter / 2.0);
             let (lo, hi) = (lo + inset, hi - inset);
@@ -430,7 +656,7 @@ impl Reinforcement {
                 let (at, [mut a, mut b, mut c, mut e]) = (s + (i as f64 - middle) * d, ring(*b, d));
                 let (lo, hi) = self.upright((at, d), (a.y, c.y), length, tongues)?;
                 (a.y, b.y, c.y, e.y) = (lo, lo, hi, hi);
-                Some((at, d, k, i, [a, b, c, e]))
+                Some((at, d, k, i, vec![a, b, c, e]))
             };
             blocks.iter().enumerate().filter_map(round).collect::<Vec<_>>()
         }).collect()
@@ -439,13 +665,14 @@ impl Reinforcement {
     /// Where the bars along the member lie in its section (the profile's own axes): the centre
     /// and the diameter of each, the top row first, each row spread evenly between the
     /// stirrup's legs (one bar alone in the middle); then those in the corners of a stepped
-    /// section. Refused as [`Reinforcement::bars`].
+    /// section, then those up its sides. Refused as [`Reinforcement::bars`].
     pub fn centres(&self, profile: &Profile) -> Result<Vec<(glam::DVec2, f64)>, Refusal> {
         self.bars(profile, 1.0 + 2.0 * self.cover)?;
-        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
-        let mut centres = self.usual_bars(&blocks);
-        centres.extend(self.corner_bars(&blocks).into_iter().map(|at| (at, self.corner)));
-        Ok(centres)
+        Ok(self.placed_in(profile).into_iter().map(|(c, d, _)| (c, d)).collect())
+    }
+
+    fn placed_in(&self, profile: &Profile) -> Vec<(glam::DVec2, f64, BarKind)> {
+        caged(profile).map(|(blocks, round)| self.placed((&blocks, round))).unwrap_or_default()
     }
 
     /// Where the stirrups stand along a member `length` long with `extras`: its usual ones (see
@@ -540,7 +767,11 @@ impl Reinforcement {
         if tongues.is_empty() {
             return Ok(rows);
         }
-        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
+        let (blocks, round) = caged(profile).ok_or(Refusal::NotRectangular)?;
+        // (what stands round is not cut lower)
+        if round {
+            return Ok(rows);
+        }
         let usual = self.usual_bars(&blocks);
         let whole = (self.cover, length - self.cover);
         let long = |y: f64, d: f64, run: (f64, f64)| {
@@ -561,7 +792,7 @@ impl Reinforcement {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
         let extra_bars = self.extra_bars(profile, length, extras);
         let mut drawn = extras.iter().enumerate().filter(|(_, e)| matches!(e, Extra::Bars { .. })).map(|(k, _)| k);
-        let rings = self.rings(&blocks, length, extras, tongues);
+        let rings = self.rings((&blocks, false), length, extras, tongues);
         // the rows of stirrups stand in this order: of a block at the usual places, then of a
         // block in each stretch
         let mut stands: Vec<Option<usize>> = Vec::new();
@@ -577,8 +808,9 @@ impl Reinforcement {
             match row.kind {
                 BarKind::Top => row.length = usual.first().map_or(row.length, |(c, d)| long(c.y, *d, whole)),
                 BarKind::Bottom => row.length = usual.last().map_or(row.length, |(c, d)| long(c.y, *d, whole)),
-                BarKind::Lying => {
-                    let sizes = into_sizes(self.corner_bars(&blocks).iter().map(|c| long(c.y, self.corner, whole)), near);
+                BarKind::Lying | BarKind::Side => {
+                    let (bars, d) = if row.kind == BarKind::Side { (self.side_bars(&blocks), self.side.diameter) } else { (self.corner_bars(&blocks), self.corner) };
+                    let sizes = into_sizes(bars.iter().map(|c| long(c.y, d, whole)), near);
                     for (n, (length, count)) in sizes.into_iter().enumerate() {
                         if n == 0 { (row.length, row.count) = (length, count) } else { more.push(BarRow { length, count, ..row.clone() }) }
                     }
@@ -621,7 +853,7 @@ impl Reinforcement {
         let usual = stirrups.iter().filter(|s| s.2.is_none()).count() as u32;
         rows.iter_mut().filter(|r| r.kind == BarKind::Stirrup).for_each(|r| r.count = usual);
         rows.retain(|r| r.count > 0);
-        let blocks = section_blocks(profile).ok_or(Refusal::NotRectangular)?;
+        let (blocks, round) = caged(profile).ok_or(Refusal::NotRectangular)?;
         let extra_bars = self.extra_bars(profile, length, extras);
         for (k, e) in extras.iter().enumerate() {
             match *e {
@@ -633,7 +865,7 @@ impl Reinforcement {
                     if blocks.iter().any(|b| !positive((b.1 - b.0).min_element() - 2.0 * self.cover - diameter)) {
                         return Err(Refusal::BarsDoNotFit);
                     }
-                    rows.extend(blocks.iter().map(|b| BarRow { extra: Some(k), ..self.stirrup_row(*b, diameter, count) }));
+                    rows.extend(blocks.iter().map(|b| BarRow { extra: Some(k), ..self.stirrup_row(*b, round, diameter, count) }));
                 }
                 Extra::Bars { count, diameter, top, .. } => {
                     let Some(&(_, _, _, start, end)) = extra_bars.iter().find(|b| b.0 == k) else { return Err(Refusal::NotPositive) };
@@ -666,10 +898,9 @@ impl Reinforcement {
         use crate::solid::{Axes, Solid};
         let profile = member.profile.profile()?;
         let (axes, length) = crate::element::linear_axes(member)?;
-        let centres = self.centres(&profile)?;
         self.rows(&profile, length, extras)?;
         let mut solids = Vec::new();
-        let blocks = section_blocks(&profile).unwrap_or_default();
+        let (blocks, round) = caged(&profile).unwrap_or_default();
         for (_, centre, diameter, start, end) in self.extra_bars(&profile, length, extras) {
             let (start, end) = self.run((centre.y, diameter), (start, end), length, tongues);
             if end - start < CLEAR {
@@ -678,27 +909,30 @@ impl Reinforcement {
             let at = Axes { origin: axes.point(centre) + axes.z * start, ..axes };
             solids.push((BarKind::Extra, Solid::extrude(&Profile::circle(diameter)?, &at, end - start)?));
         }
-        for (i, (centre, diameter)) in centres.iter().enumerate() {
-            let (start, end) = self.run((centre.y, *diameter), (self.cover, length - self.cover), length, tongues);
-            let at = Axes { origin: axes.point(*centre) + axes.z * start, ..axes };
-            let kind = self.kind_of(i);
-            solids.push((kind, Solid::extrude(&Profile::circle(*diameter)?, &at, end - start)?));
+        for (centre, diameter, kind) in self.placed((&blocks, round)) {
+            let (start, end) = self.run((centre.y, diameter), (self.cover, length - self.cover), length, tongues);
+            let at = Axes { origin: axes.point(centre) + axes.z * start, ..axes };
+            solids.push((kind, Solid::extrude(&Profile::circle(diameter)?, &at, end - start)?));
         }
-        for (s, diameter, _, _, [lo, _, hi, _]) in self.rings(&blocks, length, extras, tongues) {
+        for leg in self.basket_legs(&blocks, &axes, length) {
+            let way = leg.b - leg.a;
+            let side = if way.cross(axes.z).length_squared() > 1e-12 { axes.z } else { axes.x };
+            solids.push((leg.kind, Solid::extrude(&Profile::circle(leg.diameter)?, &Axes::new(leg.a, side, way)?, way.length())?));
+        }
+        for (s, diameter, _, _, ring) in self.rings((&blocks, round), length, extras, tongues) {
+            if round {
+                let middle = (blocks[0].0 + blocks[0].1) / 2.0;
+                let grown = |out: f64| ring.iter().map(|p| *p + (*p - middle).normalize() * out).collect::<Vec<_>>();
+                let hoop = Profile::new(grown(diameter / 2.0), vec![grown(-diameter / 2.0)])?;
+                let at = Axes { origin: axes.origin + axes.z * (s - diameter / 2.0), ..axes };
+                solids.push((BarKind::Stirrup, Solid::extrude(&hoop, &at, diameter)?));
+                continue;
+            }
+            let (lo, hi) = (ring[0], ring[2]);
             let at = Axes { origin: axes.point((lo + hi) / 2.0) + axes.z * s, ..axes };
             solids.push((BarKind::Stirrup, stirrup_solid(&at, hi - lo, diameter)?));
         }
         Ok(solids)
-    }
-
-    /// What bar `i` of [`Reinforcement::centres`] is: the top ones first, the bottom ones, then
-    /// those in the corners of a stepped section's stirrups.
-    fn kind_of(&self, i: usize) -> BarKind {
-        match i as u32 {
-            i if i < self.top.count => BarKind::Top,
-            i if i < self.top.count + self.bottom.count => BarKind::Bottom,
-            _ => BarKind::Lying,
-        }
     }
 
     /// The centre lines of the bars [`Reinforcement::solids`] makes, in the member's own frame:
@@ -708,21 +942,21 @@ impl Reinforcement {
     pub fn lines(&self, member: &crate::element::LinearDef, extras: &[Extra], tongues: &[Tongue]) -> Result<Vec<BarLine>, Refusal> {
         let profile = member.profile.profile()?;
         let (axes, length) = crate::element::linear_axes(member)?;
-        let centres = self.centres(&profile)?;
         self.rows(&profile, length, extras)?;
+        let (blocks, round) = caged(&profile).unwrap_or_default();
         let mut lines = Vec::new();
         for (_, centre, diameter, start, end) in self.extra_bars(&profile, length, extras) {
             let (start, end) = self.run((centre.y, diameter), (start, end), length, tongues);
             lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind: BarKind::Extra });
         }
-        for (i, (centre, diameter)) in centres.into_iter().enumerate() {
-            let kind = self.kind_of(i);
+        for (centre, diameter, kind) in self.placed((&blocks, round)) {
             let (start, end) = self.run((centre.y, diameter), (self.cover, length - self.cover), length, tongues);
             lines.push(BarLine { a: axes.point(centre) + axes.z * start, b: axes.point(centre) + axes.z * end, diameter, stirrup: false, kind });
         }
-        for (s, diameter, _, _, ring) in self.rings(&section_blocks(&profile).unwrap_or_default(), length, extras, tongues) {
-            for i in 0..4 {
-                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % 4]) + axes.z * s, diameter, stirrup: true, kind: BarKind::Stirrup });
+        lines.extend(self.basket_legs(&blocks, &axes, length));
+        for (s, diameter, _, _, ring) in self.rings((&blocks, round), length, extras, tongues) {
+            for i in 0..ring.len() {
+                lines.push(BarLine { a: axes.point(ring[i]) + axes.z * s, b: axes.point(ring[(i + 1) % ring.len()]) + axes.z * s, diameter, stirrup: true, kind: BarKind::Stirrup });
             }
         }
         Ok(lines)
@@ -744,7 +978,8 @@ impl Reinforcement {
 
 /// What a cut leaves of a member near one of its ends: from `from` to `to` along it (metres from
 /// its start; before the start or past the end where it reaches on there) only the concrete
-/// between the heights `lo` and `hi` of its section is left, as in beams halved onto each other.
+/// between the heights `lo` and `hi` of its section is left, as in beams halved onto each other;
+/// nothing where those are one, as of a beam cut off at the side of another.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tongue {
     pub from: f64,
@@ -756,6 +991,11 @@ pub struct Tongue {
 }
 
 impl Tongue {
+    /// Whether anything is left there.
+    pub fn is_left(&self) -> bool {
+        self.hi > self.lo
+    }
+
     /// Whether it is at the start of a member `length` long.
     fn first(&self, length: f64) -> bool {
         self.from + self.to < length
@@ -1436,6 +1676,50 @@ mod tests {
     }
 
     #[test]
+    fn a_column_has_bars_up_its_sides_between_its_corners() {
+        // 400 × 400: 3Ø20 at two sides and one more up each of the others: 8 all round
+        let section = Profile::rectangle(0.4, 0.4).unwrap();
+        let bars = |count| Bars { count, diameter: 0.02 };
+        let cage = Reinforcement { top: bars(3), bottom: bars(3), side: bars(1), ..Default::default() };
+        let rows = cage.bars(&section, 4.0).unwrap();
+        assert_eq!(rows.iter().map(|r| (r.kind, r.count)).collect::<Vec<_>>()[..3], [(BarKind::Top, 3), (BarKind::Bottom, 3), (BarKind::Side, 2)]);
+        let centres = cage.centres(&section).unwrap();
+        // half way up, against the stirrup: 200 less 30 cover, 8 of stirrup and half a bar
+        for x in [-0.152, 0.152] {
+            assert!(centres.iter().any(|(c, _)| (c.x - x).abs() < 1e-9 && c.y.abs() < 1e-9), "{centres:?}");
+        }
+        assert_eq!(centres.len(), 8);
+        // more than have room above each other are refused, and none is written to the file
+        assert_eq!(Reinforcement { side: bars(9), ..cage }.bars(&section, 4.0), Err(Refusal::BarsDoNotFit));
+        assert!(serde_json::to_value(Reinforcement::default()).unwrap().get("side").is_none());
+    }
+
+    #[test]
+    fn a_round_column_has_its_bars_in_a_circle_inside_round_stirrups() {
+        let section = Profile::circle(0.42).unwrap();
+        let cage = Reinforcement { bottom: Bars { count: 8, diameter: 0.02 }, ..Default::default() };
+        let rows = cage.bars(&section, 4.0).unwrap();
+        assert_eq!(rows.iter().map(|r| (r.kind, r.count)).collect::<Vec<_>>(), [(BarKind::Bottom, 8), (BarKind::Stirrup, 27)]);
+        // the hoop on its centre line: 420 less twice 34
+        assert!(matches!(rows[1].shape, BarShape::Hoop(d) if (d - 0.352).abs() < 1e-3), "{:?}", rows[1].shape);
+        let centres = cage.centres(&section).unwrap();
+        assert!(centres.len() == 8 && centres.iter().all(|(c, _)| (c.length() - 0.162).abs() < 1e-3), "{centres:?}");
+        let member = crate::element::LinearDef { start: glam::DVec3::ZERO, end: glam::DVec3::Z * 4.0, profile: crate::ProfileDef::Circle { diameter: 0.42 }, roll: 0.0, role: Default::default() };
+        let solids = cage.solids(&member, &[]).unwrap();
+        assert_eq!(solids.len(), 35);
+        // all of it stays the cover inside the concrete
+        for (_, solid) in &solids {
+            for p in crate::Mesh::of(solid).unwrap().positions {
+                assert!(p.truncate().length() < 0.18 + 1e-3 && p.z > 0.025 && p.z < 3.975, "{p}");
+            }
+        }
+        // too few to be a cage, and too many beside each other
+        for count in [4, 40] {
+            assert_eq!(Reinforcement { bottom: Bars { count, diameter: 0.02 }, ..cage }.bars(&section, 4.0), Err(Refusal::BarsDoNotFit));
+        }
+    }
+
+    #[test]
     fn a_beam_lists_its_bars_with_lengths_and_weights() {
         // 300 × 500, 6 m long
         let section = Profile::rectangle(0.3, 0.5).unwrap();
@@ -1465,7 +1749,7 @@ mod tests {
         assert_eq!(stirrups.len(), 40);
         assert!((stirrups[0] - 0.075).abs() < 1e-9 && (stirrups[39] - 5.925).abs() < 1e-9 && (stirrups[1] - stirrups[0] - 0.15).abs() < 1e-9, "{stirrups:?}");
         assert!(r.stirrups(0.05).is_empty());
-        assert_eq!(r.centres(&Profile::circle(0.4).unwrap()), Err(Refusal::NotRectangular));
+        assert_eq!(r.centres(&wedge()), Err(Refusal::NotRectangular));
     }
 
     #[test]
@@ -1489,6 +1773,16 @@ mod tests {
         let (_, stirrup) = solids.iter().find(|(k, _)| *k == BarKind::Stirrup).unwrap();
         let size = stirrup.bounds().1 - stirrup.bounds().0;
         assert!((size - glam::DVec3::new(0.008, 0.24, 0.44)).abs().max_element() < 1e-9, "{size}");
+    }
+
+    #[test]
+    fn a_nib_on_a_haunch_has_its_cage_in_the_block_over_that() {
+        let of = |ring: &[(f64, f64)]| section_blocks(&Profile::new(ring.iter().copied().map(glam::DVec2::from).collect(), Vec::new()).unwrap());
+        let nib = of(&[(0.0, 0.0), (0.2, 0.05), (0.2, 0.25), (0.0, 0.25)]).unwrap();
+        assert_eq!(nib, [(glam::DVec2::new(0.0, 0.05), glam::DVec2::new(0.2, 0.25))]);
+        // a beam with splayed sides: what stands over its foot
+        assert_eq!(of(&[(0.0, 0.0), (0.4, 0.0), (0.3, 0.5), (0.1, 0.5)]).unwrap(), [(glam::DVec2::new(0.1, 0.0), glam::DVec2::new(0.3, 0.5))]);
+        assert_eq!(of(&[(0.0, 0.0), (0.4, 0.0), (0.0, 0.4)]), None, "no block fits in a triangle");
     }
 
     #[test]
@@ -1526,6 +1820,46 @@ mod tests {
     }
 
     #[test]
+    fn a_pile_cap_has_a_basket_with_the_ends_of_its_bars_bent_up() {
+        use crate::element::LinearDef;
+        use crate::ProfileDef;
+        // 2200 × 3100, 1200 high: Ø25 along, 14Ø16 across, 5Ø12 on top both ways
+        let r = Reinforcement { cover: 0.05, top: Bars { count: 5, diameter: 0.012 }, bottom: Bars { count: 13, diameter: 0.025 }, side: Bars { count: 14, diameter: 0.016 }, stirrup: 0.01, spacing: 0.2, basket: true, ..Default::default() };
+        let section = Profile::rectangle(2.2, 3.1).unwrap();
+        let rows = r.bars(&section, 1.2).unwrap();
+        assert_eq!(rows.iter().map(|b| (b.kind, b.count)).collect::<Vec<_>>(), [(BarKind::Top, 5), (BarKind::Bottom, 13), (BarKind::Side, 14), (BarKind::Stirrup, 6), (BarKind::Top, 5)]);
+        // along the 3100: 3.1 − 2 × (0.05 + 0.01) − 0.025, and two ends up to under the top bars:
+        // 1.2 − 2 × 0.05 − 0.025 − 0.016 − 2 × 0.012
+        assert!(matches!(rows[1].shape, BarShape::Hairpin(up, long) if (up - 1.035).abs() < 1e-9 && (long - 2.955).abs() < 1e-9), "{:?}", rows[1]);
+        assert!((rows[1].length - 5.025).abs() < 1e-9 && (rows[2].length - (2.2 - 0.12 - 0.016 + 2.07)).abs() < 1e-9);
+        assert!((rows[0].length - (3.1 - 0.12 - 0.012)).abs() < 1e-9 && (rows[4].length - (2.2 - 0.12 - 0.012)).abs() < 1e-9);
+        // standing: three pieces for each bar in the underside, one on top, and the stirrups
+        let cap = LinearDef { start: glam::DVec3::new(4.0, 5.0, -1.47), end: glam::DVec3::new(4.0, 5.0, -0.27), profile: ProfileDef::Rectangle { width: 2.2, height: 3.1 }, roll: 0.4, role: Default::default() };
+        let solids = r.solids(&cap, &[]).unwrap();
+        assert_eq!(solids.len(), 27 * 3 + 10 + 6);
+        let volume: f64 = solids.iter().filter(|s| s.0 == BarKind::Side).map(|(_, s)| s.volume()).sum();
+        let steel = std::f64::consts::PI * 0.016 * 0.016 / 4.0 * rows[2].length * 14.0;
+        assert!((volume - steel).abs() < 0.05 * steel, "{volume} against {steel}");
+        for (_, s) in &solids {
+            let (lo, hi) = s.bounds();
+            assert!(lo.z > -1.47 + 0.049 && hi.z < -0.27 - 0.049, "{lo} {hi}");
+        }
+        // no bar goes through another
+        let lines = r.lines(&cap, &[], &[]).unwrap();
+        assert_eq!(lines.iter().filter(|l| !l.stirrup).count(), 27 * 3 + 10);
+        // too many beside each other are refused, and it is kept with the member
+        assert_eq!(Reinforcement { side: Bars { count: 80, diameter: 0.025 }, ..r }.bars(&section, 1.2), Err(Refusal::BarsDoNotFit));
+        let kept: Reinforcement = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(kept, r);
+        assert!(!serde_json::to_string(&Reinforcement::default()).unwrap().contains("basket"));
+    }
+
+    /// A section without straight blocks to lay bars in.
+    fn wedge() -> Profile {
+        Profile::new(vec![glam::DVec2::ZERO, glam::DVec2::new(0.4, 0.0), glam::DVec2::new(0.0, 0.4)], vec![]).unwrap()
+    }
+
+    #[test]
     fn bars_that_do_not_fit_and_other_sections_are_refused() {
         let section = Profile::rectangle(0.2, 0.4).unwrap();
         let fits = Reinforcement { bottom: Bars { count: 3, diameter: 0.02 }, ..Default::default() };
@@ -1534,7 +1868,9 @@ mod tests {
         assert_eq!(crowded.bars(&section, 4.0), Err(Refusal::BarsDoNotFit));
         assert_eq!(Reinforcement { cover: 0.2, ..Default::default() }.bars(&section, 4.0), Err(Refusal::BarsDoNotFit));
         assert_eq!(Reinforcement { spacing: 0.0, ..Default::default() }.bars(&section, 4.0), Err(Refusal::NotPositive));
-        assert_eq!(Reinforcement::default().bars(&Profile::circle(0.4).unwrap(), 4.0), Err(Refusal::NotRectangular));
+        assert_eq!(Reinforcement::default().bars(&wedge(), 4.0), Err(Refusal::NotRectangular));
+        let round = Reinforcement { bottom: Bars { count: 6, diameter: 0.016 }, ..Default::default() };
+        assert!(round.bars(&Profile::circle(0.4).unwrap(), 4.0).is_ok(), "a round column has a cage of its own");
         // no top bars: only the bottom ones and the stirrups
         let rows = Reinforcement { top: Bars { count: 0, diameter: 0.0 }, ..Default::default() }.bars(&section, 4.0).unwrap();
         assert_eq!(rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [BarKind::Bottom, BarKind::Stirrup]);

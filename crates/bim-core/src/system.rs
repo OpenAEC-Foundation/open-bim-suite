@@ -67,13 +67,17 @@ mod tee;
 
 pub(crate) use corner::{connection, connection_node, joined_parts};
 pub use lying::{deck, deck_holes, planks, slab_seams};
-pub use lying::turned;
+pub use lying::{in_place_of, turned};
+pub(crate) use lying::slab_side;
 pub use assembly::{assemblies, mark, Assembly};
 pub use corner::{corners, joined_frame, joined_units, Meeting};
 pub use tee::{tees, Abutment, Tees};
 
 /// The most parts one system is generated as; a system that would have more is refused.
 pub const MAX_PARTS: usize = 50_000;
+/// The narrowest strip a floor of whole slabs is cut to: what is left beside them and narrower
+/// goes with the slab next to it (metres).
+const NARROWEST: f64 = 0.05;
 
 /// A system's type as the system keeps it: copied from the library, so the element is whole
 /// without it. The sizes of the system's own face are its `spacing`, `member` and `panel`; this
@@ -300,8 +304,10 @@ impl Face<'_> {
     /// The lines that divide `length` in bays of `p` (its rows, when `up`).
     fn cut(&self, length: f64, p: f64, up: bool) -> Vec<f64> {
         let (tol, w) = (LINEAR_TOLERANCE, self.width());
+        // (a slab narrower than its grooved sides are deep is no slab)
+        let least = if self.whole { w.max(NARROWEST) } else { w };
         let from_start = || -> Vec<f64> {
-            let whole = (((length - w - tol) / p).ceil().clamp(1.0, 1e9)) as usize;
+            let whole = (((length - least - tol) / p).ceil().clamp(1.0, 1e9)) as usize;
             (0..whole).map(|i| i as f64 * p).chain(once(length)).collect()
         };
         match if up && self.whole { Division::Equal } else { self.divided() } {
@@ -2319,12 +2325,12 @@ mod tests {
             at.sort_by(|a, b| a.0.total_cmp(&b.0));
             at.iter().map(|(a, b)| ((b - a) * 1000.0).round() as i64).collect()
         };
-        // slabs: whole ones from the start unless it is asked otherwise (joints of 20, none at the edges)
-        assert_eq!(widths(None), [1190, 1180, 1180, 1180, 1180, 1180, 1180, 390]);
+        // slabs: whole ones from the start unless it is asked otherwise (3 apart at their feet)
+        assert_eq!(widths(None), [1197, 1197, 1197, 1197, 1197, 1197, 1197, 399]);
         assert_eq!(widths(Some(Division::FromStart)), widths(None));
-        assert_eq!(widths(Some(Division::FromEnd)), [390, 1180, 1180, 1180, 1180, 1180, 1180, 1190]);
-        assert_eq!(widths(Some(Division::Centred)), [790, 1180, 1180, 1180, 1180, 1180, 1180, 790]);
-        assert_eq!(widths(Some(Division::Equal)), [1247, 1237, 1237, 1237, 1237, 1237, 1247]);
+        assert_eq!(widths(Some(Division::FromEnd)), [399, 1197, 1197, 1197, 1197, 1197, 1197, 1197]);
+        assert_eq!(widths(Some(Division::Centred)), [799, 1197, 1197, 1197, 1197, 1197, 1197, 799]);
+        assert_eq!(widths(Some(Division::Equal)), [1254, 1254, 1254, 1254, 1254, 1254, 1254]);
         // a curtain wall: equal bays unless it is asked otherwise
         let wall = system(5.0, 3.0);
         let lines = |division: Option<Division>| faces(&SystemDef { division, ..wall.clone() })[0].lines(5.0).iter().map(|u| (u * 1000.0).round() as i64).collect::<Vec<_>>();

@@ -95,4 +95,4 @@ pub use state::*;
 pub use tasks::*;
 pub use widgets::*;
 
-pub use crate::scene::pick::{face_at, pick_triangle, PickIndex};
+pub use crate::scene::pick::{blocks_ray, face_at, pick_triangle, PickIndex};

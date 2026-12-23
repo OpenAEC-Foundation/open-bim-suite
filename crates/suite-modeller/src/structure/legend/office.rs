@@ -380,6 +380,7 @@ pub fn draw(
             centre,
             unit * 2.35 / r.symbol.radius,
             true,
+            r.mark,
             &mut d.lines,
             &mut plan.symbol_fills,
         );

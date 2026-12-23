@@ -281,13 +281,15 @@ pub fn bubble_centres(view_proj: &Mat4, size: (f32, f32), grid: &GridLine) -> Op
 }
 
 /// The radius on screen (logical pixels) of a bubble at world point `p`: [`BUBBLE`] metres as
-/// the view shows them there, whichever way the view looks, and at least [`MIN_RADIUS`].
+/// the view shows them there, whichever way the view looks, at least [`MIN_RADIUS`] and at most a
+/// quarter of the view's shorter side. Right before the eye it would have no end, and drawing the
+/// letter in it, millions of pixels high, stopped the whole program.
 pub fn bubble_radius(view_proj: &Mat4, size: (f32, f32), p: Vec3) -> Option<f32> {
     let c = project(view_proj, size, p)?;
     let shown = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().filter_map(|d| project(view_proj, size, p + d * BUBBLE)).map(|q| q.distance(c)).fold(0.0, f32::max);
     // (only in perspective does the depth of a point weigh in its place on screen)
     let perspective = view_proj.row(3).truncate().length_squared() > 1e-12;
-    Some(shown.min(if perspective { MAX_IN_PERSPECTIVE } else { f32::INFINITY }).max(MIN_RADIUS))
+    Some(shown.min(if perspective { MAX_IN_PERSPECTIVE.min(size.0.min(size.1) / 4.0) } else { f32::INFINITY }).max(MIN_RADIUS))
 }
 
 /// Width in em of the same medium face used on the canvas. Measure once per
@@ -854,6 +856,23 @@ mod tests {
             cam.ortho = ortho;
             let r = bubble_radius(&cam.view_proj(1.0), (800.0, 800.0), Vec3::ZERO).unwrap();
             assert_eq!(r <= MAX_IN_PERSPECTIVE, !ortho, "{ortho}: {r}");
+        }
+    }
+
+    #[test]
+    fn a_bubble_right_before_the_eye_is_no_larger_than_a_quarter_of_the_view() {
+        let mut cam = crate::viewport::camera::Camera::default();
+        cam.set_preset(crate::viewport::camera::ViewPreset::Front);
+        cam.ortho = false;
+        cam.target = Vec3::ZERO;
+        cam.distance = 50.0;
+        let (vp, eye) = (cam.view_proj(1.0), cam.eye());
+        let ahead = (cam.target - eye).normalize();
+        for depth in [1e-5, 1e-3, 0.1, 1.0] {
+            // a line that ends right before the eye, just beside where it looks
+            let end = eye + ahead * depth + Vec3::Z * 1e-5;
+            let radius = bubble_radius(&vp, (800.0, 600.0), end).expect("before the eye");
+            assert!((MIN_RADIUS..=150.0).contains(&radius), "{radius} at {depth}");
         }
     }
 

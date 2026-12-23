@@ -40,6 +40,8 @@ fn rebar_value(r: &bim_core::reinforcement::Reinforcement, field: ElementField) 
         F::TopBar => r.top.diameter,
         F::BottomBars => f64::from(r.bottom.count),
         F::BottomBar => r.bottom.diameter,
+        F::SideBars => f64::from(r.side.count),
+        F::SideBar => r.side.diameter,
         F::Stirrup => r.stirrup,
         F::StirrupSpacing => r.spacing,
         F::CornerBar => r.corner,
@@ -57,6 +59,8 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
         F::TopBar if v > 0.0 => r.top.diameter = v,
         F::BottomBars if whole => r.bottom.count = v as u32,
         F::BottomBar if v > 0.0 => r.bottom.diameter = v,
+        F::SideBars if whole => r.side.count = v as u32,
+        F::SideBar if v > 0.0 => r.side.diameter = v,
         F::Stirrup if v > 0.0 => r.stirrup = v,
         F::StirrupSpacing if v > 0.0 => r.spacing = v,
         F::CornerBar if v > 0.0 => r.corner = v,
@@ -69,6 +73,30 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
 /// which gave the nets one instead, those.
 pub(crate) fn shown_cover(e: &Element) -> bim_core::reinforcement::Cover {
     e.cover.clone().unwrap_or_else(|| e.nets.and_then(|n| n.cover).map_or_else(Default::default, bim_core::reinforcement::Cover::even))
+}
+
+/// The usual basket of the pile cap `member` is: bars Ø20 every 150 mm both ways in its underside,
+/// 5 Ø12 both ways on top and stirrups Ø10 every 200 mm round it, 50 mm cover. `None` when it is no
+/// block standing up that is longer than it is high.
+fn basket_of(member: &bim_core::element::LinearDef) -> Option<bim_core::reinforcement::Reinforcement> {
+    use bim_core::reinforcement::{Bars, Reinforcement};
+    let up = member.end - member.start;
+    let section = member.profile.profile().ok()?;
+    let size = section.outer().iter().fold(glam::DVec2::NEG_INFINITY, |a, p| a.max(*p)) - section.outer().iter().fold(glam::DVec2::INFINITY, |a, p| a.min(*p));
+    if up.truncate().length() > 1e-6 || size.max_element() <= up.length() {
+        return None;
+    }
+    let every = |over: f64| ((over - 0.16) / 0.15 + 1e-9).floor() as u32 + 1;
+    Some(Reinforcement {
+        cover: 0.05,
+        top: Bars { count: 5, diameter: 0.012 },
+        bottom: Bars { count: every(size.min_element()), diameter: 0.02 },
+        side: Bars { count: every(size.max_element()), diameter: 0.02 },
+        stirrup: 0.01,
+        spacing: 0.2,
+        basket: true,
+        ..Default::default()
+    })
 }
 
 /// The length, height and thickness of a wall; `None` for anything else.
@@ -531,7 +559,7 @@ pub impl App {
         let digits = match field {
             ElementField::Turn | ElementField::Slope => 1,
             ElementField::AxisLength => 5,
-            ElementField::BoltRows | ElementField::Eave | ElementField::Fall | ElementField::TopBars | ElementField::BottomBars => 0,
+            ElementField::BoltRows | ElementField::Eave | ElementField::Fall | ElementField::TopBars | ElementField::BottomBars | ElementField::SideBars => 0,
             _ => 3,
         };
         if let Some(v) = extra_value(&e.extras, field) {
@@ -686,7 +714,18 @@ pub impl App {
         match &e.shape {
             // only a kind that may carry reinforcement is given it (it can always be taken away)
             Shape::Linear(_) if on && !e.linear_kind().is_some_and(bim_core::LinearKind::may_carry_reinforcement) => return,
-            Shape::Linear(_) => changed.reinforcement = on.then(Default::default),
+            Shape::Linear(member) => {
+                changed.reinforcement = on.then(Default::default);
+                // a round one: its bars all round it
+                let round = member.profile.profile().is_ok_and(|p| bim_core::reinforcement::round_section(&p).is_some());
+                if let (true, Some(r)) = (round, &mut changed.reinforcement) {
+                    r.bottom.count = 6;
+                }
+                // a block standing up, less high than it is long: a pile cap
+                if on && !round {
+                    changed.reinforcement = basket_of(member).or(changed.reinforcement);
+                }
+            }
             Shape::Planar(_) => changed.nets = on.then(Default::default),
             _ => return,
         }
@@ -694,6 +733,22 @@ pub impl App {
         if !on {
             changed.extras.clear();
         }
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ if changed != e => self.change_element(changed),
+            _ => {}
+        }
+    }
+
+    /// Lays the reinforcement of the selected member as the basket of a pile cap, or as a cage
+    /// again. Refused when it does not fit.
+    fn set_basket(&mut self, on: bool) {
+        let Some(e) = self.defined().cloned() else { return };
+        let (Shape::Linear(member), Some(now)) = (&e.shape, e.reinforcement) else { return };
+        self.modeller.refusal = None;
+        let bare = bim_core::reinforcement::Reinforcement { basket: on, ..Default::default() };
+        let laid = if on { basket_of(member).unwrap_or(bim_core::reinforcement::Reinforcement { side: now.bottom, ..bare }) } else { bare };
+        let changed = Element { reinforcement: Some(laid), ..e.clone() };
         match bars_of(&self.modeller.model, &changed) {
             Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
             _ if changed != e => self.change_element(changed),
@@ -740,15 +795,59 @@ pub impl App {
             .collect()
     }
 
+    /// The elements of the type of `e`, which is reinforced, that have no reinforcement yet:
+    /// members of its profile, walls or slabs of its build-up and thickness.
+    fn bare_alike<'a>(&'a self, e: &'a Element) -> impl Iterator<Item = &'a Element> {
+        self.modeller.model.iter().filter(move |o| {
+            o.id != e.id && o.reinforcement.is_none() && o.nets.is_none()
+                && match (&e.shape, &o.shape) {
+                    (Shape::Linear(l), Shape::Linear(m)) => e.reinforcement.is_some() && e.linear_kind() == o.linear_kind() && l.profile == m.profile,
+                    (Shape::Planar(p), Shape::Planar(q)) => {
+                        let of = |d: &PlanarDef| (std::mem::discriminant(&d.form), d.build_up.as_ref().map(|b| b.id.clone()));
+                        e.nets.is_some() && (p.total_thickness() - q.total_thickness()).abs() < 1e-6 && of(p) == of(q)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    /// Gives every element of the type of the selected one that has no reinforcement the one it
+    /// has; one step. A member need not be as long: what is closer or more near an end of the
+    /// selected one is so near that end of the others. An element it does not fit is left out.
+    fn reinforce_type(&mut self) {
+        let Some(e) = self.defined().cloned() else { return };
+        let length = |e: &Element| if let Shape::Linear(l) = &e.shape { l.start.distance(l.end) } else { 0.0 };
+        let with = |o: &Element| {
+            let extras = if e.nets.is_some() { Vec::new() } else { e.extras.iter().filter_map(|x| x.along_another(length(&e), length(o))).collect() };
+            Element { reinforcement: e.reinforcement, nets: e.nets, cover: if e.nets.is_some() { e.cover.clone() } else { o.cover.clone() }, extras, ..o.clone() }
+        };
+        let mut alike: Vec<Element> = self.bare_alike(&e).map(with).collect();
+        alike.retain(|o| !matches!(bars_of(&self.modeller.model, o), Some(Err(_))));
+        self.reinforced_as(&e, alike);
+    }
+
+    /// The button that does so; none where no other is without.
+    fn reinforce_type_row<'a>(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'a, Message>> {
+        let bare = self.bare_alike(e).count();
+        if bare == 0 { return None }
+        let word = format!("{} {bare} {}", l.text("Zelfde wapening op", "Same reinforcement on"), l.text("van dit type zonder wapening", "of this type without any"));
+        Some(a11y::named(button(text(word.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ReinforceType), a11y::Role::Button, word))
+    }
+
     /// Gives every wall equal to the selected one its reinforcement and its cover; one step.
     fn reinforce_equal(&mut self) {
         let Some(e) = self.defined().cloned() else { return };
         let walls: Vec<Element> = self.equal_walls(&e).into_iter().filter_map(|id| self.modeller.model.get(id)).map(|o| Element { nets: e.nets, cover: e.cover.clone(), ..o.clone() }).collect();
-        if walls.is_empty() {
+        self.reinforced_as(&e, walls);
+    }
+
+    /// Puts `changed`, the elements that got the reinforcement of `e`, in the model.
+    fn reinforced_as(&mut self, e: &Element, changed: Vec<Element>) {
+        if changed.is_empty() {
             return;
         }
         self.modeller.refusal = None;
-        match self.modeller.model.edit_connected(walls, &[]) {
+        match self.modeller.model.edit_connected(changed, &[]) {
             Ok(ids) => {
                 self.joins_follow(&ids);
                 self.show_modelled();
@@ -838,6 +937,26 @@ pub impl App {
         }
     }
 
+    /// Gives the selected member closer stirrups over a metre at both its ends (half their usual
+    /// spacing), more bars above its bottom bars over its whole length, or more bars below its
+    /// top bars at both its ends; one step.
+    fn add_member_extra(&mut self, what: crate::app::kinds::modeller::rebar::MemberExtra) {
+        use bim_core::reinforcement::Extra;
+        use crate::app::kinds::modeller::rebar::MemberExtra;
+        let Some(e) = self.defined().cloned() else { return };
+        let (Shape::Linear(l), Some(r)) = (&e.shape, e.reinforcement) else { return };
+        let (first, last) = (r.cover, l.start.distance(l.end) - r.cover);
+        let over = 1.0_f64.min((last - first) / 3.0);
+        let mut extras = e.extras.clone();
+        let ends = [(first, first + over), (last - over, last)];
+        match what {
+            MemberExtra::EndStirrups => extras.extend(ends.map(|(from, to)| Extra::Stirrups { from, to, diameter: r.stirrup, spacing: r.spacing / 2.0, sort: None })),
+            MemberExtra::Below => extras.push(Extra::Bars { from: first, to: last, count: 2, diameter: r.bottom.diameter, top: false, sort: None }),
+            MemberExtra::EndTops => extras.extend(ends.map(|(from, to)| Extra::Bars { from, to, count: 2, diameter: r.top.diameter, top: true, sort: None })),
+        }
+        self.change_extras(&e, extras);
+    }
+
     /// Takes extra `k` of the selected element away.
     fn remove_extra(&mut self, k: usize) {
         let Some(e) = self.defined().cloned() else { return };
@@ -873,6 +992,14 @@ pub impl App {
         if !changed.is_empty() && self.modeller.model.edit_connected(changed, &[]).is_ok() {
             self.show_modelled();
         }
+    }
+
+    /// The button that flips the selected members about their own axis; none when their left and
+    /// right sides are the same.
+    fn flip_row<'a>(&self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
+        if self.members_to_flip().is_empty() { return None }
+        let word = l.text("Links en rechts wisselen", "Swap left and right");
+        Some(a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FlipMembers), a11y::Role::Button, word))
     }
 
     /// The row that says what the selected loose bars are for, to pick; none without such bars.
@@ -1457,14 +1584,17 @@ pub impl App {
         if self.defined().is_none() {
             // several loose bars: what they are for, all of them at once
             if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
+            if self.selected_modelled().len() > 1 {
+                return self.flip_row(p, l);
+            }
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
             let edit = l.text("Sweep bewerken", "Edit sweep");
-            let label = l.text("Lengte (m)", "Length (m)");
+            let label = l.text("Lengte (mm)", "Length (mm)");
             let length = axis.start.distance(axis.end);
             return Some(column![
                 a11y::named(button(text(edit).size(12)).on_press(Message::EditMode), a11y::Role::Button, edit),
-                prop_row(p, label.into(), format!("{length:.4}")),
+                prop_row(p, label.into(), shown_mm(&format!("{length:.4}"))),
                 prop_row(p, l.text("Profiel", "Profile").into(), axis.profile.name()),
             ].spacing(5).into());
         }
@@ -1502,7 +1632,7 @@ pub impl App {
                 rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), F::Depth));
             }
             // a sleeve is as long as its host is thick
-            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (m)", "Length (m)").into(), self.element_field_text(e, F::Height))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
+            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (mm)", "Length (mm)").into(), shown_mm(&self.element_field_text(e, F::Height)))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
             return Some(rows.into());
         }
@@ -1521,6 +1651,7 @@ pub impl App {
                 rows = rows.push(a11y::named(button(text(edit).size(12)).on_press(Message::EditMode), a11y::Role::Button, edit))
                     .push(field(l.text("Lengte (m)", "Length (m)"), F::AxisLength))
                     .push(prop_row(p, l.text("Profiel", "Profile").into(), axis.profile.name()));
+                if let Some(flip) = self.flip_row(p, l) { rows = rows.push(flip); }
             }
         }
         // a drawing of this element alone, on a sheet of its own
@@ -1585,6 +1716,14 @@ pub impl App {
                 rows = rows.push(prop_row(p, l.text("Wanden ertegenaan", "Frames against it").to_string(), tees.sides.len().to_string()));
             }
         }
+        // a floor of slabs lies: what is a wall's height is how far its slabs span, and its base is
+        // where its top is
+        let lies = matches!(&shape, Shape::System(s) if s.lies());
+        let fields = fields.map(|(f, label)| match f {
+            F::Height if lies => (f, l.text("Overspanning (m)", "Span (m)")),
+            F::Base if lies => (f, l.text("Bovenkant (m)", "Top (m)")),
+            _ => (f, label),
+        });
         for (f, label) in fields.into_iter().filter(|(f, _)| has(*f) && !(e.surface.is_some() && matches!(f, F::Slope | F::Eave))) {
             // what the type gives is shown, not typed (the selector at the top names the type)
             let fixed = match f {
@@ -1592,7 +1731,7 @@ pub impl App {
                 F::Height => e.top.is_some(),
                 _ => crate::type_select::type_defined(e, f),
             };
-            rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
+            rows = if fixed { rows.push(given_row(p, label, self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
         }
         // a wall: up to the roof or floor above it, or let go of it
         if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
@@ -1634,17 +1773,49 @@ pub impl App {
                 let weight: f64 = bars.iter().map(|b| b.weight()).sum();
                 rows = rows
                     .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", bars_text(r))))
-                    .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover))
-                    .push(field(l.text("Staven boven", "Top bars"), F::TopBars))
-                    .push(field(l.text("Diameter boven (m)", "Top diameter (m)"), F::TopBar))
-                    .push(field(l.text("Staven onder", "Bottom bars"), F::BottomBars))
-                    .push(field(l.text("Diameter onder (m)", "Bottom diameter (m)"), F::BottomBar))
+                    .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover));
+                let hoops = bars.iter().any(|b| matches!(b.shape, bim_core::reinforcement::BarShape::Hoop(_)));
+                if e.linear_kind() == Some(bim_core::LinearKind::Column) && !hoops {
+                    let label = l.text("Poerkorf", "Pile cap basket");
+                    rows = rows.push(a11y::node(iced::widget::checkbox(r.basket).label(label).on_toggle(Message::Basket).size(14).text_size(12), a11y::Node::new(a11y::Role::CheckBox, label).checked(r.basket)));
+                }
+                rows = if r.basket {
+                    rows.push(field(l.text("Staven onder, langs", "Bottom bars, along"), F::BottomBars))
+                        .push(field(l.text("Diameter onder, langs (m)", "Bottom diameter, along (m)"), F::BottomBar))
+                        .push(field(l.text("Staven onder, dwars", "Bottom bars, across"), F::SideBars))
+                        .push(field(l.text("Diameter onder, dwars (m)", "Bottom diameter, across (m)"), F::SideBar))
+                        .push(field(l.text("Staven boven, elke richting", "Top bars, each way"), F::TopBars))
+                        .push(field(l.text("Diameter boven (m)", "Top diameter (m)"), F::TopBar))
+                } else if bars.iter().any(|b| matches!(b.shape, bim_core::reinforcement::BarShape::Hoop(_))) {
+                    rows.push(field(l.text("Staven rondom", "Bars all round"), F::BottomBars))
+                        .push(field(l.text("Diameter staven (m)", "Bar diameter (m)"), F::BottomBar))
+                } else {
+                    let rows = rows
+                        .push(field(l.text("Staven boven", "Top bars"), F::TopBars))
+                        .push(field(l.text("Diameter boven (m)", "Top diameter (m)"), F::TopBar))
+                        .push(field(l.text("Staven onder", "Bottom bars"), F::BottomBars))
+                        .push(field(l.text("Diameter onder (m)", "Bottom diameter (m)"), F::BottomBar))
+                        .push(field(l.text("Flankstaven per zijde", "Bars up each side"), F::SideBars));
+                    if r.side.count > 0 { rows.push(field(l.text("Diameter flank (m)", "Side diameter (m)"), F::SideBar)) } else { rows }
+                };
+                rows = rows
                     .push(field(l.text("Beugel (m)", "Stirrup (m)"), F::Stirrup))
                     .push(field(l.text("Beugelafstand (m)", "Stirrup spacing (m)"), F::StirrupSpacing));
                 if bars.iter().any(|b| b.kind == bim_core::reinforcement::BarKind::Lying) {
                     rows = rows.push(field(l.text("Hoekstaven (m)", "Corner bars (m)"), F::CornerBar));
                 }
                 rows = rows.push(self.extra_rows(e, p, l));
+                if !r.basket {
+                    use crate::app::kinds::modeller::rebar::MemberExtra;
+                    let add = |label: &'static str, what| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ExtraAdd(what)), a11y::Role::Button, label);
+                    rows = rows
+                        .push(add(l.text("Dichtere beugels aan beide einden", "Closer stirrups at both ends"), MemberExtra::EndStirrups))
+                        .push(add(l.text("Bijleg onder over de lengte", "Extra bars below along it"), MemberExtra::Below))
+                        .push(add(l.text("Bijleg boven aan beide einden", "Extra bars on top at both ends"), MemberExtra::EndTops));
+                }
+                if let Some(row) = self.reinforce_type_row(e, p, l) {
+                    rows = rows.push(row);
+                }
             }
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
@@ -1665,6 +1836,9 @@ pub impl App {
                 let equal = self.equal_walls(e).len();
                 if equal > 0 {
                     rows = rows.push(press(format!("{} {equal} {}", l.text("Zelfde wapening op", "Same reinforcement on"), if equal == 1 { l.text("gelijke wand", "equal wall") } else { l.text("gelijke wanden", "equal walls") }), Message::ReinforceEqual));
+                }
+                if let Some(row) = self.reinforce_type_row(e, p, l) {
+                    rows = rows.push(row);
                 }
                 if holed {
                     let on = n.cages.is_some();
@@ -1997,12 +2171,26 @@ fn sheets_button(p: Palette, label: &'static str, l: Language) -> iced::Element<
     a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementSheets(l)), a11y::Role::Button, label).into()
 }
 
-/// A value to type in: its label, and a field that sends what is typed.
+pub use crate::document::{shown_mm, typed_mm};
+
+/// A value that is given and not typed, as [`field_row`] shows it: a length in millimetres.
+pub(crate) fn given_row(p: Palette, label: &str, value: String) -> Widget<'static, Message> {
+    let value = if label.contains("(m)") { shown_mm(&value) } else { value };
+    prop_row(p, label.replace("(m)", "(mm)"), value)
+}
+
+/// A value to type in: its label, and a field that sends what is typed. A length the label gives
+/// in metres is shown and typed in millimetres; a level (of a pile, a zone) stays in metres.
 pub(crate) fn field_row(p: Palette, label: &str, value: String, field: ElementField) -> Widget<'static, Message> {
+    use ElementField as F;
+    let level = matches!(field, F::PileHead(_) | F::PileTip(_) | F::ZoneHead(_) | F::ZoneTip(_));
+    let metres = label.contains("(m)") && !level;
+    let label = &*if metres { label.replace("(m)", "(mm)") } else { label.to_string() };
+    let value = if metres { shown_mm(&value) } else { value };
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
         container(a11y::node(
-            text_input("", &value).on_input(move |typed| Message::ElementField(field, typed)).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
+            text_input("", &value).on_input(move |typed| Message::ElementField(field, if metres { typed_mm(&typed) } else { typed })).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
             a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
         ))
         .width(Length::FillPortion(3)),

@@ -31,6 +31,8 @@ pub(crate) struct CutJob {
     pub kind: CutKind,
     pub axes: Vec<[glam::DVec3; 2]>,
     pub scale: f64,
+    /// Whether a structural plan draws the joints of a floor of planks.
+    pub joints: bool,
     /// How the view draws its elements otherwise than their materials say (its filters).
     pub looks: Option<Arc<std::collections::HashMap<u64, crate::hatching::Look>>>,
     /// The signs of the reinforcement a section cuts (see `App::rebar_signs`), in the cut's
@@ -45,7 +47,7 @@ impl CutJob {
     // A crop, title and annotations are applied after cutting. Compare the resolved
     // inputs within one sheet request only, where model and index are shared.
     fn same_cut(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.scale == other.scale
+        self.kind == other.kind && self.scale == other.scale && self.joints == other.joints
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.axes == other.axes
@@ -64,7 +66,7 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
-        let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs, bars } = self;
+        let CutJob { axes, model, layers, units, halftone, index, kind, scale, joints, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -87,10 +89,11 @@ impl CutJob {
         steps.done("storeys");
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
         steps.done("pieces");
-        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref() };
+        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: &[], joints: true };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
         let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
-        let shown = Shown { layers: &layers, ..shown };
+        let floors: Vec<bool> = model.layers.iter().map(|l| l.name.contains("IfcSlab › ")).collect();
+        let shown = Shown { layers: &layers, floors: &floors, joints, ..shown };
         let made = |shown: Shown| match &kind {
             &CutKind::Section(plane) => cut_along(&model, shown, plane),
             CutKind::Isometric(view) => isometric_at(&model, shown, view),

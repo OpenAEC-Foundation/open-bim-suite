@@ -1907,15 +1907,39 @@ fn make_missing(model: &bim_core::Model, levels: &[(String, String)], library: &
     shown.extend(made.into_iter().flatten());
 }
 
+/// The members whose linear type has another code in `now` than it had in `before`; `None` when
+/// the libraries differ in more than their linear types.
+fn recoded_members(model: &bim_core::Model, before: &bim_library::Library, now: &bim_library::Library) -> Option<Vec<ElementId>> {
+    let but_for = bim_library::Library { linear_types: now.linear_types.clone(), ..before.clone() };
+    if but_for != *now {
+        return None;
+    }
+    let mut same: std::collections::HashMap<String, bool> = Default::default();
+    let changed = |e: &&Element| match &e.shape {
+        Shape::Linear(l) => !*same.entry(l.profile.name()).or_insert_with(|| {
+            let of = |library| linear_type_of(e, library).map(|t| (t.nlsfb(), t.material.clone()));
+            of(before) == of(now)
+        }),
+        _ => false,
+    };
+    Some(model.iter().filter(changed).map(|e| e.id).collect())
+}
+
 /// As `viewer_layers`, making again only what changed since `kept` was made, and keeping what
 /// is shown now in it.
 #[allow(clippy::type_complexity)]
 fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, kept: &mut Kept) -> ViewerLayers {
     let same = kept.levels == levels && kept.library.as_ref() == Some(library);
-    let touched = kept.model.as_ref().filter(|_| same).and_then(|before| model.touched_since(before));
+    // of a linear type an element shows its code alone (its profile is the element's own): while
+    // one is typed at, only the members whose code it changes are made again
+    let recoded = kept.library.as_ref().filter(|_| !same && kept.levels == levels).and_then(|before| recoded_members(model, before, library));
+    let touched = kept.model.as_ref().filter(|_| same || recoded.is_some()).and_then(|before| model.touched_since(before));
     match &touched {
         Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
         None => kept.shown.clear(),
+    }
+    for id in recoded.iter().flatten() {
+        kept.shown.remove(id);
     }
     // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
     // changed or went, or on a pile that came or went, is made again with it
@@ -1934,19 +1958,27 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     // the model whichever was ready first
     make_missing(model, levels, library, &mut kept.shown);
     let has_rebar_areas = model.iter().any(|e| !e.reinforcement_areas.is_empty());
-    // what goes on each layer, in the order of the model. Every reinforcing bar, a loose one and
-    // those elements carry in their concrete, is on one layer, the last: so the bars go on and off
-    // apart from the concrete
+    // what goes on each layer, in the order of the model. The bars elements carry in their
+    // concrete are on a layer of their own for each kind of element, and loose bars on the last:
+    // so the bars go on and off apart from the concrete, and a change to a beam's bars leaves
+    // those of the piles and the walls as they are
     type Pieces = Vec<(ElementId, Arc<Vec<Shown>>, usize)>;
     let mut plan: Vec<(&'static str, Option<&'static str>, Pieces)> = Vec::new();
-    let mut of_bars: Pieces = Vec::new();
+    let mut of_bars: Vec<(&'static str, Pieces)> = Vec::new();
+    let mut loose: Pieces = Vec::new();
     let mut props: std::collections::HashMap<u64, String> = Default::default();
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
         let Some(pieces) = shown else { continue };
         for (i, piece) in pieces.iter().enumerate() {
-            let on = if piece.class == bim_core::reinforcement::BAR_CLASS {
-                &mut of_bars
+            let on = if piece.class == bim_core::reinforcement::BAR_CLASS && element.class() == piece.class {
+                &mut loose
+            } else if piece.class == bim_core::reinforcement::BAR_CLASS {
+                let k = of_bars.iter().position(|p| p.0 == element.class()).unwrap_or_else(|| {
+                    of_bars.push((element.class(), Vec::new()));
+                    of_bars.len() - 1
+                });
+                &mut of_bars[k].1
             } else {
                 let k = plan.iter().position(|p| (p.0, p.1) == (piece.class, piece.part)).unwrap_or_else(|| {
                     plan.push((piece.class, piece.part, Vec::new()));
@@ -1960,8 +1992,10 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
             }
         }
     }
-    if !of_bars.is_empty() {
-        plan.push((bim_core::reinforcement::BAR_CLASS, None, of_bars));
+    let carried = !of_bars.is_empty();
+    plan.extend(of_bars.into_iter().map(|(class, of)| (class, Some(bim_core::reinforcement::BAR_CLASS), of)));
+    if !loose.is_empty() {
+        plan.push((bim_core::reinforcement::BAR_CLASS, None, loose));
     }
     let mut before = std::mem::take(&mut kept.layers);
     kept.layers = plan
@@ -1969,7 +2003,7 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         .map(|(class, part, of)| {
             let name = part.map_or_else(|| class.to_string(), |part| format!("{class}{SUB_LAYER}{part}"));
             // loose bars alone start switched off, as before
-            let hidden = class == bim_core::reinforcement::BAR_CLASS && !has_rebar_areas && of.iter().all(|(_, pieces, i)| pieces[*i].bars.is_empty());
+            let hidden = class == bim_core::reinforcement::BAR_CLASS && !has_rebar_areas && !carried;
             match before.iter().position(|l| l.is_of(&name, hidden, &of)) {
                 Some(same) => before.swap_remove(same),
                 None => layer_of(name, class_colour(part.unwrap_or(class)), hidden, of),
@@ -2024,6 +2058,75 @@ fn layer_of(name: String, color: [f32; 3], hidden: bool, of: Vec<(ElementId, Arc
     crate::app::kinds::modeller::base::KeptLayer { name, hidden, of, ready, parts, assemblies, bars, symbolised }
 }
 
+/// How a straight round bar shows: six sides that take the light as a round one does, a third of
+/// the vertices its solid has or less, as a building has bars by the hundred thousand. `None`
+/// for a solid that is no such bar.
+fn bar_mesh(solid: &bim_core::Solid) -> Option<Mesh> {
+    let n = solid.positions.len() / 2;
+    if n < 12 || solid.positions.len() % 2 != 0 || solid.faces.len() != n + 2 || solid.faces.iter().any(|f| f.rings.len() != 1) {
+        return None;
+    }
+    // a prism has the corners of its start and its end by turns
+    let corners = |end: usize| solid.positions.iter().skip(end).step_by(2);
+    let middles = [0, 1].map(|end| corners(end).sum::<DVec3>() / n as f64);
+    let along = (middles[1] - middles[0]).try_normalize()?;
+    let out = solid.positions[0] - middles[0];
+    let radius = out.length();
+    let round = (0..2).all(|end| corners(end).all(|p| {
+        let out = *p - middles[end];
+        (out.length() - radius).abs() < 1e-3 * radius && out.dot(along).abs() < 1e-3 * radius
+    }));
+    if !round {
+        return None;
+    }
+    let ends = middles.map(|m| (0..6).map(|i| m + glam::DQuat::from_axis_angle(along, f64::from(i) * std::f64::consts::FRAC_PI_3) * out).collect::<Vec<_>>());
+    let mut mesh = Mesh::default();
+    for end in 0..2 {
+        mesh.positions.extend(&ends[end]);
+        mesh.normals.extend(ends[end].iter().map(|p| (*p - middles[end]) / radius));
+    }
+    for i in 0..6u32 {
+        let j = (i + 1) % 6;
+        mesh.indices.extend([i, j, j + 6, i, j + 6, i + 6]);
+    }
+    for (end, normal) in [(0, -along), (1, along)] {
+        let first = mesh.positions.len() as u32;
+        mesh.positions.extend(&ends[end]);
+        mesh.normals.extend([normal; 6]);
+        for i in 1..5 {
+            mesh.indices.extend(if end == 0 { [first, first + i + 1, first + i] } else { [first, first + i, first + i + 1] });
+        }
+    }
+    Some(mesh)
+}
+
+#[cfg(test)]
+mod bar_tests {
+    use super::*;
+    use bim_core::solid::Axes;
+    use bim_core::Profile;
+
+    #[test]
+    fn a_round_bar_shows_with_six_sides_and_any_other_solid_as_it_is() {
+        let along = Axes::new(DVec3::new(1.0, 2.0, 3.0), DVec3::Y, DVec3::X).unwrap();
+        let bar = bim_core::Solid::extrude(&Profile::circle(0.016).unwrap(), &along, 4.0).unwrap();
+        let mesh = bar_mesh(&bar).unwrap();
+        assert_eq!((mesh.positions.len(), mesh.indices.len() / 3), (24, 20));
+        let whole = Mesh::of(&bar).unwrap();
+        assert!(whole.positions.len() >= 72);
+        // it lies where the bar lies, and every face looks outwards
+        for p in &mesh.positions {
+            assert!(((p.x - 1.0).abs() < 1e-9 || (p.x - 5.0).abs() < 1e-9) && ((p.y - 2.0).hypot(p.z - 3.0) - 0.008).abs() < 1e-9);
+        }
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+            assert!((b - a).cross(c - a).dot(mesh.normals[t[0] as usize]) > 0.0);
+        }
+        let block = bim_core::Solid::extrude(&Profile::rectangle(0.1, 0.2).unwrap(), &along, 1.0).unwrap();
+        assert!(bar_mesh(&block).is_none());
+    }
+}
+
 /// What `element` shows; `None` for one without a body (a connection without parts, one that
 /// cannot be made).
 fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Vec<Shown>> {
@@ -2044,7 +2147,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), rows: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
     let system = matches!(&element.shape, Shape::System(s) if s.group() == bim_library::SystemGroup::CurtainWall && s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
@@ -2062,8 +2165,11 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         Shape::Point(p) if p.opening.is_some_and(|k| k != bim_core::OpeningKind::Void) && parts.len() > 1 => Some(parts.len() - 1),
         _ => None,
     };
+    // a column or a beam of a type: of what the type is made of
+    let linear = linear_type_of(element, library);
+    let own = linear.and_then(|t| library.material(&t.material));
     for (n, part) in parts.iter().enumerate() {
-        let Ok(mesh) = Mesh::of(&part.solid) else { continue };
+        let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
         let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
         let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
             pieces.push(empty(on.0, on.1));
@@ -2082,7 +2188,10 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         if filling == Some(n) {
             shown.symbol = Some((base, mesh.positions.len() as u32));
         }
-        let material = part.material.as_deref().and_then(|key| library.material(key));
+        let material = match part.material.as_deref() {
+            Some(key) => library.material(key),
+            None => own.filter(|_| part.class == element.class()),
+        };
         // of a service: in its colour, so the systems are told apart
         let plain = element.service.map_or_else(|| class_colour(part.class), service_colour);
         let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
@@ -2113,15 +2222,24 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
     let first = pieces.first_mut()?;
     let bolts = model.bolts(element.id);
-    (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, library));
+    (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, linear, library));
     first.bolts = bolts;
+    first.rows = crate::element_props::bars_of(model, element).and_then(Result::ok).unwrap_or_default();
     Some(pieces)
+}
+
+/// A member's type in the library, found by the name its profile has; none for what is no member
+/// or of no such type.
+fn linear_type_of<'a>(e: &Element, library: &'a bim_library::Library) -> Option<&'a bim_library::LinearType> {
+    let Shape::Linear(l) = &e.shape else { return None };
+    let name = l.profile.name();
+    library.linear_types.iter().find(|t| library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(name.as_str()))
 }
 
 /// The NL-SfB code of an element: of its build-up, its linear type (found by the name its
 /// profile has) or its system type as the library has it; of a type the library lacks, the
 /// rule's for its layers. None for what has no type.
-fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
+fn nlsfb_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Option<String> {
     match &e.shape {
         Shape::Planar(p) => {
             let b = p.build_up.as_ref()?;
@@ -2132,17 +2250,14 @@ fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
             let of = library.buildup(&b.id).cloned().unwrap_or_else(|| bim_library::BuildUp::new(&b.id, role, b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect()));
             Some(of.nlsfb(&library.materials))
         }
-        Shape::Linear(l) => {
-            let name = l.profile.name();
-            library.linear_types.iter().find(|t| library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(name.as_str())).map(|t| t.nlsfb())
-        }
+        Shape::Linear(_) => linear.map(|t| t.nlsfb()),
         Shape::System(s) => library.system_type(&s.system_type.as_ref()?.id).map(|t| t.nlsfb()),
         _ => None,
     }
 }
 
 /// An element's properties as a flat JSON object.
-fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, library: &bim_library::Library) -> String {
+fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
     let m = |v: f64| format!("{v:.3} m");
     let mut props = serde_json::Map::new();
@@ -2286,7 +2401,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         }
     }
     // its NL-SfB code: that of its type in the library, else the rule's for what it is
-    if let Some(code) = nlsfb_of(e, library) {
+    if let Some(code) = nlsfb_of(e, linear, library) {
         put(crate::export::ifc::NLSFB, code);
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
@@ -2297,6 +2412,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     } else if e.reinforcement.is_some() || e.nets.is_some() {
         // of no material told, with bars in it: reinforced concrete, and cut as concrete
         put("Material", "Reinforced concrete".into());
+    } else if let Some(m) = linear.and_then(|t| library.material(&t.material)) {
+        put("Material", m.name(bim_library::Lang::En).to_string());
     }
     // what is round in it (a round column, a bowed slab edge) measured on its true curves, not
     // on the chords it is drawn in
@@ -2326,7 +2443,7 @@ mod tests {
         let kind_of = |kind: ConnectionKind| {
             let shape = Shape::Connection(ConnectionDef::new(kind, ElementId(1), ElementId(2)));
             let element = Element::in_project(&model.grid, "Connection", None, shape);
-            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], &[], None, &library)).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&properties(&model, &element, &[], &[], None, None, &library)).unwrap();
             json["Kind"].as_str().unwrap().to_string()
         };
         assert_eq!(kind_of(ConnectionKind::Butt), "Butt");

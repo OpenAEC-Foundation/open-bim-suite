@@ -77,6 +77,8 @@ pub enum Typing {
     SheetField(Arc<str>, bim_library::house::Field),
     /// A row of a sheet's revisions, its date or its text.
     SheetRevision(Arc<str>, usize, bool),
+    /// A field of a pile legend (its path).
+    PileLegend(Arc<str>, crate::document::PileLegendField),
     /// A field of the modelled elements selected.
     Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
 }
@@ -122,6 +124,7 @@ impl App {
             Message::DragOnSheet(sheet, i, _) => Some(Typing::PlacedView(sheet.clone(), *i)),
             Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
+            Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
             Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,

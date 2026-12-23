@@ -2837,7 +2837,14 @@ pub impl App {
         };
         Some(match why {
             Some(why) => format!("{name}: {why} · {hint}"),
-            None => format!("{name}: {hint}"),
+            None => {
+                // a new floor: which way its slabs go, and whether it shows where it is drawn
+                let slab = super::ModelTool::Slab;
+                let new = sketch.new.is_some() && !sketch.stair && sketch.face.is_none() && self.modeller.tool.is_some_and(|(t, _)| t == slab);
+                let laid = new && sketch.segments.is_empty() && self.floor_type(&self.modeller.placement.of(slab)).is_some();
+                let bears = if laid { l.text(" · de platen rusten op de lijn die je het eerst tekent", " · the slabs bear on the line drawn first") } else { "" };
+                format!("{name}: {hint}{bears}{}", if new { self.unseen_note(slab, l) } else { String::new() })
+            }
         })
     }
 }

@@ -1847,7 +1847,7 @@ impl Make<'_> {
         let (gap, pad, edge, half) = (self.get(P::Gap), self.get(P::Thickness), self.get(P::Edge), self.get(P::Length) / 2.0);
         let hole = self.get(P::Hole);
         let fill = if self.j.of == Material::Timber { "hardwood" } else { "grout" };
-        let at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, both: bool| -> Result<(), Refusal> {
+        let at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, joint: f64| -> Result<(), Refusal> {
             let s = Section::of(m);
             let (x, y) = (m.axes.x, m.axes.y);
             let turn = n.cross(x).dot(y).signum();
@@ -1857,7 +1857,6 @@ impl Make<'_> {
                 return Err(Refusal::BoltsDoNotFit);
             }
             let spots: Vec<DVec2> = spread(rows, a.y, b.y).into_iter().flat_map(|y| spread(columns, a.x, b.x).into_iter().map(move |x| DVec2::new(x, y))).collect();
-            let joint = gap + pad;
             if joint > 0.0 {
                 let holes: Vec<Vec<DVec2>> = spots.iter().map(|q| ring(DVec2::new(q.x, q.y * turn), hole)).collect();
                 let outline: Vec<DVec2> = m.profile.outer().iter().map(|q| DVec2::new(q.x, q.y * turn)).collect();
@@ -1869,20 +1868,35 @@ impl Make<'_> {
                 make.drill(0, at, n, -deep - 0.01, 0.001, hole)?;
                 make.drill(k, at, n, joint - 0.001, joint + half + 0.01, hole)?;
             }
-            let _ = both;
             Ok(())
         };
-        if let ([a, b], Ok(((e0, e1), p, n))) = (members, in_line(&members[0], &members[1.min(members.len() - 1)])) {
-            let _ = a;
-            self.r.trims.push((0, e0, Plane { point: p, normal: n }));
-            self.r.trims.push((1, e1, Plane { point: p + n * (gap + pad), normal: -n }));
-            return at_joint(self, 1, b, p, n, half, true);
+        if let [a, b] = members {
+            match crate::join::over_a_joint(a, b, BED) {
+                // drawn with their joint between them: that is as thick as it is drawn
+                Ok((_, p, n, drawn)) if drawn > 0.0 => {
+                    let deep = half.min(0.9 * (a.end() - a.start()).length());
+                    return at_joint(self, 1, b, p, n, deep, drawn);
+                }
+                Ok(((e0, e1), p, n, _)) => {
+                    // the bed lies under the foot of the upper, whichever comes first, and the
+                    // slab a column stands on keeps its top
+                    let p = if n.z < -0.5 { p - n * (gap + pad) } else { p };
+                    if (a.end_of(e0).0 - p).dot(n).abs() > 1e-9 {
+                        self.r.trims.push((0, e0, Plane { point: p, normal: n }));
+                    }
+                    self.r.trims.push((1, e1, Plane { point: p + n * (gap + pad), normal: -n }));
+                    let deep = half.min(0.9 * (a.end() - a.start()).length());
+                    return at_joint(self, 1, b, p, n, deep, gap + pad);
+                }
+                Err(why) if a.axes.z.cross(b.axes.z).length() < 1e-6 => return Err(why),
+                Err(_) => {}
+            }
         }
         for k in 1..members.len() {
             let b = Branch::of(&members[0], &members[k])?;
             let grip = b.grip(0.0, 0.0);
             self.stop(k, &b, gap + pad)?;
-            at_joint(self, k, b.m, b.o, b.n, half.min(0.9 * grip), false)?;
+            at_joint(self, k, b.m, b.o, b.n, half.min(0.9 * grip), gap + pad)?;
         }
         Ok(())
     }
@@ -2146,8 +2160,11 @@ fn meeting(members: &[Member]) -> Result<(DVec3, Vec<MemberEnd>), Refusal> {
     Err(Refusal::NotTouching)
 }
 
-/// How far two beams resting on each other's end may turn from each other, in radians.
-pub(crate) const SEAT_TURN: f64 = 0.12;
+/// How far two beams resting on each other's end may turn from each other: the sine of the angle,
+/// 15 degrees, as at the bends of a front on a curve.
+pub(crate) const SEAT_TURN: f64 = 0.26;
+/// How far (m) a precast column may be drawn above what it stands on: that is its bed of mortar.
+pub(crate) const BED: f64 = 0.1;
 
 /// The members as the blocks a connector between precast slabs and walls joins; none for a
 /// connector of another kind.
@@ -2182,8 +2199,8 @@ pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
             if j.form == Form::Foot { make.foot(0, m, which, q, into)? } else { make.socket(0, m, which, q, into)? }
         }
         (Form::Foot | Form::Socket, [host, m]) => {
-            let (which, base, n) = match in_line(host, m) {
-                Ok(((_, e), p, n)) => (e, p, n),
+            let (which, base, n) = match crate::join::over_a_joint(host, m, if j.form == Form::Socket { BED } else { 0.0 }) {
+                Ok(((_, e), p, n, _)) => (e, p, n),
                 Err(_) => {
                     let b = Branch::of(host, m)?;
                     (b.which, b.o, b.n)
@@ -2421,11 +2438,15 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         });
     }
     // what is cast in a recess is left out: its bars show
-    if matches!(j.form, Form::Hammer | Form::Slot | Form::SeamBar | Form::Ducts) {
+    if matches!(j.form, Form::Hammer | Form::Slot | Form::Infill | Form::SeamBar | Form::Ducts | Form::WallSeam) {
         let members = usize::from(j.members);
         // (a wall over its starter bars is lifted off them)
         if j.form == Form::Ducts {
             parts[1].solid = parts[1].solid.translated(DVec3::Z * (j.get(P::Length) + 0.1));
+        }
+        // (and what is beside a joint is moved off the bars in it)
+        if matches!(j.form, Form::SeamBar | Form::WallSeam) {
+            parts[1].solid = parts[1].solid.translated(DVec3::X * 0.4);
         }
         let mut k = 0;
         parts.retain(|p| {
@@ -2473,6 +2494,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
             (_, "timber") => [222.0, 184.0, 134.0],
             (_, "hardwood") => [150.0, 100.0, 60.0],
             (_, "concrete") => [196.0, 197.0, 194.0],
+            (_, crate::precast::IN_SITU) => [138.0, 148.0, 156.0],
             (_, "grout") => [170.0, 166.0, 156.0],
             (_, "rubber") => [60.0, 60.0, 64.0],
             (_, "aluminium") => [168.0, 190.0, 206.0],
@@ -2549,6 +2571,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_cage_of_a_beam_cut_off_at_the_side_of_another_ends_before_the_cut() {
+        let beam = |a: DVec3, b: DVec3| crate::Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0, role: Default::default() });
+        // square to the side of the other, and askew to it; cut off at its end, and at its start
+        for (away, turned) in [(DVec3::new(4.0, 0.0, 0.0), false), (DVec3::new(4.0, 2.0, 0.0), false), (DVec3::new(4.0, 2.0, 0.0), true)] {
+            let mut m = crate::Model::default();
+            let through = m.add(crate::Element::in_project(&m.grid.clone(), "Through", None, beam(DVec3::new(0.0, -3.0, 0.0), DVec3::new(0.0, 3.0, 0.0)))).unwrap();
+            let (a, b) = if turned { (DVec3::ZERO, away) } else { (away, DVec3::ZERO) };
+            let mut e = crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b));
+            e.reinforcement = Some(crate::reinforcement::Reinforcement { spacing: 0.1, ..Default::default() });
+            let id = m.add(e).unwrap();
+            assert!(m.tongues(id).is_empty());
+            m.add(crate::Element::in_project(&m.grid.clone(), "Butt", None, crate::Shape::Connection(crate::ConnectionDef::new(crate::ConnectionKind::Butt, through, id)))).unwrap();
+            let tongues = m.tongues(id);
+            assert!(tongues.len() == 1 && !tongues[0].is_left(), "{tongues:?}");
+            let parts = m.evaluate(id).unwrap();
+            let bars: Vec<&crate::Part> = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).collect();
+            assert!(bars.len() > 30, "{}", bars.len());
+            for bar in &bars {
+                let steel = bar.solid.volume();
+                assert!((steel - shared(&bar.solid, &parts[0].solid)).abs() < 1e-3 * steel, "{away} {turned}: {:?} sticks out", bar.solid.bounds());
+            }
+            // and it is listed as it is made
+            let e = m.get(id).unwrap();
+            let crate::Shape::Linear(l) = &e.shape else { panic!() };
+            let rows = e.reinforcement.as_ref().unwrap().rows_cut(&l.profile.profile().unwrap(), away.length(), &e.extras, &tongues).unwrap();
+            assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), bars.len(), "{rows:?}");
+        }
+    }
+
+    #[test]
     fn precast_beams_rest_on_each_others_end_and_may_turn_a_little() {
         let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(P::Height, 0.413).with(P::Anchor, 0.55).with(P::Gauge, 0.2);
         let ring = ProfileDef::Catalogue { designation: "ring".into(), shape: bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 } };
@@ -2615,6 +2667,13 @@ mod tests {
         let mut groups = m.connector_groups(&[third, ids[0], ids[1]], &seat);
         groups.sort();
         assert_eq!(groups, vec![vec![ids[0], ids[1]], vec![ids[1], third]]);
+        // at a bend of 14 degrees they still rest on each other and stay clear of each other
+        let bend = 14f64.to_radians();
+        let mut m = m.clone();
+        let bent = [(at + DVec3::Y * 20.0 - DVec3::X * 3.0, at + DVec3::Y * 20.0), (at + DVec3::Y * 20.0, at + DVec3::Y * 20.0 + DVec3::new(bend.cos(), bend.sin(), 0.0) * 3.0)].map(|(a, b)| m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b))).unwrap());
+        m.connect_with(&bent, &seat.with(P::Gauge, 0.15), "Seat").unwrap();
+        let after: Vec<Solid> = bent.iter().map(|id| m.evaluate(*id).unwrap().remove(0).solid).collect();
+        assert_eq!(crate::boolean(&after[0], &after[1], crate::BooleanOp::Intersection).err(), Some(Refusal::Empty));
         // beams at a corner are refused
         let away = m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(at, at + DVec3::Y * 3.0))).unwrap();
         assert!(m.connect_with(&[ids[0], away], &seat, "Seat").is_err());
@@ -2745,7 +2804,7 @@ mod tests {
                 let bolts: Vec<&PartSolid> = rest.iter().filter(|p| p.class == BOLT).collect();
                 for (i, bolt) in bolts.iter().enumerate() {
                     let (lo, hi) = bolt.solid.bounds();
-                    for other in parts.iter().filter(|o| !std::ptr::eq(*o, *bolt) && o.material.as_deref() != Some("concrete") && o.material.as_deref() != Some("grout")).filter(|o| o.class != BOLT || !bolts[..i].iter().any(|b| std::ptr::eq(*b, *o))) {
+                    for other in parts.iter().filter(|o| !std::ptr::eq(*o, *bolt) && !matches!(o.material.as_deref(), Some("concrete" | "grout" | crate::precast::IN_SITU))).filter(|o| o.class != BOLT || !bolts[..i].iter().any(|b| std::ptr::eq(*b, *o))) {
                         let (a, b) = other.solid.bounds();
                         if (a - hi).max(lo - b).max_element() > -1e-6 {
                             continue;

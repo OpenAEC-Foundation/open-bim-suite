@@ -29,6 +29,10 @@ pub(crate) const WHEEL_SLOP: f32 = 3.0;
 /// A wheel detent closes about 28% of the gap in perspective. Keeping the
 /// gain on the exponent makes fractional touchpad deltas compose naturally.
 const WHEEL_GAIN: f32 = 1.5;
+/// Turned out quickly, one detent within this time after the other, the wheel takes larger steps:
+/// up to twice as large, so that the whole model is back in view after a flick of it. Inwards
+/// every step stays the same: a larger one would shoot past what is aimed at.
+const WHEEL_QUICK: Duration = Duration::from_millis(120);
 /// How long the wheel may rest before the point under the cursor is looked up again.
 pub(crate) const WHEEL_PAUSE: Duration = Duration::from_millis(180);
 /// The viewport height (logical pixels) at which a pixel of drag turns the view by the camera's
@@ -53,6 +57,8 @@ pub struct Navigation {
     pub pan: Option<(f32, f32)>,
     /// The point the wheel moves towards, while the wheel keeps turning.
     pub wheel: Option<WheelAnchor>,
+    /// The last detent the wheel turned out, and how many came quickly before it.
+    pub spin: Option<(Instant, u32)>,
     /// The levels of 2D drawing of the model shown, found once per model.
     pub flat: Option<FlatLevels>,
     /// Where looking around holds the hidden cursor (viewport, logical pixels): a crosshair.
@@ -291,7 +297,13 @@ impl App {
     /// Wheel steps (positive = closer) at (x, y) in a viewport of width × height: towards the
     /// point under the cursor (a parallel view scales about it).
     pub fn wheel_zoom(&mut self, steps: f32, x: f32, y: f32, width: f32, height: f32) {
-        self.zoom_towards(steps.clamp(-32.0, 32.0) * WHEEL_GAIN, x, y, width, height);
+        // (a touchpad sends many small parts of a step: those are taken as they are)
+        let out = steps <= -1.0;
+        let now = Instant::now();
+        let quick = self.nav.spin.filter(|(last, _)| out && now.saturating_duration_since(*last) < WHEEL_QUICK).map_or(0, |(_, n)| n + 1);
+        self.nav.spin = out.then_some((now, quick));
+        let gain = WHEEL_GAIN * (1.0 + 0.25 * quick.min(4) as f32);
+        self.zoom_towards(steps.clamp(-32.0, 32.0) * gain, x, y, width, height);
     }
 
     /// Pinches already encode the change in fingertip spacing.

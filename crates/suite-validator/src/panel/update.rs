@@ -286,7 +286,7 @@ pub impl App {
                 self.collab.issues_changed = true;
                 self.collab.tab = Tab::Issues;
                 if self.collab.shot_for.is_some() {
-                    return iced::window::latest().and_then(iced::window::screenshot).map(|shot| Message::Collab(Event::Shot(Arc::new(shot))));
+                    return suite_app::app::window_picture().map(|shot| Message::Collab(Event::Shot(Arc::new(shot))));
                 }
             }
             Event::ClashShot(shot) => {
@@ -939,7 +939,7 @@ pub impl App {
                 let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(700)) }, |_| ());
                 #[cfg(target_arch = "wasm32")]
                 let wait = Task::done(());
-                let tile = wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(move |shot| Message::Collab(Event::ClashTile(key.clone(), Arc::new(shot))));
+                let tile = wait.then(|_| suite_app::app::window_picture()).map(move |shot| Message::Collab(Event::ClashTile(key.clone(), Arc::new(shot))));
                 return Task::batch([view, tile]);
             }
             Event::ClashTile(key, shot) => {

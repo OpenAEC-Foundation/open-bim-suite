@@ -237,6 +237,7 @@ pub impl App {
             Message::CoverSideClear(k) => self.clear_cover_side(k),
             Message::CoverOwn(own) => self.set_own_cover(own),
             Message::ExtraRemove(k) => self.remove_extra(k),
+            Message::ExtraAdd(what) => self.add_member_extra(what),
             Message::ExtraForm(k) => self.next_extra_form(k),
             Message::ExtraSort(k, sort) => self.set_extra_sort(k, sort),
             Message::BarSort(sort) => self.set_bar_sort(sort),
@@ -355,9 +356,12 @@ pub impl App {
             Message::ElementDrawing(l) => self.element_drawing(l),
             Message::RemakeDrawing(sheet, l) => self.remake_drawing(&sheet, l),
             Message::Void(message) => self.void_message(message),
+            Message::FlipMembers => self.flip_members(),
             Message::Reinforce(on) => self.reinforce(on),
             Message::Cages(on) => self.set_cages(on),
+            Message::Basket(on) => self.set_basket(on),
             Message::ReinforceEqual => self.reinforce_equal(),
+            Message::ReinforceType => self.reinforce_type(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
@@ -511,7 +515,7 @@ pub impl App {
                 };
             }
             Message::TakeShot => {
-                return window::latest().and_then(window::screenshot).map(Message::Shot);
+                return crate::app::window_picture().map(Message::Shot);
             }
             Message::Shot(shot) => {
                 if let Some(path) = self.window_shot.take() {

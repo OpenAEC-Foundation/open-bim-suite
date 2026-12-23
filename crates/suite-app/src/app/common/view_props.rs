@@ -6,9 +6,10 @@
 
 use crate::app::layers::LayersOf;
 use crate::app::{App, Message};
-use crate::document::parse_elevation;
+use crate::document::{parse_elevation, shown_mm, typed_mm};
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
+use openaec_ui::design::a11y::{node as named, Node, Role};
 use iced::widget::{row, text, text_input};
 use iced::{Center, Element, Length};
 
@@ -28,6 +29,10 @@ pub enum ViewField {
     BarLook,
     /// What it colours them by: `diameter`, `kind`, or nothing.
     BarColours,
+    /// What a plan seen from below names: `piles` alone, or the caps and beams too (nothing).
+    MemberNames,
+    /// What a structural plan says of its floors: the marks of their planks, or how they span.
+    FloorNames,
 }
 
 impl App {
@@ -57,6 +62,8 @@ impl App {
             ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
             ViewField::BarLook => if self.bars_as_lines(path) { "lines" } else { "thick" }.to_string(),
             ViewField::BarColours => self.document.view_presentation(path)["bar_colours"].as_str().unwrap_or_default().to_string(),
+            ViewField::MemberNames => self.document.view_presentation(path)["member_names"].as_str().unwrap_or_default().to_string(),
+            ViewField::FloorNames => self.document.view_presentation(path)["floor_names"].as_str().unwrap_or_default().to_string(),
             ViewField::Depth => {
                 let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
                 depth.map_or(String::new(), |d| format!("{d:.3}"))
@@ -73,6 +80,20 @@ impl App {
             ViewField::ColourSchemeOf => return self.set_view_colour_of(&path, typed == "areas"),
             ViewField::BarLook => return self.set_bar_look(&path, "bar_look", &typed),
             ViewField::BarColours => return self.set_bar_look(&path, "bar_colours", &typed),
+            ViewField::MemberNames => {
+                if self.document.plan(&path).is_some_and(|p| p.kind.looks_up()) {
+                    self.present(&path, "member_names", typed.into());
+                    self.view_changed(&path);
+                }
+                return;
+            }
+            ViewField::FloorNames => {
+                if self.document.plan(&path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) {
+                    self.present(&path, "floor_names", typed.into());
+                    self.view_changed(&path);
+                }
+                return;
+            }
             _ => {}
         }
         let drawn_again = match field {
@@ -88,7 +109,7 @@ impl App {
                 }
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
-            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames => false,
         };
         if drawn_again {
             self.view_changed(&path);
@@ -129,14 +150,21 @@ pub fn pick_row<'a>(p: Palette, label: &str, pick: Element<'a, Message>) -> Elem
 
 /// A property to type in: its label, and a field that sends what is typed.
 pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> Element<'static, Message> {
+    // a length the label gives in metres is shown and typed in millimetres
+    let metres = label.contains("(m)");
+    let label = &*label.replace("(m)", "(mm)");
+    let value = if metres { shown_mm(&value) } else { value };
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-        text_input("", &value)
-            .on_input(move |typed| Message::ViewField(field, typed))
-            .on_submit(Message::ViewFieldDone)
-            .size(12)
-            .padding([2, 6])
-            .width(Length::FillPortion(3)),
+        named(
+            text_input("", &value)
+                .on_input(move |typed| Message::ViewField(field, if metres { typed_mm(&typed) } else { typed }))
+                .on_submit(Message::ViewFieldDone)
+                .size(12)
+                .padding([2, 6])
+                .width(Length::FillPortion(3)),
+            Node::new(Role::TextField, label).value(value.clone()),
+        ),
     ]
     .spacing(8)
     .align_y(Center)

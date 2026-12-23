@@ -627,6 +627,15 @@ fn bars(base: &Base, say: Say) -> Sketch {
                 let p = at(&d, 25.0, 5.6);
                 d.text(p, format!("{} x {}", mm(w), mm(h)), 0.002, Align::Left, 0.0, None, false);
             }
+            BarShape::Hoop(across) => {
+                let round = (0..=24).map(|k| (f64::from(k) * std::f64::consts::TAU / 24.0).sin_cos());
+                let round: Vec<_> = round.map(|(sin, cos)| at(&d, 19.0 + 3.3 * cos, 4.9 + 3.3 * sin)).collect();
+                for w in round.windows(2) {
+                    d.line(w[0], w[1], BLACK, 0.5);
+                }
+                let p = at(&d, 25.0, 5.6);
+                d.text(p, format!("Ø{}", mm(across)), 0.002, Align::Left, 0.0, None, false);
+            }
             BarShape::Hairpin(leg, apart) => {
                 for (x, z) in [((8.0, 2.6), (28.0, 2.6)), ((8.0, 2.6), (8.0, 7.2)), ((8.0, 7.2), (28.0, 7.2))] {
                     let (a, b) = (at(&d, x.0, x.1), at(&d, z.0, z.1));

@@ -214,7 +214,9 @@ impl TypeProvider for BuildUps {
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
         let Some(role) = Role::ALL.into_iter().find(|r| r.name() == category) else { return Vec::new() };
-        app.buildup_choices(role, l)
+        // a floor of one piece can be laid with slabs, as it can take other layers
+        let slabs = app.system_choices(Some(true), l).into_iter().filter(|c| c.id.as_deref().and_then(|id| app.library.system_type(id)).is_some_and(|t| t.group == bim_library::SystemGroup::Floor));
+        app.buildup_choices(role, l).into_iter().chain(slabs.filter(|_| role == Role::Floor)).collect()
     }
     fn current(&self, _: &App, s: &Subject) -> Option<String> {
         if let Subject::FileWall(id) = s { return Some(id.clone()); }
@@ -227,6 +229,9 @@ impl TypeProvider for BuildUps {
     fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
         let e = s.element()?;
         let Shape::Planar(p) = &e.shape else { return None };
+        if let Some(t) = app.library.system_type(id) {
+            return bim_core::system::in_place_of(p, t).map(|laid| reshaped(e, Shape::System(laid)));
+        }
         Some(reshaped(e, Shape::Planar(p.clone().with_build_up(Some(BuildUpDef::from_library(&app.library, id)?)))))
     }
     fn can_make(&self, s: &Subject) -> bool {
@@ -809,7 +814,7 @@ pub impl App {
         if let Some((tool, s)) = self.tool_settings() {
             let options = self.kinds(tool, l)?;
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
-            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: format!("{tool:?}") });
+            return Some(TypeChoices { current, options, off: None, category: self.placed_name(tool, tool.label(l)).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: format!("{tool:?}") });
         }
         // a whole group picked: the group itself, not what its elements are
         if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {

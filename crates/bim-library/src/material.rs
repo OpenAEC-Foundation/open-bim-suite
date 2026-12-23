@@ -208,7 +208,7 @@ impl Material {
 /// of material. The materials NEN 47 has no sign for are drawn by their hatch kind.
 fn starter_sign(key: &str) -> Option<&'static str> {
     Some(match key {
-        "concrete" | "topping-concrete" => "openaec-5",
+        "concrete" | "topping-concrete" | "in-situ-concrete" => "openaec-5",
         "steel" | "galvanised-steel" => "openaec-18",
         "aluminium" | "zinc" | "copper" => "openaec-19",
         "roofing" => "openaec-24",
@@ -331,6 +331,8 @@ pub fn common() -> Vec<Material> {
         m("sedum", "sedum", "sedum", "Sedum", "sedum", Generic, [110, 150, 90]),
         m("roof-substrate", "daktuinsubstraat", "roof garden substrate", "Dachsubstrat", "substrat de toiture", Generic, [120, 95, 75]),
         m("drainage-layer", "drainagelaag", "drainage layer", "Dränschicht", "couche drainante", Generic, [95, 100, 105]),
+        // what closes the joints between precast parts: told from the parts by its colour
+        m("in-situ-concrete", "beton, in het werk gestort", "concrete, cast in situ", "Ortbeton", "béton coulé en place", Concrete, [138, 148, 156]),
         // more of what a floor and a partition are made of
         m("anhydrite-screed", "anhydriet dekvloer", "anhydrite screed", "Anhydritestrich", "chape anhydrite", Concrete, [225, 222, 212]),
         m("concrete-paver", "betontegels", "concrete pavers", "Betonplatten", "dalles en béton", Concrete, [160, 160, 156]),
@@ -479,7 +481,7 @@ mod tests {
         let library = crate::Library::starter();
         let sign = |key: &str| library.material(key).unwrap_or_else(|| panic!("{key}")).sign.clone();
         // concrete: cast in situ is the sign of concrete, a plank or a slab made in a factory is precast
-        assert_eq!((sign("concrete").as_deref(), sign("topping-concrete").as_deref()), (Some("openaec-5"), Some("openaec-5")));
+        assert_eq!((sign("concrete").as_deref(), sign("in-situ-concrete").as_deref()), (Some("openaec-5"), Some("openaec-5")));
         assert_eq!((sign("hollow-core-concrete").as_deref(), sign("wide-slab").as_deref()), (Some("openaec-6"), Some("openaec-6")));
         // timber: the sign of softwood, and the catalogue's own for cross-laminated timber
         assert_eq!((sign("glulam").as_deref(), sign("clt").as_deref()), (Some("openaec-12"), Some("openaec-12-spruce-clt")));

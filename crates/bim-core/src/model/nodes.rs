@@ -132,12 +132,23 @@ impl Model {
             if coupling(old.kind) != coupling(kind) {
                 continue;
             }
+            // (floors lie on more than one support: a strip takes the place of the one on its own)
+            if matches!(kind, ConnectionKind::Joint(j) if j.form == bim_library::joint::Form::Infill) {
+                if old.primary == c.primary {
+                    remove.push(e.id);
+                }
+                continue;
+            }
             // (a connector of one member names it twice: a cap or a base plate stays)
             if old.kind == ConnectionKind::Cut || old.primary == old.secondary || old.members().filter(|a| c.joins(*a)).count() < 2
             {
                 continue;
             }
             if !old.members().all(|a| c.joins(a)) {
+                // (a wall over a floor on two walls is coupled to each of them)
+                if coupling(kind).is_some() {
+                    continue;
+                }
                 return Err(Refusal::TwoMembers);
             }
             remove.push(e.id);

@@ -529,6 +529,8 @@ impl BarRow {
             BarShape::Straight => Bent::straight(self.length, d),
             // (the row gives a stirrup on its centre line, a schedule its outside)
             BarShape::Stirrup(w, h) => Bent::stirrup(w + d, h + d, HOOK_DIAMETERS * d, d),
+            // (rolled round, not bent at corners: as long as the row says)
+            BarShape::Hoop(_) => Bent::straight(self.length, d),
             BarShape::Hairpin(leg, apart) => Bent::u(leg, apart + d, leg, d),
             // (its legs run to the centre line of the other)
             BarShape::Starter(up, into) => Bent::l(up + d / 2.0, into + d / 2.0, d),
@@ -593,6 +595,9 @@ mod tests {
         // a bottom bar of 9 m is one bar; one of 20 m is two that lap
         let short = BarRow { kind: BarKind::NetBottom, diameter: 0.012, count: 30, length: 9.0, shape: BarShape::Straight, extra: None, area: None };
         assert_eq!(short.pieces(&rules), [(Bent::straight(9.0, 0.012), 30)]);
+        // a round stirrup is not cut or bent at corners, and weighs what its row says
+        let hoop = BarRow { kind: BarKind::Stirrup, length: 1.2, shape: BarShape::Hoop(0.35), ..short }.pieces(&rules);
+        assert!(hoop.len() == 1 && (hoop[0].0.length() - 1.2).abs() < 1e-9 && hoop[0].1 == 30);
         let long = BarRow { length: 20.0, ..short };
         let made = long.pieces(&rules);
         // Ø12 in C30/37, all lapped at one place: 1.5 × 429 mm, in whole centimetres 0.65

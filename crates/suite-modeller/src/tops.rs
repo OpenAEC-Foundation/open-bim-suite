@@ -189,16 +189,17 @@ pub impl App {
         let label = |s: &str| text(s.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let mut rows = column![
             crate::app::prop_row(p, l.text("Basisniveau", "Base level").to_string(), level.map_or_else(|| l.text("geen", "none").to_string(), |v| v.name.clone())),
-            crate::app::prop_row(p, l.text("Basis boven niveau", "Base above level").to_string(), level.map_or_else(String::new, |v| format!("{:.3} m", base - v.elevation))),
+            crate::app::prop_row(p, l.text("Basis boven niveau", "Base above level").to_string(), level.map_or_else(String::new, |v| format!("{} mm", crate::element_props::shown_mm(&format!("{:.4}", base - v.elevation))))),
         ]
         .spacing(5);
         let picked = choices.iter().find(|c| c.level.as_deref() == e.top.as_ref().map(|t| t.level.as_str())).cloned();
         let list = pick_list(choices, picked, |c: TopChoice| Message::Top(TopMessage::Level(c.level))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
         rows = rows.push(row![label(l.text("Bovenkant", "Top")), list].spacing(8).align_y(Center));
         if let Some(top) = &e.top {
-            let typed = self.modeller.top_offset.as_ref().filter(|(id, _)| *id == e.id).map_or_else(|| format!("{:.3}", top.offset), |(_, typed)| typed.clone());
-            let input = text_input("0.000", &typed).on_input(|typed| Message::Top(TopMessage::Offset(typed))).on_submit(Message::Top(TopMessage::OffsetDone)).size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(row![label(l.text("Boven dat niveau (m)", "Above that level (m)")), input].spacing(8).align_y(Center));
+            let typed = self.modeller.top_offset.as_ref().filter(|(id, _)| *id == e.id).map_or_else(|| format!("{:.4}", top.offset), |(_, typed)| typed.clone());
+            let typed = crate::element_props::shown_mm(&typed);
+            let input = text_input("0", &typed).on_input(|typed| Message::Top(TopMessage::Offset(crate::element_props::typed_mm(&typed)))).on_submit(Message::Top(TopMessage::OffsetDone)).size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(row![label(l.text("Boven dat niveau (mm)", "Above that level (mm)")), input].spacing(8).align_y(Center));
         }
         Some(rows.into())
     }

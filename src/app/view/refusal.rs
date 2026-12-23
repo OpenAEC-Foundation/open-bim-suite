@@ -31,6 +31,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::NoBody => "Een verbinding heeft geen lichaam om mee te snijden.",
         Refusal::TwoMembers => "Deze verbinding vraagt twee elementen.",
         Refusal::BoltsDoNotFit => "De bouten of de maten van de verbinding passen niet.",
+        Refusal::NoTopping => "Deze staven liggen in het beton op breedplaten: kies een breedplaatvloer.",
         Refusal::NotInLine => "De elementen liggen niet op één lijn.",
         Refusal::NotRectangular => "Alleen een doorsnede met haakse hoeken krijgt deze wapening.",
         Refusal::BarsDoNotFit => "De staven passen niet in de doorsnede.",
@@ -67,7 +68,7 @@ mod tests {
         assert_eq!(refusal_text(Refusal::WallJoin, Language::Dutch), "Twee wanden worden stomp of op verstek verbonden, of los gehouden.");
         assert_eq!(refusal_text(Refusal::WallJoin, Language::English), Refusal::WallJoin.reason());
         // none of the reasons that a person meets stays English in Dutch
-        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit] {
+        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping] {
             assert_ne!(refusal_text(r, Language::Dutch), r.reason(), "{r:?}");
         }
     }
