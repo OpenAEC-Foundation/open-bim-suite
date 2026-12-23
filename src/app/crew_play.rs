@@ -102,7 +102,11 @@ pub impl App {
 
     /// A remote command, its work put to the crew. The command finds the view that shows as it left
     /// it, wherever the crew is.
-    fn remote_with_crew(&mut self, call: RemoteCall) -> Task<Message> {
+    fn remote_with_crew(&mut self, mut call: RemoteCall) -> Task<Message> {
+        if let Err(why) = crate::remote::hold_to_work_folder(&mut call.args) {
+            call.answer(Err(why));
+            return Task::none();
+        }
         if call.cmd == "show" {
             let (answer, task) = match self.crew_show(&call.args) {
                 Ok((answer, task)) => (Ok(answer), task),
