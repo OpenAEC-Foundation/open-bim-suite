@@ -472,10 +472,12 @@ pub impl App {
                 mark = kind;
                 point
             } else {
+                // (a point at another height is taken where it stands over or under the cursor at
+                // this height: in perspective one of a storey below may show under it by chance)
                 let near = self
                     .snap_points_except(edit.element)
                     .into_iter()
-                    .filter_map(|q| self.on_screen(q, width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
+                    .filter_map(|q| self.on_screen(q.with_z(anchor.z), width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
                     .filter(|(_, d)| *d <= 12.0)
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 let mut p = match near {

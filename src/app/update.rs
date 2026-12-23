@@ -343,6 +343,7 @@ pub impl App {
             Message::PlacePileLegend(sheet, name) => self.place_pile_legend(&sheet, name),
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
             Message::DesignatePiles => self.designate_piles(),
+            Message::ReleasePiles => self.release_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
             Message::Void(message) => self.void_message(message),
             Message::FlipMembers => self.flip_members(),

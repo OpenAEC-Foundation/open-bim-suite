@@ -387,6 +387,15 @@ impl Document {
         }
     }
 
+    /// Takes these elements out of the lists of piles of the legends: they are piles no longer.
+    pub fn leave_out_of_legends(&mut self, ids: &[u64]) {
+        for plan in &mut self.plans {
+            if let Some(listed) = plan.presentation.pointer_mut("/legend/elementIds").and_then(|v| v.as_array_mut()) {
+                listed.retain(|v| v.as_u64().is_none_or(|id| !ids.contains(&id)));
+            }
+        }
+    }
+
     /// Gives every floor plan what it says and draws by itself: `of` makes them for a plan.
     pub fn set_plan_tags(&mut self, of: impl Fn(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
         for p in &mut self.plans {

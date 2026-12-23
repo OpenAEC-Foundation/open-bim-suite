@@ -181,7 +181,10 @@ impl Model {
         } else {
             next.add(element)?
         };
-        for &member in ids {
+        // (a strip on a support takes nothing off what it lies between: a floor with all its
+        // recesses is not made again for each of the beams under it)
+        let takes = !matches!(kind, ConnectionKind::Joint(j) if j.form == bim_library::joint::Form::Infill);
+        for &member in ids.iter().filter(|_| takes) {
             if next.evaluate(member)?.is_empty() {
                 return Err(Refusal::TooShortForFitting);
             }

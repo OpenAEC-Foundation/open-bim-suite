@@ -12,6 +12,7 @@
 
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
+use crate::transform::TransformExt;
 use glam::DVec2;
 use suite_app::app::kinds::modeller::base::{PlankBox, Shown};
 
@@ -29,6 +30,11 @@ pub struct Pile {
     pub tip: f64,
     pub profile: String,
     pub grade: Option<String>,
+}
+
+/// The lowest of the heights of the levels; nothing lies below it where there are none.
+pub(crate) fn lowest(levels: impl Iterator<Item = f64>) -> f64 {
+    levels.reduce(f64::min).unwrap_or(f64::NEG_INFINITY)
 }
 
 /// How far a profile reaches to its sides and up from its axis (metres); none for a profile the
@@ -49,11 +55,19 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
 /// pile, unless it was made one.
 const SHORTEST_PILE: f64 = 2.0;
 
-/// The piles of `level`, which lies at `elevation`: its columns whose head is not above it,
+/// Whether a column along `l` under its level at `elevation` is taken for a pile without being made
+/// one: its head is not above that level, it is no short post, and it goes into the ground, below
+/// `ground`, the lowest level there is. A column hung under a storey ends on the storey below it.
+fn stands_as_pile(l: &LinearDef, elevation: f64, ground: f64) -> bool {
+    l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE && l.start.z.min(l.end.z) < ground - 1e-6
+}
+
+/// The piles of `level`, which lies at `elevation`: its columns whose head is not above it and
+/// whose tip is below `ground`, the lowest level of the project,
 /// numbered row by row from the top of the drawing down, each row from left to right.
-pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
+pub fn piles(model: &Model, level: &str, elevation: f64, ground: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE)))
+        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && stands_as_pile(l, elevation, ground))))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -174,15 +188,15 @@ fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> 
 /// What a structural plan of `level` (at `elevation`, drawn at 1 : `scale`) says by itself;
 /// `top_word` is what the top of a beam is called (`b.k.`).
 pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str) -> Vec<Note> {
-    member_tags(model, |e| made_planks(model, library, e), level, elevation, scale, top_word, true, |_| true, |_, _| {})
+    member_tags(model, |e| made_planks(model, library, e), level, [elevation, elevation], scale, top_word, true, |_| true, |_, _| {})
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, [elevation, ground]: [f64; 2], scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
     let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
-    let piles = piles(model, level, elevation);
+    let piles = piles(model, level, elevation, ground);
     let mut notes = Vec::new();
     // a precast floor's planks: each its mark and its length, along the way it spans
     for plank in marked_planks(model, level, laid).into_iter().filter(|p| model.get(p.floor).is_some_and(&visible)) {
@@ -322,7 +336,7 @@ pub impl crate::app::App {
         let mut high = self.document.pile_high_water.max(highest_member);
         // Older drawings register the piles in issue order on their native legend.
         // A pile can start on its level and finish above it, outside the column heuristic.
-        for plan in self.document.plans().iter().filter(|p| legend::registered(&p.presentation)) {
+        for plan in self.document.plans().iter().filter(|p| legend::registered(&p.presentation) && p.drawing.as_deref() != Some("pile-schedule")) {
             for id in plan.presentation["legend"]["elementIds"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()) {
                 let Some(e) = model.get(ElementId(id)).filter(|e| matches!(e.shape, Shape::Linear(_))) else { continue };
                 if e.pile_number().unwrap_or(0) > 0 { continue; }
@@ -336,8 +350,9 @@ pub impl crate::app::App {
         if self.document.plans().iter().any(|p| legend::registered(&p.presentation) && p.drawing.as_deref() != Some("pile-schedule")) {
             self.document.inherit_pile_visibility();
         }
+        let ground = lowest(levels.iter().map(|(_, e)| *e));
         for (level, elevation) in levels {
-            for pile in piles(model, &level, elevation) {
+            for pile in piles(model, &level, elevation, ground) {
                 let Some(e) = model.get(pile.id) else { continue };
                 if e.pile_number().unwrap_or(0) > 0 { continue; }
                 let Some(next) = high.checked_add(1) else { continue };
@@ -353,7 +368,7 @@ pub impl crate::app::App {
     fn designate_piles(&mut self) {
         let ids = self.selected_modelled();
         let model = &mut self.modeller.model;
-        for id in ids {
+        for &id in &ids {
             if let Some(e) = model.get(id).filter(|e| e.pile_number().is_none() && e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile)) {
                 let mut e = e.clone();
                 e.kind_data.pile_mut().number = Some(0);
@@ -361,6 +376,36 @@ pub impl crate::app::App {
             }
         }
         self.show_modelled();
+        self.select_modelled_all(&ids);
+    }
+
+    /// Makes the selected piles columns again and takes them out of the pile schedule and of the
+    /// legends that list them; a pile that goes into the ground stays one ([`Self::may_release_pile`]).
+    fn release_piles(&mut self) {
+        let selected = self.selected_modelled();
+        let ids: Vec<ElementId> = selected.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(|e| self.may_release_pile(e))).collect();
+        if ids.is_empty() {
+            return;
+        }
+        for id in &ids {
+            if let Some(mut e) = self.modeller.model.get(*id).cloned() {
+                e.kind_data = Default::default();
+                self.modeller.model.insert(e);
+            }
+        }
+        self.document.leave_out_of_legends(&ids.iter().map(|id| id.0).collect::<Vec<_>>());
+        self.show_modelled();
+        self.select_modelled_all(&selected);
+    }
+
+    /// Whether `e` is a pile only because it was registered as one: standing, and not in the
+    /// ground, where a column is a pile by itself.
+    fn may_release_pile(&self, e: &bim_core::Element) -> bool {
+        let Shape::Linear(l) = &e.shape else { return false };
+        let ground = lowest(self.document.levels().iter().map(|l| l.elevation));
+        let run = l.end - l.start;
+        e.is_pile() && run.z.abs() > run.truncate().length()
+            && !self.document.levels().iter().filter(|level| e.level.as_deref().is_none_or(|own| own == &*level.path)).any(|level| stands_as_pile(l, level.elevation, ground))
     }
 
     /// The pile schedule, made again from the model: a row per pile of every level, a click on
@@ -373,8 +418,9 @@ pub impl crate::app::App {
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
         let mut listed = std::collections::HashSet::new();
+        let ground = lowest(self.document.levels().iter().map(|l| l.elevation));
         for level in self.document.levels() {
-            for pile in piles(&self.modeller.model, &level.path, level.elevation) {
+            for pile in piles(&self.modeller.model, &level.path, level.elevation, ground) {
                 if !listed.insert(pile.id) { continue; }
                 let cells = [
                     level.name.clone(),
@@ -538,17 +584,21 @@ mod tests {
 
     #[test]
     fn piles_are_the_columns_under_their_level_numbered_row_by_row() {
-        let piles = piles(&model(), "ground", 0.0);
+        let piles = piles(&model(), "ground", 0.0, 0.0);
         let found: Vec<(u64, f64, f64)> = piles.iter().map(|p| (p.number, p.at.x, p.at.y)).collect();
         assert_eq!(found, [(1, 0.0, 5.0), (2, 6.0, 5.02), (3, 0.0, 0.0), (4, 6.0, 0.0)]);
         assert_eq!((piles[0].head, piles[0].tip, piles[0].profile.as_str(), piles[0].grade.as_deref()), (-0.93, -18.93, "Ø300", Some("C35/45")));
         // of another level: none
-        assert!(super::piles(&model(), "first", 3.0).is_empty());
+        assert!(super::piles(&model(), "first", 3.0, 0.0).is_empty());
         // a short post between a floor and the beam under it is a column
         let grid = TileGrid::default();
         let mut posts = Model::new(grid);
         posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.4), end: DVec3::new(0.0, 0.0, 2.98), profile: ProfileDef::steel("HEM 180").unwrap(), roll: 0.0, role: Default::default() }))).unwrap();
-        assert!(super::piles(&posts, "first", 3.0).is_empty());
+        assert!(super::piles(&posts, "first", 3.0, 0.0).is_empty());
+        // nor is a column of a whole storey that hangs under its level and stands on the one below
+        posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(4.0, 0.0, -0.3), end: DVec3::new(4.0, 0.0, 2.7), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() }))).unwrap();
+        assert!(super::piles(&posts, "first", 3.0, -0.3).is_empty());
+        assert_eq!(super::piles(&posts, "first", 3.0, 0.0).len(), 1);
     }
 
     #[test]
@@ -561,7 +611,7 @@ mod tests {
             *e.kind_data.pile_data_mut() = bim_core::pile::PileData { kind: Some("precast-concrete".into()), ..Default::default() };
             model.add(e).unwrap();
         }
-        let found = piles(&model, "ground", 0.0);
+        let found = piles(&model, "ground", 0.0, 0.0);
         assert_eq!(found.iter().map(|p| (p.at.x, p.at.y, p.head, p.tip)).collect::<Vec<_>>(), [(0.0, 5.0, -0.93, -18.93), (6.0, 0.0, -0.5, -15.0)]);
     }
 

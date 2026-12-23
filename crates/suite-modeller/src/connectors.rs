@@ -261,7 +261,14 @@ pub impl App {
         // none for as many as are selected: those there are, each says how many it needs
         if found.is_empty() && pick.members.is_none() && members.is_some() {
             found = joint::find(None, of, &pick.typed);
-            return (None, of, found);
+            if !found.is_empty() {
+                return (None, of, found);
+            }
+        }
+        // what is typed is of another material than the elements suggest: a search finds it
+        if found.is_empty() && pick.of.is_none() && of.is_some() && !pick.typed.trim().is_empty() {
+            let members = pick.members.flatten();
+            return (members, None, joint::find(members, None, &pick.typed));
         }
         (members, of, found)
     }

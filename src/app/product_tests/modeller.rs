@@ -2723,6 +2723,32 @@ pub mod grips {
     }
 
     #[test]
+    fn in_perspective_a_walls_end_takes_no_point_of_a_storey_below_that_shows_under_the_cursor() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let wall = |a: DVec2, b: DVec2, base: f64| bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start: a, end: b, base, height: 2.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let high = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0), 6.0)).unwrap();
+        // seen from 14 m above the wall's foot, a point 6 m lower at 20 / 14 of the way from the
+        // middle shows where the wall is to end
+        let middle = DVec2::new(2.5, 0.0);
+        let goal = DVec2::new(1.0, 0.8);
+        let below = middle + (goal - middle) * 20.0 / 14.0;
+        app.add_element("Wall", None, wall(below, below + DVec2::new(-4.0, 1.0), 0.0)).unwrap();
+        app.select_modelled(high);
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        (app.camera.ortho, app.camera.distance) = (false, 14.0);
+        app.camera.target = (app.model_matrix()).transform_point3(glam::Vec3::new(2.5, 0.0, 6.0));
+        let (w, h) = app.viewport_size;
+        let to = app.on_screen(goal.extend(6.0), w, h).unwrap();
+        let low = app.on_screen(below.extend(0.0), w, h).unwrap();
+        assert!((to.0 - low.0).hypot(to.1 - low.1) < 12.0, "the low point shows there too: {to:?} {low:?}");
+        let from = app.handles_shown().unwrap()[0].unwrap();
+        assert_eq!(app.drag_handle(from, to), Some(0));
+        let (start, _) = ends(&app, high.0);
+        assert!((start - goal).length() < 0.03, "{start}");
+    }
+
+    #[test]
     fn the_middle_grip_moves_the_wall_and_the_walls_joined_to_it_follow() {
         let mut app = modelling();
         // three walls in a U, open to the south: 1 west, 2 north, 3 east
@@ -6156,6 +6182,49 @@ pub mod structure {
         model
     }
 
+    /// A column that hangs under its storey and stands on the one below is no pile. Registered as
+    /// one by hand it is, until it is taken out again, one step each; a column that goes into the
+    /// ground is a pile by itself and offers no way out.
+    #[test]
+    fn a_column_of_a_storey_is_a_pile_only_when_registered_and_can_be_taken_out_again() {
+        use crate::app::{App, Message};
+        use bim_core::LinearKind;
+        let mut app = App::default();
+        app.new_model("Ground");
+        let ground = app.document.levels()[0].elevation;
+        let first = app.document.add_level("First", ground + 4.0).unwrap();
+        let storey = app.document.levels()[first].path.clone();
+        let grid = app.modeller.model.grid;
+        let column = |x: f64, foot: f64, head: f64| Element::in_project(&grid, "Column", Some(storey.to_string()), Shape::Linear(LinearDef { role: Default::default(),
+            start: DVec3::new(x, 0.0, ground + foot), end: DVec3::new(x, 0.0, ground + head), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 }));
+        let standing = app.modeller.model.add(column(0.0, 0.0, 3.4)).unwrap();
+        let driven = app.modeller.model.add(column(5.0, -12.0, -0.5)).unwrap();
+        app.show_modelled();
+        app.settle_modelled();
+        let kind = |app: &App, id| app.modeller.model.get(id).unwrap().linear_kind();
+        assert_eq!((kind(&app, standing), kind(&app, driven)), (Some(LinearKind::Column), Some(LinearKind::Pile)));
+
+        // with both selected there is something to register, and with that done to take out
+        let switches = |app: &App| app.pile_switches(&[standing, driven], openaec_ui::Language::English).len();
+        app.select_modelled(standing);
+        assert_eq!((switches(&app), app.may_release_pile(app.modeller.model.get(standing).unwrap())), (1, false));
+        let _ = app.update(Message::DesignatePiles);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Pile));
+        assert_eq!(app.selected_modelled(), vec![standing], "it stays selected");
+        assert_eq!((switches(&app), app.may_release_pile(app.modeller.model.get(standing).unwrap())), (1, true));
+        assert!(!app.may_release_pile(app.modeller.model.get(driven).unwrap()));
+        let _ = app.update(Message::ReleasePiles);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Column));
+        let _ = app.update(Message::Undo);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Pile));
+        let _ = app.update(Message::Redo);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Column));
+
+        app.select_modelled(driven);
+        let _ = app.update(Message::ReleasePiles);
+        assert_eq!(kind(&app, driven), Some(LinearKind::Pile));
+    }
+
     #[test]
     fn pile_legend_renvooi_edits_print_and_survive_ifcx_reopening() {
         use crate::app::{App, Message};
@@ -8151,6 +8220,15 @@ pub mod type_follow {
         let grey = app.library.material("concrete").unwrap().colour;
         assert_eq!(shown[0].colours[0][..3], grey[..3]);
         assert!(shown[0].props.contains("\"Material\":\"concrete\""), "{}", shown[0].props);
+        // one of no type looks so once there are bars in it
+        let shape = |x: f64| Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(x, 5.0, 0.0), end: DVec3::new(x, 5.0, 3.0), profile: ProfileDef::Rectangle { width: 0.31, height: 0.31 }, roll: 0.0 });
+        let id = app.add_element("Column", None, shape(4.0)).unwrap();
+        let colour = |app: &App| app.modeller.kept.shown[&id].as_ref().unwrap()[0].colours[0];
+        assert_ne!(colour(&app)[..3], grey[..3]);
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(app.modeller.model.get(id).unwrap().reinforcement.is_some());
+        assert_eq!(colour(&app)[..3], grey[..3]);
     }
 
     #[test]
@@ -11040,6 +11118,23 @@ pub mod join_finishes {
         let now = connectors(&app);
         assert_eq!(now.len(), 1, "one in the place of the other: {:?}", app.modeller.refusal);
         assert_ne!(now[0].1.form, first.form);
+    }
+
+    #[test]
+    fn a_search_finds_a_connector_of_another_material_than_the_members() {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        use bim_library::joint::Material;
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled_all(&[column, beam]);
+        let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+        assert_eq!(app.connectors_listed().1, Some(Material::Steel));
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("cast strip".into())));
+        let (_, of, listed) = app.connectors_listed();
+        assert_eq!(of, None);
+        assert!(listed.iter().any(|e| e.key == "precast.infill.middle"), "{}", listed.len());
+        // with steel chosen by hand only what is of steel is looked through
+        let _ = app.update(Message::Connector(ConnectorMessage::Of(Some(Material::Steel))));
+        assert!(app.connectors_listed().2.is_empty());
     }
 
     #[test]

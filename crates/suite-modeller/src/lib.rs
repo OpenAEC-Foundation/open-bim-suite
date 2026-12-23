@@ -2142,7 +2142,9 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     };
     // a column or a beam of a type: of what the type is made of
     let linear = linear_type_of(element, library);
-    let own = linear.and_then(|t| library.material(&t.material));
+    // (one with bars in it is of concrete, whatever its profile is called; a pile keeps the
+    // colour piles are told by)
+    let own = linear.map(|t| t.material.as_str()).or((element.reinforcement.is_some() && element.class() != "IfcPile").then_some("concrete")).and_then(|key| library.material(key));
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
         let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };

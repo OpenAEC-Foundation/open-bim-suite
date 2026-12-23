@@ -40,21 +40,30 @@ impl Body {
     }
 
     /// The closed bodies it is made of, one after the other: one ends where every edge so far
-    /// has its other side. What does not close is one body with all after it.
+    /// has its other side, or, for one that does not close, where nothing after it uses any of
+    /// its points: one open body does not take the closed ones behind it with it.
     fn split(&self) -> Vec<Body> {
+        // the last triangle each point is used in, and the last of all points so far
+        let mut last = vec![0; self.points.len()];
+        for (t, tri) in self.faces.chunks_exact(3).enumerate() {
+            tri.iter().for_each(|k| last[*k as usize] = t);
+        }
+        let mut reach = 0;
         let mut open: HashMap<(u32, u32), u32> = HashMap::new();
         let mut out = Vec::new();
         let mut start = 0;
         for (t, tri) in self.faces.chunks_exact(3).enumerate() {
             for k in 0..3 {
                 let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                reach = reach.max(last[a as usize]);
                 match open.get_mut(&(b, a)) {
                     Some(1) => drop(open.remove(&(b, a))),
                     Some(n) => *n -= 1,
                     None => *open.entry((a, b)).or_default() += 1,
                 }
             }
-            if open.is_empty() {
+            if open.is_empty() || reach == t {
+                open.clear();
                 out.push(self.part(&self.faces[start..t * 3 + 3]));
                 start = t * 3 + 3;
             }
@@ -419,6 +428,19 @@ mod tests {
                 assert!(off < 3e-4, "element {k}: {p} is {off} off");
             }
         }
+    }
+
+    #[test]
+    fn a_body_that_does_not_close_keeps_none_behind_it_from_being_a_copy() {
+        let at = |x: f64| rod(DVec3::new(x, 0.0, 0.0), DMat3::IDENTITY, 24, 2.0);
+        let mut open = at(0.0);
+        open.1.truncate(open.1.len() - 3);
+        let (points, faces) = cage(&[at(-3.0), open, at(3.0), at(6.0)]);
+        let body = Body { points: points.iter().map(|p| DVec3::from(p.map(f64::from))).collect(), faces, colours: Vec::new() };
+        let split = body.split();
+        assert_eq!(split.iter().map(|b| b.faces.len() / 3).collect::<Vec<_>>(), [92, 91, 92, 92]);
+        let mut kinds = Kinds::default();
+        assert_eq!(split.iter().map(|b| kinds.find(b).unwrap().0).collect::<Vec<_>>(), [0, 1, 0, 0]);
     }
 
     #[test]

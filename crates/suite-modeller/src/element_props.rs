@@ -888,6 +888,19 @@ pub impl App {
         }
     }
 
+    /// The buttons that register the columns among `ids` as piles and that make those columns
+    /// again; each only where there is something for it to do.
+    fn pile_switches(&self, ids: &[bim_core::ElementId], l: Language) -> Vec<Widget<'static, Message>> {
+        let any = |of: &dyn Fn(&bim_core::Element) -> bool| ids.iter().filter_map(|id| self.modeller.model.get(*id)).any(of);
+        let register = any(&|e| e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile));
+        let release = any(&|e| self.may_release_pile(e));
+        [(register, l.text("Opnemen in paalstaat", "Register as pile"), Message::DesignatePiles), (release, l.text("Uit paalstaat halen", "Take out of pile schedule"), Message::ReleasePiles)]
+            .into_iter()
+            .filter(|(shown, ..)| *shown)
+            .map(|(_, label, message)| a11y::named(button(text(label).size(12)).on_press(message), a11y::Role::Button, label))
+            .collect()
+    }
+
     /// The button that flips the selected members about their own axis; none when their left and
     /// right sides are the same.
     fn flip_row<'a>(&self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
@@ -1454,7 +1467,9 @@ pub impl App {
             // several loose bars: what they are for, all of them at once
             if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
             if self.selected_modelled().len() > 1 {
-                return self.flip_row(p, l);
+                let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
+                rows.extend(self.pile_switches(&self.selected_modelled(), l));
+                return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());
             }
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
@@ -1535,10 +1550,7 @@ pub impl App {
         if let Some(pile) = self.pile_rows(e, p, l).or_else(|| self.zone_rows(e, p, l)) {
             rows = rows.push(pile);
         }
-        if e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile) {
-            let label = l.text("Opnemen in paalstaat", "Register as pile");
-            rows = rows.push(a11y::named(button(text(label).size(12)).on_press(Message::DesignatePiles), a11y::Role::Button, label));
-        }
+        rows = rows.extend(self.pile_switches(&[e.id], l));
         let has = |f: F| value(&shape, f).is_some();
         let fields: [(F, &str); 13] = [
             (F::Height, l.text("Hoogte (m)", "Height (m)")),

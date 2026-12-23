@@ -423,14 +423,19 @@ impl Model {
         if j.form == Form::Infill {
             // each beam or wall with the floors on it, and what goes through or stands beside those
             let within = |a: &(ElementId, DVec3, DVec3), b: &(ElementId, DVec3, DVec3)| a.1.truncate().cmplt(b.2.truncate() - 0.005).all() && b.1.truncate().cmplt(a.2.truncate() - 0.005).all();
+            // (asked once of each: over a storey there are a thousand)
+            let floors: std::collections::HashSet<ElementId> = boxes.iter().map(|b| b.0).filter(|id| self.is_floor(*id)).collect();
             return boxes
                 .iter()
-                .filter(|s| self.is_support(s.0))
+                .filter(|s| !floors.contains(&s.0) && self.is_support(s.0))
                 .filter_map(|s| {
                     // under them, or beside them with a ledge
-                    let on: Vec<_> = boxes.iter().filter(|f| self.is_floor(f.0) && within(s, f) && f.1.z > s.1.z + 0.05 && f.1.z < s.2.z + 0.13).collect();
-                    let (lo, hi) = (on.first()?.1.z, on.first()?.2.z);
-                    let more = boxes.iter().filter(|o| o.0 != s.0 && !self.is_floor(o.0) && within(s, o) && o.1.z < hi - 0.02 && o.2.z > lo + 0.02);
+                    let on: Vec<_> = boxes.iter().filter(|f| floors.contains(&f.0) && within(s, f) && f.1.z > s.1.z + 0.05 && f.1.z < s.2.z + 0.13).collect();
+                    on.first()?;
+                    // (floors of more than one height, the shell of a wide slab beside a hollow-core
+                    // one: a column beside any of them counts)
+                    let (lo, hi) = on.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), f| (lo.min(f.1.z), hi.max(f.2.z)));
+                    let more = boxes.iter().filter(|o| o.0 != s.0 && !floors.contains(&o.0) && within(s, o) && o.1.z < hi - 0.02 && o.2.z > lo + 0.02);
                     let group: Vec<ElementId> = std::iter::once(s.0).chain(on.iter().map(|f| f.0)).chain(more.map(|o| o.0)).collect();
                     (group.len() <= usize::from(bim_library::joint::MOST_ON_SUPPORT)).then_some(group)
                 })
@@ -720,8 +725,11 @@ mod tests {
         // two floors with 100 on a beam of 500 wide: 300 between them, over the 10 under them too
         let middle = entry("precast.infill.middle").unwrap().joint;
         let (mut m, ids) = model_of(&middle);
+        let solids = |m: &Model| ids.iter().map(|id| m.evaluate(*id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>()).collect::<Vec<_>>();
+        let alone = solids(&m);
         let (joint, made) = m.connect_with(&[ids[1], ids[0], ids[2]], &middle, "Strip").unwrap();
         assert_eq!(made.members, 3);
+        assert_eq!(solids(&m), alone, "it takes nothing off them");
         let of = |m: &Model, id: ElementId| match &m.get(id).unwrap().shape { Shape::Connection(c) => c.primary, _ => panic!() };
         assert_eq!(of(&m, joint), ids[0], "the beam carries them");
         let long = 1.2 - 2.0 * 0.0015;
@@ -904,6 +912,23 @@ mod tests {
         assert!((volume(&m, id, "in-situ-concrete") - 0.12 * 0.2 * 3.0).abs() < 1e-6);
         let bars = m.evaluate(id).unwrap().iter().filter(|p| p.class == "IfcReinforcingBar").count();
         assert_eq!(bars, 2 * 8 + 2, "a pair of loops at every 400, and two bars standing in them");
+    }
+
+    #[test]
+    fn a_strip_between_a_low_shell_and_a_higher_floor_leaves_out_the_column_that_stands_on_the_beam() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let linear = |start: DVec3, end: DVec3, width: f64, height: f64| Shape::Linear(LinearDef { start, end, profile: crate::ProfileDef::Rectangle { width, height }, roll: 0.0, role: Default::default() });
+        let slab = |[x0, x1]: [f64; 2], top: f64, thickness: f64| Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: [(x0, 0.0), (x1, 0.0), (x1, 6.0), (x0, 6.0)].map(DVec2::from).to_vec(), holes: Vec::new(), top, slope: None, bulges: Default::default(), role: Default::default() }, thickness, openings: Vec::new(), build_up: None });
+        // the shell ends 30 over the beam, the other floor 210; the column starts 10 over the beam
+        let picked: Vec<ElementId> = [
+            linear(DVec3::new(0.0, 0.0, 3.46), DVec3::new(0.0, 6.0, 3.46), 0.6, 0.54),
+            slab([-4.0, -0.2], 3.76, 0.06),
+            slab([0.2, 4.0], 3.94, 0.2),
+            linear(DVec3::new(0.0, 3.0, 3.74), DVec3::new(0.0, 3.0, 7.2), 0.4, 0.4),
+        ].into_iter().map(|shape| m.add(Element::in_project(&grid, "e", None, shape)).unwrap()).collect();
+        let groups = m.connector_groups(&picked, &entry("precast.infill.middle").unwrap().joint);
+        assert_eq!(groups, vec![picked]);
     }
 
     #[test]
