@@ -7102,7 +7102,7 @@ dependencies = [
 [[package]]
 name = "threedm-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2#9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "flate2",
  "glam 0.30.10",
@@ -7111,7 +7111,7 @@ dependencies = [
 [[package]]
 name = "threedm-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2#9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "glam 0.30.10",
  "threedm-core",
@@ -7120,7 +7120,7 @@ dependencies = [
 [[package]]
 name = "threedm-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2#9d3ddf39096ecc9dca0dd28b146aa313cfad3ce2"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "earcutr",
  "glam 0.30.10",

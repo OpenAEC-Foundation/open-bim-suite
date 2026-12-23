@@ -365,7 +365,7 @@ impl<'f> Scene<'f> {
         };
         let add_meshes = |content: &mut PageContent, meshes: &[Mesh]| {
             for m in meshes {
-                let loops = m.faces.iter().flat_map(|f| if f[2] == f[3] { vec![[f[0], f[1], f[2]]] } else { vec![[f[0], f[1], f[2]], [f[0], f[2], f[3]]] }).map(|t| t.iter().map(|&i| m.positions[i as usize]).map(|q| [q[0] * unit, q[1] * unit]).collect()).collect();
+                let loops = m.faces.iter().flat_map(|f| if f[2] == f[3] { vec![[f[0], f[1], f[2]]] } else { vec![[f[0], f[1], f[2]], [f[0], f[2], f[3]]] }).map(|t| t.iter().map(|&i| m.positions[i as usize]).map(|q| [q[0] as f32 * unit, q[1] as f32 * unit]).collect()).collect();
                 content.fills.push(DraftFill { element: 0, loops, color: [color[0], color[1], color[2]] });
             }
         };
@@ -1552,7 +1552,7 @@ mod tests {
 
     #[test]
     fn visible_objects_keep_the_triangle_budget_and_origin_before_hidden_objects() {
-        let object = |name: &str, hidden: bool, x: f32, y: f32| threedm_read::RhinoObject {
+        let object = |name: &str, hidden: bool, x: f64, y: f64| threedm_read::RhinoObject {
             attributes: Attributes { name: name.into(), visible: !hidden, ..Attributes::default() },
             geometry: Geometry::Meshes(vec![Mesh {
                 positions: vec![[x, y, 0.0], [x + 1.0, y, 0.0], [x, y + 1.0, 0.0]],
