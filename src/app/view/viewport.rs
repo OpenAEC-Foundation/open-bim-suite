@@ -78,6 +78,7 @@ pub impl App {
             structural_shown: self.structural.shown_marks.as_ref(),
             datum: Some(segments),
             overlay: self.overlay_lines.clone(),
+            through: self.through_lines.clone(),
             patterns: self.surface_pattern_lines.clone(),
             faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),

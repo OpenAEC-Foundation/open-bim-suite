@@ -185,6 +185,7 @@ pub impl App {
             Side { label: l.text("Alles", "Everything").to_string(), selector: Selector::default() },
             Side { label: l.text("Constructie", "Structure").to_string(), selector: Selector::classes(&crate::collab::rules::STRUCTURE) },
             Side { label: l.text("Installaties", "Services").to_string(), selector: Selector::classes(&crate::collab::rules::SERVICES) },
+            Side { label: l.text("Bouwkundig", "Architecture").to_string(), selector: Selector::classes(&crate::collab::rules::ARCHITECTURE) },
         ];
         if let Some(model) = &self.model {
             if self.models.len() > 1 {
@@ -219,11 +220,9 @@ pub impl App {
         self.collab_frame_selection();
     }
 
-    /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
-    /// first red and the second blue, and a cross where they clash.
+    /// The lines the 3D view draws for the clash picked: a cross where its elements clash, and
+    /// the gap between them. (The edges of the elements: `App::pointed_edges`.)
     fn collab_marks_impl(&self) -> Vec<crate::views3d::Colored> {
-        const FIRST: [u8; 4] = [214, 40, 40, 255];
-        const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
         const ROUTE: [u8; 4] = [20, 150, 60, 255];
         const NEAREST: [u8; 4] = [200, 30, 200, 255];
@@ -237,14 +236,6 @@ pub impl App {
             lines.extend(walk.windows(2).map(|w| ([up(&w[0]), up(&w[1])], ROUTE)));
         }
         let Some(clash) = self.collab.clash.and_then(|k| self.collab.clashes.get(k)) else { return lines };
-        for (id, color) in [(clash.a, FIRST), (clash.b, SECOND)] {
-            let Some(bounds) = model.element_bounds(id) else { continue };
-            let (lo, hi) = (Vec3::from_array(bounds.min), Vec3::from_array(bounds.max));
-            let corner = |i: usize| Vec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
-            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-                lines.push(([world(corner(a)), world(corner(b))], color));
-            }
-        }
         // a clash on clearance: the line across the gap, between the two nearest points
         if let Some([p, q]) = clash.nearest {
             lines.push(([world(Vec3::from_array(p)), world(Vec3::from_array(q))], NEAREST));

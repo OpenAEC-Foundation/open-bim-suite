@@ -152,6 +152,8 @@ pub struct Viewport3D<'a> {
     pub datum: Option<Arc<Vec<render::DatumSegment>>>,
     /// The lines drawn over the model with their colours: the underlays', the views' in 3D (world).
     pub overlay: Arc<Vec<crate::views3d::Colored>>,
+    /// Lines (world) seen through everything that stands before them.
+    pub through: Arc<Vec<crate::views3d::Colored>>,
     /// The patterns of the materials on their surfaces.
     pub patterns: Arc<crate::surface_pattern::Drawn>,
     /// The filled triangles drawn with them, in their colours (world).
@@ -456,6 +458,7 @@ where
             structural_shown: self.structural_shown.cloned(),
             datum: self.datum.clone(),
             overlay: self.overlay.clone(),
+            through: self.through.clone(),
             patterns: self.patterns.clone(),
             faces: self.faces.clone(),
             caps: self.caps.clone(),
@@ -637,6 +640,7 @@ mod tests {
             structural_shown: None,
             datum: None,
             overlay: Default::default(),
+            through: Default::default(),
             patterns: Default::default(),
             faces: Default::default(),
             caps: Default::default(),

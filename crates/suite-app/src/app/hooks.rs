@@ -179,8 +179,8 @@ impl App {
         (hooks().collab_go_to)(self, ids.into_iter().collect())
     }
 
-    /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
-    /// first red and the second blue, and a cross where they clash.
+    /// The lines the 3D view draws for the clash picked: a cross where its elements clash, and
+    /// the gap between them.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub(crate) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         (hooks().collab_marks)(self)
