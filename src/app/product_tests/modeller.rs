@@ -10241,7 +10241,7 @@ pub mod services_more2 {
         near(made[1].0, 9.8, 0.2, 2.6);
         near(made[1].1, 9.8, 8.0, 2.6);
         let fittings = |app: &App| app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => c.kind.meeting().map(bim_library::meeting::Meeting::english), _ => None }).collect::<Vec<_>>();
-        assert_eq!(fittings(&app), ["bend"]);
+        assert_eq!(fittings(&app), ["Bend"]);
         // straight on in a smaller size: on the axis of the one before, with a transition
         app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
         app.place_message(PlaceMessage::Field(PlaceField::Depth, "0.1".into()));
@@ -10249,7 +10249,7 @@ pub mod services_more2 {
         let made = runs(&app);
         near(made[2].0, 9.8, 8.0, 2.6);
         near(made[2].1, 9.8, 16.0, 2.6);
-        assert_eq!(fittings(&app), ["bend", "transition"]);
+        assert_eq!(fittings(&app), ["Bend", "Transition"]);
         // a new run that starts on another keeps to that point; one that starts free has its
         // own underside at the height
         app.modeller.points.clear();
