@@ -475,6 +475,7 @@ fn vectorworks_class(entity: &str, category: &str) -> (&'static str, &'static st
         "IfcFurniture" | "IfcFurnishingElement" => ("IFCFURNITURE", "NOTDEFINED"),
         "IfcSanitaryTerminal" => ("IFCSANITARYTERMINAL", "NOTDEFINED"),
         "IfcLightFixture" => ("IFCLIGHTFIXTURE", "NOTDEFINED"),
+        "IfcElectricDistributionBoard" => ("IFCELECTRICDISTRIBUTIONBOARD", "NOTDEFINED"),
         _ => match category {
             "wall" => ("IFCWALL", "NOTDEFINED"),
             "slab" => ("IFCSLAB", "FLOOR"),
@@ -518,6 +519,7 @@ fn modelled_class(class: &str) -> &'static str {
         "IfcTank" => "IFCTANK",
         "IfcOutlet" => "IFCOUTLET",
         "IfcLightFixture" => "IFCLIGHTFIXTURE",
+        "IfcElectricDistributionBoard" => "IFCELECTRICDISTRIBUTIONBOARD",
         _ => "IFCBUILDINGELEMENTPROXY",
     }
 }

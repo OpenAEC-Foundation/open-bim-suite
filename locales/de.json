@@ -3763,6 +3763,23 @@
     "Goes through floors": "Geht durch Decken",
     "Foot on": "Unterkante auf",
     "Let go of the foot": "Unterkante lösen",
-    "Foot on the floor or roof below": "Unterkante auf Decke oder Dach darunter"
+    "Foot on the floor or roof below": "Unterkante auf Decke oder Dach darunter",
+    "is": "ist",
+    "is not": "ist nicht",
+    "over": "größer als",
+    "under": "kleiner als",
+    "Only where": "Nur wo",
+    "Comparison": "Vergleich",
+    "Add a condition": "Bedingung hinzufügen",
+    "Distribution board": "Verteiler",
+    "Distribution boards": "Verteiler",
+    "Circuit": "Stromkreis",
+    "Breaker": "Absicherung",
+    "Breaker (A)": "Absicherung (A)",
+    "Power (W)": "Leistung (W)",
+    "Circuit schedule": "Stromkreisliste",
+    "Make circuit schedule": "Stromkreisliste erstellen",
+    "+ Circuit": "+ Stromkreis",
+    "Place a distribution board first to put this on a circuit.": "Setzen Sie zuerst einen Verteiler, um dies einem Stromkreis zuzuordnen."
   }
 }

@@ -3763,6 +3763,23 @@
     "Goes through floors": "Går genom bjälklag",
     "Foot on": "Underkant på",
     "Let go of the foot": "Lossa underkanten",
-    "Foot on the floor or roof below": "Underkant på bjälklaget eller taket under"
+    "Foot on the floor or roof below": "Underkant på bjälklaget eller taket under",
+    "is": "är",
+    "is not": "är inte",
+    "over": "större än",
+    "under": "mindre än",
+    "Only where": "Endast där",
+    "Comparison": "Jämförelse",
+    "Add a condition": "Lägg till villkor",
+    "Distribution board": "Elcentral",
+    "Distribution boards": "Elcentraler",
+    "Circuit": "Grupp",
+    "Breaker": "Säkring",
+    "Breaker (A)": "Säkring (A)",
+    "Power (W)": "Effekt (W)",
+    "Circuit schedule": "Gruppförteckning",
+    "Make circuit schedule": "Skapa gruppförteckning",
+    "+ Circuit": "+ Grupp",
+    "Place a distribution board first to put this on a circuit.": "Placera först en elcentral för att lägga detta på en grupp."
   }
 }

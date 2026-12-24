@@ -228,6 +228,8 @@ pub struct Modeller {
     /// what the tool starts with.
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
+    /// What is being typed of a circuit.
+    pub circuit_typed: Option<(circuits::CircuitField, String)>,
     /// The names of the project's phases as they are being typed.
     pub phases_typed: Option<String>,
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
@@ -2934,6 +2936,37 @@ pub enum VoidMessage {
     /// The opening selected in a floor is a shaft through every floor over and under it, or goes
     /// through one floor again.
     Shaft(bool),
+}
+}
+
+pub mod circuits {
+use bim_core::ElementId;
+
+/// A field of the circuits that is being typed in; one of a circuit by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitField {
+    Watts,
+    Name(u16),
+    Amps(u16),
+}
+
+#[derive(Debug, Clone)]
+pub enum CircuitMessage {
+    Typed(CircuitField, String),
+    /// Takes over what was typed.
+    Apply,
+    /// The board that feeds the appliances selected, on its first circuit; none: nothing does.
+    Board(Option<ElementId>),
+    /// The circuit of that board.
+    Number(u16),
+    /// A circuit more on the board selected; one less.
+    Add,
+    Remove(u16),
+    ThreePhase(u16, bool),
+    /// Selects what is on a circuit of the board selected.
+    Select(u16),
+    /// Makes the schedule of the circuits of the board selected.
+    Schedule,
 }
 }
 

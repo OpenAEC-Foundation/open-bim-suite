@@ -297,6 +297,7 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::Tank => l.text("Vat", "Tank"),
         R::Outlet => l.text("Wandcontactdoos", "Socket outlet"),
         R::Light => l.text("Armatuur", "Light fixture"),
+        R::Board => l.text("Groepenkast", "Distribution board"),
         R::CastIn => l.text("Instortvoorziening", "Cast-in item"),
     }
 }
@@ -326,6 +327,7 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
         R::Valve => Some(G::WaterFitting),
         R::Outlet => Some(G::Outlet),
         R::Light => Some(G::Luminaire),
+        R::Board => Some(G::ElectricalEquipment),
         // (no group of their own: by the class the type says)
         R::Pump | R::Fan | R::Tank => None,
     };

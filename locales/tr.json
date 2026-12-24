@@ -3763,6 +3763,23 @@
     "Goes through floors": "Geçtiği döşemeler",
     "Foot on": "Alt kenar şunun üstünde",
     "Let go of the foot": "Alt kenarı bırak",
-    "Foot on the floor or roof below": "Alt kenar alttaki döşeme veya çatının üstünde"
+    "Foot on the floor or roof below": "Alt kenar alttaki döşeme veya çatının üstünde",
+    "is": "eşittir",
+    "is not": "eşit değil",
+    "over": "büyüktür",
+    "under": "küçüktür",
+    "Only where": "Yalnızca şu durumda",
+    "Comparison": "Karşılaştırma",
+    "Add a condition": "Koşul ekle",
+    "Distribution board": "Dağıtım panosu",
+    "Distribution boards": "Dağıtım panoları",
+    "Circuit": "Devre",
+    "Breaker": "Sigorta",
+    "Breaker (A)": "Sigorta (A)",
+    "Power (W)": "Güç (W)",
+    "Circuit schedule": "Devre listesi",
+    "Make circuit schedule": "Devre listesi oluştur",
+    "+ Circuit": "+ Devre",
+    "Place a distribution board first to put this on a circuit.": "Bunu bir devreye bağlamak için önce bir dağıtım panosu yerleştirin."
   }
 }

@@ -3763,6 +3763,23 @@
     "Goes through floors": "Przechodzi przez stropy",
     "Foot on": "Spód na",
     "Let go of the foot": "Odłącz spód",
-    "Foot on the floor or roof below": "Spód na stropie lub dachu poniżej"
+    "Foot on the floor or roof below": "Spód na stropie lub dachu poniżej",
+    "is": "jest",
+    "is not": "nie jest",
+    "over": "większe niż",
+    "under": "mniejsze niż",
+    "Only where": "Tylko gdzie",
+    "Comparison": "Porównanie",
+    "Add a condition": "Dodaj warunek",
+    "Distribution board": "Rozdzielnica",
+    "Distribution boards": "Rozdzielnice",
+    "Circuit": "Obwód",
+    "Breaker": "Zabezpieczenie",
+    "Breaker (A)": "Zabezpieczenie (A)",
+    "Power (W)": "Moc (W)",
+    "Circuit schedule": "Zestawienie obwodów",
+    "Make circuit schedule": "Utwórz zestawienie obwodów",
+    "+ Circuit": "+ Obwód",
+    "Place a distribution board first to put this on a circuit.": "Najpierw umieść rozdzielnicę, aby przypisać to do obwodu."
   }
 }

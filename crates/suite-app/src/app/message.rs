@@ -501,6 +501,8 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// Circuits of the electric installation: of the appliances or the board selected.
+    Circuit(crate::app::kinds::modeller::circuits::CircuitMessage),
     /// The phases the project is built in: of the elements selected, of the view shown, or their list.
     Phase(crate::app::common::phases::PhaseMessage),
     /// Makes or changes a schedule put together in the project.

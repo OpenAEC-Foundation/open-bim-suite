@@ -52,6 +52,7 @@ pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;
+pub mod electric;
 pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};

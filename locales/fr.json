@@ -3763,6 +3763,23 @@
     "Goes through floors": "Traverse des planchers",
     "Foot on": "Pied sur",
     "Let go of the foot": "Détacher le pied",
-    "Foot on the floor or roof below": "Pied sur le plancher ou le toit en dessous"
+    "Foot on the floor or roof below": "Pied sur le plancher ou le toit en dessous",
+    "is": "est",
+    "is not": "n'est pas",
+    "over": "supérieur à",
+    "under": "inférieur à",
+    "Only where": "Seulement où",
+    "Comparison": "Comparaison",
+    "Add a condition": "Ajouter une condition",
+    "Distribution board": "Tableau électrique",
+    "Distribution boards": "Tableaux électriques",
+    "Circuit": "Circuit",
+    "Breaker": "Protection",
+    "Breaker (A)": "Protection (A)",
+    "Power (W)": "Puissance (W)",
+    "Circuit schedule": "Liste des circuits",
+    "Make circuit schedule": "Créer la liste des circuits",
+    "+ Circuit": "+ Circuit",
+    "Place a distribution board first to put this on a circuit.": "Placez d'abord un tableau électrique pour affecter ceci à un circuit."
   }
 }

@@ -92,6 +92,8 @@ pub enum PointRole {
     Tank,
     Outlet,
     Light,
+    /// A distribution board: its circuits feed the other appliances (see [`crate::electric`]).
+    Board,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
     /// says which and where; its class is that of the kind.
     CastIn,
@@ -99,7 +101,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 11] = [
+    pub const APPLIANCES: [PointRole; 12] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -111,6 +113,7 @@ impl PointRole {
         PointRole::Tank,
         PointRole::Outlet,
         PointRole::Light,
+        PointRole::Board,
     ];
 
     pub fn is_object(&self) -> bool {
@@ -132,6 +135,7 @@ impl PointRole {
             PointRole::Tank => "IfcTank",
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
+            PointRole::Board => "IfcElectricDistributionBoard",
             PointRole::CastIn => "IfcDiscreteAccessory",
         }
     }
@@ -151,6 +155,7 @@ impl PointRole {
             PointRole::Tank => (DVec3::new(0.6, 0.6, 1.5), 0.0),
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
+            PointRole::Board => (DVec3::new(0.6, 0.2, 0.8), 1.2),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }
@@ -1893,6 +1898,9 @@ pub struct Element {
     /// The phases of the project it is made in and demolished in, when it says so.
     #[serde(default, skip_serializing_if = "Phased::is_unsaid")]
     pub phase: Phased,
+    /// What it takes of the electric installation, or what it feeds (see [`crate::electric`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electric: Option<Box<crate::electric::Electric>>,
     /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<crate::tilt::Tilt>,
@@ -1922,7 +1930,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, tilt: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
@@ -1952,7 +1960,7 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
@@ -2242,7 +2250,7 @@ impl PointRole {
             // a cable comes to an outlet from the wall behind it (power or data: as the outlet
             // is of), to a light from above
             PointRole::Outlet => &[([0.0, 0.5, 0.5], BACK, CableTray, None)],
-            PointRole::Light => &[([0.0, 0.0, 1.0], UP, CableTray, Some(Service::Power))],
+            PointRole::Light | PointRole::Board => &[([0.0, 0.0, 1.0], UP, CableTray, Some(Service::Power))],
             PointRole::Radiator => &[([-0.5, 0.0, 0.1], LEFT, Pipe, Some(Service::HeatingSupply)), ([0.5, 0.0, 0.1], RIGHT, Pipe, Some(Service::HeatingReturn))],
             PointRole::Boiler => &[
                 ([-0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingSupply)),

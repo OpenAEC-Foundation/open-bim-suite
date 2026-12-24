@@ -3,7 +3,7 @@
 
 use crate::app::view_props::said_field;
 use crate::app::{App, Message};
-use crate::document::own_schedule::{OwnColumn, OwnSchedule, COUNT, OWN};
+use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT, OWN};
 use crate::document::PlanKind;
 use crate::model::Schedule;
 use crate::theme::Palette;
@@ -19,6 +19,8 @@ pub enum OwnField {
     Name,
     Heading(usize),
     Says(usize),
+    /// What a condition compares with.
+    Than(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +39,21 @@ pub enum OwnScheduleMessage {
     Forward(usize),
     Group(bool),
     Total(bool),
+    /// A condition more on this property; one less; how one compares.
+    Only(String),
+    Unless(usize),
+    Test(usize, Test),
+}
+
+/// How a condition compares, in words.
+fn test_words(test: Test, l: Language) -> &'static str {
+    match test {
+        Test::Is => l.text("is", "is"),
+        Test::IsNot => l.text("is niet", "is not"),
+        Test::Holds => l.text("bevat", "contains"),
+        Test::Over => l.text("groter dan", "over"),
+        Test::Under => l.text("kleiner dan", "under"),
+    }
 }
 
 /// The tables of the own schedules as they were last worked out.
@@ -166,18 +183,10 @@ impl App {
             let selected = self.selected.and_then(|(_, id)| id);
             let kinds = self.kinds_listed();
             let kind = selected.and_then(|id| self.model.as_ref()?.layers.iter().find(|layer| layer.elements.iter().any(|e| e.0 == id)).map(|layer| layer.name.clone())).or_else(|| kinds.first().map(|k| k.0.clone()));
-            let mut own = OwnSchedule { kinds: kind.into_iter().collect(), columns: Vec::new(), group: true, total: true };
+            let mut own = OwnSchedule { kinds: kind.into_iter().collect(), columns: Vec::new(), group: true, total: true, only: Vec::new() };
             let says = self.properties_of(&own);
             own.columns = ["Type", "Profile", "Name"].into_iter().find(|k| says.iter().any(|s| s == k)).into_iter().chain([COUNT]).map(OwnColumn::new).collect();
-            let word = l.text("Staat", "Schedule");
-            let Some(view) = self.document.add_plan_of(&level, PlanKind::Floor, word) else { return Task::none() };
-            let name = (1..).map(|n| format!("{word} {n}")).find(|name| !self.document.view_name_taken(name, &view) && self.schedules.iter().all(|s| s.name != *name)).unwrap_or_default();
-            self.document.set_view_name(&view, &name);
-            self.document.set_view_presentation(&view, json!({ "schedule": own.value(), "grids": false, "section_marks": false, "sheet_caption": false }));
-            self.tag_plans();
-            self.list_own_schedules();
-            let at = self.schedules.iter().position(|s| s.name == name);
-            return at.map_or(Task::none(), |i| self.open_schedule(i));
+            return self.add_own_schedule(&level, &own, l.text("Staat", "Schedule"));
         }
         let Some((path, mut own)) = self.shown_own_schedule() else { return Task::none() };
         match message {
@@ -194,10 +203,31 @@ impl App {
             M::Forward(i) if i > 0 && i < own.columns.len() => own.columns.swap(i - 1, i),
             M::Group(on) => own.group = on,
             M::Total(on) => own.total = on,
+            M::Only(says) => own.only.push(Only { says, ..Default::default() }),
+            M::Unless(i) if i < own.only.len() => {
+                own.only.remove(i);
+            }
+            M::Test(i, test) => {
+                if let Some(only) = own.only.get_mut(i) {
+                    only.test = test;
+                }
+            }
             _ => return Task::none(),
         }
         self.set_own_schedule(&path, &own);
         Task::none()
+    }
+
+    /// Makes an own schedule asking `own`, called `word` and a number, and shows its table.
+    pub fn add_own_schedule(&mut self, level: &str, own: &OwnSchedule, word: &str) -> Task<Message> {
+        let Some(view) = self.document.add_plan_of(level, PlanKind::Floor, word) else { return Task::none() };
+        let name = (1..).map(|n| format!("{word} {n}")).find(|name| !self.document.view_name_taken(name, &view) && self.schedules.iter().all(|s| s.name != *name)).unwrap_or_default();
+        self.document.set_view_name(&view, &name);
+        self.document.set_view_presentation(&view, json!({ "schedule": own.value(), "grids": false, "section_marks": false, "sheet_caption": false }));
+        self.tag_plans();
+        self.list_own_schedules();
+        let at = self.schedules.iter().position(|s| s.name == name);
+        at.map_or(Task::none(), |i| self.open_schedule(i))
     }
 
     fn set_own_schedule(&mut self, path: &str, own: &OwnSchedule) {
@@ -224,6 +254,12 @@ impl App {
             OwnField::Heading(i) => {
                 if let Some(column) = own.columns.get_mut(i) {
                     column.heading = typed.trim().to_string();
+                    self.set_own_schedule(&path, &own);
+                }
+            }
+            OwnField::Than(i) => {
+                if let Some(only) = own.only.get_mut(i) {
+                    only.than = typed.trim().to_string();
                     self.set_own_schedule(&path, &own);
                 }
             }
@@ -255,6 +291,16 @@ impl App {
             kinds = kinds.push(small(format!("{kind} ({n})"), on, M::Kind(kind)));
         }
         rows = rows.push(head(l.text("Elementen (geen gekozen: alles)", "Elements (none chosen: all)"))).push(kinds.wrap());
+        let says = self.properties_of(&own);
+        rows = rows.push(head(l.text("Alleen waar", "Only where")));
+        for (i, only) in own.only.iter().enumerate() {
+            let tests: Vec<String> = Test::ALL.map(|t| test_words(t, l).to_string()).to_vec();
+            let label = l.text("Vergelijking", "Comparison");
+            let test = a11y::named(pick_list(tests, Some(test_words(only.test, l).to_string()), move |word| send(M::Test(i, Test::ALL.into_iter().find(|t| test_words(*t, l) == word).unwrap_or_default()))).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label);
+            rows = rows.push(row![text(only.says.clone()).size(12).width(Fill), test, field(OwnField::Than(i), &only.than, l.text("Waarde", "Value")), small("×".into(), false, M::Unless(i))].spacing(4).align_y(Center));
+        }
+        let label = l.text("Voorwaarde erbij", "Add a condition");
+        rows = rows.push(a11y::named(pick_list(says.clone(), None::<String>, move |key| send(M::Only(key))).placeholder(label).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label));
         rows = rows.push(head(l.text("Kolommen: kop en eigenschap, of een formule", "Columns: heading and property, or a formula")));
         let wrong = own.wrong();
         for (i, c) in own.columns.iter().enumerate() {
@@ -266,7 +312,7 @@ impl App {
         }
         let label = l.text("Kolom erbij", "Add a column");
         let mut more: Vec<String> = vec![COUNT.to_string()];
-        more.extend(self.properties_of(&own));
+        more.extend(says);
         rows = rows.push(a11y::named(pick_list(more, None::<String>, move |key| send(M::Add(key))).placeholder(label).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label));
         rows = rows.push(
             row![small(l.text("Formule erbij", "Add a formula").to_string(), false, M::Add("=[Length]*[Height]".into())), small(l.text("Gelijke rijen samen", "Group equal rows").to_string(), own.group, M::Group(!own.group)), small(l.text("Totaal", "Total").to_string(), own.total, M::Total(!own.total))].spacing(4).wrap(),

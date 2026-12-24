@@ -21,9 +21,53 @@ pub struct OwnSchedule {
     /// Elements that read the same in every column that is not counted or worked out are one row.
     #[serde(default)]
     pub group: bool,
+    /// Only the elements all of these hold of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<Only>,
     /// A last row with what is counted and worked out of all.
     #[serde(default)]
     pub total: bool,
+}
+
+/// A condition on the elements listed: what property `says` says, by `test`, against `than`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Only {
+    pub says: String,
+    #[serde(default)]
+    pub test: Test,
+    #[serde(default)]
+    pub than: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Test {
+    #[default]
+    Is,
+    IsNot,
+    Holds,
+    /// Larger than, as numbers.
+    Over,
+    Under,
+}
+
+impl Test {
+    pub const ALL: [Test; 5] = [Test::Is, Test::IsNot, Test::Holds, Test::Over, Test::Under];
+}
+
+impl Only {
+    /// Whether it holds of an element whose property says `said` (empty: it has none).
+    fn holds(&self, said: &str) -> bool {
+        let same = || said.trim().eq_ignore_ascii_case(self.than.trim()) || matches!((number(said), number(&self.than)), (Some(a), Some(b)) if (a - b).abs() < 1e-9);
+        let by = |larger: bool| matches!((number(said), number(&self.than)), (Some(a), Some(b)) if if larger { a > b } else { a < b });
+        match self.test {
+            Test::Is => same(),
+            Test::IsNot => !same(),
+            Test::Holds => said.to_lowercase().contains(&self.than.trim().to_lowercase()),
+            Test::Over => by(true),
+            Test::Under => by(false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -253,6 +297,9 @@ impl OwnSchedule {
         let mut at: std::collections::HashMap<Vec<String>, usize> = Default::default();
         for (id, props) in elements {
             let said = |name: &str| props.iter().find(|(k, _)| k == name).or_else(|| props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))).map(|(_, v)| v.as_str());
+            if !self.only.iter().all(|o| o.holds(said(&o.says).unwrap_or_default())) {
+                continue;
+            }
             let plain: Vec<String> = self.columns.iter().filter(|c| !c.adds()).map(|c| said(&c.says).unwrap_or_default().to_string()).collect();
             let added: Vec<Option<f64>> = (self.columns.iter().filter(|c| c.adds()))
                 .map(|c| c.says.strip_prefix('=').map_or(Some(1.0), |f| worked_out(f, &|name| if name == COUNT { Some(1.0) } else { number(said(name)?) }).ok().flatten()))
@@ -329,12 +376,24 @@ mod tests {
 
     #[test]
     fn equal_rows_are_one_and_what_is_worked_out_is_added_up() {
-        let mut own = OwnSchedule { kinds: vec![], columns: vec![OwnColumn::new("Type"), OwnColumn { heading: "m²".into(), says: "=[Length]*[Height]".into() }, OwnColumn::new(COUNT)], group: true, total: true };
+        let mut own = OwnSchedule { kinds: vec![], columns: vec![OwnColumn::new("Type"), OwnColumn { heading: "m²".into(), says: "=[Length]*[Height]".into() }, OwnColumn::new(COUNT)], group: true, total: true, only: vec![] };
         let wall = |id: u64, ty: &str, length: &str| (id, [("Type", ty), ("Length", length), ("Height", "3 m")].map(|(k, v)| (k.to_string(), v.to_string())).to_vec());
         let all = || [wall(1, "Outer 10", "2 m"), wall(2, "Inner", "1 m"), wall(3, "Outer 10", "500 mm")].into_iter();
         let said = |own: &OwnSchedule| own.table("Walls", "Total", all()).rows.into_iter().map(|r| (r.cells.into_iter().map(Option::unwrap).collect::<Vec<_>>().join("|"), r.elements)).collect::<Vec<_>>();
         assert_eq!(said(&own), [("Inner|3|1".to_string(), vec![2]), ("Outer 10|7.5|2".into(), vec![1, 3]), ("Total|10.5|3".into(), vec![])]);
         assert_eq!(own.table("Walls", "Total", all()).columns, ["Type", "m²", "Count"]);
+        // only what it is asked for
+        let by = |says: &str, test: Test, than: &str| Only { says: says.into(), test, than: than.into() };
+        let ids = |only: Vec<Only>| {
+            let mut of: Vec<u64> = OwnSchedule { only, ..own.clone() }.table("Walls", "Total", all()).rows.into_iter().flat_map(|r| r.elements).collect();
+            of.sort();
+            of
+        };
+        assert_eq!(ids(vec![by("Type", Test::Is, "inner")]), [2]);
+        assert_eq!(ids(vec![by("Type", Test::IsNot, "Inner"), by("Length", Test::Over, "1 m")]), [1]);
+        assert_eq!(ids(vec![by("Type", Test::Holds, "outer")]), [1, 3]);
+        assert_eq!(ids(vec![by("Length", Test::Is, "0,5 m")]), [3]);
+        assert_eq!(ids(vec![by("Width", Test::Under, "1 m")]), [0u64; 0], "a property that is not there is not under anything");
         (own.group, own.total) = (false, false);
         assert_eq!(said(&own).len(), 3);
         // it is kept in a view's presentation, and a formula that cannot be read is told

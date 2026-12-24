@@ -1167,6 +1167,57 @@ fn a_dependent_view_shares_its_marks_and_a_camera_looks_from_eye_height() {
 }
 
 #[test]
+fn appliances_are_put_on_a_circuit_of_a_board_with_its_schedule() {
+    use crate::app::kinds::modeller::circuits::{CircuitField as F, CircuitMessage as M};
+    use bim_core::{PointDef, PointRole};
+    let mut app = model();
+    app.modeller.in_modeller = true;
+    app.annotates = true;
+    let place = |app: &mut App, role: PointRole, x: f64| {
+        let shape = Shape::Point(PointDef { at: glam::DVec3::new(x, 0.0, 1.0), rotation: 0.0, size: role.usual().0, opening: None, mirrored: false, role });
+        let level = app.document.levels()[0].path.clone();
+        app.add_element(if role == PointRole::Board { "Board" } else { "Thing" }, Some(level), shape).unwrap()
+    };
+    let (board, other) = (place(&mut app, PointRole::Board, 0.0), place(&mut app, PointRole::Board, 1.0));
+    let lights = [3.0, 4.0].map(|x| place(&mut app, PointRole::Light, x));
+    let outlet = place(&mut app, PointRole::Outlet, 5.0);
+    app.keep_model_history();
+    let pick = |app: &mut App, ids: &[ElementId]| {
+        app.sel.clear();
+        app.select_modelled_group(ids);
+    };
+    let typed = |app: &mut App, field: F, value: &str| {
+        let _ = app.update(Message::Circuit(M::Typed(field, value.into())));
+        let _ = app.update(Message::Circuit(M::Apply));
+    };
+    // two lights at once, on a board without circuits: it gets its first
+    pick(&mut app, &lights);
+    typed(&mut app, F::Watts, "120");
+    let _ = app.update(Message::Circuit(M::Board(Some(board))));
+    assert_eq!(app.modeller.model.circuit_load(board), [(240.0, 2)]);
+    assert_eq!(app.selected_modelled(), lights);
+    assert_ne!(app.modeller.model.get(board).unwrap().name, app.modeller.model.get(other).unwrap().name, "its schedule goes by its name");
+    // a second circuit, for the outlet
+    pick(&mut app, &[board]);
+    typed(&mut app, F::Name(1), "Lights");
+    let _ = app.update(Message::Circuit(M::Add));
+    pick(&mut app, &[outlet]);
+    typed(&mut app, F::Watts, "3700");
+    let _ = app.update(Message::Circuit(M::Board(Some(board))));
+    let _ = app.update(Message::Circuit(M::Number(2)));
+    assert_eq!(app.modeller.model.circuit_load(board), [(240.0, 2), (3700.0, 1)]);
+    assert!(app.circuit_rows(app.theme.palette(), Language::English).is_some());
+    pick(&mut app, &[board]);
+    let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    assert!(ui.find("Make circuit schedule").is_ok(), "the board lists its circuits");
+    drop(ui);
+    // the schedule: a row a circuit, only of this board
+    let _ = app.update(Message::Circuit(M::Schedule));
+    let rows: Vec<String> = app.schedules[app.active_schedule.unwrap()].rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect();
+    assert_eq!(rows, ["1|Lights|16 A|2|240", "2||16 A|1|3700", "Total|||3|3940"]);
+}
+
+#[test]
 fn a_view_shows_the_phase_it_stands_in() {
     use crate::app::common::phases::PhaseMessage as M;
     use crate::document::phases::{PhaseLook, PhaseShow};
