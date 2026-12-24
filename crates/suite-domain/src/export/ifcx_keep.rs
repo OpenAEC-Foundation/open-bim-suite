@@ -715,6 +715,25 @@ mod tests {
     }
 
     #[test]
+    fn a_node_said_twice_and_what_a_newer_version_wrote_stay_as_they_are() {
+        // the same path in two nodes, a null, fields beside the attributes, a node by its type only
+        let more = r#"{ "path": "task", "inherits": { "kind": "work-type" }, "other::note": [1, 2.0, null], "attributes": { "other::work": { "days": 3, "of": "w" }, "z": null } },
+    { "path": "w", "attributes": { "other::later": { "parts": [{ "a": 0.1234567890123456789012345 }, {}] } } },
+    { "path": "work-type", "attributes": {} }"#;
+        let text = FOREIGN.replace(r#"{ "path": "task", "attributes": { "other::work": { "days": 3, "of": "w" } } }"#, more);
+        assert_ne!(text, FOREIGN);
+        let opened = open(&text);
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text);
+        let mut document = opened.document.clone();
+        document.add_level("First floor", 3.0).unwrap();
+        let saved = opened.merged(&opened.model, &document, Some(&text)).unwrap().file;
+        assert!(saved.contains("First floor"));
+        for line in more.split(",\n").map(str::trim) {
+            assert!(saved.contains(line), "{line} in {saved}");
+        }
+    }
+
+    #[test]
     fn a_shape_that_changed_takes_the_place_of_the_one_in_the_file() {
         let opened = open(FOREIGN);
         let mut model = (*opened.model).clone();

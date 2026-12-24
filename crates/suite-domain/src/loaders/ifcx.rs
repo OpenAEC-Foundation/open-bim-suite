@@ -740,7 +740,9 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     if let Some(height) = scene.site_elevation {
         info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
-    if layers.is_empty() && definitions.is_empty() {
+    // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
+    let drawn = files.iter().flat_map(|r| &r.file.data).any(|node| node.attributes.keys().any(|k| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)));
+    if layers.is_empty() && definitions.is_empty() && scene.levels.is_empty() && !drawn {
         return Err("IFCX: no meshes found".into());
     }
     let level_paths = scene.level_paths;
@@ -1077,6 +1079,24 @@ mod tests {
       "usd::usdgeom::mesh": {"points": [[0,0,0],[4,0,0],[4,4,0]], "faceVertexIndices": [0,1,2]}}}
   ]
 }"#;
+
+    #[test]
+    fn a_project_with_only_levels_and_drawings_opens_again_with_them() {
+        let mut document = crate::document::Document::default();
+        document.add_level("Ground floor", 0.0).unwrap();
+        document.add_level("First floor", 3.0).unwrap();
+        let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
+        document.add_note(&plan, [1.0, 2.0], "Kitchen");
+        let empty = crate::loaders::Model::default();
+        let text = String::from_utf8(crate::export::to_bytes(&empty, &document, "begun.ifcx").unwrap()).unwrap();
+        let model = crate::loaders::load_with(&bytes("begun.ifcx", &text), &Progress::default()).expect("it opens");
+        let again = crate::document::Document::from_model(&model);
+        assert_eq!(again.levels().iter().map(|l| (l.name.as_str(), l.elevation)).collect::<Vec<_>>(), [("Ground floor", 0.0), ("First floor", 3.0)]);
+        assert_eq!(again.view_notes(&again.plans()[0].path.clone()).unwrap()[0].text, "Kitchen");
+        // a file that is cut off is refused, and does not open as an empty project
+        let error = crate::loaders::load_with(&bytes("half.ifcx", &text[..text.len() / 2]), &Progress::default()).unwrap_err();
+        assert!(error.contains("half.ifcx") || error.contains("IFCX"), "{error}");
+    }
 
     #[test]
     fn reads_building_storeys_as_levels() {
