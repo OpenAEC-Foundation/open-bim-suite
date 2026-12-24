@@ -104,7 +104,7 @@ pub const BETWEEN_CLASSES: &str = "; ";
 /// Whether the value of property `key` matches `pattern`: of a classification that gives an
 /// element more classes, any of them.
 pub fn value_matches(key: &str, pattern: &str, value: &str) -> bool {
-    if key.starts_with(crate::classify::CLASSIFICATION) || key == crate::inform::IN_FILE {
+    if key.starts_with(crate::classify::CLASSIFICATION) || [crate::inform::IN_FILE, crate::inform::GROUPS].contains(&key) {
         return value.split(BETWEEN_CLASSES).any(|class| matches(pattern, class));
     }
     matches(pattern, value)

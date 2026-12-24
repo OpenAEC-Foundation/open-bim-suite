@@ -56,6 +56,9 @@ pub const MATERIAL: &str = "@material";
 /// The classes the IFC file itself gives the element or its type, their code first.
 pub const IN_FILE: &str = "@classes-in-file";
 
+/// The groups, systems and zones the IFC file puts the element in, itself or by what holds it.
+pub const GROUPS: &str = "@groups-in-file";
+
 /// The material of an element by its properties, as [`MATERIAL`] reads it.
 pub(crate) fn material_of(props: &str) -> Option<String> {
     if let Some(v) = prop_value(props, "Material").filter(|v| !v.trim().is_empty()) {
@@ -190,6 +193,10 @@ pub impl App {
                 let classes: Vec<String> = self.facts_source().classes(id).into_iter().map(|(_, class)| class).filter(|c| !c.trim().is_empty()).collect();
                 (!classes.is_empty()).then(|| classes.join(BETWEEN_CLASSES))
             }
+            GROUPS => {
+                let groups: Vec<String> = self.facts_source().groups(id).into_iter().filter(|g| !g.trim().is_empty()).collect();
+                (!groups.is_empty()).then(|| groups.join(BETWEEN_CLASSES))
+            }
             k if k.starts_with(crate::classify::CLASSIFICATION) => self.class_value(id, k),
             _ => prop_value(props, key).filter(|v| !v.trim().is_empty()),
         }
@@ -230,7 +237,9 @@ pub impl App {
         self.collab.inform.keys = [key("", "—"), key(MODEL, l.text("Model", "Model")), key(LAYER, l.text("Laag", "Layer")), key(CLASS, l.text("Klasse", "Class")), key(TYPE, l.text("Type", "Type")), key(MATERIAL, l.text("Materiaal", "Material"))]
             .into_iter()
             // what the files say themselves, where one is open that can
-            .chain(self.models.iter().any(|e| e.model.project.facts.is_some()).then(|| key(IN_FILE, l.text("Classificatie in het bestand (IFC)", "Classification in the file (IFC)"))))
+            .chain(self.models.iter().any(|e| e.model.project.facts.is_some()).then(|| {
+                [key(IN_FILE, l.text("Classificatie in het bestand (IFC)", "Classification in the file (IFC)")), key(GROUPS, l.text("Groep, systeem of zone (IFC)", "Group, system or zone (IFC)"))]
+            }).into_iter().flatten())
             .chain(classified)
             .chain(found.into_iter().map(|(k, _)| key(&k, &k)))
             .collect();

@@ -1533,6 +1533,26 @@ pub mod classify {
     }
 
     #[test]
+    fn a_zone_or_system_of_the_ifc_file_is_a_property_to_colour_and_select_by() {
+        use suite_validator::inform::GROUPS;
+        // the wall in a system itself and in a zone by the space that holds it
+        let step = "ISO-10303-21;\nDATA;\n#1=IFCWALL('0123456789012345678901',$,'Wall',$,$,$,$,$);\n#3=IFCSPACE('0123456789012345678902',$,'0.01',$,$,$,$,'Hall',$,$,$);\n#4=IFCZONE('0123456789012345678903',$,'Zone A',$,$,$);\n#5=IFCSYSTEM('0123456789012345678904',$,'Supply',$,$);\n#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('0123456789012345678905',$,$,$,(#1),#3);\n#7=IFCRELASSIGNSTOGROUP('0123456789012345678906',$,$,$,(#3),$,#4);\n#8=IFCRELASSIGNSTOGROUP('0123456789012345678907',$,$,$,(#1),$,#5);\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut model = super::panel::two_blocks();
+        model.project.facts = Some(Arc::new(crate::loaders::ifc_facts::IfcFacts::read(step.as_bytes(), 1.0)));
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let model = app.model.clone().unwrap();
+        assert_eq!(app.inform_value(&model, 1, 0, GROUPS).as_deref(), Some("Supply; Zone A"));
+        assert_eq!(app.inform_value(&model, 2, 0, GROUPS), None);
+        app.inform_refresh();
+        assert!(app.collab.inform.keys.iter().any(|k| k.key == GROUPS));
+        for value in ["Zone A", "sup*"] {
+            let set = crate::collab::rules::SelectionSet { property: GROUPS.into(), value: value.into(), ..Default::default() };
+            assert_eq!(app.set_elements(&set), [1], "{value}");
+        }
+    }
+
+    #[test]
     fn the_clashes_are_held_to_a_class() {
         let mut app = app();
         app.collab.rules_mut().unwrap().classifications.push(ours());

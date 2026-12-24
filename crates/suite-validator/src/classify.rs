@@ -85,8 +85,8 @@ pub impl App {
             && rule.conditions.iter().all(|c| {
                 c.property.is_empty()
                     || (!c.property.starts_with(CLASSIFICATION)
-                        // of the classes its file gives it, any
-                        && if c.property == crate::inform::IN_FILE { value(&c.property).split(BETWEEN_CLASSES).any(|class| fits(&c.value, class)) } else { fits(&c.value, &value(&c.property)) })
+                        // of the classes and groups its file gives it, any
+                        && if [crate::inform::IN_FILE, crate::inform::GROUPS].contains(&c.property.as_str()) { value(&c.property).split(BETWEEN_CLASSES).any(|class| fits(&c.value, class)) } else { fits(&c.value, &value(&c.property)) })
             })
     }
 
