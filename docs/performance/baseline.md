@@ -83,3 +83,30 @@ Only the first two are in the repository. The table gives fps and p95 frame time
   - hide everything: 5.51 ms (2.65 to 2.96 ms earlier).
 
   On the integrated GPU's run they were 14.56, 10.39 and 5.17 ms. Hiding stays within one frame; box selecting and isolating 100 000 elements take one to two frames. The models of a few thousand elements stay below 0.5 ms. Run the same commands on a computer with integrated graphics only and add its rows here; later phases compare against them.
+
+## Only what shows, 2026-12-24
+
+A project of the Modeller, a building with all its reinforcement (3 414 elements, 28 536 923 triangles, not in the
+repository), on the NVIDIA laptop GPU at 1920x1080 with the edges on (`O3V_BENCH_EDGES=1`, `O3V_BENCH_FRAMES=1`,
+`--throughput --frames 60`; other builds ran beside it). `O3V_NO_OCCLUSION=1` draws everything, as before.
+
+| Scenario | everything, fps | only what shows, fps | p95 before (ms) | p95 now (ms) |
+|---|---:|---:|---:|---:|
+| orbit | 21 | 139 | 51.56 | 9.20 |
+| pan | 20 | 100 | 51.97 | 11.70 |
+| zoom | 19 | 97 | 53.21 | 12.12 |
+| orbit, all selected | 20 | 102 | 51.78 | 12.31 |
+| orbit, half hidden | 26 | 119 | 39.39 | 10.08 |
+
+A frame went from 28.4 to 5.2 million triangles and from 17.7 to 2.9 million edges. Three things do it:
+
+- **Bars in their concrete.** More than 24 million of the triangles are reinforcement, most of it cast in. When an
+  element is made it is worked out which bars lie wholly within its body (`embedded.rs`, `Layer::inside`); the view
+  leaves them out, and does not send them to the graphics card, until that body is cut, seen through, moved apart or
+  switched off.
+- **What lies behind something.** After the opaque surfaces the graphics card is asked, for the box round every part,
+  whether any pixel of it would show (`hidden.rs`); the next frames leave out what did not. Alone this gave 37 fps: a
+  box round the bars of a round pile sticks out of the pile, so it does not see that the bars do not show.
+- **Edges and patterns** go with the parts that are drawn, not with the whole model.
+
+The first of the scenarios has one frame over 16.67 ms: the first, in which nothing is known yet.

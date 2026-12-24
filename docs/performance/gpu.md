@@ -12,6 +12,7 @@ Where no measurement exists yet, this page says so.
 | Hidden lines of drawings | **Yes, first** | It already works with a depth image. The GPU makes that image in its own way, without compute shaders, so also in the browser. |
 | Edges of a drawing against that image | Yes, after it | Needs compute shaders, or the image read back and walked on the processor. |
 | Sorting a splat scene | Yes, where there is compute | A sort per camera move. The browser build keeps the present one. |
+| Leaving out what is hidden | **Yes, done** | The card is asked per part whether it shows; see [the measurement](baseline.md#only-what-shows-2026-12-24). |
 | Culling and level of detail | Where the integrated GPU is short of time | Culling per chunk costs little now; the gain is in drawing fewer triangles, not in choosing them faster. |
 | Cutting the model by a plane | Not first | A cut must become closed outlines. That part does not lend itself to the GPU. |
 | Feature edges | No | Worked out once a mesh; better kept than made faster. |
