@@ -654,6 +654,7 @@ impl App {
             level_copying: self.annotates && self.level_copy.is_some() && self.picked_level.as_ref().is_some_and(|p| self.document.level(p).is_some()),
             cutting: self.section_tool && is_plan,
             sections_move: is_plan,
+            clears_texts: self.document.clears_texts(view),
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
@@ -1387,8 +1388,8 @@ impl App {
     /// between them goes on first and the overall dimension 1 m further out. The heights stand clear
     /// of the figures at the level lines. A cropped view is dimensioned over what it shows, and a
     /// detail over what is cut in it (see [`Self::detail_dimensions`]). A dimension the view has
-    /// already is not made twice. A pile plan also says where its piles stand. Gives how many were
-    /// added.
+    /// already is not made twice. A pile plan also says where its piles stand, a structural plan how
+    /// the walls of its cores do. Gives how many were added.
     pub fn standard_dimensions(&mut self, view: &str) -> usize {
         self.cut_view(view);
         if let Some(rows) = self.detail_dimensions(view) {
@@ -1451,8 +1452,8 @@ impl App {
         // the grid of a building in an arc: the sides of a box about it say nothing
         let fan = if self.document.plan(view).is_some() { crate::app::common::grids::fanned_dimensions(grids) } else { Vec::new() };
         if !fan.is_empty() && along_u.len() < 2 && along_v.len() < 2 {
-            let piles = self.pile_rows(view, grids);
-            return self.add_dimension_rows(view, fan.into_iter().chain(piles).collect());
+            let (piles, cores) = (self.pile_rows(view, grids), self.core_rows(view, lo, hi));
+            return self.add_dimension_rows(view, fan.into_iter().chain(piles).chain(cores).collect());
         }
         let (below, left) = (chain(along_u, lo[0], hi[0]), chain(along_v, lo[1], hi[1]));
         let mut rows = Vec::new();
@@ -1471,8 +1472,29 @@ impl App {
         if self.document.plan(view).is_some() {
             rows.extend(fan);
             rows.extend(self.pile_rows(view, grids));
+            rows.extend(self.core_rows(view, lo, hi));
         }
         self.add_dimension_rows(view, rows)
+    }
+
+    /// How the walls stand that structural plan `view`, which reaches from `lo` to `hi`, cuts
+    /// through and that make a core; nothing for another plan.
+    fn core_rows(&self, view: &str, lo: [f64; 2], hi: [f64; 2]) -> Vec<GridRow> {
+        let plan = self.document.plan(view).filter(|p| p.kind == crate::document::PlanKind::Structural && self.view_kind(view).is_none_or(|kind| kind.key != "pile-plan"));
+        let Some((plan, level)) = plan.and_then(|p| Some((p, self.document.level(&p.level)?))) else { return Vec::new() };
+        let cut = level.elevation + plan.cut;
+        let model = &self.modeller.model;
+        let walls: Vec<_> = model.iter().filter_map(|e| match e.shape_in_project(&model.grid) {
+            bim_core::Shape::Planar(def) => match def.form {
+                bim_core::element::PlanarForm::Wall { start, end, base, height } if base < cut && cut < base + height => {
+                    let open = def.openings.iter().filter(|o| (o.sill..o.sill + o.height).contains(&(cut - base))).map(|o| [o.along, o.along + o.width]).collect();
+                    Some(crate::app::drawings::core_dimensions::PlanWall { start, end, half: def.thickness / 2.0, open })
+                }
+                _ => None,
+            },
+            _ => None,
+        }).filter(|w| [w.start, w.end].iter().any(|p| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y))).collect();
+        crate::app::drawings::core_dimensions::core_dimensions(&walls, [hi[0] - lo[0], hi[1] - lo[1]])
     }
 
     /// Where the piles of pile plan `view` stand between `grids`; nothing for another plan.
@@ -1758,6 +1780,8 @@ pub struct ViewMarks {
     pub sections: Vec<(String, [f64; 2], [f64; 2])>,
     /// The place of each of those sections among the document's.
     pub section_marks: Vec<usize>,
+    /// Whether what is drawn leaves room for its texts.
+    pub clears_texts: bool,
     /// Whether they are moved by dragging them: on a floor plan, not on an elevation.
     pub sections_move: bool,
     /// The sections that have a tab open: their marks show highlighted.
@@ -3273,6 +3297,9 @@ impl canvas::Program<Message> for ViewMarks {
             let Some(at) = self.px(&screen, note.at) else { continue };
             let picked = self.pick == Some(MarkPick::Note(k)) || self.also.contains(&MarkPick::Note(k));
             let size = self.note_font_size(&screen, note);
+            if self.clears_texts {
+                clear_behind(&mut frame, at, note, size, if !self.on_paper { p.viewport } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            }
             let at = if note.level { draw_level_mark(&mut frame, at, size, if picked { p.accent } else { ink }) } else { at };
             draw_paper_note(&mut frame, at, note, size, if picked { p.accent } else { ink }, note.angle as f32);
             if picked {
@@ -3773,6 +3800,24 @@ pub(crate) fn note_bounds(note: &Note, at: Point, size: f32) -> Rectangle {
     let w = c.abs()*r.width + s.abs()*r.height;
     let h = s.abs()*r.width + c.abs()*r.height;
     Rectangle::new(Point::new(at.x+c*x+s*y-w/2., at.y-s*x+c*y-h/2.), Size::new(w,h))
+}
+
+/// Leaves out what is drawn behind the lines of a text that stands at `at`, in the colour of the
+/// paper.
+pub(crate) fn clear_behind(frame: &mut Frame, at: Point, note: &Note, size: f32, paper: Color) {
+    // too small to read: nothing to make room for
+    if note.level || size < 3.0 {
+        return;
+    }
+    for corners in note.rooms(f64::from(size)) {
+        let [first, rest @ ..] = corners.map(|[x, y]| Point::new(at.x + x as f32, at.y - y as f32));
+        let room = Path::new(|path| {
+            path.move_to(first);
+            rest.into_iter().for_each(|q| path.line_to(q));
+            path.close();
+        });
+        frame.fill(&room, paper);
+    }
 }
 
 /// A text as [`draw_note`] draws it, set in the typeface its file names.

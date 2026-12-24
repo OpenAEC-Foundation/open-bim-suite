@@ -9774,6 +9774,32 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_pile_cap_sawed_by_a_beam_is_whole_again_when_it_is_joined_again() {
+        let mut app = modelling();
+        let member = |a: [f64; 3], b: [f64; 3], side: f64| Shape::Linear(bim_core::LinearDef { start: a.into(), end: b.into(), profile: bim_core::ProfileDef::Rectangle { width: side, height: side }, roll: 0.0, role: Default::default() });
+        // the cap 1.2 high
+        let block = Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 0.0, -1.47), end: DVec3::new(0.0, 0.0, -0.27), profile: bim_core::ProfileDef::Rectangle { width: 2.2, height: 2.2 }, roll: 0.0, role: Default::default() });
+        let beam = app.add_element("Beam", None, member([-3.0, 0.0, -0.57], [3.0, 0.0, -0.57], 0.6)).unwrap();
+        let cap = app.add_element("Cap", None, block).unwrap();
+        let joints: Vec<ElementId> = app.modeller.model.iter().filter(|e| e.base() == bim_core::BaseKind::Connection).map(|e| e.id).collect();
+        for id in joints {
+            app.modeller.model.remove(id);
+        }
+        app.modeller.model.add(Element::in_project(&bim_core::TileGrid::default(), "Old", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, beam, cap)))).unwrap();
+        app.show_modelled();
+        let volume = |app: &App, id| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let whole = 2.2 * 2.2 * 1.2;
+        assert!(volume(&app, cap) < whole - 1.0, "sawed: {}", volume(&app, cap));
+        // (as an opened file stands: the step below is its first)
+        app.settle_modelled();
+        app.select_modelled(cap);
+        let _ = app.update(Message::JoinAgain);
+        assert!((volume(&app, cap) - whole).abs() < 1e-9 && (volume(&app, beam) - 0.36 * 3.8).abs() < 1e-9, "{} {}", volume(&app, cap), volume(&app, beam));
+        let _ = app.update(Message::Undo);
+        assert!(volume(&app, cap) < whole - 1.0, "one step back");
+    }
+
+    #[test]
     fn beams_drawn_corner_to_corner_are_joined_and_picked_by_their_mark() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));

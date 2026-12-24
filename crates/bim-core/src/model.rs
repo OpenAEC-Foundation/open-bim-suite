@@ -115,6 +115,24 @@ fn outer_radius(def: &LinearDef) -> f64 {
     def.profile.profile().map_or(0.0, |p| p.outer().iter().map(|q| q.length()).fold(0.0, f64::max))
 }
 
+/// Whether `l` is a block standing up that is wider than it is high, as a pile cap: beams run into
+/// it, it is no column that ends under one.
+pub fn is_block(l: &LinearDef) -> bool {
+    let run = l.end - l.start;
+    let Ok(p) = l.profile.profile() else { return false };
+    let (lo, hi) = p.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+    run.truncate().length() <= 1e-6 && (hi - lo).max_element() > run.length()
+}
+
+/// Whether the profile of `l` fills at least half the box round it, as one of concrete or timber
+/// does and one of rolled steel does not.
+fn is_full(l: &LinearDef) -> bool {
+    let Ok(p) = l.profile.profile() else { return false };
+    let (lo, hi) = p.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+    let size = hi - lo;
+    p.area() > 0.5 * size.x * size.y
+}
+
 /// Whether what is of service `a` connects to what is of `b`: the same service, or either of none.
 fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>) -> bool {
     a.is_none() || b.is_none() || a == b
@@ -496,6 +514,8 @@ impl Model {
     ///   join, named `name` and a number: a mitre between two of one profile meeting end to end at
     ///   an angle; a butt where it ends on the other's side (the other runs through), or where two
     ///   profiles meet end to end (the larger runs through). Members in one straight line get none.
+    ///   A block that is wider than it is high (a pile cap) stays whole: the beams that run into it
+    ///   or over it have it cut out of them.
     ///   Two elements of different services are not joined; a fitting takes its runs' service.
     ///   Only meetings that involve an element of `changed` are joined (all, when `None`), so a join
     ///   taken away stays away until one of its members changes.
@@ -511,6 +531,10 @@ impl Model {
             .filter_map(|e| match &e.shape {
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut && touched(c) => {
                     (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
+                }
+                // a beam that no longer runs into the block it stops at
+                Shape::Connection(c) if c.kind == ConnectionKind::Cut && touched(c) && self.member(c.primary).is_ok_and(|l| is_block(&l)) => {
+                    matches!(self.check_connection(c), Err(Refusal::NotTouching | Refusal::Missing)).then_some(e.id)
                 }
                 _ => None,
             })
@@ -590,6 +614,32 @@ impl Model {
                     if let Some(e) = other_end {
                         taken.insert((other, e));
                     }
+                }
+            }
+        }
+        // the beams that run into a block or over it: their concrete stops at its sides, their
+        // bars run on through it
+        for (block, cap) in linear.iter().filter(|(_, l)| is_block(l)) {
+            let own = of_change.as_ref().is_none_or(|ids| ids.contains(block));
+            let middle = (cap.start + cap.end) / 2.0;
+            let reach = outer_radius(cap) + (cap.end - cap.start).length() / 2.0;
+            for (k, (beam, l)) in linear.iter().enumerate() {
+                let run = l.end - l.start;
+                if !own && of_change.as_ref().is_some_and(|ids| !ids.contains(beam))
+                    || run.z.abs() > run.truncate().length()
+                    || paired.contains(&((*block).min(*beam), (*block).max(*beam)))
+                    || join::to_segment(middle, l.start, l.end) > reach + round(k)
+                    || !is_full(l)
+                    || self.get(*beam).is_none_or(|e| e.service.is_some())
+                {
+                    continue;
+                }
+                let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                let level = self.get(*beam).and_then(|e| e.level.clone());
+                let joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, *block, *beam)));
+                if let Ok(joint) = self.add(joint) {
+                    added.push(joint);
+                    paired.insert(((*block).min(*beam), (*block).max(*beam)));
                 }
             }
         }
@@ -1399,6 +1449,9 @@ const SHALLOW: f64 = 0.17;
 /// nearly so where one would be cut on the other's side. The rule table is the kind's (`LinearKind::join_rules`).
 fn auto_kind(me: (LinearKind, &LinearDef), other: (LinearKind, &LinearDef), other_end: Option<MemberEnd>) -> Option<ConnectionKind> {
     let ((kind, me), (other_kind, other)) = (me, other);
+    if other_end.is_none() && is_block(me) && !is_block(other) {
+        return None;
+    }
     let rules = kind.join_rules(other_kind);
     let role = kind.service_role();
     let like = me.profile == other.profile;
@@ -2031,6 +2084,32 @@ mod tests {
         assert_eq!(added.len(), 1, "the beams in one line get none");
         let j = &joints(&m)[0];
         assert_eq!((j.kind, j.primary, j.secondary), (ConnectionKind::Butt, column, b));
+    }
+
+    #[test]
+    fn a_pile_cap_stays_whole_and_the_beams_stop_at_its_sides() {
+        let mut m = Model::new(TileGrid::default());
+        let member = |a: DVec3, b: DVec3, width: f64, height: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width, height }, roll: 0.0, role: Default::default() });
+        let block = add(&mut m, member(DVec3::new(0.0, 0.0, -1.47), DVec3::new(0.0, 0.0, -0.27), 2.2, 2.2));
+        // one through it, one that ends in it beside its middle, and one that passes it
+        let through = add(&mut m, member(DVec3::new(-3.0, 0.0, -0.57), DVec3::new(3.0, 0.0, -0.57), 0.6, 0.6));
+        let into = add(&mut m, member(DVec3::new(0.6, 0.7, -0.57), DVec3::new(0.6, 4.0, -0.57), 0.6, 0.6));
+        let past = add(&mut m, member(DVec3::new(-3.0, 1.5, -0.57), DVec3::new(-1.2, 1.5, -0.57), 0.6, 0.6));
+        m.update_joins("Joint", None);
+        let volume = |m: &Model, id| m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        assert!((volume(&m, block) - 2.2 * 2.2 * 1.2).abs() < 1e-9, "{}", volume(&m, block));
+        assert!((volume(&m, through) - 0.36 * 3.8).abs() < 1e-9, "{}", volume(&m, through));
+        assert!((volume(&m, into) - 0.36 * 2.9).abs() < 1e-9, "{}", volume(&m, into));
+        assert!((volume(&m, past) - 0.36 * 1.8).abs() < 1e-9);
+        // the one that ends in it is joined to it as to any member it ends on
+        assert_eq!(joints(&m).iter().map(|c| (c.kind, c.primary, c.secondary)).collect::<Vec<_>>(), [(ConnectionKind::Butt, block, into), (ConnectionKind::Cut, block, through)]);
+        assert_eq!(m.update_joins("Joint", None), (Vec::new(), Vec::new()), "once");
+        // moved aside, the beams are whole again
+        let mut e = m.get(block).unwrap().clone();
+        e.shape = member(DVec3::new(20.0, 0.0, -1.47), DVec3::new(20.0, 0.0, -0.27), 2.2, 2.2);
+        m.replace(e).unwrap();
+        assert_eq!(m.update_joins("Joint", Some(&[block])).1.len(), 2);
+        assert!((volume(&m, through) - 0.36 * 6.0).abs() < 1e-9);
     }
 
     #[test]

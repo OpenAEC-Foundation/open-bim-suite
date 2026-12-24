@@ -299,6 +299,11 @@ fn said<'a>(doc: &Document, s: &'a Value) -> Cow<'a, Value> {
     if let Some(name) = of.and_then(|path| doc.view_name(path)).filter(|_| !s["text"].is_string()) {
         out["text"] = name.into();
     }
+    // a detail that is on a sheet is called with the number of that
+    let sheet = |path: &str| doc.sheets().iter().find(|sheet| sheet.views.iter().any(|v| v.plan == path)).map(|sheet| sheet.number.clone());
+    if let Some(number) = of.filter(|_| s["kind"] == "callout").and_then(sheet).filter(|n| !n.is_empty()) {
+        out["sheet"] = number.into();
+    }
     if let Some(view) = of.and_then(|path| doc.section(path)) {
         out["looks"] = serde_json::json!(view.axes().1);
     }
@@ -332,7 +337,8 @@ fn label(d: &mut Draw, s: &Value, name: &str, from: DVec2) {
     d.text(foot, name, set);
 }
 
-/// The frame round what a detail shows, with its name.
+/// The frame round what a detail shows, with its name; where the detail is on a sheet a ring beside
+/// it has its number over that of the sheet.
 fn callout(d: &mut Draw, s: &Value) {
     let (Some(a), Some(b)) = (point(&s["from"]), point(&s["to"])) else { return };
     let (lo, hi) = (a.min(b), a.max(b));
@@ -344,7 +350,26 @@ fn callout(d: &mut Draw, s: &Value) {
     }
     round.push(round[0]);
     d.path(&round, 0.35, BLACK);
-    label(d, s, s["text"].as_str().unwrap_or_default(), lo);
+    let name = s["text"].as_str().unwrap_or_default();
+    let Some(sheet) = s["sheet"].as_str() else { return label(d, s, name, lo) };
+    const RING: f64 = 5.0;
+    let away = point(&s["label"]).unwrap_or(DVec2::ZERO);
+    let way = if away.length() > 1e-6 { away.normalize() } else { DVec2::new(-1.0, -1.0).normalize() };
+    let at = lo + way * away.length().max(RING + 2.5) * d.mm;
+    // the frame's corner is round: the line starts on its bend
+    let bend = lo + r - (DVec2::ONE.normalize() * r);
+    let u = (bend - at).normalize_or_zero();
+    let ring = Draw::arc(at, RING * d.mm, 0.0, std::f64::consts::TAU, 32);
+    d.line(bend, at + u * RING * d.mm, 0.25, BLACK);
+    d.mask(&ring);
+    d.circle(at, RING * d.mm, 0.25, BLACK);
+    d.line(at - DVec2::X * RING * d.mm, at + DVec2::X * RING * d.mm, 0.25, BLACK);
+    // "Detail 1" is 1 in the ring
+    let short = name.split_whitespace().last().unwrap_or_default();
+    let fits = |words: &str, size: f64| size.min(8.0 / (words.chars().count().max(1) as f64 * 0.62));
+    let (upper, lower) = (fits(short, 3.0), fits(sheet, 2.5));
+    d.text(at + DVec2::Y * 1.0 * d.mm, short, Set { align: Align::Center, bold: true, ..Set::of(upper) });
+    d.text(at - DVec2::Y * (1.0 + lower * 0.75) * d.mm, sheet, Set { align: Align::Center, ..Set::of(lower) });
 }
 
 /// A height on an upright view: an open triangle with its point on it and what it is.
@@ -782,6 +807,20 @@ mod tests {
         };
         assert_eq!(runs(70.48), [6.18, 0.53, 8.0, 0.53, 8.0, 0.53, 8.0, 0.53, 6.18]);
         assert_eq!(runs(10.0), [10.0], "too short for a pattern");
+    }
+
+    #[test]
+    fn a_detail_frame_says_on_which_sheet_the_detail_is() {
+        let (mut doc, view) = plan(json!({"signs": []}));
+        let level = doc.levels()[0].path.clone();
+        let detail = doc.add_plan_of(&level, crate::document::PlanKind::Floor, "Detail 1").unwrap();
+        assert!(doc.set_view_presentation(&view, json!({"signs": [{"kind": "callout", "from": [0, 0], "to": [2, 2], "label": [-2.0, -4.0], "text": "1", "view": detail}]})));
+        let says = |doc: &Document| art(doc, &view, 100.0, &[]).into_iter().filter_map(|o| if let Op::Text(t) = o { Some(t.text) } else { None }).collect::<Vec<_>>();
+        assert_eq!(says(&doc), ["1"], "on no sheet yet");
+        let sheet = doc.add_sheet("Details");
+        doc.place_plan(&sheet, &detail).unwrap();
+        let number = doc.sheet(&sheet).unwrap().number.clone();
+        assert_eq!(says(&doc), ["1".to_string(), number]);
     }
 
     #[test]

@@ -313,7 +313,7 @@ impl Studio {
         // connection is one element, and what this lists are its kinds.
         let connection = || {
             let ids = vec![
-                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.walls-through",
+                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.join-again", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.walls-through",
                 "model.walls-mitre",
             ];
             (l.text("Verbinding", "Connection"), vec![RibbonPart::Menu(RibbonMenu { key: "connection", label: l.text("Verbinding ▾", "Connection ▾"), icon: "grid.end-couple", ids })])

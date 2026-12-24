@@ -659,8 +659,14 @@ pub impl App {
                     let mut each = stays.iter();
                     tags.retain(|_| each.next() == Some(&true));
                 }
+                let mut held = vec![false; tags.len()];
                 for (k,key) in bindings {
+                    let stood = tags[k].at;
                     super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
+                    held[k] = tags[k].at != stood;
+                }
+                if plan.kind == crate::document::PlanKind::Structural {
+                    super::structure::stand_free(&mut tags, &held, plan.scale);
                 }
                 // (from where the texts stand now that those dragged are where they were put)
                 span_lines.extend(leaders.into_iter().filter_map(|(k, to)| Some([to.to_array(), tags.get(k)?.at])));

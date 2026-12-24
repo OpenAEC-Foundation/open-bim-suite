@@ -581,6 +581,8 @@ pub enum Message {
     LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
+    /// Joins the selected members with what they meet, as when they are drawn now.
+    JoinAgain,
     /// Join the whole steel frame: the connection that fits wherever its steel members meet and
     /// none joins them yet (see `bim_core::frame_joints`).
     ConnectFrame,

@@ -595,7 +595,7 @@ pub fn tools() -> Vec<Value> {
             }), &[], false),
         tool("open_drawing", "The project's own drawings: without a name, lists its floor plans, sections and elevations, and sheets; with one, opens that drawing in its tab (exact name, else the first that contains it).",
             json!({ "name": { "type": "string" } }), &[], false),
-        tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them. With at or scale a view already on the sheet is moved or drawn at that scale instead.",
+        tool("place_view", "The Modeller: put a floor plan, a section or an elevation of the project on one of its sheets, in the middle of the paper, as dragging it there from the list of views does. Both by name (exact, else the first that contains it); open_drawing lists them. With at (the middle of what shows of the view, in mm from the lower left corner of the paper) or scale a view already on the sheet is moved or drawn at that scale instead.",
             json!({
                 "sheet": { "type": "string" }, "view": { "type": "string" },
                 "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The middle of the view, in millimetres from the lower left corner of the paper" },

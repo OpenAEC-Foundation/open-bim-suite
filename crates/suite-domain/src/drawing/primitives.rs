@@ -648,11 +648,21 @@ impl Drawing2d {
 
     /// Nothing drawn of the view since line `from` shows within this convex outline.
     fn mask(&mut self, points: Vec<[f64; 2]>, from: usize) {
-        let mut kept = Vec::with_capacity(self.lines.len() - from);
-        for line in self.lines.drain(from..) {
-            kept.extend(crate::signs::outside(line.a, line.b, &points).into_iter().map(|(a, b)| Line2d { a, b, ..line.clone() }));
+        let (lo, hi) = points.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+        let clear = |l: &Line2d| (0..2).any(|i| l.a[i].max(l.b[i]) < lo[i] || l.a[i].min(l.b[i]) > hi[i]);
+        let (mut more, mut gone) = (Vec::new(), Vec::new());
+        for (k, line) in self.lines.iter_mut().enumerate().skip(from).filter(|(_, l)| !clear(l)) {
+            let mut pieces = crate::signs::outside(line.a, line.b, &points).into_iter();
+            match pieces.next() {
+                Some((a, b)) => (line.a, line.b) = (a, b),
+                None => gone.push(k),
+            }
+            more.extend(pieces.map(|(a, b)| Line2d { a, b, ..line.clone() }));
         }
-        self.lines.extend(kept);
+        for k in gone.into_iter().rev() {
+            self.lines.remove(k);
+        }
+        self.lines.extend(more);
         self.polygons.push(Polygon2d { points, color: [255; 3] });
     }
 
@@ -672,6 +682,14 @@ impl Drawing2d {
         }
         for behind in self.dimensions[dims..].iter().filter_map(Dim2d::behind).collect::<Vec<_>>() {
             self.mask(behind, from);
+        }
+        if doc.clears_texts(view) {
+            let room = doc.marks_crop(view);
+            for n in doc.view_notes(view).unwrap_or(&[]).iter().chain(doc.view_tags(view)).filter(|n| !n.level && crop_segment(n.at, n.at, room).is_some()) {
+                for corners in n.rooms(n.size * scale) {
+                    self.mask(corners.map(|[x, y]| to([n.at[0] + x, n.at[1] + y])).to_vec(), from);
+                }
+            }
         }
     }
 
@@ -883,8 +901,9 @@ pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64;
 pub const DRAWING_WORDS: [&str; 4] = ["Wapeningstekening", "Reinforcement drawing", "Elementtekening", "Element drawing"];
 
 /// The same, each with the place of its section among the document's sections. A plan shows all
-/// but those of one element's or one assembly's own drawing, unless it names the ones it shows
-/// (`section_marks` in its presentation); an elevation those it names.
+/// but those of one element's or one assembly's own drawing and the details of a section, which the
+/// section's own frame points at, unless it names the ones it shows (`section_marks` in its
+/// presentation); an elevation those it names.
 pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f64; 2], [f64; 2])> {
     if let Some(view) = doc.section(path) {
         return elevation_section_marks(doc, view);
@@ -895,7 +914,11 @@ pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f6
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null() && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
+    // a detail stands on the very line of the section it is of: marked too, their letters would
+    // stand on each other
+    let framed: Vec<(&str, _)> = doc.sections().iter().flat_map(|of| doc.view_signs(&of.path).iter().filter(|s| s["kind"] == "callout").filter_map(|s| Some((s["view"].as_str()?, (of.from, of.to))))).collect();
+    let detail = |s: &crate::document::SectionView| framed.iter().any(|(path, line)| *path == s.path && *line == (s.from, s.to));
+    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null() && !detail(s) && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }
@@ -1460,6 +1483,41 @@ mod tests {
         let (label,a,b) = &marks[0];
         assert_eq!(label,"A");
         assert!((a[1]).abs() < 1e-9 && (b[1]-5.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_lines_of_a_structural_plan_leave_room_for_its_texts() {
+        let mut doc = Document::default();
+        doc.add_level("Begane grond", 0.0).unwrap();
+        let level = doc.levels()[0].path.clone();
+        for (kind, pieces) in [(crate::document::PlanKind::Structural, 2), (crate::document::PlanKind::Floor, 1)] {
+            let plan = doc.add_plan_of(&level, kind, &format!("{kind:?}")).unwrap();
+            doc.set_view_scale(&plan, 100.0);
+            assert!(doc.add_note(&plan, [5.0, 0.0], "400×600"));
+            // a beam's side through the text, and one clear of it
+            let cut = Cut { segments: vec![[[0.0, 0.1], [10.0, 0.1]], [[0.0, 2.0], [10.0, 2.0]]], ..Cut::default() };
+            let d = view_drawing(&doc, &plan, &cut, &Rules::default()).unwrap();
+            let on = |y: f64| d.lines.iter().filter(|l| l.pen == Pen::Cut && (l.a[1] - y).abs() < 1e-6).collect::<Vec<_>>();
+            assert_eq!((on(0.1).len(), on(2.0).len()), (pieces, 1), "{kind:?}");
+            let drawn: f64 = on(0.1).iter().map(|l| (l.b[0] - l.a[0]).abs()).sum();
+            // seven letters of 250 mm high at this scale
+            assert!(if pieces == 2 { (8.5..9.2).contains(&drawn) } else { (drawn - 10.0).abs() < 1e-6 }, "{drawn}");
+        }
+    }
+
+    #[test]
+    fn a_detail_of_a_section_is_not_marked_on_a_plan_as_well() {
+        let (mut doc, path) = plan();
+        let section = doc.add_section("Section A", [2., -20.], [2., 30.], 10.).unwrap();
+        let detail = doc.add_detail(&section, "Detail 1", ([0., 0.], [2., 2.]), 10.).unwrap();
+        let said = |doc: &Document| plan_sections(doc, &path).into_iter().map(|(mark, ..)| mark).collect::<Vec<_>>();
+        assert_eq!(said(&doc).len(), 2, "no frame says where it is");
+        assert!(doc.set_view_presentation(&section, serde_json::json!({"signs": [{"kind": "callout", "from": [0, 0], "to": [2, 2], "text": "1", "view": detail}]})));
+        assert_eq!(said(&doc), ["A"]);
+        // named by the plan it is marked all the same
+        assert!(doc.set_view_presentation(&path, serde_json::json!({"section_marks": [detail]})));
+        assert_eq!(said(&doc).len(), 1);
+        assert_ne!(said(&doc), ["A"]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::app::kinds::library::materials::MaterialMessage;
 use crate::app::kinds::modeller::base::Step;
 use crate::app::kinds::library::profiles::ProfileMessage;
 use crate::app::kinds::library::standards::{Field, Setting, StandardMessage};
-use crate::app::{App, Message};
+use crate::app::{App, Message, ViewField};
 use bim_library::Lang;
 use std::sync::Arc;
 
@@ -21,6 +21,8 @@ use std::sync::Arc;
 /// a slider at every move: what is typed or dragged there in one go is one step to take back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Typing {
+    /// The scale, the cut or the depth typed for a view (its path).
+    View(String, ViewField),
     /// The address of the project.
     ProjectAddress,
     /// The classes typed for a rule (its key) of a view template (its key).
@@ -137,6 +139,7 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::ViewField(field @ (ViewField::Scale | ViewField::Cut | ViewField::Depth), _) => Some(Typing::View(self.properties_view()?, *field)),
             Message::ViewLook(view, field, _) => Some(Typing::Look(view.to_string(), field.clone())),
             Message::DimensionSize(size, _) => Some(Typing::DimensionSize(*size)),
             Message::FigureShift(view, k, figure, _) => Some(Typing::Figure(view.to_string(), *k, *figure)),
@@ -471,7 +474,14 @@ impl App {
         }
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
+            let ranges = |app: &Self| app.document.plans().iter().map(|p| (p.path.clone(), p.cut, p.depth)).collect::<Vec<_>>();
+            let before = ranges(self);
             self.document.set_drawn(&step.drawn);
+            self.view_typing = None;
+            // a plan cut at another height shows another part of the model
+            for (path, ..) in ranges(self).into_iter().filter(|now| !before.contains(now)) {
+                self.view_changed(&path);
+            }
             self.mark_pick = None;
             self.more_marks.clear();
             self.boxed_marks.clear();

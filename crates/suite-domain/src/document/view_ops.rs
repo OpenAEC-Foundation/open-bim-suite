@@ -632,6 +632,12 @@ impl Document {
     }
 
     /// Store drawing overrides alongside the existing crop, symbols and source metadata.
+    /// Whether the lines of view `path` leave room for the texts on it: on a structural plan, where
+    /// nearly every text stands on beams and grid lines.
+    pub fn clears_texts(&self, path: &str) -> bool {
+        self.plan(path).is_some_and(|p| p.kind == super::PlanKind::Structural && !p.presentation["schedule"].is_object() && !p.presentation["legend"].is_object())
+    }
+
     pub fn set_view_presentation(&mut self, path: &str, value: Value) -> bool {
         let target = if let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) {
             &mut plan.presentation

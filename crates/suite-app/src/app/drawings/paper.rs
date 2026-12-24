@@ -285,7 +285,7 @@ impl App {
     }
 
     /// The offset of a cropped drawing's visible centre from its placement anchor, in model metres.
-    pub(crate) fn crop_offset(&self, path: &str) -> [f64; 2] {
+    pub fn crop_offset(&self, path: &str) -> [f64; 2] {
         let Some((_, Some((lo, hi)))) = self.document.view_marks(path) else { return [0.0; 2] };
         let bounds = self.cuts.get(path).and_then(|c| c.extent);
         let origin = self.document.view_origin(path).or_else(|| bounds.map(|(a, b)| [(a[0] + b[0]) as f64 / 2.0, (a[1] + b[1]) as f64 / 2.0])).unwrap_or_default();
@@ -298,7 +298,19 @@ impl App {
         let delta = self.crop_offset(path);
         let scale = self.document.sheet(sheet)?.views[index].scale;
         self.document.put_placed(sheet, index, [centre[0] - delta[0] / scale, centre[1] - delta[1] / scale]);
+        // its name goes under the dimension lines that run below it, as when the sheet is arranged
+        self.drop_title(sheet, index);
         Some(index)
+    }
+
+    /// Puts the name of placed view `index` under all that stands around the view. A caption with
+    /// a place of its own stays there.
+    fn drop_title(&mut self, sheet: &str, index: usize) {
+        let Some(view) = self.document.sheet(sheet).and_then(|s| s.views.get(index)).cloned() else { return };
+        if self.document.placed_title_words(&view).1.is_none() {
+            let item = self.layout_items(std::slice::from_ref(&view.plan)).remove(0);
+            self.document.move_placed_title(sheet, index, [0.0, -item.name_drop(view.scale)]);
+        }
     }
 
     /// Rescaling keeps the visible centre fixed, including crops far from their model origin.
@@ -307,9 +319,15 @@ impl App {
         let delta = self.crop_offset(&view.plan);
         let at = view.at;
         let old = view.scale;
+        let (path, offset) = (view.plan.clone(), view.title_offset);
+        // a name nobody moved keeps under what stands around the view
+        let untouched = (offset[1] + self.layout_items(std::slice::from_ref(&path))[0].name_drop(old)).abs() < 1e-6 && offset[0] == 0.0;
         if self.document.set_scale(sheet, index, scale) {
             let factor = 1.0 / old - 1.0 / scale;
             self.document.put_placed(sheet, index, [at[0] + delta[0] * factor, at[1] + delta[1] * factor]);
+            if untouched {
+                self.drop_title(sheet, index);
+            }
             self.follow_sheet_scale(sheet);
         }
     }
@@ -744,6 +762,7 @@ impl App {
                     schedule: self.document.view_presentation(&v.plan)["schedule"].is_object(),
                     shapes: self.document.view_shapes(&v.plan).to_vec(),
                     is_plan: self.document.plan(&v.plan).is_some(),
+                    clears_texts: self.document.clears_texts(&v.plan),
                     sections: crate::drawing2d::plan_sections(&self.document, &v.plan),
                     rules: self.view_rules_at(&v.plan, v.scale),
                 }
@@ -1163,6 +1182,8 @@ pub struct Placed {
     pub art: Vec<crate::signs::Op>,
     /// A floor plan (sections are drawn on these), not a section or elevation.
     pub is_plan: bool,
+    /// Whether what is drawn leaves room for its texts.
+    pub clears_texts: bool,
     pub frame: bool,
     pub caption: bool,
     pub title: Option<([f64; 2], crate::document::Note)>,
@@ -1955,6 +1976,9 @@ impl canvas::Program<Message> for PaperDrawing {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }
                 let picked = self.pick == Some(SheetPick::Note(i, k));
                 let at = fit.point(self.to_paper(i, note.at));
+                if placed.clears_texts {
+                    crate::app::marks::clear_behind(&mut frame, at, note, Self::note_size(&fit, note), paper);
+                }
                 let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { p.accent } else { ink }) } else { at };
                 crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { p.accent } else { ink }, note.angle as f32);
                 if let Some(b) = self.note_box(&fit, i, k).filter(|_| picked) {

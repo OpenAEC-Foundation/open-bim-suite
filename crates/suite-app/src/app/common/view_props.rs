@@ -38,6 +38,8 @@ pub enum ViewField {
     WallNames,
     /// Whether a structural plan writes the same label everywhere (nothing), or `once` to an area.
     LabelRepeat,
+    /// The view whose looks this one takes over (its path): nothing that stays, a thing to do.
+    Like,
     /// How high a table may be (millimetres on paper); its other rows stand beside it (empty: all
     /// under each other).
     TableHigh,
@@ -75,6 +77,7 @@ impl App {
             ViewField::FloorNames => self.document.view_presentation(path)["floor_names"].as_str().unwrap_or_default().to_string(),
             ViewField::WallNames => self.document.view_presentation(path)["wall_names"].as_str().unwrap_or_default().to_string(),
             ViewField::LabelRepeat => self.document.view_presentation(path)["label_repeat"].as_str().unwrap_or_default().to_string(),
+            ViewField::Like => String::new(),
             ViewField::TableHigh => self.document.view_presentation(path)["table_high"].as_str().unwrap_or_default().to_string(),
             ViewField::Depth => {
                 let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
@@ -120,6 +123,7 @@ impl App {
                 }
                 return;
             }
+            ViewField::Like => return self.look_like(&path, &typed),
             ViewField::TableHigh => {
                 self.present(&path, "table_high", typed.into());
                 return self.tag_plans();
@@ -145,12 +149,38 @@ impl App {
                 }
                 false
             }
-            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames | ViewField::WallNames | ViewField::LabelRepeat | ViewField::TableHigh => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames | ViewField::WallNames | ViewField::LabelRepeat | ViewField::Like | ViewField::TableHigh => false,
         };
         if drawn_again {
             self.view_changed(&path);
         }
         self.view_typing = Some((path, field, typed));
+    }
+
+    /// The floor plans that view `path` can take its looks from: the others of its kind that show
+    /// a floor.
+    pub fn plans_like(&self, path: &str) -> Vec<&crate::document::PlanView> {
+        let Some(plan) = self.document.plan(path) else { return Vec::new() };
+        let table = |p: &crate::document::PlanView| p.presentation["schedule"].is_object() || p.presentation["legend"].is_object();
+        self.document.plans().iter().filter(|p| p.path != path && p.kind == plan.kind && !table(p)).collect()
+    }
+
+    /// Has floor plan `path` look as plan `from` does: its scale, the height it is cut at and how
+    /// deep it looks, and what it says of floors, members and walls. What stands on it stays.
+    fn look_like(&mut self, path: &str, from: &str) {
+        const KEYS: [&str; 10] = ["member_names", "floor_names", "wall_names", "label_repeat", "bar_look", "bar_colours", "drawingStyle", "grids", "section_marks", "sheet_frame"];
+        let Some((cut, depth, scale, all)) = self.plans_like(path).into_iter().find(|p| p.path == from).map(|p| (p.cut, p.depth, p.scale, p.presentation.clone())) else { return };
+        for key in KEYS {
+            if self.document.view_presentation(path)[key] != all[key] {
+                self.present(path, key, all[key].clone());
+            }
+        }
+        self.document.set_cut(path, cut);
+        self.document.set_view_depth(path, depth);
+        self.document.set_view_scale(path, scale);
+        self.view_typing = None;
+        self.view_changed(path);
+        self.tag_plans();
     }
 
     /// A view's heights or depth changed: its drawing is cut again where it was cut, its tab's

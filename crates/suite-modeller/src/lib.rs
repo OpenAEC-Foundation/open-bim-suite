@@ -1333,6 +1333,30 @@ pub impl App {
         }
     }
 
+    /// Joins the selected members with all they meet, as when they are drawn now: also where a
+    /// join was taken away, and a pile cap that a beam sawed off is whole again.
+    fn join_again(&mut self) {
+        let ids: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).collect();
+        if ids.is_empty() {
+            self.modeller.refusal = Some(Refusal::NotLinear);
+            return;
+        }
+        let block = |id: ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if bim_core::is_block(l)));
+        let sawed: Vec<ElementId> = self
+            .modeller
+            .model
+            .iter()
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && c.members().any(|m| ids.contains(&m)) && block(c.secondary) && !block(c.primary)))
+            .map(|e| e.id)
+            .collect();
+        for id in sawed {
+            self.modeller.model.remove(id);
+        }
+        self.modeller.refusal = None;
+        self.joins_follow(&ids);
+        self.show_modelled();
+    }
+
     /// Removes the modelled elements selected (and the connections that join them). False when
     /// none was selected.
     fn delete_modelled(&mut self) -> bool {

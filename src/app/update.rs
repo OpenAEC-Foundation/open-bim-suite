@@ -252,6 +252,7 @@ pub impl App {
             Message::Explorer(message) => self.explorer_message(message),
             Message::Top(message) => self.top_message(message),
             Message::Connect(kind, name) => self.connect_selected(kind, name),
+            Message::JoinAgain => self.join_again(),
             Message::ConnectFrame => self.connect_frame(),
             Message::Connector(m) => self.connector_message(m),
             Message::Transform(kind) => self.begin_transform(kind),
@@ -663,7 +664,10 @@ pub impl App {
             Message::PileLegendField(path, field, value) => {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
-            Message::ViewFieldDone => self.view_typing = None,
+            Message::ViewFieldDone => {
+                self.view_typing = None;
+                self.end_typing();
+            }
             Message::ViewDiscipline(value) => {
                 if let Some(path) = self.properties_view() {
                     if self.document.set_view_discipline(&path, value) {

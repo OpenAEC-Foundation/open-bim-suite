@@ -365,6 +365,13 @@ pub impl App {
                 .push(row(l.text("Niveau", "Level"), level))
                 .push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut))
                 .push(field(l.text("Kijkdiepte (m)", "View depth (m)"), ViewField::Depth));
+            // another plan of the kind that looks as this one should
+            let like: Vec<Choice> = self.plans_like(&path).into_iter().map(|v| Choice { key: v.path.clone(), label: v.name.clone() }).collect();
+            if !like.is_empty() && !plan.presentation["schedule"].is_object() {
+                let label = l.text("Opmaak overnemen van", "Take looks from");
+                let picked = openaec_ui::design::a11y::menu::pick_list(like, None::<Choice>, |c: Choice| Message::ViewField(ViewField::Like, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, label, picked.into()));
+            }
             if plan.presentation["schedule"].is_object() {
                 rows = rows.push(field(l.text("Kolomhoogte [mm op papier]", "Column height [mm on paper]"), ViewField::TableHigh));
             }

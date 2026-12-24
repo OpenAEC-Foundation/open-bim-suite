@@ -340,6 +340,53 @@ fn floor_name(e: &bim_core::Element, s: &bim_core::SystemDef, name: &str, top_wo
     said.join("\n")
 }
 
+/// Moves the labels of one line among `notes` that fall on another of them a line up or down, till
+/// they stand free; one for which there is no such place, or that is `held` (put there by hand),
+/// stays. `scale`: the plan's (1 to this).
+pub(crate) fn stand_free(notes: &mut [Note], held: &[bool], scale: f64) {
+    // in lines from where it was, the nearest first
+    const TRIES: [f64; 5] = [0.0, -1.0, 1.0, -2.0, 2.0];
+    const LINE: f64 = 1.3;
+    type Room = [DVec2; 4];
+    let rooms = |note: &Note, at: DVec2| -> Vec<Room> { note.rooms(note.size * scale).into_iter().map(|c| c.map(|p| at + DVec2::from(p))).collect() };
+    // two rooms lie clear of each other when a side of one of them parts them
+    let parted = |a: &Room, b: &Room| [(a, b), (b, a)].into_iter().any(|(a, b)| (0..4).any(|k| {
+        let (from, way) = (a[k], a[(k + 1) % 4] - a[k]);
+        b.iter().all(|p| way.perp_dot(*p - from) <= 1e-9)
+    }));
+    let still = |k: usize, note: &Note| held.get(k).copied().unwrap_or(false) || note.text.lines().count() > 1;
+    let mut taken: Vec<Room> = notes.iter().enumerate().filter(|(k, n)| still(*k, n)).flat_map(|(_, n)| rooms(n, n.at.into())).collect();
+    for (k, note) in notes.iter_mut().enumerate() {
+        if still(k, note) {
+            continue;
+        }
+        let up = DVec2::from_angle(note.angle).perp() * LINE * note.size * scale;
+        let at = DVec2::from(note.at);
+        let free = TRIES.into_iter().map(|by| at + up * by).find(|at| rooms(note, *at).iter().all(|r| taken.iter().all(|t| parted(r, t))));
+        note.at = free.unwrap_or(at).to_array();
+        taken.extend(rooms(note, note.at.into()));
+    }
+}
+
+#[cfg(test)]
+mod free_tests {
+    use super::*;
+
+    #[test]
+    fn labels_that_fall_on_one_another_stand_apart() {
+        let label = |at: [f64; 2], text: &str| Note { at, text: text.into(), size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, level: false, face: Default::default(), ty: None };
+        let made = |held: &[bool]| {
+            let mut notes = vec![label([0.0, 0.0], "200×250"), label([0.3, 0.05], "500×1030"), label([0.2, 0.0], "200×200"), label([9.0, 0.0], "200×250")];
+            stand_free(&mut notes, held, 100.0);
+            notes.iter().map(|n| [(n.at[0] * 1000.0).round() as i64, (n.at[1] * 1000.0).round() as i64]).collect::<Vec<_>>()
+        };
+        // the first stays, the second goes a line down, the third a line up, the far one stays
+        assert_eq!(made(&[]), [[0, 0], [300, -275], [200, 325], [9000, 0]]);
+        // one put there by hand stays, and the others make room for it
+        assert_eq!(made(&[false, true])[1], [300, 50]);
+    }
+}
+
 /// Which of the labels `notes` of a plan stay when what is written the same is said once to an
 /// area: of those with one text the one nearest their middle, and none of the others within its
 /// `room` (metres; a label without one always stays), then the next.

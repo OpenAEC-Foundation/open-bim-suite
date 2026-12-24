@@ -215,6 +215,86 @@ fn a_structural_plan_may_say_the_same_once_to_an_area() {
 }
 
 #[test]
+fn a_structural_plan_is_measured_along_its_cores() {
+    use bim_core::element::{PlanarDef, PlanarForm};
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2.unwrap();
+    // a core of 6.2 x 3.2 m, and a column far off
+    for (start, end) in [((0.0, 0.0), (6.0, 0.0)), ((6.0, 0.0), (6.0, 3.0)), ((6.0, 3.0), (0.0, 3.0)), ((0.0, 3.0), (0.0, 0.0)), ((2.0, 0.0), (2.0, 3.0))] {
+        let wall = PlanarDef { form: PlanarForm::Wall { start: start.into(), end: end.into(), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+        app.add_element("Wall", Some(level.clone()), Shape::Planar(wall)).unwrap();
+    }
+    let column = Shape::Linear(LinearDef { start: DVec3::new(30.0, 20.0, 0.0), end: DVec3::new(30.0, 20.0, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() });
+    app.add_element("Column", Some(level.clone()), column).unwrap();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Structural, "structure"));
+    let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let _ = app.update(Message::StandardDimensions(plan.as_str().into()));
+    let made = |app: &App| -> Vec<Vec<i64>> {
+        app.document.plan(&plan).unwrap().dimensions.iter().map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect()).collect()
+    };
+    let all = made(&app);
+    assert!([vec![200, 1800, 200, 3800, 200], vec![200, 2800, 200]].iter().all(|row| all.iter().any(|m| m == row || m.iter().rev().eq(row))), "{all:?}");
+    let _ = app.update(Message::StandardDimensions(plan.as_str().into()));
+    assert_eq!(made(&app), all, "not twice");
+    let _ = app.update(Message::Undo);
+    assert!(made(&app).is_empty(), "one step back");
+}
+
+#[test]
+fn a_plan_takes_over_the_looks_of_another_in_one_step() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2.unwrap();
+    let structural = |app: &App| app.document.plans().iter().filter(|p| p.kind == crate::document::PlanKind::Structural).map(|p| p.path.clone()).collect::<Vec<_>>();
+    for name in ["first", "second"] {
+        let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Structural, name));
+    }
+    let [first, second] = <[String; 2]>::try_from(structural(&app)).unwrap();
+    let _ = app.update(Message::OpenPlan(first.as_str().into()));
+    for (field, typed) in [(ViewField::Scale, "200"), (ViewField::Cut, "1.4"), (ViewField::FloorNames, "span"), (ViewField::MemberNames, "size"), (ViewField::LabelRepeat, "once")] {
+        let _ = app.update(Message::ViewField(field, typed.into()));
+    }
+    let _ = app.update(Message::OpenPlan(second.as_str().into()));
+    assert_eq!(app.plans_like(&second).iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), [first.as_str()], "of its kind alone");
+    let _ = app.update(Message::ViewFieldDone);
+    let was = app.document.plan(&second).map(|p| (p.scale, p.cut, p.depth)).unwrap();
+    let _ = app.update(Message::ViewField(ViewField::Like, first.clone()));
+    let looks = |app: &App| {
+        let plan = app.document.plan(&second).unwrap();
+        let said = |key: &str| plan.presentation[key].as_str().unwrap_or_default().to_string();
+        (plan.scale, plan.cut, said("floor_names"), said("member_names"), said("label_repeat"))
+    };
+    assert_eq!(looks(&app), (200.0, 1.4, "span".into(), "size".into(), "once".into()));
+    let _ = app.update(Message::Undo);
+    let back = looks(&app);
+    assert!(back.0 != 200.0 && back.2.is_empty() && back.3.is_empty() && back.4.is_empty(), "one step back: {back:?}");
+    assert_eq!(app.document.plan(&second).map(|p| (p.scale, p.cut, p.depth)), Some(was), "cut where it was");
+}
+
+#[test]
+fn a_cut_height_typed_is_one_step_to_take_back() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2.unwrap();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Structural, "structure"));
+    let plan = app.document.plans().last().unwrap().path.clone();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let cut = |app: &App| app.document.plan(&plan).unwrap().cut;
+    let was = cut(&app);
+    for typed in ["2", "2.", "2.5"] {
+        let _ = app.update(Message::ViewField(ViewField::Cut, typed.into()));
+    }
+    assert_eq!(cut(&app), 2.5);
+    let _ = app.update(Message::Undo);
+    assert_eq!(cut(&app), was);
+    assert_eq!(app.view_field_text(&plan, ViewField::Cut), format!("{was:.3}"), "the field says so");
+    let _ = app.update(Message::Redo);
+    assert_eq!(cut(&app), 2.5);
+}
+
+#[test]
 fn a_structural_plan_may_say_what_its_walls_are_and_how_thick() {
     use bim_core::element::{BuildUpDef, PlanarDef, PlanarForm};
     let mut app = modelling();

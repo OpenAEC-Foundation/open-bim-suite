@@ -80,12 +80,11 @@ pub(crate) fn shown_cover(e: &Element) -> bim_core::reinforcement::Cover {
 /// block standing up that is longer than it is high.
 fn basket_of(member: &bim_core::element::LinearDef) -> Option<bim_core::reinforcement::Reinforcement> {
     use bim_core::reinforcement::{Bars, Reinforcement};
-    let up = member.end - member.start;
-    let section = member.profile.profile().ok()?;
-    let size = section.outer().iter().fold(glam::DVec2::NEG_INFINITY, |a, p| a.max(*p)) - section.outer().iter().fold(glam::DVec2::INFINITY, |a, p| a.min(*p));
-    if up.truncate().length() > 1e-6 || size.max_element() <= up.length() {
+    if !bim_core::is_block(member) {
         return None;
     }
+    let section = member.profile.profile().ok()?;
+    let size = section.outer().iter().fold(glam::DVec2::NEG_INFINITY, |a, p| a.max(*p)) - section.outer().iter().fold(glam::DVec2::INFINITY, |a, p| a.min(*p));
     let every = |over: f64| ((over - 0.16) / 0.15 + 1e-9).floor() as u32 + 1;
     Some(Reinforcement {
         cover: 0.05,
