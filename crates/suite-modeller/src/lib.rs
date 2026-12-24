@@ -1912,7 +1912,8 @@ fn make_missing(model: &bim_core::Model, levels: &[(String, String)], library: &
     shown.extend(made.into_iter().flatten());
 }
 
-/// The members whose linear type has another code in `now` than it had in `before`; `None` when
+/// The members whose linear type has another code or says another thing for a delivery in `now`
+/// than it had in `before`; `None` when
 /// the libraries differ in more than their linear types.
 fn recoded_members(model: &bim_core::Model, before: &bim_library::Library, now: &bim_library::Library) -> Option<Vec<ElementId>> {
     let but_for = bim_library::Library { linear_types: now.linear_types.clone(), ..before.clone() };
@@ -1922,7 +1923,7 @@ fn recoded_members(model: &bim_core::Model, before: &bim_library::Library, now: 
     let mut same: std::collections::HashMap<String, bool> = Default::default();
     let changed = |e: &&Element| match &e.shape {
         Shape::Linear(l) => !*same.entry(l.profile.name()).or_insert_with(|| {
-            let of = |library| linear_type_of(e, library).map(|t| (t.nlsfb(), t.material.clone()));
+            let of = |library| linear_type_of(e, library).map(|t| (t.nlsfb(), t.material.clone(), t.delivery_properties()));
             of(before) == of(now)
         }),
         _ => false,
@@ -2261,6 +2262,44 @@ fn nlsfb_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim
     }
 }
 
+/// The strength class of an element: its own, else those of the materials its type is made of,
+/// each once, in the order of its layers. None where no material names one.
+pub(crate) fn grade_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Option<String> {
+    if let Some(grade) = e.grade.as_ref().filter(|grade| !grade.trim().is_empty()) {
+        return Some(grade.clone());
+    }
+    let materials: Vec<&str> = match &e.shape {
+        Shape::Planar(p) => p.build_up.as_ref()?.layers.iter().map(|l| l.material.as_str()).collect(),
+        Shape::Linear(_) => vec![linear?.material.as_str()],
+        _ => return None,
+    };
+    let mut grades: Vec<&str> = Vec::new();
+    for grade in materials.into_iter().filter_map(|key| library.material(key)?.grade.as_deref()).map(str::trim) {
+        if !grade.is_empty() && !grades.contains(&grade) {
+            grades.push(grade);
+        }
+    }
+    (!grades.is_empty()).then(|| grades.join(", "))
+}
+
+/// Whether an element is external and its fire rating, by the names IFC has for them, as its
+/// type in the library says; nothing for an element without a type of the library, or of a kind
+/// IFC has no such property for (a pile, a run of the services). A fire rating nobody filled in
+/// is left out. Whether it bears is not among them: that is told of a system alone, as it says
+/// what a structural plan draws.
+fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Vec<(&'static str, String)> {
+    use bim_library::profile::LinearRole as Role;
+    let asked = match &e.shape {
+        Shape::Planar(p) => p.build_up.as_ref().and_then(|b| library.buildup(&b.id)).map(|b| b.delivery_properties(&library.materials)),
+        Shape::Linear(_) => linear.filter(|t| matches!(t.role, Role::Column | Role::Beam | Role::Member | Role::Mullion)).map(|t| t.delivery_properties()),
+        Shape::System(s) => s.system_type.as_ref().and_then(|t| library.system_type(&t.id)).map(|t| t.delivery_properties()),
+        Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
+        _ => None,
+    };
+    let said = |value: serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, said(value))).collect()
+}
+
 /// The properties of an element as its pane shows them, from the model as it is now.
 pub(crate) fn told(model: &bim_core::Model, e: &Element, level: Option<&str>, library: &bim_library::Library) -> Vec<(String, String)> {
     let parts = model.evaluate(e.id).unwrap_or_default();
@@ -2325,9 +2364,6 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         }
         Shape::Linear(l) => {
             put("Profile", l.profile.name());
-            if let Some(grade) = &e.grade {
-                put("Grade", grade.clone());
-            }
             let span = l.end.distance(l.start);
             put("Length", m(e.hairpin_leg().map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
             if let Some(r) = &e.reinforcement {
@@ -2412,6 +2448,13 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
             put("Primary", c.primary.0.to_string());
             put("Secondary", c.secondary.0.to_string());
         }
+    }
+    if let Some(grade) = grade_of(e, linear, library) {
+        put("Grade", grade);
+    }
+    // what a delivery asks of it, as its type in the library says
+    for (key, value) in delivery_of(e, linear, library) {
+        put(key, value);
     }
     // its NL-SfB code: that of its type in the library, else the rule's for what it is
     if let Some(code) = nlsfb_of(e, linear, library) {

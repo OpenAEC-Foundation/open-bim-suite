@@ -337,7 +337,8 @@ pub enum LibraryMessage {
     /// Give the selected modelled systems this system type (its id).
     AssignSystem(String),
     Import,
-    /// Add the types of the INB template to the project's library.
+    /// Add the types of the Dutch library to the project's: those of the INB template, the
+    /// materials beside them and the usual layered build-ups.
     AddInb,
     /// The name and bytes of the library file picked.
     Imported(Option<(String, Vec<u8>)>),
