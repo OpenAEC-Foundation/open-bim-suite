@@ -238,6 +238,19 @@ pub fn required(id: &str) -> Vec<String> {
     found.and_then(|c| c["inputSchema"]["required"].as_array()).into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect()
 }
 
+/// What is wrong with the parameters `args` of command `plain`, called `id` by who asked: one it
+/// does not know is refused with those it takes. Left unsaid it would answer something else than
+/// was asked: a search with a misspelt condition gives everything.
+fn refused(plain: &str, id: &str, args: &Value) -> Option<String> {
+    static TAKES: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>> = std::sync::OnceLock::new();
+    let takes = TAKES.get_or_init(|| {
+        let names = |t: &Value| t["inputSchema"]["properties"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
+        tools().iter().chain(&command_tools()).filter_map(|t| Some((t["name"].as_str()?.to_string(), names(t)))).collect()
+    }).get(plain)?;
+    let unknown = args.as_object()?.keys().find(|k| !takes.contains(k))?;
+    Some(if takes.is_empty() { format!("unknown parameter {unknown}; {id} takes none") } else { format!("unknown parameter {unknown}; {id} takes {}", takes.join(", ")) })
+}
+
 /// Whether there is a command of this name.
 pub fn is_command(id: &str) -> bool {
     if id.starts_with("model.") { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
@@ -407,6 +420,16 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
     // a name that is none is found before anything runs
     if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| !models(c) && plain_command(&id(c)).is_none()) {
         return json!({ "error": format!("command {}: there is no command {}; search for it first. Nothing was run", k + 1, id(c)) });
+    }
+    // nor is one with a parameter its command does not know (the model commands say so themselves)
+    let wrong = |c: &Value| -> Option<String> {
+        if let Some(other) = c.as_object().and_then(|c| c.keys().find(|k| !["id", "params", "as"].contains(&k.as_str()))) {
+            return Some(format!("unknown field {other}; a command is {{\"id\": ..., \"params\": {{...}}, \"as\": ...}}"));
+        }
+        if models(c) { None } else { refused(&plain_command(&id(c))?, &id(c), &c["params"]) }
+    };
+    if let Some((k, why)) = list.iter().enumerate().find_map(|(k, c)| Some((k, wrong(c)?))) {
+        return json!({ "error": format!("command {} ({}): {why}. Nothing was run", k + 1, id(&list[k])) });
     }
     let dry = args["dry"] == true;
     if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| dry && !models(c)) {
@@ -618,7 +641,9 @@ pub fn tools() -> Vec<Value> {
                 "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden"] },
                 "model_origins": { "type": "boolean" }, "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
                 "gizmo": { "type": "boolean" }, "gizmo_parts": { "type": "object", "properties": { "arrows": { "type": "boolean" }, "square": { "type": "boolean" }, "ring_x": { "type": "boolean" }, "ring_y": { "type": "boolean" }, "ring_z": { "type": "boolean" } } },
-                "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" }
+                "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" },
+                "grid_extension": { "type": "number", "description": "How far the grid lines run past their ends to their bubbles (metres)" },
+                "theme": { "type": "string", "enum": ["light", "dark", "blueprint", "high-contrast-dark", "high-contrast-light"] }
             }), &[], false),
         tool("explode", "The exploded view: pull the model apart per storey (Revit levels) or per element, by a percentage per axis, and switch it on or off. Frame it afterwards with zoom_to.",
             json!({
@@ -663,6 +688,7 @@ pub fn tools() -> Vec<Value> {
                 "deformed": { "type": "boolean" },
                 "reactions": { "type": "boolean" },
                 "supports": { "type": "boolean" },
+                "envelope": { "type": "string", "enum": ["none", "all", "uls", "sls"], "description": "The least and the most over the combinations, in place of one set" },
                 "scale": { "type": "number" }
             }), &[], false),
         tool("underlays", "The drawings laid on the levels (DWG, DXF, IFCCAD or PDF), drawn as lines in the 3D view and in the floor plans. list gives the levels and the underlays; add reads a drawing (path) and lays it on a level (name or path; the lowest without); set gives one (index; the last without) a level, a scale (model metres per metre of the drawing: 100 for a PDF at 1:100), an offset [x, y] in metres for its origin, or shown true/false; remove takes it away.",
@@ -673,6 +699,9 @@ pub fn tools() -> Vec<Value> {
                 "level": { "type": "string" },
                 "scale": { "type": "number" },
                 "offset": { "type": "array", "items": { "type": "number" } },
+                "height": { "type": "number", "description": "Above its level (metres)" },
+                "rotation": { "type": "number", "description": "Degrees about the upright axis" },
+                "turned": { "type": "array", "items": { "type": "number" }, "description": "Degrees about x, y and z" },
                 "shown": { "type": "boolean" }
             }), &[], false),
         tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; dimensions (view) gives a floor plan or a section its usual dimensions: over all, and between its grid lines or levels; dimension (view, points: [[x, y], ...] in metres of the view, or a list of those) puts dimension lines through those points; text (view, at, text) puts a text; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "points": { "type": "array", "items": { "type": "array" } }, "agent": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
@@ -685,10 +714,12 @@ pub fn tools() -> Vec<Value> {
         tool("remarks", "Pins remarks in the 3D view, each at its place in the model with its number and the start of its text: set is the list that replaces the pins ({ at: [x, y, z], number, text, done, open }; done draws it faint, open larger with more of its text), clear: true takes them away; without either the pins are listed.", json!({ "set": { "type": "array", "items": { "type": "object", "properties": { "at": { "type": "array", "items": { "type": "number" } }, "number": { "type": "string" }, "text": { "type": "string" }, "done": { "type": "boolean" }, "open": { "type": "boolean" } }, "required": ["at"] } }, "clear": { "type": "boolean" } }), &[], false),
         tool("color_elements", "Draws elements in colours of their own, as when a value over them is shown in a gradient: colors is a list of { ids, color: [r, g, b] } (0 to 255) and replaces what was painted before; ghost ({ keep: [ids], opacity }, the selection without keep) draws everything but those elements faint, so they stand out while the rest stays in sight; reset: true alone gives every element its own colours back.", json!({ "colors": { "type": "array", "items": { "type": "object", "properties": { "ids": { "type": "array", "items": { "type": "integer" } }, "color": { "type": "array", "items": { "type": "number" } } }, "required": ["ids", "color"] } }, "ghost": { "type": "object", "properties": { "keep": { "type": "array", "items": { "type": "integer" } }, "opacity": { "type": "number" } } }, "reset": { "type": "boolean" } }), &[], false),
         tool("model_opacity", "How see-through an open model is drawn (with layer, a part of a layer name: only those layers of it): opacity from 1 (solid) down to 0.05, so that what lies in or under it shows through (a subsurface under a building). Without an opacity: what each model has.",
-            json!({ "model": { "type": ["integer", "string"], "description": "Index or file name" }, "opacity": { "type": "number", "description": "1 solid, down to 0.05" } }), &[], false),
+            json!({ "model": { "type": ["integer", "string"], "description": "Index or file name" }, "opacity": { "type": "number", "description": "1 solid, down to 0.05" }, "layer": { "type": "string", "description": "Part of a layer name: only those layers" } }), &[], false),
         tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); base chooses an origin (loaded, internal, world, site or map). remove detaches one external model from a federation, keeping its source file. Set pattern to match revisions by file name. replace puts a new revision of its file (path) in its place, moved and turned as before.",
             json!({
-                "action": { "type": "string", "enum": ["list", "set", "base", "align", "replace", "remove"] },
+                "action": { "type": "string", "enum": ["list", "set", "base", "align", "replace", "remove", "next"] },
+                "placed": { "type": "array", "description": "next: where the models added after this stand, { moved, turned } or null each" },
+                "hidden": { "type": "array", "items": { "type": "boolean" }, "description": "next: which of those start switched off" },
                 "base": { "type": "string", "enum": ["loaded", "internal", "world", "site", "map"] },
                 "pattern": { "type": "string" },
                 "model": { "type": ["integer", "string"], "description": "Index from list, or file name" },
@@ -869,7 +900,7 @@ pub fn tools() -> Vec<Value> {
                 "action": { "type": "string", "enum": ["list", "select", "open", "save", "load_ids", "set"] },
                 "rule_set": { "type": ["integer", "string"], "description": "select: index or name" },
                 "path": { "type": "string" },
-                "model_checks": { "type": "boolean" }, "ils": { "type": "boolean" },
+                "model_checks": { "type": "boolean" }, "ils": { "type": "boolean" }, "rooms": { "type": "boolean", "description": "set: the checks of the rooms" },
                 "clash_limit": { "type": "integer", "description": "set: the most clashes a run keeps (1 to 200000, 5000 at first)" },
                 "user": { "type": "string", "description": "set: your name or e-mail, the author of what you make" }
             }), &["action"], false),
@@ -999,6 +1030,9 @@ fn call_tool(call: &mut Call, name: &str, args: &Value) -> Value {
     let Some(command) = command_of(name) else {
         return json!({ "content": [{ "type": "text", "text": format!("unknown tool '{name}'") }], "isError": true });
     };
+    if let Some(why) = refused(&command, name, args) {
+        return json!({ "content": [{ "type": "text", "text": why }], "isError": true });
+    }
     if command == "command_list" {
         return json!({ "content": [{ "type": "text", "text": list_commands(args).to_string() }], "isError": false });
     }
@@ -1562,6 +1596,24 @@ mod tests {
         assert!(shown < 8000, "{shown}");
         let found = list_commands(&json!({ "ids": ["model.add"], "search": "clash" }));
         assert!(found["commands"].as_array().unwrap().iter().any(|c| c["params"]["kind"]["enum"][0] == "wall"));
+    }
+
+    #[test]
+    fn an_unknown_parameter_is_refused_with_those_the_command_takes_before_anything_runs() {
+        let mut ran = 0;
+        let mut call = |_: &str, _: &Value, _: Duration| { ran += 1; Ok(json!({})) };
+        let mut run = |commands: Value| run_list(&mut call, &json!({ "commands": commands }))["error"].as_str().unwrap_or_default().to_string();
+        let why = run(json!([{ "id": "app.screenshot" }, { "id": "find_elements", "params": { "query": "wall" } }]));
+        assert!(why.starts_with("command 2 (find_elements): unknown parameter query; find_elements takes") && why.contains("where") && why.contains("offset"), "{why}");
+        assert!(run(json!([{ "id": "find_elements", "args": { "text": "wall" } }])).contains("unknown field args"));
+        assert_eq!(run(json!([{ "id": "find_elements", "params": { "text": "wall", "limit": 5 } }])), "");
+        assert_eq!(ran, 1, "the refused ones ran nothing");
+        // called as a tool by itself too, by whichever name
+        let mut none = no_viewer();
+        for name in ["find_elements", "viewer3d_find_elements"] {
+            let said = call_tool(&mut none, name, &json!({ "query": "wall" }));
+            assert!(said["isError"] == true && said["content"][0]["text"].as_str().unwrap().contains(&format!("{name} takes")), "{said}");
+        }
     }
 
     #[test]
