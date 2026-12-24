@@ -308,6 +308,8 @@ pub struct ScenePipeline {
     /// Per layer, the number of its first chunk among the boxes asked about, and the state of the
     /// model besides the camera those answers hold for.
     first_box: Vec<u32>,
+    /// Draws in a window: a frame does not wait for what is still being worked out.
+    in_window: bool,
     /// Per layer with something within its elements' bodies: the layers those bodies are on.
     bodies: Vec<Vec<usize>>,
     /// Per layer, whether what lies within its elements' bodies is left out of this frame.
@@ -358,7 +360,8 @@ pub struct ScenePipeline {
 
 impl shader::Pipeline for ScenePipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        Self::new(device, format)
+        // (the browser has no thread to find edges on: there the frame waits for them)
+        Self { in_window: cfg!(not(target_arch = "wasm32")), ..Self::new(device, format) }
     }
 }
 
@@ -815,6 +818,7 @@ impl ScenePipeline {
             hidden,
             first_box: Vec::new(),
             hidden_for: None,
+            in_window: false,
             bodies: Vec::new(),
             closed: Vec::new(),
             sun_draws: Vec::new(),
@@ -1012,14 +1016,24 @@ impl ScenePipeline {
     /// Builds the line index buffers for visible layers on first use.
     fn ensure_edges(&mut self, device: &wgpu::Device, visible: &[bool]) {
         let Some(model) = self.model.clone() else { return };
+        let slots = edge_slots(&model);
+        let mut to_come = false;
+        let mut to_find = Vec::new();
         for (i, (gpu, layer)) in self.layers.iter_mut().zip(&model.layers).enumerate() {
             if !visible.get(i).copied().unwrap_or(true) || layer.points || gpu.features.is_some() {
                 continue;
             }
-            // found ahead when the model came in, else here
-            let found = layer_edges(&model, i);
             // where only a part of the vertices is on the card: the edges of that part, by its numbers
             let there = gpu.mesh.as_ref().and_then(|m| m.state.places(layer.vertex_count()));
+            // a window draws without them until they are found
+            if self.in_window && !slots[i].found(layer, there.is_some()) {
+                to_come = true;
+                if slots[i].ask(there.is_some()) {
+                    to_find.push((i, there.is_some()));
+                }
+                continue;
+            }
+            let found = slots[i].find(layer, there.is_some());
             let kept: Option<Vec<u32>> = there.as_ref().map(|there| found.chunks_exact(2).filter(|l| l.iter().all(|&v| there[v as usize] != u32::MAX)).flatten().copied().collect());
             let mut edges = chunks::ChunkedEdges::new(kept.as_deref().unwrap_or(&found), &layer.indices, layer.vertex_count(), &gpu.chunks);
             let mut lines = std::mem::take(&mut edges.lines);
@@ -1032,6 +1046,17 @@ impl ScenePipeline {
                 usage: wgpu::BufferUsages::INDEX,
             });
             gpu.features = Some((buffer, edges));
+        }
+        if !to_find.is_empty() {
+            std::thread::spawn(move || {
+                crate::units::work_in_background();
+                for (i, outer) in to_find {
+                    slots[i].find(&model.layers[i], outer);
+                }
+            });
+        }
+        if self.in_window {
+            EDGES_TO_COME.store(to_come, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -1430,6 +1455,9 @@ impl ScenePipeline {
         let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
         self.prepare_meshes(device,primitive,caps,*STATS);
         self.edge_draws.clear();
+        if settings.mode == RenderMode::Solid && self.in_window {
+            EDGES_TO_COME.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         if settings.mode != RenderMode::Solid {
             self.ensure_edges(device,&primitive.visible);
             // (measuring without it all: every chunk, in view or not)
@@ -1950,39 +1978,88 @@ fn grid_layout(bounds: &Bounds) -> ([f32; 2], f32, f32, f32) {
 
 pub use crate::model::transform_bounds;
 
-/// The feature edges of each layer of the model shown, found once: ahead on a thread of its own
-/// when the model comes in ([`precompute_edges`]), so wireframe and hidden lines show without
-/// the window waiting for them (a large model takes seconds). Of one model at a time.
-type LayerEdges = Arc<std::sync::OnceLock<Arc<Vec<u32>>>>;
-static EDGES: std::sync::Mutex<Option<(u64, Vec<LayerEdges>)>> = std::sync::Mutex::new(None);
+/// The feature edges of a layer, found once: of all of it, and of what shows while the bodies of
+/// its elements are closed (`Layer::inside` left out: the bars of a building take many times as
+/// long as the rest of it, and hardly ever show).
+#[derive(Default)]
+struct LayerEdges {
+    all: std::sync::OnceLock<Arc<Vec<u32>>>,
+    outer: std::sync::OnceLock<Arc<Vec<u32>>>,
+    /// A thread finds them, or is about to: all, and what shows.
+    asked: [std::sync::atomic::AtomicBool; 2],
+}
 
-/// The place the edges of each layer of `model` are kept.
-fn edge_slots(model: &Model) -> Vec<LayerEdges> {
-    let mut kept = EDGES.lock().unwrap_or_else(|e| e.into_inner());
-    match &*kept {
-        Some((id, slots)) if *id == model.id && slots.len() == model.layers.len() => slots.clone(),
-        _ => {
-            let slots: Vec<LayerEdges> = model.layers.iter().map(|_| LayerEdges::default()).collect();
-            *kept = Some((model.id, slots.clone()));
-            slots
+impl LayerEdges {
+    /// The edges as found ahead, else found now (waiting for the thread that is at it).
+    fn find(&self, layer: &crate::model::Layer, outer: bool) -> Arc<Vec<u32>> {
+        let of = |indices: &[u32]| Arc::new(if layer.points { Vec::new() } else { feature_edges(&layer.positions, indices, 25.0) });
+        if !outer || layer.inside.is_empty() {
+            return self.all.get_or_init(|| of(&layer.indices)).clone();
         }
+        self.outer.get_or_init(|| {
+            let mut indices = Vec::with_capacity(layer.indices.len());
+            let mut at = 0;
+            for &(first, count) in &layer.inside {
+                indices.extend_from_slice(&layer.indices[at..first as usize]);
+                at = (first + count) as usize;
+            }
+            indices.extend_from_slice(&layer.indices[at..]);
+            of(&indices)
+        }).clone()
+    }
+
+    /// Whether nobody was at it yet; from now on somebody is.
+    fn ask(&self, outer: bool) -> bool {
+        !self.asked[usize::from(outer)].swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn found(&self, layer: &crate::model::Layer, outer: bool) -> bool {
+        if outer && !layer.inside.is_empty() { self.outer.get().is_some() } else { self.all.get().is_some() }
     }
 }
 
-/// The feature edges of layer `i` of `model`: as found ahead, else found now (waiting for the
-/// thread that is at it).
+/// The edges of the model shown, found ahead on a thread of their own when it comes in
+/// ([`precompute_edges`]), so wireframe and hidden lines show without the window waiting for them
+/// (a large model takes seconds). Of one model at a time; what an edit leaves as it was keeps
+/// what was found of it.
+type KeptEdges = (u64, Vec<(std::sync::Weak<crate::model::Layer>, Arc<LayerEdges>)>);
+static EDGES: std::sync::Mutex<Option<KeptEdges>> = std::sync::Mutex::new(None);
+
+/// Edges are being found that the last frame went without: it is drawn again when they are there.
+static EDGES_TO_COME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn edges_to_come() -> bool {
+    EDGES_TO_COME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A place for the edges of each of the `layers`: for one that was there `before`, the place it had.
+fn slots_for(layers: &crate::model::Layers, before: &[(std::sync::Weak<crate::model::Layer>, Arc<LayerEdges>)]) -> Vec<(std::sync::Weak<crate::model::Layer>, Arc<LayerEdges>)> {
+    layers.shared().map(|layer| {
+        let weak = Arc::downgrade(layer);
+        let same = before.iter().find(|(old, _)| old.ptr_eq(&weak)).map(|(_, slot)| slot.clone());
+        (weak, same.unwrap_or_default())
+    }).collect()
+}
+
+/// The place the edges of each layer of `model` are kept.
+fn edge_slots(model: &Model) -> Vec<Arc<LayerEdges>> {
+    let mut kept = EDGES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, slots)) = kept.as_ref().filter(|(id, slots)| *id == model.id && slots.len() == model.layers.len()) {
+        return slots.iter().map(|s| s.1.clone()).collect();
+    }
+    let before = kept.take().map_or_else(Vec::new, |k| k.1);
+    let slots = slots_for(&model.layers, &before);
+    let made = slots.iter().map(|s| s.1.clone()).collect();
+    *kept = Some((model.id, slots));
+    made
+}
+
 fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
     !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
         && a.color == b.color && a.elements == b.elements && a.inside == b.inside && a.indices == b.indices
         && a.lines == b.lines && a.colors == b.colors
         && bytemuck::cast_slice::<f32, u8>(&a.positions) == bytemuck::cast_slice::<f32, u8>(&b.positions)
         && bytemuck::cast_slice::<f32, u8>(&a.normals) == bytemuck::cast_slice::<f32, u8>(&b.normals)
-}
-
-fn layer_edges(model: &Model, i: usize) -> Arc<Vec<u32>> {
-    let Some(slot) = edge_slots(model).get(i).cloned() else { return Arc::default() };
-    let layer = &model.layers[i];
-    slot.get_or_init(|| Arc::new(if layer.points { Vec::new() } else { feature_edges(&layer.positions, &layer.indices, 25.0) })).clone()
 }
 
 /// Finds the feature edges of a model's layers ahead, on a thread of its own (in the browser
@@ -1993,13 +2070,16 @@ pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock
         let model = model.clone();
         // the slots now, so a model that came in later is not overtaken by this one
         let slots = edge_slots(&model);
+        slots.iter().for_each(|s| {
+            s.ask(true);
+        });
         std::thread::spawn(move || {
             crate::units::work_in_background();
             if let Some(slot) = pick {
                 slot.get_or_init(|| crate::app::PickIndex::new(&model));
             }
             for (slot, layer) in slots.iter().zip(&model.layers) {
-                slot.get_or_init(|| Arc::new(if layer.points { Vec::new() } else { feature_edges(&layer.positions, &layer.indices, 25.0) }));
+                slot.find(layer, true);
             }
         });
     }
@@ -2148,6 +2228,36 @@ mod tests {
             let mut writer = glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default()).unwrap_or_else(|e| panic!("{entry}: {e}"));
             writer.write().unwrap_or_else(|e| panic!("{entry}: {e}"));
         }
+    }
+
+    #[test]
+    fn the_edges_that_show_are_found_without_those_of_what_lies_within() {
+        // two loose triangles, the second within the body of its element
+        let layer = crate::model::Layer {
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+            indices: vec![0, 1, 2, 3, 4, 5],
+            elements: vec![(1, 0, 6)],
+            inside: vec![(3, 3)],
+            ..Default::default()
+        };
+        let edges = LayerEdges::default();
+        assert!(!edges.found(&layer, true) && edges.ask(true) && !edges.ask(true));
+        let outer = edges.find(&layer, true);
+        assert_eq!(outer.len(), 6);
+        assert!(outer.iter().all(|v| *v < 3));
+        assert!(edges.found(&layer, true) && !edges.found(&layer, false));
+        assert_eq!(edges.find(&layer, false).len(), 12);
+    }
+
+    #[test]
+    fn a_layer_an_edit_leaves_alone_keeps_its_edges() {
+        let layer = |x: f32| crate::model::Layer { positions: vec![x, 0.0, 0.0], ..Default::default() };
+        let before = crate::model::Layers::from(vec![layer(1.0), layer(2.0)]);
+        let slots = slots_for(&before, &[]);
+        let same = slots_for(&before.clone(), &slots);
+        assert!(slots.iter().zip(&same).all(|(a, b)| Arc::ptr_eq(&a.1, &b.1)));
+        let other = slots_for(&crate::model::Layers::from(vec![layer(1.0)]), &slots);
+        assert!(!Arc::ptr_eq(&other[0].1, &slots[0].1), "another layer, however alike");
     }
 
     #[test]

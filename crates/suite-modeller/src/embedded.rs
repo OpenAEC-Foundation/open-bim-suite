@@ -137,6 +137,40 @@ mod tests {
     }
 
     #[test]
+    fn the_cage_of_a_round_pile_lies_within_it_and_takes_no_time() {
+        use bim_core::solid::Axes;
+        use bim_core::{Profile, Solid};
+        let mesh = |solid: &Solid, positions: &mut Vec<f32>, indices: &mut Vec<u32>| {
+            let mesh = bim_core::Mesh::of(solid).unwrap();
+            let base = (positions.len() / 3) as u32;
+            positions.extend(mesh.positions.iter().flat_map(|p| p.as_vec3().to_array()));
+            indices.extend(mesh.indices.iter().map(|i| i + base));
+            (base, mesh.positions.len() as u32)
+        };
+        let at = |x: f64, y: f64, z: f64| Axes::new(DVec3::new(x, y, z), DVec3::X, DVec3::Z).unwrap();
+        let (mut concrete, mut faces) = (Vec::new(), Vec::new());
+        mesh(&Solid::extrude(&Profile::circle(0.45).unwrap(), &at(0.0, 0.0, 0.0), 18.0).unwrap(), &mut concrete, &mut faces);
+        let (mut positions, mut indices, mut bars) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 0..8 {
+            let (s, c) = (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos();
+            let bar = Solid::extrude(&Profile::circle(0.016).unwrap(), &at(0.16 * c, 0.16 * s, 0.1), 17.8).unwrap();
+            bars.push(mesh(&bar, &mut positions, &mut indices));
+        }
+        for k in 0..100 {
+            let ring: Vec<_> = (0..24).map(|i| {
+                let way = DVec3::new((f64::from(i) * std::f64::consts::TAU / 24.0).cos(), (f64::from(i) * std::f64::consts::TAU / 24.0).sin(), 0.0);
+                (way * 0.172 + DVec3::Z * (0.2 + 0.17 * f64::from(k)), DVec3::Z.cross(way))
+            }).collect();
+            let hoop = bim_core::reinforcement::detailing::rod(&ring, DVec3::Z, 0.008, true).unwrap();
+            bars.push(mesh(&hoop, &mut positions, &mut indices));
+        }
+        let start = std::time::Instant::now();
+        let found = inside(&positions, &indices, &bars, &[(&concrete, &faces)]);
+        println!("{} triangles in {:.2} ms", indices.len() / 3, start.elapsed().as_secs_f64() * 1e3);
+        assert_eq!(found, [(0, indices.len() as u32)]);
+    }
+
+    #[test]
     fn a_bar_across_an_opening_shows_though_both_its_ends_are_cast_in() {
         let (mut concrete, mut faces) = (Vec::new(), Vec::new());
         block(&mut concrete, &mut faces, [0.0; 3], [2.0, 0.4, 0.6]);

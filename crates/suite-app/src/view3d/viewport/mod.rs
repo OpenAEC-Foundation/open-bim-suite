@@ -268,6 +268,9 @@ where
                         return Some(shader::Action::request_redraw_at(next));
                     }
                 }
+                if state.bounds == bounds && render::edges_to_come() && state.hover.is_none() {
+                    return Some(shader::Action::request_redraw_at(*now + Duration::from_millis(100)));
+                }
                 if state.bounds == bounds {
                     // at most one hover a frame, however fast the mouse reports
                     let at = state.hover.take().filter(|_| self.hover && state.drag.is_none())?;
