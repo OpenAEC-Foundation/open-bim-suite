@@ -94,7 +94,8 @@ pub enum Base {
     World,
     /// The site placement of each file lies on one spot.
     Site,
-    /// The map conversion of each file: the models lie against each other as their map points do.
+    /// The map conversion of each file: the models lie, and are turned, against each other as
+    /// they are on the map.
     Map,
 }
 
@@ -137,17 +138,30 @@ pub fn map_point(info: &[(String, String)]) -> Option<DVec3> {
     (en.len() == 2).then(|| DVec3::new(en[0], en[1], height))
 }
 
+/// How far the file's x axis is turned from east on the map (degrees, anticlockwise).
+pub fn map_rotation(info: &[(String, String)]) -> Option<f64> {
+    info_numbers(info, "Georeference rotation (degrees)")?.first().copied()
+}
+
+/// Where a model's internal origin lies on the map by its file's map conversion, and how far the
+/// model is turned there. The conversion is of the file's own coordinates, of which the internal
+/// origin is `anchor`.
+pub(crate) fn on_map(info: &[(String, String)], anchor: DVec3) -> Option<(DVec3, f64)> {
+    let (at, rotation) = (map_point(info)?, map_rotation(info).unwrap_or(0.0));
+    Some((at + glam::DQuat::from_rotation_z(rotation.to_radians()) * anchor, rotation))
+}
+
 /// The true north of the file in degrees anticlockwise from its y axis.
 pub fn true_north(info: &[(String, String)]) -> Option<f64> {
     info_numbers(info, "IFC true north (degrees)")?.first().copied()
 }
 
 /// The move that puts a model by `base`. `shift` is where the model's internal origin lies in
-/// the scene without a move, `own` the project information of its file and `reference` the map
-/// point of the first model that has one: the map points are taken against it. `anchors` are
-/// the world origins of the model and of the first model that has one. A translation only: the
-/// turn of a model stays as it is.
-pub(crate) fn base_move(base: Base, shift: DVec3, turned: f64, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
+/// the scene without a move, `own` the project information of its file and `reference` where the
+/// first model with a map conversion lies on the map (see [`on_map`]): the others are taken
+/// against it. `anchors` are the world origins of the model and of the first model that has one.
+/// The translation only: how far a model is turned by its map conversion is [`base_turn`].
+pub(crate) fn base_move(base: Base, shift: DVec3, turned: f64, own: &[(String, String)], reference: Option<(DVec3, f64)>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
     match base {
         Base::Loaded => Ok(DVec3::ZERO),
         Base::Internal => Ok(-shift),
@@ -160,9 +174,25 @@ pub(crate) fn base_move(base: Base, shift: DVec3, turned: f64, own: &[(String, S
             Ok(-shift - glam::DQuat::from_rotation_z(turned.to_radians()) * local)
         }
         Base::Map => {
-            let own = map_point(own).ok_or("The file holds no map conversion")?;
-            Ok(own - reference.unwrap_or(own) - shift)
+            let own = on_map(own, anchors.map_or(DVec3::ZERO, |(anchor, _)| anchor)).ok_or("The file holds no map conversion")?;
+            let (first, rotation) = reference.unwrap_or(own);
+            // the scene stands as the first model does, whichever way that is turned on the map
+            Ok(glam::DQuat::from_rotation_z(-rotation.to_radians()) * (own.0 - first) - shift)
         }
+    }
+}
+
+/// The turn a model gets with `base` (degrees, from 0 to 360): by its map conversion as it stands
+/// against the first model on the map. Another base leaves the turn a model has, unless that came
+/// from the map (`was`).
+pub(crate) fn base_turn(base: Base, was: Option<Base>, turned: f64, own: &[(String, String)], reference: Option<(DVec3, f64)>) -> f64 {
+    match (base, was) {
+        (Base::Map, _) => {
+            let own = map_rotation(own).unwrap_or(0.0);
+            (own - reference.map_or(own, |(_, first)| first)).rem_euclid(360.0)
+        }
+        (_, Some(Base::Map)) => 0.0,
+        _ => turned,
     }
 }
 
@@ -220,16 +250,20 @@ impl App {
         // where the model's internal origin lies in the scene without its move
         let first_origin: usize = self.models[..i].iter().map(|e| e.model.origins.len().max(1)).sum();
         let shift = scene.origins.get(first_origin).map_or(DVec3::ZERO, |o| o.shift) - entry.placed.moved;
-        let reference = self.models.iter().filter(|e| !self.is_map_layer(&e.model)).find_map(|e| map_point(&e.model.project.info));
         let anchor = |e: &ModelEntry| e.model.origins.iter().find_map(|o| o.anchor);
+        let reference = self.models.iter().filter(|e| !self.is_map_layer(&e.model)).find_map(|e| on_map(&e.model.project.info, anchor(e).unwrap_or(DVec3::ZERO)));
         let anchors = anchor(entry).zip(self.models.iter().find_map(anchor));
-        let moved = base_move(base, shift, entry.placed.turned, &entry.model.project.info, reference, anchors)?;
+        let info = &entry.model.project.info;
+        let turned = base_turn(base, Base::parse(&entry.placed.base), entry.placed.turned, info, reference);
+        let moved = base_move(base, shift, turned, info, reference, anchors)?;
         let entry = &mut self.models[i];
         entry.placed.moved = moved;
+        entry.placed.turned = turned;
         entry.placed.base = if base == Base::Loaded { String::new() } else { base.key().to_string() };
         let name = entry.model.file_name();
         self.replace_models();
-        Ok(format!("{name} placed by {}: moved {:.3}, {:.3}, {:.3} m", base.key(), moved.x, moved.y, moved.z))
+        let turn = if turned == 0.0 { String::new() } else { format!(", turned {turned:.3}°") };
+        Ok(format!("{name} placed by {}: moved {:.3}, {:.3}, {:.3} m{turn}", base.key(), moved.x, moved.y, moved.z))
     }
 
     /// The remote's `model_opacity`: how see-through a model is drawn, from 1 (solid) down to
@@ -372,7 +406,7 @@ impl App {
                 "moved": e.placed.moved.to_array(), "turned": e.placed.turned, "zero": e.placed.zero.to_array(),
                 "pattern": e.placed.pattern, "base": e.placed.base,
                 // what the file holds, to choose a coordinate base by
-                "file_holds": { "site_placement": site_point(&e.model.project.info).map(|p| p.to_array()), "map_conversion": map_point(&e.model.project.info).map(|p| p.to_array()), "true_north": true_north(&e.model.project.info) },
+                "file_holds": { "site_placement": site_point(&e.model.project.info).map(|p| p.to_array()), "map_conversion": map_point(&e.model.project.info).map(|p| p.to_array()), "map_rotation": map_rotation(&e.model.project.info), "true_north": true_north(&e.model.project.info) },
             })).collect::<Vec<_>>())
         };
         let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
@@ -426,7 +460,8 @@ impl App {
                 if let Some(pattern) = a.get("pattern").and_then(|v| v.as_str()) {
                     entry.placed.pattern = pattern.trim().to_string();
                 }
-                if a.get("moved").is_some() {
+                // (placed by hand it lies by no base any more; only the map gives a turn)
+                if a.get("moved").is_some() || (before.1 != entry.placed.turned && entry.placed.base == Base::Map.key()) {
                     entry.placed.base.clear();
                 }
                 let name = entry.model.file_name();
@@ -552,6 +587,9 @@ impl App {
                 let Some(next) = entry.placed.typed_turn.take().as_deref().and_then(number).map(|degrees| degrees.rem_euclid(360.0)) else { return };
                 if next != entry.placed.turned {
                     entry.placed.turned = next;
+                    if entry.placed.base == Base::Map.key() {
+                        entry.placed.base.clear();
+                    }
                     self.replace_models();
                 }
             }
@@ -730,7 +768,8 @@ impl App {
             holds.push(format!("{} {}, {}, {}", base_label(Base::Site), shown(s.x), shown(s.y), shown(s.z)));
         }
         if let Some(m) = map_point(info) {
-            holds.push(format!("{} {}, {}, {}", base_label(Base::Map), shown(m.x), shown(m.y), shown(m.z)));
+            let turned = map_rotation(info).filter(|r| *r != 0.0).map(|r| format!(", {} {}°", l.text("gedraaid", "turned"), shown(r))).unwrap_or_default();
+            holds.push(format!("{} {}, {}, {}{turned}", base_label(Base::Map), shown(m.x), shown(m.y), shown(m.z)));
         }
         if let Some(n) = true_north(info) {
             holds.push(format!("{} {}°", l.text("Ware noorden", "True north"), shown(n)));
@@ -926,8 +965,10 @@ mod tests {
         ]);
         // the model lies 3, 4 from the first model's origin in the scene when it is not moved
         let shift = DVec3::new(3.0, 4.0, 0.0);
-        let reference = Some(DVec3::new(155000.0, 463000.0, 0.0));
         let anchors = Some((DVec3::new(110.0, 205.0, 0.0), DVec3::new(100.0, 200.0, 0.0)));
+        // the first model's file puts its zero at 155000, 463000, so its internal origin 100, 200 on
+        let reference = on_map(&info(&[("Georeference eastings, northings (m)", "155000, 463000")]), DVec3::new(100.0, 200.0, 0.0));
+        assert_eq!(reference, Some((DVec3::new(155100.0, 463200.0, 0.0), 0.0)));
         assert_eq!(base_move(Base::Loaded, shift, 0.0, &own, reference, anchors), Ok(DVec3::ZERO));
         assert_eq!(base_move(Base::Internal, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
         // the files' world origins lie 10, 5 apart; 3, 4 of it is there already
@@ -938,12 +979,36 @@ mod tests {
         let site_anchor = DVec3::new(15.867, 23.452, 0.0);
         let aligned = base_move(Base::Site, shift, 15.0, &own, reference, Some((site_anchor, DVec3::ZERO))).unwrap();
         assert_eq!(aligned, -shift);
-        assert_eq!(base_move(Base::Map, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
+        // on the map the internal origins lie 10.5, 5.25, 1 apart; 3, 4 of it is there already
+        assert_eq!(base_move(Base::Map, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(7.5, 1.25, 1.0)));
         // a file without what the base needs says so
         assert!(base_move(Base::Site, shift, 0.0, &[], reference, anchors).unwrap_err().contains("site placement"));
         assert!(base_move(Base::Map, shift, 0.0, &[], reference, anchors).unwrap_err().contains("map conversion"));
         assert_eq!((Base::parse("site"), Base::parse("Map"), Base::parse("x")), (Some(Base::Site), Some(Base::Map), None));
         assert_eq!(Base::parse("world"), Some(Base::World));
+    }
+
+    #[test]
+    fn a_map_conversion_turns_a_model_as_it_stands_on_the_map() {
+        let info = |at: &str, rotation: &str| vec![("Georeference eastings, northings (m)".to_string(), at.to_string()), ("Georeference rotation (degrees)".to_string(), rotation.to_string())];
+        // the first model stands a quarter turn round on the map, the second a third
+        let (first, second) = (info("1000, 2000", "90"), info("1000, 2010", "120"));
+        let reference = on_map(&first, DVec3::ZERO);
+        let moved = base_move(Base::Map, DVec3::ZERO, 30.0, &second, reference, None).unwrap();
+        // ten metres north on the map is ten metres along the x axis of the first
+        assert!(moved.distance(DVec3::new(10.0, 0.0, 0.0)) < 1e-9, "{moved:?}");
+        assert!((base_turn(Base::Map, None, 5.0, &second, reference) - 30.0).abs() < 1e-9);
+        assert!((base_turn(Base::Map, None, 0.0, &first, on_map(&second, DVec3::ZERO)) - 330.0).abs() < 1e-9);
+        // a point of the second then lies where the map says it does
+        let point = DVec3::new(3.0, 1.0, 0.0);
+        let turn = |degrees: f64| glam::DQuat::from_rotation_z(f64::to_radians(degrees));
+        let on_the_map = DVec3::new(1000.0, 2010.0, 0.0) + turn(120.0) * point;
+        let in_the_scene = turn(30.0) * point + moved;
+        assert!((DVec3::new(1000.0, 2000.0, 0.0) + turn(90.0) * in_the_scene).distance(on_the_map) < 1e-9);
+        // another base gives up the turn of the map, and keeps one typed
+        assert_eq!(base_turn(Base::Internal, Some(Base::Map), 30.0, &second, reference), 0.0);
+        assert_eq!(base_turn(Base::Internal, Some(Base::Site), 12.0, &second, reference), 12.0);
+        assert_eq!(base_turn(Base::Loaded, None, 12.0, &second, reference), 12.0);
     }
 
     #[test]
