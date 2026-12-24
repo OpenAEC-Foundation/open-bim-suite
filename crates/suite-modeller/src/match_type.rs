@@ -5,7 +5,6 @@
 use crate::app::kinds::modeller::base::Matching;
 use crate::app::App;
 use crate::ext::modeller::*;
-use crate::selection::Pickable;
 use crate::type_select::{served, Subject, PROVIDERS};
 use openaec_ui::Language;
 

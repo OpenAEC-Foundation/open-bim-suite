@@ -1338,7 +1338,7 @@ fn purging_takes_out_the_types_no_element_has_in_one_step() {
 #[test]
 fn ma_gives_the_type_of_one_element_to_those_picked_after_it() {
     use crate::app::ext::*;
-    use suite_app::app::element_tree::TreeMessage;
+    use suite_app::app::common::element_tree::TreeMessage;
     let mut app = open_typed(typed_file());
     let [a, b, column] = [10, 11, 12].map(|local| imported_beam(&app, local));
     let shown = |app: &mut App, id: ElementId| {
