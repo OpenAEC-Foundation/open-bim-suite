@@ -287,12 +287,27 @@ fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -
     rows
 }
 
-/// The table view `plan` is, when it is one: its texts and its lines; `planks` gives the title and
-/// the rows of the precast planks of a level, `said` what an element is, row by row. A table higher
+/// What schedule `s` says, its columns' names first: a cell for every column.
+fn schedule_cells(s: &crate::model::Schedule) -> Vec<Vec<String>> {
+    let cells = |row: &crate::model::ScheduleRow| (0..s.columns.len()).map(|c| row.cells.get(c).cloned().flatten().unwrap_or_default()).collect();
+    std::iter::once(s.columns.clone()).chain(s.rows.iter().map(cells)).collect()
+}
+
+/// The columns of `rows` (their names first) that hold figures alone.
+fn figures(rows: &[Vec<String>]) -> Vec<usize> {
+    let figure = |t: &str| t.replace(',', ".").trim().parse::<f64>().is_ok();
+    (0..rows.first().map_or(0, Vec::len)).filter(|c| {
+        let mut said = rows[1..].iter().map(|r| r[*c].as_str()).filter(|t| !t.is_empty()).peekable();
+        said.peek().is_some() && said.all(figure)
+    }).collect()
+}
+
+/// The table view `plan` is, when it is one: its texts and its lines; `listed` is the schedule it
+/// lists, `planks` gives the title and the rows of the precast planks of a level, `said` what an element is, row by row. A table higher
 /// than its view says it may be (`table_high`, millimetres on paper) goes on beside itself, under
 /// the same heads. Its crop is made as large as the table, from the upper left corner at the origin.
 #[allow(clippy::too_many_arguments)]
-pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>, planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>, planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), listed: Option<&crate::model::Schedule>, zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
     // a part of the drawing of a framed element, no table
@@ -301,7 +316,7 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
     }
     // of one element, of those of a group, or of a level
     let element = of["element"].as_u64().map(ElementId);
-    if group.is_none() && level.is_none() && element.is_none() {
+    if group.is_none() && level.is_none() && element.is_none() && what != "list" {
         return None;
     }
     let l = crate::app::widgets::standalone_language();
@@ -309,7 +324,13 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
         Some(id) => vec![id],
         None => group.and_then(|g| model.group(g)).map(|g| g.members.clone()).unwrap_or_default(),
     };
-    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if let ("planks", Some(level)) = (what.as_str(), &level) {
+    let own_numbers: Vec<usize>;
+    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "list" {
+        // one of the schedules as it is listed: (one that is gone leaves its name)
+        let rows = listed.map(schedule_cells).unwrap_or_default();
+        own_numbers = figures(&rows);
+        (listed.map_or(of["name"].as_str().unwrap_or_default(), |s| &s.title), rows, &own_numbers)
+    } else if let ("planks", Some(level)) = (what.as_str(), &level) {
         let (title, rows) = planks(level);
         (title, rows, &[2, 3, 4, 5, 6])
     } else if what == "notes" {

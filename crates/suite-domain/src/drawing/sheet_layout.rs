@@ -16,6 +16,9 @@ pub const GAP: f64 = 0.012;
 pub const PAD: f64 = 0.010;
 /// Space under a view for its name and scale (paper metres).
 pub const LABEL: f64 = 0.010;
+/// How far under a view's frame its name stands (paper metres), and how high its letters are.
+pub const TITLE_UNDER: f64 = 0.009;
+const NAME: f64 = 0.004;
 /// The band at the bottom of the frame kept for the sheet's number and name, which stand at
 /// its lower right (paper metres).
 pub const TITLE: f64 = 0.014;
@@ -74,9 +77,11 @@ impl Item {
     }
 
     /// How far its name goes down from its place under the frame, to stand clear of what reaches
-    /// under the view (paper metres).
+    /// under the view (paper metres): the top of its letters under the lowest of it.
     pub fn name_drop(&self, scale: f64) -> f64 {
-        (self.foot / self.sized_at.unwrap_or(scale) - PAD - self.bounds(scale).0[1]).max(0.0)
+        let scale = self.sized_at.unwrap_or(scale);
+        let low = self.reaches.iter().map(|r| r.at[1] / scale - r.paper[1]).fold(self.lo[1] / scale, f64::min);
+        (self.foot / scale - low + NAME - TITLE_UNDER).max(0.0)
     }
 }
 
@@ -198,8 +203,11 @@ mod tests {
         let mut marked = room();
         marked.reaches = vec![Reach { at: [0.0, -5.5], paper: [0.004, 0.008, 0.004, 0.0] }, Reach { at: [5.0, 2.5], paper: [0.0, 0.002, 0.040, 0.002] }];
         assert_eq!(room().name_drop(50.0), 0.0);
-        // 3 m at 1:50 is 60 mm, and the bubble 8 mm more; 10 mm of that was kept already
-        assert!((marked.name_drop(50.0) - 0.058).abs() < 1e-9);
+        // 3 m at 1:50 is 60 mm, and the bubble 8 mm more; the name, 4 mm high, stands 9 mm under
+        // the frame of itself
+        assert!((marked.name_drop(50.0) - 0.063).abs() < 1e-9);
+        let top = marked.foot / 50.0 - TITLE_UNDER - marked.name_drop(50.0) + NAME;
+        assert!(top <= -5.5 / 50.0 - 0.008 + 1e-9, "its letters touch nothing above them");
         let a3 = area(A3_LANDSCAPE);
         let (scale, at) = arrange(&[marked.clone(), room()], a3, &SCALES);
         let right = at[0][0] + 5.0 / scale + 0.040;

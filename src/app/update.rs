@@ -357,6 +357,7 @@ pub impl App {
             Message::AddOpening(door) => self.add_opening(door),
             Message::PlacePileLegend(sheet, name) => self.place_pile_legend(&sheet, name),
             Message::PlaceGeneralNotes(sheet, name) => self.place_general_notes(&sheet, name),
+            Message::PlaceSchedule(sheet, name) => self.place_schedule(&sheet, &name),
             Message::GeneralNote(view, k, text) => self.set_general_note(&view, k, text),
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
             Message::DesignatePiles => self.designate_piles(),

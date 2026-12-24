@@ -494,6 +494,9 @@ pub impl App {
         let said: std::collections::HashMap<_, _> = self.document.plans().iter().map(|p| &p.presentation["schedule"]).filter(|s| s["of"] == "element")
             .filter_map(|s| s["element"].as_u64().map(bim_core::ElementId)).map(|id| (id, self.element_rows(id, l))).collect();
         let said = |id| said.get(&id).cloned().unwrap_or_default();
+        // the schedules that stand on a sheet as a table
+        let listed: std::collections::HashMap<String, crate::model::Schedule> = self.document.plans().iter()
+            .filter_map(|p| Some((p.path.clone(), self.schedule_shown(&p.presentation["schedule"])?.clone()))).collect();
         // the workshop's drawings of an element, made once for all the views that show one
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::widgets::standalone_language());
         let workshop: std::cell::RefCell<std::collections::HashMap<u64, Vec<crate::drawing2d::Drawing2d>>> = Default::default();
@@ -576,7 +579,7 @@ pub impl App {
                 plan.symbol_fills = made.fills;
                 return (made.notes, made.lines);
             }
-            if let Some(table) = super::structure::tables::assembly_table(model, &rules, plan, &bar_words, &said, |level| super::structure::plank_table(kept, model, library, level, &plank_words), zero) {
+            if let Some(table) = super::structure::tables::assembly_table(model, &rules, plan, &bar_words, &said, |level| super::structure::plank_table(kept, model, library, level, &plank_words), listed.get(&plan.path), zero) {
                 return table;
             }
             if plan.presentation["schedule"]["of"] == "element" {

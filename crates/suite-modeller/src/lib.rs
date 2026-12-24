@@ -1425,8 +1425,6 @@ pub impl App {
         steps.done("scene");
         self.follow_dimensions();
         steps.done("dimensions");
-        self.tag_plans();
-        steps.done("tags");
         self.list_piles();
         self.list_caps();
         steps.done("piles");
@@ -1436,6 +1434,9 @@ pub impl App {
         steps.done("bolts");
         self.list_planks();
         steps.done("planks");
+        // (after the schedules: a table on a sheet says what they list)
+        self.tag_plans();
+        steps.done("tags");
     }
 
     /// Reuse authored meshes when only the geometry in an imported layer changed.

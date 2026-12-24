@@ -31,6 +31,8 @@ pub enum Field {
     /// Where its name stands beside it: to the right and up, in millimetres of paper.
     NameRight,
     NameUp,
+    /// How a text is turned, in degrees anticlockwise.
+    Turn,
     /// Something that is on or off.
     Switch(Switch),
 }
@@ -250,6 +252,7 @@ fn key(field: Field) -> &'static str {
         Field::Head => "head",
         Field::HeadWidth => "head_half",
         Field::NameRight | Field::NameUp => "label",
+        Field::Turn => "angle",
         Field::Switch(Switch::Bold) => "bold",
         Field::Switch(Switch::Italic) => "italic",
         Field::Switch(Switch::Frame) => "frame",
@@ -272,6 +275,7 @@ pub fn typed(sign: &Value, field: Field) -> String {
         Field::Switch(Switch::Flipped) => String::new(),
         Field::Switch(_) => if v == true { "on" } else { "" }.to_string(),
         Field::Width | Field::Size | Field::Length | Field::Step | Field::Head => number(v, default_of(sign, field)).to_string(),
+        Field::Turn => number(v, 0.0).to_string(),
         Field::Dashes => points_of_paper(v).iter().map(f64::to_string).collect::<Vec<_>>().join(" "),
         Field::Colour => {
             let [r, g, b] = colour(v).unwrap_or(BLACK);
@@ -341,6 +345,7 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
         Field::Switch(_) => (text == "on").into(),
         Field::Text(_) | Field::Name => text.into(),
         Field::Width | Field::Size | Field::Length => size(text)?.into(),
+        Field::Turn => any(text)?.into(),
         Field::Dashes if text.trim().is_empty() => Value::Null,
         Field::Dashes => text.split_whitespace().map(size).collect::<Option<Vec<f64>>>()?.into(),
         Field::Colour => serde_json::json!(colour_typed(text)?),

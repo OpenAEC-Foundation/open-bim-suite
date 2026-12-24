@@ -77,7 +77,7 @@ pub struct PlacedView {
 impl PlacedView {
     /// Where its title stands under its frame, whose lower left corner is at `foot`.
     pub fn title_place(&self, foot: [f64; 2]) -> [f64; 2] {
-        [foot[0] + self.title_offset[0], foot[1] - 0.009 + self.title_offset[1]]
+        [foot[0] + self.title_offset[0], foot[1] - crate::sheet_layout::TITLE_UNDER + self.title_offset[1]]
     }
 
     pub fn to_paper(&self, origin: [f64; 2], point: [f64; 2]) -> [f64; 2] {

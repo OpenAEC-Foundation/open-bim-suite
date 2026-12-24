@@ -8510,6 +8510,25 @@ pub mod transform {
             assert_eq!(said[..3], ["PO2 2 2200 1000 1200 5.3", "PO10 1 2200 2200 1200 5.8", " 1 3100 2200 1200 8.2"]);
             assert!(said[3].contains(" 4 ") && said[3].ends_with(" 19.3"), "{said:?}");
             assert_eq!(listed.rows[0].elements, [more[1].0, more[2].0]);
+            // on a sheet it is a table that says the same, and follows it
+            let name = listed.name.clone();
+            app.keep_model_history();
+            let _ = app.update(Message::NewSheet("Caps"));
+            let sheet: std::sync::Arc<str> = app.active_doc_sheet.as_deref().unwrap().into();
+            assert!(app.schedules_to_place(app.document.sheet(&sheet).unwrap()).contains(&name));
+            let _ = app.update(Message::PlaceSchedule(sheet.clone(), name.clone()));
+            let placed = app.document.sheet(&sheet).unwrap().views[0].plan.clone();
+            assert!(!app.schedules_to_place(app.document.sheet(&sheet).unwrap()).contains(&name), "once on a sheet");
+            let table = |app: &App| app.document.view_tags(&placed).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+            let all = table(&app);
+            assert!([&name[..], "PO2", "PO10", "2200", "19.3"].iter().all(|t| all.iter().any(|a| a == t)), "{all:?}");
+            app.select_modelled(more[0]);
+            let _ = app.update(Message::DeletePicked);
+            assert!(!table(&app).iter().any(|t| t == "PO10"), "{:?}", table(&app));
+            let _ = app.update(Message::Undo);
+            assert_eq!(table(&app), all);
+            let _ = app.update(Message::Undo);
+            assert!(app.document.sheet(&sheet).is_some_and(|s| s.views.is_empty()), "placing it is a step");
         }
     }
 

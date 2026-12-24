@@ -359,10 +359,13 @@ impl Dimension {
 
     /// Moves each figure too wide for what it measures, on paper at 1 : `scale`, off to the side
     /// with the most room beside it: past the end of the line, or over a neighbour that has it.
-    /// One that has no room on either side stays, and so does one moved before.
+    /// A neighbour it would run into moves up. One that has no room on either side stays, and so
+    /// does one moved before.
     pub fn spread_figures(&mut self, style: &DimensionStyle, scale: f64) {
         // the least a figure stands off what is beside it (metres on paper)
         const ROOM: f64 = 0.0006;
+        // and off another figure: nearer than about a digit they read as one
+        const APART: f64 = 0.0016;
         let points: Vec<[f64; 2]> = self.references().map(|(q, _)| q).collect();
         let wide = |figure: &str| style.label_family().map_or(figure.chars().count() as f64 * 0.6, |family| crate::signs::em_width(figure, &family, false, false)) * style.paper_font_size();
         // of each figure what it measures and how wide it is, both on paper
@@ -374,12 +377,26 @@ impl Dimension {
         let mut left: Vec<[f64; 2]> = on.iter().map(|&(run, width)| [(run - width) / 2.0 - ROOM; 2]).collect();
         for (i, &(run, width)) in on.iter().enumerate() {
             if fits((run, width)) || self.figure_shift(i) != 0.0 { continue; }
-            let before = i.checked_sub(1).map_or(f64::INFINITY, |k| if fits(on[k]) { left[k][1] } else { 0.0 });
-            let after = on.get(i + 1).map_or(f64::INFINITY, |next| if fits(*next) { left[i + 1][0] } else { 0.0 });
-            if before.max(after) < width + ROOM { continue; }
-            let back = before > after;
-            if back && i > 0 { left[i - 1][1] = 0.0; }
-            if !back && i + 1 < on.len() { left[i + 1][0] = 0.0; }
+            // the room over the neighbour on a side, and how much more there is when it moves up
+            let over = |k: Option<usize>, near: usize| match k {
+                None => (f64::INFINITY, 0.0),
+                Some(k) if !fits(on[k]) => (0.0, 0.0),
+                Some(k) => (left[k][near], if self.figure_shift(k) == 0.0 { left[k][1 - near].max(0.0) } else { 0.0 }),
+            };
+            let (first, next) = (i.checked_sub(1), (i + 1 < on.len()).then_some(i + 1));
+            let (before, after) = (over(first, 1), over(next, 0));
+            let back = before.0 > after.0 || (before.0 == after.0 && before.1 > after.1);
+            let (room, more) = if back { before } else { after };
+            if room + more < width + APART { continue; }
+            if let Some(k) = if back { first } else { next } {
+                let near = usize::from(back);
+                let up = (width + APART - room).max(0.0);
+                if up > 0.0 {
+                    self.set_figure_shift(k, if back { -up } else { up });
+                    left[k][1 - near] -= up;
+                }
+                left[k][near] = 0.0;
+            }
             self.set_figure_shift(i, (run / 2.0 + ROOM + width / 2.0) * if back { -1.0 } else { 1.0 });
         }
     }
@@ -904,6 +921,10 @@ mod tests {
         // alone; and with room enough nothing moves
         assert_eq!(made(&[0.0, 0.3]), [4.35]);
         assert_eq!(made(&[0.0, 1.2, 2.4]), [0.0, 0.0]);
+        // 16 mm for 1600, 6 wide, has 5 left on either side: it moves up to stand 1.6 off the 200
+        assert_eq!(made(&[0.0, 1.6, 1.8, 3.4]), [0.0, 3.85, 1.7]);
+        // 10 mm for 1000 has no room for both
+        assert_eq!(made(&[0.0, 1.0, 1.2, 2.2]), [0.0; 3]);
         // between two others as narrow it stays
         assert_eq!(made(&[0.0, 0.3, 0.6, 0.9]), [-4.35, 0.0, 4.35]);
     }

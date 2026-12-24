@@ -1035,6 +1035,23 @@ fn an_empty_view_and_the_lap_table_are_made_opened_and_placed_on_a_sheet() {
 }
 
 #[test]
+fn a_text_is_turned_along_what_it_is_about_as_one_step() {
+    use crate::signs::edit::Field;
+    let (mut app, plan, _) = drawn_plan();
+    let _ = app.update(Message::AddNote(plan.clone(), [1.0, 1.0], "expansion joint".into()));
+    let k = app.document.view_notes(&plan).unwrap().len() - 1;
+    app.settle_modelled();
+    let _ = app.update(Message::PickMark(Some(crate::app::marks::MarkPick::Note(k))));
+    let note = |app: &App| app.document.view_notes(&plan).unwrap()[k].clone();
+    for typed in ["-", "-7", "-76", "-76,5"] {
+        let _ = app.update(Message::TypeMark(Field::Turn, typed.into()));
+    }
+    assert!((note(&app).angle.to_degrees() - 283.5).abs() < 1e-9 && note(&app).at == [1.0, 1.0], "{:?}", note(&app));
+    let _ = app.update(Message::Undo);
+    assert_eq!((note(&app).angle, &note(&app).text[..]), (0.0, "expansion joint"), "one step");
+}
+
+#[test]
 fn a_figure_of_a_dimension_is_put_aside_as_one_step() {
     let (mut app, plan, _) = drawn_plan();
     assert!(app.document.add_dimension(&plan, [0.0, 0.0], [2.0, 0.0]));

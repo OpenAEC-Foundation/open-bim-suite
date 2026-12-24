@@ -412,6 +412,8 @@ pub enum Message {
     PlacePileLegend(Arc<str>, &'static str),
     /// Place the general notes (named so) on this sheet: what the model is made of, and own lines.
     PlaceGeneralNotes(Arc<str>, &'static str),
+    /// Place the schedule of this name on this sheet, as a table that follows it.
+    PlaceSchedule(Arc<str>, String),
     /// Line k of the own lines of the general notes (their view) is typed; an empty one goes.
     GeneralNote(Arc<str>, usize, String),
     NewPileSchedule(Arc<str>, &'static str),

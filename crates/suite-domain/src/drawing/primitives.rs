@@ -1250,7 +1250,7 @@ mod tests {
         assert!(last_of([18, 52, 86]) < first_of([192; 3]), "the scheme's fill is drawn first, under the cut faces' colour");
         // an SVG paints in the order of the drawing: the fills, then the lines
         let svg = crate::export::svg::svg(&d);
-        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("<path").unwrap());
+        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("stroke=").unwrap());
         assert!(fill < grey && grey < lines, "fill {fill}, wall {grey}, lines {lines}");
     }
 

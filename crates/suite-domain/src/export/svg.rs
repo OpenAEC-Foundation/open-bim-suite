@@ -51,10 +51,24 @@ pub fn svg(d: &Drawing2d) -> String {
         let mime = image.format.to_mime_type();
         let _ = write!(s, r##"<defs><clipPath id="img{i}"><rect {}/></clipPath></defs><image {} preserveAspectRatio="none" clip-path="url(#img{i})" xlink:href="data:{mime};base64,{}"/>"##, rect(image.clip), rect(image.bounds), image.encoded());
     }
-    for polygon in &d.polygons {
-        let points = polygon.points.iter().map(|&p| { let (x, y) = at(p); format!("{x},{y}") }).collect::<Vec<_>>().join(" ");
-        let [r, g, b] = polygon.color;
-        let _ = write!(s, r##"<polygon points="{points}" fill="#{r:02x}{g:02x}{b:02x}"/>"##);
+    // a face comes in triangles: those of one colour after each other are filled in one go, all
+    // turned the same way, so no hairline shows where two of them meet
+    for faces in d.polygons.chunk_by(|a, b| a.color == b.color) {
+        let mut path = String::new();
+        for points in faces.iter().map(|f| &f.points).filter(|p| p.len() > 2) {
+            let twice: f64 = (0..points.len()).map(|i| (points[i], points[(i + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+            let mut turned = points.clone();
+            if twice < 0.0 {
+                turned.reverse();
+            }
+            for (i, &point) in turned.iter().enumerate() {
+                let (x, y) = at(point);
+                let _ = write!(path, "{}{x} {y}", if i == 0 { 'M' } else { 'L' });
+            }
+            path.push('Z');
+        }
+        let [r, g, b] = faces[0].color;
+        let _ = write!(s, r##"<path d="{path}" fill="#{r:02x}{g:02x}{b:02x}"/>"##);
     }
     for pen in Pen::ALL {
         // the lines of a pen a width at a time: a view's kind of drawing gives what is cut and
@@ -164,6 +178,21 @@ mod tests {
             texts: vec![Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.05, 0.2], height: 0.005, text: "A & <B> ë".into(), align: Align::Left, angle: 0.0 }],
             dimensions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn no_hairline_shows_between_the_triangles_of_a_face() {
+        use crate::drawing2d::Polygon2d;
+        let mut d = sheet([0.1, 0.1]);
+        (d.lines, d.texts) = (Vec::new(), Vec::new());
+        let of = |points: [[f64; 2]; 3]| Polygon2d { points: points.to_vec(), color: [96; 3] };
+        // a square askew in two triangles, the second turned the other way
+        d.polygons = vec![of([[0.01, 0.02], [0.08, 0.01], [0.09, 0.08]]), of([[0.01, 0.02], [0.02, 0.09], [0.09, 0.08]])];
+        assert_eq!(svg(&d).matches("<path").count(), 1);
+        let (w, h, pixels) = decode(&png(&d, 150.0).unwrap());
+        // along a line that crosses the side they share
+        let row = |x: f64, y: f64| pixels[(((1.0 - y / 0.1) * f64::from(h)) as usize * w as usize + (x / 0.1 * f64::from(w)) as usize) * 4];
+        assert!((0..200).map(|k| 0.03 + 0.04 * f64::from(k) / 200.0).all(|t| row(t, 0.1 - t) == 96));
     }
 
     /// Width, height and RGBA pixels of a PNG.

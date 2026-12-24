@@ -261,6 +261,51 @@ impl App {
         }
     }
 
+    /// The schedules made of the modelled project: what each is of, and what it is called now (in
+    /// the language of the program).
+    fn made_schedules(&self) -> [(&'static str, &str); 5] {
+        let m = &self.modeller;
+        [("piles", &m.pile_schedule), ("caps", &m.cap_schedule), ("bars", &m.bar_schedule), ("bolts", &m.bolt_schedule), ("planks", &m.plank_schedule)].map(|(of, name)| (of, name.as_str()))
+    }
+
+    /// The schedule the table `shown` (the `schedule` of a view's presentation) lists: one made of
+    /// the model by what it is of, another by its name.
+    pub fn schedule_shown(&self, shown: &serde_json::Value) -> Option<&crate::model::Schedule> {
+        if shown["of"] != "list" {
+            return None;
+        }
+        let name = shown["made"].as_str().and_then(|made| self.made_schedules().into_iter().find(|(of, name)| *of == made && !name.is_empty())).map(|(_, name)| name).or_else(|| shown["name"].as_str())?;
+        self.schedules.iter().find(|s| s.name == name)
+    }
+
+    /// The names of the schedules that can be placed on `sheet`: those that list something and do
+    /// not stand on it.
+    pub fn schedules_to_place(&self, sheet: &crate::document::Sheet) -> Vec<String> {
+        let there: Vec<&str> = sheet.views.iter().filter_map(|v| self.schedule_shown(&self.document.view_presentation(&v.plan)["schedule"])).map(|s| s.name.as_str()).collect();
+        self.schedules.iter().filter(|s| !s.rows.is_empty() && !s.columns.is_empty() && !there.contains(&s.name.as_str())).map(|s| s.name.clone()).collect()
+    }
+
+    /// Places the schedule `name` at the upper right of `sheet` as a table that follows it. The
+    /// sheets share one, as they share a legend.
+    pub fn place_schedule(&mut self, sheet: &str, name: &str) {
+        if self.document.sheet(sheet).is_none() || !self.schedules.iter().any(|s| s.name == name) { return; }
+        let existing = self.document.plans().iter().find(|v| self.schedule_shown(&v.presentation["schedule"]).is_some_and(|s| s.name == name)).map(|v| v.path.clone());
+        let path = existing.or_else(|| {
+            let made = self.made_schedules().into_iter().find(|(_, own)| *own == name).map(|(of, _)| of);
+            let level = self.document.levels().first()?.path.clone();
+            let path = self.document.add_plan_of(&level, crate::document::PlanKind::Floor, name)?;
+            self.document.set_view_name(&path, name);
+            self.document.set_view_presentation(&path, serde_json::json!({ "schedule": { "of": "list", "name": name, "made": made }, "grids": false, "section_marks": false, "sheet_caption": false }));
+            self.tag_plans();
+            Some(path)
+        });
+        let Some(path) = path else { return };
+        let Some(centre) = self.pile_legend_centre(sheet, &path) else { return };
+        if let Some(index) = self.place_view_at(sheet, &path, centre) {
+            self.pick_on_sheet(Some(SheetPick::View(index)));
+        }
+    }
+
     /// Own line `k` of the general notes `view` says `text`; an empty one is taken out, and one
     /// past the last is a new one.
     pub fn set_general_note(&mut self, view: &str, k: usize, text: String) {
@@ -1138,6 +1183,12 @@ impl App {
             if self.annotates && !has_notes && !self.document.levels().is_empty() {
                 let name = l.text("Algemene opmerkingen", "General notes");
                 rows = rows.push(small(name.into(), false, Message::PlaceGeneralNotes(key.clone(), name)));
+            }
+            let listed = self.schedules_to_place(sheet);
+            if self.annotates && !listed.is_empty() && !self.document.levels().is_empty() {
+                let (label, on) = (l.text("Staat", "Schedule"), key.clone());
+                let picked = openaec_ui::design::a11y::menu::pick_list(listed, None::<String>, move |name: String| Message::PlaceSchedule(on.clone(), name)).label(label).placeholder(l.text("Staat…", "Schedule…")).text_size(12).padding([3, 8]).width(Fill);
+                rows = rows.push(picked);
             }
             if self.document.plans().is_empty() && self.document.sections().is_empty() {
                 rows = rows.push(text(l.text("maak eerst een plattegrond in Weergaven", "make a floor plan in Views first")).size(12).color(p.text_muted));
