@@ -1311,7 +1311,11 @@ impl ScenePipeline {
                 let model = self.hidden_for.as_ref().map(|f| f.0);
                 if model != Some(self.model_id) {
                     let mut n = 0;
-                    self.first_box = self.layers.iter().map(|l| std::mem::replace(&mut n, n + l.chunks.len() as u32)).collect();
+                    self.first_box = self.layers.iter().map(|l| {
+                        let first = n;
+                        n += l.chunks.len() as u32;
+                        first
+                    }).collect();
                     let boxes = self.layers.iter().flat_map(|l| l.chunks.iter().map(|c| (c.min, c.max)));
                     hidden.set_boxes(device, boxes.chain(self.pattern_parts.iter().map(|p| (p.3, p.4))), margin);
                 } else {
