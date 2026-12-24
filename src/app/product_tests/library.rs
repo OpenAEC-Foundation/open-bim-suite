@@ -339,7 +339,8 @@ pub mod connections {
 
     #[test]
     fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
-        use bim_core::{EdgeFinish, LineJoin, PlanarDef, PlanarForm};
+        use bim_core::element::PlanarForm;
+        use bim_core::{EdgeFinish, LineJoin, PlanarDef};
         use glam::DVec2;
         let mut app = App::default();
         app.new_model("Level 0");

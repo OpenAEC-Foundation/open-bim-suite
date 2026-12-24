@@ -9422,7 +9422,7 @@ pub mod modeller_lib {
 
     #[test]
     fn a_pile_plan_and_its_legend_show_the_symbol_of_the_pile_type() {
-        use crate::app::kinds::library::ProfileMessage;
+        use crate::app::profiles::ProfileMessage;
         use bim_library::PileSymbol;
         use suite_modeller::placement::PlaceMessage;
         let mut app = modelling();
@@ -10418,7 +10418,7 @@ pub mod services_more2 {
         app.select_modelled(id);
         let line = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l, _ => unreachable!() };
         let before = line(&app);
-        let ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
+        let bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
         app.type_element_field(F::Invert, "-0.8".into());
         app.finish_element_field();
         let after = line(&app);
