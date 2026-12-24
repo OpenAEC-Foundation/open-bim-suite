@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{CircuitsExt, FallsExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{CircuitsExt, FallsExt, DormersExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -77,6 +77,8 @@ pub mod ties;
 pub use ties::TiesExt;
 pub mod paint;
 pub use paint::PaintExt;
+pub mod dormers;
+pub use dormers::DormersExt;
 pub mod massing;
 pub use massing::MassingExt;
 pub(crate) mod pile_props;
@@ -340,7 +342,7 @@ pub impl App {
         self.modeller.ceiling_room = false;
         self.modeller.split = false;
         self.modeller.matching = None;
-        (self.modeller.rehosting, self.modeller.draining) = (None, None);
+        (self.modeller.rehosting, self.modeller.draining, self.modeller.dormer_on) = (None, None, None);
         self.modeller.ramp = None;
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
@@ -385,7 +387,7 @@ pub impl App {
         }
         self.modeller.refusal = None;
         if self.modeller.points.is_empty() {
-            (self.modeller.rehosting, self.modeller.draining) = (None, None);
+            (self.modeller.rehosting, self.modeller.draining, self.modeller.dormer_on) = (None, None, None);
             self.modeller.tool = None;
             self.modeller.placement.studio = None;
             self.modeller.cursor = None;

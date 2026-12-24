@@ -3803,6 +3803,12 @@
     "Keep the body": "Mantieni il volume",
     "Make a building of it": "Farne un edificio",
     "Keep flush": "Mantieni a filo",
-    "Kept flush with": "Tenuto a filo con"
+    "Kept flush with": "Tenuto a filo con",
+    "+ Dormer": "+ Abbaino",
+    "Click where the front goes": "Fai clic dove va il fronte",
+    "Height of the front (m)": "Altezza del fronte (m)",
+    "Dormer front": "Fronte abbaino",
+    "Dormer side": "Fianco abbaino",
+    "Dormer roof": "Tetto abbaino"
   }
 }

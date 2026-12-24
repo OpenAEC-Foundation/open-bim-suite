@@ -807,6 +807,37 @@ fn a_free_face_is_pushed_up_to_a_body_by_a_typed_height() {
 }
 
 #[test]
+fn a_dormer_goes_on_a_sloping_roof_as_a_group_in_one_step() {
+    use crate::app::kinds::modeller::dormers::{DormerField, DormerMessage};
+    use bim_core::{PlanarDef, PlanarForm, Shape, SlabRole, Slope};
+    use glam::DVec2;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let outline = vec![DVec2::ZERO, DVec2::new(10.0, 0.0), DVec2::new(10.0, 5.0), DVec2::new(0.0, 5.0)];
+    let form = PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Roof, slope: Some(Slope { edge: 0, angle: 0.8 }) };
+    let roof = app.add_element("Roof", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    app.keep_model_history();
+    app.select_modelled(roof);
+    let volume = |app: &App| app.modeller.model.evaluate(roof).unwrap()[0].solid.volume();
+    let whole = volume(&app);
+    let _ = app.update(Message::Dormer(DormerMessage::Typed(DormerField::Width, "2,4".into())));
+    let _ = app.update(Message::Dormer(DormerMessage::Place));
+    assert_eq!(app.modeller.dormer_size.0, 2.4);
+    click(&mut app, 5.0, 1.0);
+    app.keep_model_history();
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    let groups = app.modeller.model.groups();
+    assert_eq!((groups.len(), groups[0].members.len()), (1, 4), "a front, two sides and a roof");
+    for id in groups[0].members.clone() {
+        assert!(app.modeller.model.evaluate(id).unwrap().iter().all(|p| p.solid.volume() > 0.0));
+    }
+    assert!(volume(&app) < whole - 0.1, "the roof is open under it");
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.modeller.model.groups().len(), app.modeller.model.iter().count()), (0, 1));
+    assert!((volume(&app) - whole).abs() < 1e-9);
+}
+
+#[test]
 fn a_wall_kept_flush_follows_the_other_one_and_is_let_go() {
     use bim_core::{PlanarDef, PlanarForm, Shape};
     let mut app = two_walls();

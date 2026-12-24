@@ -3803,6 +3803,12 @@
     "Keep the body": "Körper behalten",
     "Make a building of it": "Daraus ein Gebäude machen",
     "Keep flush": "Bündig halten",
-    "Kept flush with": "Bündig gehalten mit"
+    "Kept flush with": "Bündig gehalten mit",
+    "+ Dormer": "+ Gaube",
+    "Click where the front goes": "Klicken, wo die Vorderseite hinkommt",
+    "Height of the front (m)": "Höhe der Vorderseite (m)",
+    "Dormer front": "Gaubenfront",
+    "Dormer side": "Gaubenwange",
+    "Dormer roof": "Gaubendach"
   }
 }

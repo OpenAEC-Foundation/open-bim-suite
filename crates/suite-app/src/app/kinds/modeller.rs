@@ -111,6 +111,10 @@ pub struct Modeller {
     /// The slab the clicks place drains in, and the fall being typed.
     pub draining: Option<bim_core::ElementId>,
     pub fall_typed: Option<String>,
+    /// The roof the clicks place dormers on, how large they are, and the size being typed.
+    pub dormer_on: Option<bim_core::ElementId>,
+    pub dormer_size: crate::app::kinds::modeller::dormers::DormerSize,
+    pub dormer_typed: Option<(crate::app::kinds::modeller::dormers::DormerField, String)>,
     /// What a mass is made into.
     pub massing: crate::app::kinds::modeller::massing::MassOptions,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
@@ -2981,6 +2985,33 @@ pub enum CircuitMessage {
     Select(u16),
     /// Makes the schedule of the circuits of the board selected.
     Schedule,
+}
+}
+
+pub mod dormers {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DormerField {
+    Width,
+    Height,
+}
+
+/// How wide a dormer is outside, and how high its front (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DormerSize(pub f64, pub f64);
+
+impl Default for DormerSize {
+    fn default() -> Self {
+        Self(3.0, 1.75)
+    }
+}
+
+/// The dormers on a sloping roof.
+#[derive(Debug, Clone)]
+pub enum DormerMessage {
+    /// The clicks that follow place dormers, or do so no more.
+    Place,
+    Typed(DormerField, String),
+    Apply,
 }
 }
 

@@ -3803,6 +3803,12 @@
     "Keep the body": "Manter o volume",
     "Make a building of it": "Fazer dele um edifício",
     "Keep flush": "Manter alinhado",
-    "Kept flush with": "Mantido alinhado com"
+    "Kept flush with": "Mantido alinhado com",
+    "+ Dormer": "+ Mansarda",
+    "Click where the front goes": "Clique onde fica a frente",
+    "Height of the front (m)": "Altura da frente (m)",
+    "Dormer front": "Frente da mansarda",
+    "Dormer side": "Lateral da mansarda",
+    "Dormer roof": "Cobertura da mansarda"
   }
 }

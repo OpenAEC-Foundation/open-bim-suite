@@ -3803,6 +3803,12 @@
     "Keep the body": "Kütleyi koru",
     "Make a building of it": "Bundan bir bina yap",
     "Keep flush": "Hizalı tut",
-    "Kept flush with": "Hizalı tutulan"
+    "Kept flush with": "Hizalı tutulan",
+    "+ Dormer": "+ Çatı penceresi",
+    "Click where the front goes": "Ön yüzün geleceği yere tıklayın",
+    "Height of the front (m)": "Ön yüz yüksekliği (m)",
+    "Dormer front": "Çatı penceresi önü",
+    "Dormer side": "Çatı penceresi yanı",
+    "Dormer roof": "Çatı penceresi çatısı"
   }
 }

@@ -23,6 +23,7 @@ pub mod void;
 pub mod curve;
 pub mod datum;
 mod delta;
+pub mod dormer;
 pub mod element;
 pub mod exact;
 pub mod group;

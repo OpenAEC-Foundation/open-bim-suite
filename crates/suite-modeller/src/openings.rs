@@ -45,8 +45,8 @@ pub impl App {
     /// Where `tool` (a door or a window) would go with a click at (x, y) in a viewport of
     /// width × height: on the nearest wall the cursor's ray meets. `None` when it meets none.
     fn opening_at(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<Aim> {
-        // (a drain goes in a slab)
-        if self.modeller.draining.is_some() {
+        // (a drain goes in a slab, a dormer on a roof)
+        if self.modeller.draining.is_some() || self.modeller.dormer_on.is_some() {
             return None;
         }
         // the size and sill typed in the strip
@@ -161,6 +161,9 @@ pub impl App {
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
     fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
+        if let Some(id) = self.modeller.dormer_on {
+            return crate::dormers::DormersExt::place_dormer(self, id, x, y, width, height);
+        }
         if let Some(id) = self.modeller.draining {
             return crate::falls::FallsExt::place_drain(self, id, x, y, width, height);
         }

@@ -1482,6 +1482,7 @@ pub impl App {
             Message::TieSelected => self.tie_selected(),
             Message::Untie(to) => self.untie(to),
             Message::PaintSide(side, material) => self.paint_side(side, material),
+            Message::Dormer(message) => self.dormer_update(message),
             Message::Massing(message) => self.massing_update(message),
             Message::Falls(message) => self.falls_update(message),
             Message::PickWall => self.pick_wall(),

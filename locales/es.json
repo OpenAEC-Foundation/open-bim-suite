@@ -3803,6 +3803,12 @@
     "Keep the body": "Conservar el volumen",
     "Make a building of it": "Convertirlo en edificio",
     "Keep flush": "Mantener enrasado",
-    "Kept flush with": "Enrasado con"
+    "Kept flush with": "Enrasado con",
+    "+ Dormer": "+ Buhardilla",
+    "Click where the front goes": "Haga clic donde va el frente",
+    "Height of the front (m)": "Altura del frente (m)",
+    "Dormer front": "Frente de buhardilla",
+    "Dormer side": "Lateral de buhardilla",
+    "Dormer roof": "Cubierta de buhardilla"
   }
 }

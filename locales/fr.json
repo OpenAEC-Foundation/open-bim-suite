@@ -3803,6 +3803,12 @@
     "Keep the body": "Garder le volume",
     "Make a building of it": "En faire un bâtiment",
     "Keep flush": "Garder aligné",
-    "Kept flush with": "Gardé aligné avec"
+    "Kept flush with": "Gardé aligné avec",
+    "+ Dormer": "+ Lucarne",
+    "Click where the front goes": "Cliquez où vient la façade avant",
+    "Height of the front (m)": "Hauteur de l'avant (m)",
+    "Dormer front": "Avant de lucarne",
+    "Dormer side": "Jouée de lucarne",
+    "Dormer roof": "Toit de lucarne"
   }
 }

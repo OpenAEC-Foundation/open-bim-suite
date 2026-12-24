@@ -3803,6 +3803,12 @@
     "Keep the body": "Zachowaj bryłę",
     "Make a building of it": "Zrób z tego budynek",
     "Keep flush": "Utrzymaj w licu",
-    "Kept flush with": "W licu z"
+    "Kept flush with": "W licu z",
+    "+ Dormer": "+ Lukarna",
+    "Click where the front goes": "Kliknij, gdzie ma być przód",
+    "Height of the front (m)": "Wysokość przodu (m)",
+    "Dormer front": "Przód lukarny",
+    "Dormer side": "Bok lukarny",
+    "Dormer roof": "Dach lukarny"
   }
 }

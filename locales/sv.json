@@ -3803,6 +3803,12 @@
     "Keep the body": "Behåll volymen",
     "Make a building of it": "Gör en byggnad av den",
     "Keep flush": "Håll i liv",
-    "Kept flush with": "I liv med"
+    "Kept flush with": "I liv med",
+    "+ Dormer": "+ Takkupa",
+    "Click where the front goes": "Klicka där framsidan ska vara",
+    "Height of the front (m)": "Framsidans höjd (m)",
+    "Dormer front": "Takkupans framsida",
+    "Dormer side": "Takkupans sida",
+    "Dormer roof": "Takkupans tak"
   }
 }
