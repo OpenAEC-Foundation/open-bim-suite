@@ -1308,10 +1308,13 @@ fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
     assert_eq!((app.schedules.len(), app.schedules[app.active_schedule.unwrap()].name.as_str()), (n, "Walls"));
     assert!(app.own_schedule_pane(app.theme.palette(), Language::English).is_some());
     // taken away its table goes too, and the step back brings it again
+    let rows = |app: &App| app.schedules.iter().find(|s| s.name == "Walls").map(|s| s.rows.iter().map(|r| (r.cells.clone(), r.elements.clone())).collect::<Vec<_>>());
+    let before = rows(&app);
+    assert!(before.as_ref().is_some_and(|r| !r.is_empty()));
     let _ = app.update(Message::RemovePlan(view.as_str().into()));
     assert_eq!((app.schedules.len(), app.active_schedule), (n - 1, None));
     let _ = app.update(Message::Undo);
-    assert!(app.schedules.iter().any(|s| s.name == "Walls" && s.rows.len() > 1));
+    assert_eq!(rows(&app), before);
     // and it is kept with the project
     let nodes = serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap();
     assert!(nodes.contains("=[Length]*[Height]") && nodes.contains("m²"));

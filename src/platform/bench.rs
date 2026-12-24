@@ -839,10 +839,18 @@ mod tests {
         Arc::new(Model::new("building".into(), "Test", vec![layer]))
     }
 
+    /// How the model is cut in a picture, and whether its cut faces are filled.
+    #[derive(Clone, Copy, Default)]
+    struct Cutting {
+        section: Option<SectionBox>,
+        plane: Option<crate::section::SectionPlane>,
+        caps: bool,
+    }
+
     /// Draws frames of `model`, one after another: the picture, and how many triangles were
     /// drawn and left out as hidden.
     #[allow(clippy::type_complexity)]
-    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<SectionBox>) -> (Vec<u8>, (u64, u64)) {
+    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<Cutting>) -> (Vec<u8>, (u64, u64)) {
         let index = Arc::new(ExplodeIndex::new(&model));
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
@@ -863,7 +871,8 @@ mod tests {
         let mut pipeline = ScenePipeline::new(&device, format);
         let p = ThemeKind::Light.palette();
         let looks: Arc<Vec<[f32; 4]>> = Arc::default();
-        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, section: Option<SectionBox>| {
+        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, cutting: Option<Cutting>| {
+            let cutting = cutting.unwrap_or_default();
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
                 visible: vec![true; model.layers.len()],
@@ -876,9 +885,9 @@ mod tests {
                     grid_minor: srgb4(p.grid_minor),
                     grid_major: srgb4(p.grid_major),
                     model_matrix: glam::Mat4::IDENTITY,
-                    section,
-                    plane: None,
-                    caps: false,
+                    section: cutting.section,
+                    plane: cutting.plane.map(|p| p.uniform(&model.bounds)),
+                    caps: cutting.caps,
                     grids: false,
                     ambient: false,
                     sun: None,
@@ -949,6 +958,43 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU"]
+    fn a_cut_view_draws_what_is_left_and_shows_and_no_pixel_changes() {
+        let model = building();
+        let index = ExplodeIndex::new(&model);
+        let (mut frame, mut whole) = (frames(model.clone()), frames(model.clone()));
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.yaw += 0.3;
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
+        // everything is drawn where something is moved: a part of the facade, which each cut takes away
+        let mut offsets = vec![[0.0f32; 4]; index.len()];
+        offsets[index.unit(0, 0)] = [0.0, -0.001, 0.0, 0.0];
+        let moved = Arc::new(unit_state(&offsets, &[]));
+        let bounds = SectionBox::around(&model.bounds);
+        let section = |turn: f32| Some(SectionBox { min: glam::Vec3::new(4.3, 7.15, 2.4), max: glam::Vec3::new(21.4, 19.2, 14.5), turn, ..bounds });
+        let plane = Some(crate::section::SectionPlane { normal: glam::Vec3::NEG_Y, offset: -7.15 });
+        for (k, cutting) in [
+            Cutting { section: section(0.0), plane: None, caps: true },
+            Cutting { section: section(0.2), plane: None, caps: true },
+            Cutting { section: section(0.0), plane: None, caps: false },
+            Cutting { section: None, plane, caps: true },
+        ].into_iter().enumerate() {
+            let (all, every) = whole(camera, &moved, false, Some(cutting));
+            let (first, left) = frame(camera, &units, false, Some(cutting));
+            assert!(first == all, "cut {k}: what is cut away is left out");
+            assert!(left.0 < every.0, "cut {k}: {left:?} of {every:?}");
+            let (mut less, mut known) = (first, left);
+            for _ in 0..3 {
+                (less, known) = frame(camera, &units, false, Some(cutting));
+            }
+            assert!(less == all, "cut {k}: what lies behind something is left out");
+            assert!(known.1 > 0, "cut {k}: {known:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
     fn bars_left_out_in_closed_concrete_change_no_pixel_and_a_cut_shows_them() {
         // a beam with bars in it and one that comes out, the bars known to be cast in or not
         let beam = |inside: Vec<(u32, u32)>| {
@@ -971,10 +1017,17 @@ mod tests {
         assert!(a == b, "the picture is the same without the bars in the concrete");
         assert_eq!((drawn.0, all.0), (24, 48));
         // cut lengthwise: the bars show, as they did
-        let cut = Some(SectionBox { min: glam::Vec3::new(-1.0, 0.11, -1.0), max: glam::Vec3::splat(9.0), turn: 0.0, pivot: glam::Vec3::ZERO });
+        let section = Some(SectionBox { min: glam::Vec3::new(-1.0, 0.11, -1.0), max: glam::Vec3::splat(9.0), turn: 0.0, pivot: glam::Vec3::ZERO });
+        let cut = Some(Cutting { section, ..Default::default() });
         let (c, _) = less(camera, &units, false, cut);
         let (d, _) = whole(camera, &units, false, cut);
         assert!(c == d && c != a);
+        // with the cut filled they lie behind the fill: left out again
+        let filled = Some(Cutting { section, caps: true, ..Default::default() });
+        let (e, drawn) = less(camera, &units, false, filled);
+        assert!(e != c && e != a);
+        assert_eq!(drawn.0, 24);
+        assert!(less(camera, &units, false, cut).0 == c, "and there when the fill goes");
         // and closed again
         assert!(less(camera, &units, false, None).0 == a);
     }

@@ -135,16 +135,35 @@ impl Layer {
 
     /// The triangles of the elements (or the whole layer) that enclose volume, for the cut fill.
     pub fn solid_indices(&self) -> Vec<u32> {
+        self.solid_bodies(true).0
+    }
+
+    /// As [`Self::solid_indices`], and where each element's lie among them with the box round
+    /// them. Without what lies within closed bodies (`Self::inside`) unless `all`: the fill of
+    /// those bodies covers it.
+    pub fn solid_bodies(&self, all: bool) -> (Vec<u32>, Vec<SolidBody>) {
         let whole = [(0u64, 0u32, self.indices.len() as u32)];
         let ranges = if self.elements.is_empty() { &whole[..] } else { &self.elements[..] };
-        let mut out = Vec::new();
+        let (mut out, mut bodies) = (Vec::new(), Vec::new());
         for &(_, first, count) in ranges {
-            let Some(tris) = self.indices.get(first as usize..(first + count) as usize) else { continue };
-            if tris.iter().all(|&i| 3 * (i as usize) + 2 < self.positions.len()) && encloses_volume(&self.positions, tris) {
-                out.extend_from_slice(tris);
+            let from = out.len();
+            // up to and between what is left out (in its order in the layer)
+            let (mut at, end) = (first, first + count);
+            let next = if all { self.inside.len() } else { self.inside.partition_point(|&(a, n)| a + n <= first) };
+            for &(a, n) in self.inside[next..].iter().take_while(|i| i.0 < end) {
+                out.extend_from_slice(self.indices.get(at as usize..a.max(at) as usize).unwrap_or_default());
+                at = at.max(a + n).min(end);
             }
+            out.extend_from_slice(self.indices.get(at as usize..end as usize).unwrap_or_default());
+            let tris = &out[from..];
+            if tris.is_empty() || !tris.iter().all(|&i| 3 * (i as usize) + 2 < self.positions.len()) || !encloses_volume(&self.positions, tris) {
+                out.truncate(from);
+                continue;
+            }
+            let (min, max) = tris.iter().map(|&i| glam::Vec3::from_slice(&self.positions[3 * i as usize..])).fold((glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            bodies.push(SolidBody { from: from as u32, to: out.len() as u32, min, max });
         }
-        out
+        (out, bodies)
     }
 
     /// The element drawn by triangle `tri`, if the layer has elements.
@@ -154,6 +173,16 @@ impl Layer {
         let (id, first, count) = self.elements[k];
         (at < first + count).then_some(id)
     }
+}
+
+/// The triangles of one element that enclose volume, among those of its layer
+/// ([`Layer::solid_bodies`]), and the box round them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolidBody {
+    pub from: u32,
+    pub to: u32,
+    pub min: glam::Vec3,
+    pub max: glam::Vec3,
 }
 
 /// Axis-aligned bounding box.
@@ -2025,6 +2054,14 @@ mod tests {
         assert!(!encloses_volume(&q, &[0, 1, 2, 0, 2, 3]));
         let layer = Layer { positions: q.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], ..Layer::default() };
         assert!(layer.solid_indices().is_empty());
+        // two bodies in one element, the first within another: only the second is filled
+        let one = |at: f32| [[at, 0.0, 0.0], [at + 1.0, 0.0, 0.0], [at, 1.0, 0.0], [at, 0.0, 1.0]].concat();
+        let faces = [0u32, 2, 1, 0, 1, 3, 1, 2, 3, 0, 2, 3];
+        let two = Layer { positions: [one(0.0), one(5.0)].concat(), indices: faces.iter().copied().chain(faces.map(|i| i + 4)).collect(), elements: vec![(7, 0, 24)], inside: vec![(0, 12)], ..Layer::default() };
+        assert_eq!(two.solid_bodies(true).0.len(), 24);
+        let (indices, bodies) = two.solid_bodies(false);
+        assert_eq!(indices, faces.map(|i| i + 4));
+        assert_eq!(bodies, [SolidBody { from: 0, to: 12, min: glam::Vec3::new(5.0, 0.0, 0.0), max: glam::Vec3::new(6.0, 1.0, 1.0) }]);
     }
 
     #[test]

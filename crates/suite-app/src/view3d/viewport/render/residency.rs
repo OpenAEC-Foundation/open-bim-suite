@@ -133,7 +133,7 @@ impl ScenePipeline {
                     || !layer.lines.is_empty()
                     || primitive.settings.mode != RenderMode::Solid);
             // what no camera sees for now is not sent at all, however the rest is asked for
-            let outer = fixed && !caps && layer.lines.is_empty() && self.closed.get(l) == Some(&true);
+            let outer = fixed && layer.lines.is_empty() && self.closed.get(l) == Some(&true);
             if outer {
                 *ranges = gpu.chunks.iter().filter(|c| !c.inside).map(|c| (c.start, c.start + c.end_of(c.steps.len() as u32))).collect();
             }

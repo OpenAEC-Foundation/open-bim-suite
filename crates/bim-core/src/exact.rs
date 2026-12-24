@@ -306,7 +306,8 @@ mod tests {
         assert!((own - exact).abs() < 1e-9 * exact);
         // with a cage in it: the bars count as they are drawn, as they do sewn
         let mut caged = m.get(id).unwrap().clone();
-        caged.reinforcement = Some(crate::reinforcement::Reinforcement::default());
+        let main = crate::reinforcement::Bars { count: 8, diameter: 0.016 };
+        caged.reinforcement = Some(crate::reinforcement::Reinforcement { top: crate::reinforcement::Bars { count: 0, ..main }, bottom: main, ..Default::default() });
         m.replace(caged).unwrap();
         let drawn = m.evaluate(id).unwrap();
         assert!(drawn.len() > 1, "bars in it");

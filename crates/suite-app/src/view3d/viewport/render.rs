@@ -221,11 +221,19 @@ struct GpuLayer {
     /// hidden lines draw.
     features: Option<(wgpu::Buffer, chunks::ChunkedEdges)>,
     /// Triangles that enclose volume (cut fill), built on first use.
-    solid: Option<(wgpu::Buffer, u32)>,
+    solid: Option<Solid>,
     /// The layer's own line segments (curves, text, hatches) as a line list.
     lines: Option<(wgpu::Buffer, u32)>,
     /// The triangles as they lie in `indices`: by where they are and how large (`chunks`).
     chunks: Vec<chunks::Chunk>,
+}
+
+/// The triangles of a layer that enclose volume, by the elements they are of.
+struct Solid {
+    indices: wgpu::Buffer,
+    bodies: Vec<crate::model::SolidBody>,
+    /// With what lies within closed bodies.
+    all: bool,
 }
 
 struct Targets {
@@ -314,7 +322,13 @@ pub struct ScenePipeline {
     bodies: Vec<Vec<usize>>,
     /// Per layer, whether what lies within its elements' bodies is left out of this frame.
     closed: Vec<bool>,
-    hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Arc<Vec<[f32; 4]>>)>,
+    hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Arc<Vec<[f32; 4]>>, Option<crate::section::Cut>)>,
+    /// Per face of the section, what it cuts of the solids: layer, first index, end.
+    cap_draws: [Vec<(u32, u32, u32)>; 7],
+    /// What those were found for: model, cut, what shows, and the solids there were.
+    cap_for: Option<(u64, crate::section::Cut, Vec<bool>, bool, u64)>,
+    /// Goes up whenever solids are sent anew.
+    solids_sent: u64,
     /// What the view from the sun sees of them.
     sun_draws: Vec<(u32, u32, u32)>,
     /// This frame draws the ambient shadows.
@@ -818,6 +832,9 @@ impl ScenePipeline {
             hidden,
             first_box: Vec::new(),
             hidden_for: None,
+            cap_draws: Default::default(),
+            cap_for: None,
+            solids_sent: 0,
             in_window: false,
             bodies: Vec::new(),
             closed: Vec::new(),
@@ -998,19 +1015,49 @@ impl ScenePipeline {
         }).collect();
     }
 
-    /// Cut faces need the whole of each visible shell, including its back faces.
-    fn ensure_solids(&mut self, device: &wgpu::Device, visible:&[bool]) {
+    /// Cut faces need the whole of each visible shell, including its back faces; not what lies
+    /// within closed bodies, which their fill covers.
+    fn ensure_solids(&mut self, device: &wgpu::Device, visible: &[bool]) {
         let Some(model) = self.model.clone() else { return };
-        for (i,(gpu,layer)) in self.layers.iter_mut().zip(&model.layers).enumerate() {
-            if !visible.get(i).copied().unwrap_or(true) || gpu.solid.is_some() || gpu.mesh.is_none() {continue}
-            let indices=layer.solid_indices();
+        for (i, (gpu, layer)) in self.layers.iter_mut().zip(&model.layers).enumerate() {
+            let all = self.closed.get(i) != Some(&true);
+            let there = gpu.solid.as_ref().is_some_and(|s| s.all || !all);
+            let Some(mesh) = gpu.mesh.as_ref().filter(|_| !there && visible.get(i).copied().unwrap_or(true)) else { continue };
+            let (mut indices, bodies) = layer.solid_bodies(all);
+            if let Some(places) = mesh.state.places(layer.vertex_count()) {
+                indices.iter_mut().for_each(|v| *v = places[*v as usize]);
+            }
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.solid"),
                 contents: bytemuck::cast_slice(if indices.is_empty() { &[0u32, 0, 0][..] } else { &indices }),
                 usage: wgpu::BufferUsages::INDEX,
             });
-            gpu.solid = Some((buffer, indices.len() as u32));
+            gpu.solid = Some(Solid { indices: buffer, bodies, all });
+            self.solids_sent += 1;
         }
+    }
+
+    /// Finds what each face of the section cuts, when that may be other than it was.
+    fn find_cut_solids(&mut self, cut: crate::section::Cut, visible: &[bool]) {
+        let now = (self.model_id, cut, visible.to_vec(), self.moved, self.solids_sent);
+        if self.cap_for.as_ref() == Some(&now) {
+            return;
+        }
+        for (face, draws) in self.cap_draws.iter_mut().enumerate() {
+            draws.clear();
+            if (face as u32 == crate::section::Cut::PLANE && cut.plane.is_none()) || ((face as u32) < crate::section::Cut::PLANE && cut.section.is_none()) {
+                continue;
+            }
+            for (l, layer) in self.layers.iter().enumerate().filter(|(l, _)| visible.get(*l).copied().unwrap_or(true)) {
+                for body in layer.solid.iter().flat_map(|s| &s.bodies) {
+                    // (moved apart they are not where their boxes say)
+                    if self.moved || cut.crosses(face as u32, body.min, body.max) {
+                        chunks::add_range(draws, l as u32, body.from, body.to);
+                    }
+                }
+            }
+        }
+        self.cap_for = Some(now);
     }
 
     /// Builds the line index buffers for visible layers on first use.
@@ -1343,11 +1390,13 @@ impl ScenePipeline {
         static STATS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_CULL_STATS").is_some());
         let mut mask = suite_domain::view3d::occlusion::Occlusion::default();
         let enabled = !*DISABLED && !self.moved && !self.see_through
-            && settings.section.is_none() && settings.plane.is_none()
             && settings.mode != RenderMode::Wireframe
             && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
         // bars in their concrete show nowhere while that is there, opaque and whole
-        let whole = !*DISABLED && !self.moved && !self.see_through && settings.section.is_none() && settings.plane.is_none() && settings.mode != RenderMode::Wireframe;
+        // (nor where it is cut: the fill of the cut covers them)
+        let cut = (settings.section.is_some() || settings.plane.is_some()).then(|| crate::section::Cut { section: settings.section, plane: settings.plane.map(|p| p[0]), model: settings.model_matrix });
+        let caps = cut.is_some() && settings.caps && settings.mode != RenderMode::Wireframe;
+        let whole = !*DISABLED && !self.moved && !self.see_through && (cut.is_none() || caps) && settings.mode != RenderMode::Wireframe;
         let on = |l: usize| primitive.visible.get(l).copied().unwrap_or(true);
         self.closed = self.bodies.iter().map(|bodies| whole && !bodies.is_empty() && bodies.iter().all(|&l| on(l))).collect();
         let extent = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).length());
@@ -1356,9 +1405,9 @@ impl ScenePipeline {
         if let Some(hidden) = &mut self.hidden {
             hidden.collect(device);
             // the answers hold as long as the model shows as it did when they were asked
-            let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, looks)| {
+            let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, looks, of)| {
                 let alike = |a: &Arc<Vec<[f32; 4]>>, b: &Arc<Vec<[f32; 4]>>| Arc::ptr_eq(a, b) || (a.is_empty() && b.is_empty());
-                *id == self.model_id && *visible == primitive.visible && alike(offsets, &primitive.offsets) && alike(looks, &primitive.looks)
+                *id == self.model_id && *of == cut && *visible == primitive.visible && alike(offsets, &primitive.offsets) && alike(looks, &primitive.looks)
             });
             if enabled && !same {
                 let model = self.hidden_for.as_ref().map(|f| f.0);
@@ -1374,11 +1423,12 @@ impl ScenePipeline {
                 } else {
                     hidden.forget();
                 }
-                self.hidden_for = Some((self.model_id, primitive.visible.clone(), primitive.offsets.clone(), primitive.looks.clone()));
+                self.hidden_for = Some((self.model_id, primitive.visible.clone(), primitive.offsets.clone(), primitive.looks.clone(), cut));
             }
         }
         // without the graphics card's answers: what single large faces prove
-        if enabled && self.hidden.is_none() {
+        // (a cut may take that face away)
+        if enabled && self.hidden.is_none() && cut.is_none() {
             for (i, layer) in self.layers.iter().enumerate() {
                 if primitive.visible.get(i).copied().unwrap_or(true) {
                     for face in layer.chunks.iter().flat_map(|c| &c.faces) {
@@ -1399,10 +1449,17 @@ impl ScenePipeline {
             }
             let first = self.first_box.get(l).map_or(0, |n| *n as usize);
             let hidden = left_out.get(first..first + layer.chunks.len()).unwrap_or(&[]);
-            let from = self.parts.len();
+            let from = [self.parts.len(), self.behind.len()];
             let sight = chunks::Sight { closed: self.closed.get(l) == Some(&true), ..sight };
             chunks::parts(&layer.chunks, &sight, l as u32, hidden, &mask, &mut self.parts, &mut self.behind);
-            for part in &self.parts[from..] {
+            // what the section cuts away as a whole (where it lies when nothing is moved)
+            if let Some(cut) = cut.filter(|_| !self.moved) {
+                for (parts, from) in [&mut self.parts, &mut self.behind].into_iter().zip(from) {
+                    let left = parts.split_off(from);
+                    parts.extend(left.into_iter().filter(|p| cut.leaves(layer.chunks[p.chunk as usize].min, layer.chunks[p.chunk as usize].max)));
+                }
+            }
+            for part in &self.parts[from[0]..] {
                 let chunk = &layer.chunks[part.chunk as usize];
                 let draws = if chunk.glass { &mut self.glass_draws } else { &mut self.lit_draws };
                 chunks::add_range(draws, part.layer, chunk.start, chunk.start + chunk.end_of(part.steps));
@@ -1415,7 +1472,7 @@ impl ScenePipeline {
         // the patterns on what shows
         let first_pattern = self.first_box.last().zip(self.layers.last()).map_or(0, |(n, l)| *n as usize + l.chunks.len());
         for (k, &(layer, first, count, min, max)) in self.pattern_parts.iter().enumerate() {
-            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max));
+            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max) && cut.is_none_or(|cut| cut.leaves(min, max)));
             if !shows || left_out.get(first_pattern + k) == Some(&true) {
                 continue;
             }
@@ -1452,7 +1509,6 @@ impl ScenePipeline {
             }
             queue.write_buffer(&self.sun_uniforms, 0, bytemuck::bytes_of(&Uniforms { view_proj: light.view_proj.to_cols_array_2d(), ..uniforms(settings.model_matrix, 1.0, clip, plane) }));
         }
-        let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
         self.prepare_meshes(device,primitive,caps,*STATS);
         self.edge_draws.clear();
         if settings.mode == RenderMode::Solid && self.in_window {
@@ -1474,7 +1530,10 @@ impl ScenePipeline {
                 }
             }
         }
-        if caps {self.ensure_solids(device,&primitive.visible);}
+        if let Some(cut) = cut.filter(|_| caps) {
+            self.ensure_solids(device, &primitive.visible);
+            self.find_cut_solids(cut, &primitive.visible);
+        }
         if *STATS {
             let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
             let skipped: u64 = self.behind.iter().map(|p| u64::from(self.layers[p.layer as usize].chunks[p.chunk as usize].end_of(p.steps) / 3)).sum();
@@ -1693,22 +1752,25 @@ impl ScenePipeline {
                 if primitive.settings.plane.is_some_and(|p| plane_cap_visible(p[0], &primitive.camera)) {
                     faces.push(6);
                 }
-                // the layers with solids, eight at a time: each counts in a bit of its own, and
-                // the face is filled where any of them is cut
-                let solids: Vec<&GpuLayer> = self.layers.iter().enumerate().filter(|(i, layer)| visible(*i) && layer.solid.as_ref().is_some_and(|(_, count)| *count > 0)).map(|(_, layer)| layer).collect();
                 // the fill is one square as large as the model, whose depth is not exact close by:
                 // under drawn cut faces it leaves none, so they always lie over it
                 let fill = if self.cut_faces.is_some() { &self.cap_under } else { &self.cap };
                 for face in faces {
+                    // the layers with solids this face cuts, eight at a time: each counts in a bit
+                    // of its own, and the face is filled where any of them is cut
+                    let solids: Vec<&[(u32, u32, u32)]> = self.cap_draws[face as usize].chunk_by(|a, b| a.0 == b.0).collect();
                     for group in solids.chunks(self.face_count.len()) {
                         pass.set_pipeline(&self.stencil_clear);
                         pass.draw(0..3, 0..1);
-                        for (layer, count_bit) in group.iter().zip(&self.face_count) {
-                            let Some((solid, count)) = &layer.solid else { continue };
+                        for (draws, count_bit) in group.iter().zip(&self.face_count) {
+                            let layer = &self.layers[draws[0].0 as usize];
+                            let Some(solid) = &layer.solid else { continue };
                             pass.set_pipeline(count_bit);
                             pass.set_vertex_buffer(0, layer.vertices.slice(..));
-                            pass.set_index_buffer(solid.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..*count, 0, face..face + 1);
+                            pass.set_index_buffer(solid.indices.slice(..), wgpu::IndexFormat::Uint32);
+                            for &(_, from, to) in *draws {
+                                pass.draw_indexed(from..to, 0, face..face + 1);
+                            }
                         }
                         pass.set_pipeline(fill);
                         pass.draw(0..6, face..face + 1);
