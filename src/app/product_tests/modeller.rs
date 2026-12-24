@@ -13846,6 +13846,41 @@ pub mod labels {
     }
 
     #[test]
+    fn a_drawing_set_gives_a_section_level_marks_floor_thicknesses_and_storey_heights() {
+        use crate::document::AnnotateMode;
+        let mut app = modelling();
+        let slab = |top: f64, thick: f64| {
+            let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: thick, openings: Vec::new(), build_up: None })
+        };
+        let low = app.add_element("Slab", None, slab(0.0, 0.2)).unwrap();
+        let high = app.add_element("Slab", None, slab(3.0, 0.25)).unwrap();
+        let view = app.document.add_section("Section A", [-1.0, 2.0], [7.0, 2.0], 5.0).unwrap();
+        assert!(!app.follow_drawing_set(&view, Some("no-such-set"), AnnotateMode::Auto));
+        assert!(app.follow_drawing_set(&view, Some("architectural-section-50"), AnnotateMode::Auto));
+        let heights = |app: &App| app.document.view_notes(&view).unwrap().iter().filter(|n| n.level).map(|n| (n.at[1], n.text.clone())).collect::<Vec<_>>();
+        let thick = |app: &App| app.document.section(&view).unwrap().dimensions.iter().map(|d| (d.length() * 1000.0).round()).collect::<Vec<_>>();
+        assert_eq!(heights(&app).iter().map(|h| h.0).collect::<Vec<_>>(), [0.0, 3.0]);
+        assert_eq!(thick(&app), [200.0, 250.0]);
+        // beside what is drawn, which ends at 7 metres along the section
+        assert!(app.document.view_notes(&view).unwrap().iter().all(|n| n.at[0] > 7.0));
+        // a floor that goes up takes its mark and its dimension along
+        let mut e = app.modeller.model.get(high).unwrap().clone();
+        e.shape = slab(3.2, 0.3);
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert_eq!((heights(&app)[1].0, thick(&app)[1]), (3.2, 300.0));
+        // what the user moved stays, what the user took off does not come back
+        assert!(app.document.move_note(&view, 1, [9.0, 3.2]) && app.document.remove_note(&view, 0));
+        app.tag_plans();
+        let marks = app.document.view_notes(&view).unwrap();
+        assert_eq!((marks.len(), marks[0].at), (1, [9.0, 3.2]));
+        app.modeller.model.remove(low);
+        app.tag_plans();
+        assert_eq!(thick(&app), [300.0]);
+    }
+
+    #[test]
     fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once_is_by_hand_after() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();

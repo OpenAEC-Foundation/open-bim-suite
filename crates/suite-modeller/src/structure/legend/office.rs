@@ -153,7 +153,7 @@ impl Diagram {
             angle: 0.0,
             align: Align::Left,
             level: false,
-            ty: None,
+            ty: None, rule: None,
             face: Face::of("Calibri"),
         });
         self.notes.last_mut().unwrap()

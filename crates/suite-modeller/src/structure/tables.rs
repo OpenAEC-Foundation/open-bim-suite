@@ -220,7 +220,7 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
     // millimetres on paper, down from the top, in metres of the drawing
     let unit = plan.scale / 1000.0;
     let at = |x: f64, y: f64| [x * unit, -y * unit];
-    let note = |x: f64, y: f64, text: &str, size: f64, align: Align| Note { at: at(x, y), text: text.to_string(), size, align, angle: 0.0, level: false, ty: None, face: face.clone() };
+    let note = |x: f64, y: f64, text: &str, size: f64, align: Align| Note { at: at(x, y), text: text.to_string(), size, align, angle: 0.0, level: false, ty: None, rule: None, face: face.clone() };
     let mut notes = vec![note(0.0, 5.0, title, TITLE, Align::Left)];
     let top = 8.0;
     let bottom = top + rows.len() as f64 * ROW;

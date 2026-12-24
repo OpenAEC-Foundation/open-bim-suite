@@ -341,7 +341,7 @@ impl Sketch {
 
     pub fn text(&mut self, at: [f64; 2], words: impl Into<String>, size: f64, align: Align, angle: f64, color: Option<Rgb>, bold: bool) {
         let face = crate::typeface::Face { bold, color, ..crate::typeface::Face::of(FONT) };
-        self.notes.push(Note { at, text: words.into(), size, align, angle, level: false, ty: None, face });
+        self.notes.push(Note { at, text: words.into(), size, align, angle, level: false, ty: None, rule: None, face });
     }
 
     pub fn write(&mut self, at: [f64; 2], words: impl Into<String>) {

@@ -119,7 +119,7 @@ pub fn draw(
             align: if plan.corner_labels { Align::Left } else { Align::Center },
             angle: 0.0,
             level: false,
-            ty: None,
+            ty: None, rule: None,
             face: if plan.corner_labels { crate::typeface::Face::of("Swis721 Cn BT") } else { Default::default() },
         });
     }
@@ -155,7 +155,7 @@ fn draw_zones(model: &Model, plan: &PlanView, source: u32, notes: &mut Vec<Note>
             align: Align::Center,
             angle: 0.0,
             level: false,
-            ty: None,
+            ty: None, rule: None,
             face: Default::default(),
         });
     }

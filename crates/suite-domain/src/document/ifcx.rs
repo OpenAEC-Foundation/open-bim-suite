@@ -68,6 +68,9 @@ impl Document {
                 if let Some(ty) = &n.ty {
                     note["type"] = ty.clone().into();
                 }
+                if let Some(rule) = &n.rule {
+                    note["rule"] = json!(rule);
+                }
                 note
             };
             n.iter().map(note).collect::<Vec<_>>()
@@ -267,7 +270,7 @@ impl Document {
         };
         let notes = |v: Option<&Value>| -> Vec<Note> {
             let all = v.and_then(Value::as_array).into_iter().flatten();
-            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false), ty: n.get("type").and_then(Value::as_str).map(String::from) })).filter(|n| !n.text.trim().is_empty()).collect()
+            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false), ty: n.get("type").and_then(Value::as_str).map(String::from), rule: n.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok()) })).filter(|n| !n.text.trim().is_empty()).collect()
         };
         let lines = |v: Option<&Value>| -> Vec<[[f64; 2]; 2]> {
             let all = v.and_then(Value::as_array).into_iter().flatten();

@@ -219,7 +219,7 @@ pub fn colour(model: &Model, scheme: &Scheme, z: f32) -> Coloured {
 pub fn legend(scheme: &Scheme, rows: &[Row], at: [f64; 2], scale: f64) -> (Vec<Fill>, Vec<Note>) {
     let line = scale * NOTE_HEIGHT * 2.2;
     let side = scale * NOTE_HEIGHT * 1.6;
-    let note = |text: String, x: f64, y: f64, size: f64| Note { at: [x, y], text, size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None };
+    let note = |text: String, x: f64, y: f64, size: f64| Note { at: [x, y], text, size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None };
     let mut fills = Vec::new();
     let mut notes = vec![note(scheme.by.clone(), at[0], at[1] - line * 0.8, NOTE_HEIGHT * 1.2)];
     for (k, row) in rows.iter().enumerate() {

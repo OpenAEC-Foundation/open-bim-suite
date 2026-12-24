@@ -285,7 +285,7 @@ pub struct DimensionChain {
     pub(super) rule: Option<RuleMark>,
 }
 
-/// Which rule of a drawing set placed a dimension, and of what.
+/// Which rule of a drawing set placed a dimension or a level mark, and of what.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuleMark {
     /// The key of the rule.
@@ -300,7 +300,7 @@ pub struct RuleMark {
 }
 
 /// How a dimension of a rule that the user took off is written among what was dismissed.
-fn dismissed(rule: &str, place: usize) -> String {
+pub(super) fn dismissed(rule: &str, place: usize) -> String {
     format!("#{rule}/{place}")
 }
 
@@ -851,7 +851,7 @@ impl Document {
         }
         let gone = dimensions.remove(index);
         // one a rule placed stays off: the next application does not bring it back
-        if let Some(mark) = gone.rule().filter(|_| self.plan(view).is_some()) {
+        if let Some(mark) = gone.rule() {
             let mut annotation = self.view_annotation(view);
             annotation.dismissed.push((mark.element, dismissed(&mark.rule, mark.place)));
             self.set_view_annotation(view, &annotation);
@@ -859,7 +859,7 @@ impl Document {
         true
     }
 
-    /// Gives floor plan `view` the dimension a rule of a drawing set asks for (its key, the
+    /// Gives `view` the dimension a rule of a drawing set asks for (its key, the
     /// element and which of that element's it is) over `points`, its line `offset` from them
     /// (metres on paper). One that is there is made anew where it differs, unless the user changed
     /// it; one the user took off stays off. Whether it was added.
@@ -877,8 +877,8 @@ impl Document {
             return false;
         }
         let off = self.view_annotation(view).dismissed.iter().any(|(e, what)| *e == element && *what == dismissed(rule, place));
-        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
-        let there = plan.dimensions.iter_mut().find(|d| d.rule().is_some_and(|m| m.rule == rule && m.element == element && m.place == place));
+        let Some((dimensions, _)) = self.marks_mut(view) else { return false };
+        let there = dimensions.iter_mut().find(|d| d.rule().is_some_and(|m| m.rule == rule && m.element == element && m.place == place));
         match there {
             Some(old) => {
                 if old.rule().is_some_and(|m| !m.by_hand) {
@@ -891,19 +891,19 @@ impl Document {
             }
             None if off => false,
             None => {
-                plan.dimensions.push(d);
+                dimensions.push(d);
                 true
             }
         }
     }
 
-    /// Takes the dimensions off floor plan `view` that a rule placed and none of `wanted` (rule,
+    /// Takes the dimensions off `view` that a rule placed and none of `wanted` (rule,
     /// element, which of them) is, except those the user changed; how many.
     pub fn keep_rule_dimensions(&mut self, view: &str, wanted: &[(String, u64, usize)]) -> usize {
-        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return 0 };
-        let before = plan.dimensions.len();
-        plan.dimensions.retain(|d| d.rule().is_none_or(|m| m.by_hand || wanted.iter().any(|(rule, element, place)| *rule == m.rule && *element == m.element && *place == m.place)));
-        before - plan.dimensions.len()
+        let Some((dimensions, _)) = self.marks_mut(view) else { return 0 };
+        let before = dimensions.len();
+        dimensions.retain(|d| d.rule().is_none_or(|m| m.by_hand || wanted.iter().any(|(rule, element, place)| *rule == m.rule && *element == m.element && *place == m.place)));
+        before - dimensions.len()
     }
 }
 

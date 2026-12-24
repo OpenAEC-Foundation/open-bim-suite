@@ -51,6 +51,7 @@ fn gives_choices(set: &DrawingSet, lang: bim_library::Lang, l: Language) -> Vec<
     for (measure, chain) in [(Measure::Thickness, false), (Measure::Thickness, true), (Measure::Length, false), (Measure::Length, true), (Measure::Openings, true), (Measure::Grids, true)] {
         choices.push(GivesChoice { gives: Gives::Dimension { measure, chain }, label: format!("{}: {}{}", l.text("maat", "dimension"), measure_name(measure, l), if chain { l.text(", als keten", ", as a chain") } else { "" }) });
     }
+    choices.push(GivesChoice { gives: Gives::Level, label: l.text("peilmaat op de bovenkant", "level mark at the top").to_string() });
     choices
 }
 
@@ -143,6 +144,7 @@ pub fn rule_line(set: &DrawingSet, rule: &Rule, lang: bim_library::Lang, l: Lang
     let gives = match &rule.gives {
         Gives::Label { label } => format!("{}: {}", l.text("label", "label"), set.label(label).map_or(label.as_str(), |of| of.names.get(lang))),
         Gives::Dimension { measure, chain } => format!("{}: {}{}", l.text("maat", "dimension"), measure_name(*measure, l), if *chain { l.text(", als keten", ", as a chain") } else { "" }),
+        Gives::Level => l.text("peilmaat op de bovenkant", "level mark at the top").to_string(),
     };
     format!("{takes} → {gives}")
 }
@@ -152,6 +154,7 @@ pub fn sample_line(set: &DrawingSet, element: &Described, l: Language) -> Option
     let got = set.annotate(element);
     let mut parts: Vec<String> = got.label.iter().map(|(_, text)| format!("\"{text}\"")).collect();
     parts.extend(got.dimensions.iter().map(|(_, measure, _)| measure_name(*measure, l).to_string()));
+    parts.extend(got.levels.first().map(|_| l.text("peilmaat", "level mark").to_string()));
     let what = if element.name.is_empty() { element.type_name.as_str() } else { element.name.as_str() };
     (!parts.is_empty()).then(|| format!("{} {what}: {}", element.class, parts.join(" · ")))
 }
@@ -304,7 +307,7 @@ pub impl App {
                     // (a label the set does not have is not given)
                     let has = match &choice.gives {
                         Gives::Label { label } => set.label(label).is_some(),
-                        Gives::Dimension { .. } => true,
+                        Gives::Dimension { .. } | Gives::Level => true,
                     };
                     if let Some(rule) = set.rules.iter_mut().find(|r| r.key == rule).filter(|_| has) {
                         rule.gives = choice.gives;

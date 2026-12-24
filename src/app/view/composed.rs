@@ -293,6 +293,32 @@ pub impl App {
         .into()
     }
 
+    /// The rows of the drawing set that annotates view `path` (`section`: a section or an
+    /// elevation, else a floor plan), and when its rules are applied.
+    fn drawing_set_rows(&self, mut rows: Column<'static, Message>, path: &str, section: bool, p: Palette, l: Language) -> Column<'static, Message> {
+        // the drawing set whose rules annotate it, and when they are applied
+        let lang = crate::app::kinds::library::explorer_tab::lang(l);
+        let follows = self.document.view_annotation(path);
+        let mut sets: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
+        sets.extend(self.library.drawing_sets.iter().filter(|s| (s.kind == "section") == section).map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
+        let now = sets.iter().find(|c| Some(&c.key) == follows.set.as_ref()).cloned().or_else(|| sets.first().cloned());
+        let picked = pick_list(sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+        rows = rows.push(pick_row(p, l.text("Tekeningset", "Drawing set"), picked.into()));
+        if follows.set.is_some() {
+            use crate::document::AnnotateMode;
+            let modes = vec![
+                Choice { key: "auto".into(), label: l.text("Automatisch", "Automatic").to_string() },
+                Choice { key: "manual".into(), label: l.text("Met de hand", "By hand").to_string() },
+                Choice { key: "once".into(), label: l.text("Eenmaal automatisch", "Automatic once").to_string() },
+            ];
+            let now = modes.iter().find(|c| c.key == follows.mode.key()).cloned();
+            let picked = pick_list(modes, now, |c: Choice| Message::ViewAnnotateMode(AnnotateMode::from_key(&c.key).unwrap_or_default())).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
+            rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
+        }
+        rows
+    }
+
     /// The properties of the view whose layers the right pane shows: its name and kind, a floor
     /// plan's level, cut height and view depth, a section's length and depth, and how many
     /// layers it shows otherwise than the model. The name, heights and depths can be typed.
@@ -407,26 +433,7 @@ pub impl App {
                 let picked = pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Kleurschema van", "Colour scheme of"), picked.into()));
             }
-            // the drawing set whose rules annotate it, and when they are applied
-            let lang = crate::app::kinds::library::explorer_tab::lang(l);
-            let follows = self.document.view_annotation(&path);
-            let mut sets: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
-            sets.extend(self.library.drawing_sets.iter().filter(|s| s.kind != "section").map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
-            let now = sets.iter().find(|c| Some(&c.key) == follows.set.as_ref()).cloned().or_else(|| sets.first().cloned());
-            let picked = pick_list(sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Tekeningset", "Drawing set"), picked.into()));
-            if follows.set.is_some() {
-                use crate::document::AnnotateMode;
-                let modes = vec![
-                    Choice { key: "auto".into(), label: l.text("Automatisch", "Automatic").to_string() },
-                    Choice { key: "manual".into(), label: l.text("Met de hand", "By hand").to_string() },
-                    Choice { key: "once".into(), label: l.text("Eenmaal automatisch", "Automatic once").to_string() },
-                ];
-                let now = modes.iter().find(|c| c.key == follows.mode.key()).cloned();
-                let picked = pick_list(modes, now, |c: Choice| Message::ViewAnnotateMode(AnnotateMode::from_key(&c.key).unwrap_or_default())).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-                rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
-                rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
-            }
+            rows = self.drawing_set_rows(rows, &path, false, p, l);
         } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {
             // seen from which corner
             let corners = [l.text("Zuidwest", "South-west"), l.text("Zuidoost", "South-east"), l.text("Noordoost", "North-east"), l.text("Noordwest", "North-west")];
@@ -444,6 +451,9 @@ pub impl App {
                 rows = rows.push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut));
             }
             rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), ViewField::Depth));
+            if s.is_upright() {
+                rows = self.drawing_set_rows(rows, &path, true, p, l);
+            }
             // the bars of an element drawing: as lines or as thick as they are, and their colours
             if self.document.view_presentation(&path)["bars"] == true {
                 let fields = [

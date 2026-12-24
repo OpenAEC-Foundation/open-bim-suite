@@ -20,9 +20,18 @@ pub struct Note {
     /// The text type it holds, by name; none: it is of the type whose values it has, if any (see
     /// [`Document::text_type_of`]).
     pub ty: Option<String>,
+    /// The rule of a drawing set that placed it (a level mark); none: the user did.
+    pub rule: Option<super::RuleMark>,
 }
 
 impl Note {
+    /// The user changed it: the rule that placed it leaves it as it is.
+    fn touch(&mut self) {
+        if let Some(mark) = &mut self.rule {
+            mark.by_hand = true;
+        }
+    }
+
     /// Native paper text uses the authored em height, including notes without a named family.
     pub fn paper_face(&self) -> crate::typeface::Face {
         let mut face = self.face.clone();
@@ -85,7 +94,7 @@ impl Document {
         }
         let size = self.view_note_height(view);
         let Some(notes) = self.notes_mut(view) else { return false };
-        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None });
+        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None });
         true
     }
 
@@ -103,7 +112,7 @@ impl Document {
         }
         let text = bim_core::nap::level_label(at[1], self.reference_height, basis.unwrap_or(self.level_basis));
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
-        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None });
+        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None, rule: None });
         true
     }
 
@@ -117,7 +126,42 @@ impl Document {
             return false;
         }
         note.text = text;
+        note.touch();
         true
+    }
+
+    /// Gives section `view` the level mark a rule of a drawing set asks for (its key, the
+    /// element and which of that element's it is) at `at`. One that is there is put where it
+    /// belongs now, unless the user changed it; one the user took off stays off. Whether it was
+    /// added.
+    pub fn place_rule_level(&mut self, view: &str, (rule, element, place): (&str, u64, usize), at: [f64; 2]) -> bool {
+        if self.section(view).is_none() || !at.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let of = |n: &Note| n.rule.as_ref().is_some_and(|m| m.rule == rule && m.element == element && m.place == place);
+        if let Some(index) = self.view_notes(view).and_then(|notes| notes.iter().position(of)) {
+            let old = &self.view_notes(view).unwrap_or(&[])[index];
+            if old.rule.as_ref().is_some_and(|m| !m.by_hand) && old.at != at {
+                self.put_note(view, index, at);
+            }
+            return false;
+        }
+        if self.view_annotation(view).dismissed.iter().any(|(e, what)| *e == element && *what == super::dimensions::dismissed(rule, place)) || !self.add_level_mark(view, at) {
+            return false;
+        }
+        if let Some(note) = self.notes_mut(view).and_then(|n| n.last_mut()) {
+            note.rule = Some(super::RuleMark { rule: rule.to_string(), element, place, by_hand: false });
+        }
+        true
+    }
+
+    /// Takes the level marks off `view` that a rule placed and none of `wanted` (rule, element,
+    /// which of them) is, except those the user changed; how many.
+    pub fn keep_rule_levels(&mut self, view: &str, wanted: &[(String, u64, usize)]) -> usize {
+        let Some(notes) = self.notes_mut(view) else { return 0 };
+        let before = notes.len();
+        notes.retain(|n| n.rule.as_ref().is_none_or(|m| m.by_hand || wanted.iter().any(|(rule, element, place)| *rule == m.rule && *element == m.element && *place == m.place)));
+        before - notes.len()
     }
 
     /// The basis the level mark `text` says its height on: its own where the project knows its
@@ -162,8 +206,16 @@ impl Document {
         true
     }
 
-    /// Moves a view's text to another point of its drawing.
+    /// Moves a view's text to another point of its drawing; one a rule placed is the user's then.
     pub fn move_note(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
+        let moved = self.put_note(view, index, at);
+        if let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)).filter(|_| moved) {
+            note.touch();
+        }
+        moved
+    }
+
+    fn put_note(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
@@ -208,7 +260,13 @@ impl Document {
         if index >= notes.len() {
             return false;
         }
-        notes.remove(index);
+        let gone = notes.remove(index);
+        // one a rule placed stays off: the next application does not bring it back
+        if let Some(mark) = gone.rule {
+            let mut annotation = self.view_annotation(view);
+            annotation.dismissed.push((mark.element, super::dimensions::dismissed(&mark.rule, mark.place)));
+            self.set_view_annotation(view, &annotation);
+        }
         true
     }
 }

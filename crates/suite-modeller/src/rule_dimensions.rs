@@ -1,5 +1,6 @@
 //! The dimensions the rules of a drawing set give a floor plan: across a wall, along it, over its
-//! openings, and from an element to the nearest grids.
+//! openings, and from an element to the nearest grids. And what they give a section: how thick
+//! its floors are, how high its walls stand, and level marks beside it.
 //!
 //! Every point holds on to its element or its grid line, as a point clicked by hand does, so the
 //! dimension follows them. Applied again, a dimension is made anew where its element changed, one
@@ -153,7 +154,7 @@ pub impl App {
             .filter(|r| !r.off)
             .filter_map(|r| match r.gives {
                 Gives::Dimension { measure, chain } => Some((r.key.as_str(), &r.filter, measure, chain)),
-                Gives::Label { .. } => None,
+                Gives::Label { .. } | Gives::Level => None,
             })
             .collect();
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
@@ -226,5 +227,101 @@ pub impl App {
             }
         }
         (added, self.document.keep_rule_dimensions(view, &wanted))
+    }
+
+    /// Gives section or elevation `view` the dimensions and the level marks the rules of `set` ask
+    /// for: (how many were added, how many no rule asks for any more were taken off).
+    fn apply_section_rules(&mut self, view: &str, set: &DrawingSet) -> (usize, usize) {
+        use crate::dim_refs::Plane;
+        let Some(section) = self.document.section(view).filter(|s| s.is_upright()) else { return (0, 0) };
+        let Some(plane) = self.dimension_plane(view) else { return (0, 0) };
+        let (scale, crop) = (section.scale, section.crop);
+        let (along, ahead) = section.axes();
+        let (from, along, ahead) = (DVec2::from(section.from), DVec2::from(along), DVec2::from(ahead));
+        let long = from.distance(DVec2::from(section.to));
+        let deep = section.depth;
+        let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
+        let grid = self.modeller.model.grid;
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        // what the section shows: each element with its box in the drawing, and whether it is cut
+        let mut shown = Vec::new();
+        for e in self.modeller.model.iter() {
+            let shape = e.shape_in_project(&grid);
+            let Some((lo, hi)) = crate::dim_refs::bounds3(&shape) else { continue };
+            let corners = [DVec2::new(lo.x, lo.y), DVec2::new(hi.x, lo.y), DVec2::new(lo.x, hi.y), DVec2::new(hi.x, hi.y)].map(|c| c - from);
+            let range = |way: DVec2| corners.iter().fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.dot(way)), b.max(c.dot(way))));
+            let ((left, right), (near, far)) = (range(along), range(ahead));
+            let inside = right > SAME && left < long - SAME && far > -SAME && near < deep;
+            let in_crop = crop.is_none_or(|(a, b)| right > a[0] && left < b[0] && hi.z > a[1] && lo.z < b[1]);
+            if inside && in_crop {
+                let (a, b) = crop.map_or((0.0, long), |(a, b)| (a[0].max(0.0), b[0].min(long)));
+                shown.push((e.id.0, described(e, &grid, &levels, &self.library, lang), shape, left.max(a), right.min(b), hi.z, near <= SAME));
+            }
+        }
+        let edges = shown.iter().fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s.3), b.max(s.4)));
+        let (mut marks, mut dims): (Vec<(String, u64, usize)>, Vec<(String, u64, usize)>) = (Vec::new(), Vec::new());
+        let (mut added, mut columns) = (0, 0);
+        let hold = |shape: &Shape, id: u64, u: f64, z: f64| crate::dim_refs::hold_height(plane, id, shape, u, z);
+        for rule in set.rules.iter().filter(|r| !r.off) {
+            let taken: Vec<_> = shown.iter().filter(|s| rule.filter.takes(&s.1)).collect();
+            match rule.gives {
+                Gives::Level => {
+                    // one mark for each height, beside what is drawn
+                    let mut heights: Vec<f64> = Vec::new();
+                    for (id, .., top, _) in taken {
+                        if heights.iter().any(|h| (h - top).abs() < SAME) || crop.is_some_and(|(a, b)| *top < a[1] || *top > b[1]) {
+                            continue;
+                        }
+                        heights.push(*top);
+                        added += usize::from(self.document.place_rule_level(view, (&rule.key, *id, 0), [edges.1 + FIRST * scale, *top]));
+                        marks.push((rule.key.clone(), *id, 0));
+                    }
+                }
+                Gives::Dimension { measure: Measure::Thickness, chain } => {
+                    for (id, _, shape, left, right, ..) in taken.into_iter().filter(|s| s.6) {
+                        let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { top, .. }, .. }) = shape else { continue };
+                        // (off the middle, where a label stands)
+                        let u = left + (right - left) / 3.0;
+                        let bottom = top - p.total_thickness();
+                        let mut heights = vec![bottom];
+                        if let Some(b) = p.build_up.as_ref().filter(|b| chain && b.layers.len() > 1) {
+                            // the layers of a floor run from its top down
+                            let mut at = *top;
+                            let inner: Vec<f64> = b.layers[..b.layers.len() - 1].iter().map(|layer| { at -= layer.thickness; at }).collect();
+                            heights.extend(inner.into_iter().rev());
+                        }
+                        heights.push(*top);
+                        let points: Vec<Held> = heights.into_iter().map(|z| hold(shape, *id, u, z)).collect();
+                        added += usize::from(self.document.place_rule_dimension(view, (&rule.key, *id, 0), &points, 0.0));
+                        dims.push((rule.key.clone(), *id, 0));
+                    }
+                }
+                Gives::Dimension { measure: Measure::Length, chain } => {
+                    // how high the walls stand, beside what is drawn; walls alike give one
+                    let mut runs: Vec<(u64, Vec<Held>)> = Vec::new();
+                    for (id, _, shape, ..) in taken {
+                        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, .. }) = shape else { continue };
+                        let same = |points: &Vec<Held>| points.iter().any(|p| (p.0[1] - base).abs() < SAME) && points.iter().any(|p| (p.0[1] - base - height).abs() < SAME);
+                        if runs.iter().any(|(_, points)| same(points)) {
+                            continue;
+                        }
+                        let ends = [hold(shape, *id, edges.0, *base), hold(shape, *id, edges.0, base + height)];
+                        match runs.first_mut().filter(|_| chain) {
+                            Some((_, points)) => points.extend(ends),
+                            None => runs.push((*id, ends.to_vec())),
+                        }
+                    }
+                    for (id, mut points) in runs {
+                        points.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+                        points.dedup_by(|a, b| (a.0[1] - b.0[1]).abs() < SAME);
+                        added += usize::from(self.document.place_rule_dimension(view, (&rule.key, id, 0), &points, FIRST + NEXT * columns as f64));
+                        dims.push((rule.key.clone(), id, 0));
+                        columns += 1;
+                    }
+                }
+                Gives::Dimension { .. } | Gives::Label { .. } => {}
+            }
+        }
+        (added, self.document.keep_rule_dimensions(view, &dims) + self.document.keep_rule_levels(view, &marks))
     }
 }

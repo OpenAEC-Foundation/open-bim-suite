@@ -99,7 +99,7 @@ impl App {
             return;
         }
         let set = self.library.template_pile(&key).iter().find_map(|t| t.drawing_set.clone());
-        if let Some(set) = set.filter(|key| self.document.plan(path).is_some() && self.library.drawing_set(key).is_some()) {
+        if let Some(set) = set.filter(|key| (self.document.plan(path).is_some() || self.document.section(path).is_some_and(|s| s.is_upright())) && self.library.drawing_set(key).is_some()) {
             let mut annotation = self.document.view_annotation(path);
             (annotation.set, annotation.mode) = (Some(set), crate::document::AnnotateMode::Once);
             self.document.set_view_annotation(path, &annotation);

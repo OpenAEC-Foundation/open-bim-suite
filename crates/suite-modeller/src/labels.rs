@@ -292,7 +292,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     if let Some(a) = label.angle {
         angle = a;
     }
-    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None };
+    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None, rule: None };
     let mut lines = Vec::new();
     let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
     let (half_w, half_h) = (longest(&said) as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
@@ -611,6 +611,10 @@ pub impl App {
         let annotation = self.document.view_annotation(view);
         let Some(key) = annotation.set else { return Applied::default() };
         let Some(set) = self.library.drawing_set(&key).cloned() else { return Applied::default() };
+        if self.document.section(view).is_some() {
+            let (dimensions, dimensions_removed) = crate::RuleDimensionsExt::apply_section_rules(self, view, &set);
+            return Applied { dimensions, dimensions_removed, ..Applied::default() };
+        }
         let Some((level, scale)) = self.document.plan(view).map(|p| (p.level.clone(), p.scale)) else { return Applied::default() };
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
         self.use_drawing_set_labels(&key, lang);
@@ -695,10 +699,10 @@ pub impl App {
         moved
     }
 
-    /// Makes floor plan `view` follow drawing set `set` (none: no set) and applies it at once;
+    /// Makes floor plan, section or elevation `view` follow drawing set `set` (none: no set) and applies it at once;
     /// `mode` says when it is applied again. False when there is no such plan or set.
     fn follow_drawing_set(&mut self, view: &str, set: Option<&str>, mode: crate::document::AnnotateMode) -> bool {
-        if self.document.plan(view).is_none() || set.is_some_and(|key| self.library.drawing_set(key).is_none()) {
+        if self.document.plan(view).is_none() && self.document.section(view).is_none_or(|s| !s.is_upright()) || set.is_some_and(|key| self.library.drawing_set(key).is_none()) {
             return false;
         }
         let mut annotation = self.document.view_annotation(view);
@@ -740,9 +744,11 @@ pub impl App {
             .document
             .plans()
             .iter()
-            .filter_map(|p| {
-                let a = self.document.view_annotation(&p.path);
-                a.set.is_some().then_some((p.path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
+            .map(|p| &p.path)
+            .chain(self.document.sections().iter().map(|s| &s.path))
+            .filter_map(|path| {
+                let a = self.document.view_annotation(path);
+                a.set.is_some().then_some((path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
             })
             .collect();
         for (view, mode) in followers {

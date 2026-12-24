@@ -734,7 +734,7 @@ pub impl App {
             let named = plan.layers.get("IfcSpace") != Some(&false);
             for s in spaces.iter().filter(|s| named && on(&s.level)) {
                 let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
-                let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None };
+                let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None };
                 // (dragged on this plan: the two keep together)
                 for mut said in [note(s.name.clone(), 0.0), note(format!("{:.2} m²", s.area), line)] {
                     super::pile_symbols::bind_offset(plan, &mut said, notes.len(), format!("space.{}", s.name));

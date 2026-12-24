@@ -143,7 +143,7 @@ impl Document {
         let name = c["text"].as_str().or_else(|| self.view_name(&v.plan))?;
         let text = if c["scale"] == false { format!("{}{name}", c["prefix"].as_str().unwrap_or("")) } else { format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale) };
         let size = c["size"].as_f64().filter(|s| *s > 0.0).unwrap_or(0.003);
-        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face { italic: c["italic"] == true, bold: c["bold"] == true, ..crate::typeface::Face::of("Segoe UI") } }))
+        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, rule: None, align: Align::Left, face: crate::typeface::Face { italic: c["italic"] == true, bold: c["bold"] == true, ..crate::typeface::Face::of("Segoe UI") } }))
     }
 
     pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {

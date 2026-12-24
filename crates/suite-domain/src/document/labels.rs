@@ -341,8 +341,8 @@ impl Document {
     /// The drawing set a floor plan follows and what was taken off it; the default for a plan
     /// that follows none.
     pub fn view_annotation(&self, view: &str) -> ViewAnnotation {
-        let Some(p) = self.plan(view) else { return ViewAnnotation::default() };
-        let a = &p.presentation["annotation"];
+        let Some(presentation) = self.plan(view).map(|p| &p.presentation).or_else(|| self.section(view).map(|s| &s.presentation)) else { return ViewAnnotation::default() };
+        let a = &presentation["annotation"];
         ViewAnnotation {
             set: a["set"].as_str().map(str::to_string),
             mode: a["mode"].as_str().and_then(AnnotateMode::from_key).unwrap_or_default(),
@@ -350,11 +350,12 @@ impl Document {
         }
     }
 
-    /// Sets the drawing set a floor plan follows; false when there is no such plan.
+    /// Sets the drawing set a floor plan, a section or an elevation follows; false when there is no such view.
     pub fn set_view_annotation(&mut self, view: &str, annotation: &ViewAnnotation) -> bool {
-        let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        let plan = self.plans.iter_mut().find(|p| p.path == view).map(|p| &mut p.presentation);
+        let Some(presentation) = plan.or_else(|| self.sections.iter_mut().find(|s| s.path == view).map(|s| &mut s.presentation)) else { return false };
         if annotation == &ViewAnnotation::default() {
-            if let Some(obj) = p.presentation.as_object_mut() {
+            if let Some(obj) = presentation.as_object_mut() {
                 obj.remove("annotation");
             }
             return true;
@@ -366,7 +367,7 @@ impl Document {
         if !annotation.dismissed.is_empty() {
             a["dismissed"] = annotation.dismissed.iter().map(|(e, t)| json!([e, t])).collect();
         }
-        p.presentation["annotation"] = a;
+        presentation["annotation"] = a;
         true
     }
 

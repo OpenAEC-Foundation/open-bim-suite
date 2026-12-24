@@ -136,7 +136,7 @@ pub(crate) fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
 
 /// The box a shape fills in the model, as its smallest and largest corner; `None` for one a
 /// dimension in a section cannot hold on to.
-fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
+pub(crate) fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
     let spread = |points: &[DVec3], by: DVec3| {
         let lo = points.iter().fold(DVec3::splat(f64::MAX), |m, p| m.min(*p));
         let hi = points.iter().fold(DVec3::splat(f64::MIN), |m, p| m.max(*p));
@@ -158,6 +158,14 @@ fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
         Shape::Point(p) => spread(&[p.at], p.size.abs() / 2.0),
         _ => None,
     }
+}
+
+/// The point (`u`, `v`) of an upright section, held on to element `id` of `shape`: to its point at
+/// that height, else to the nearest one.
+pub(crate) fn hold_height(plane: Plane, id: u64, shape: &Shape, u: f64, v: f64) -> ([f64; 2], Option<Anchor>) {
+    let (points, _) = frame(shape, plane);
+    let nearest = (0..points.len()).min_by(|a, b| (points[*a].y - v).abs().total_cmp(&(points[*b].y - v).abs()));
+    ([u, v], nearest.map(|point| Anchor { element: id, point, offset: [u - points[point].x, v - points[point].y], lost: false, side: 0, grid: false }))
 }
 
 /// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the

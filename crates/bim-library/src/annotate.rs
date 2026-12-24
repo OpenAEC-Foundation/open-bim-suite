@@ -215,6 +215,8 @@ pub enum Gives {
     Label { label: String },
     /// A dimension; `chain`: one line of dimensions end to end, else each on its own.
     Dimension { measure: Measure, chain: bool },
+    /// A level mark at its top, in a section or an elevation.
+    Level,
 }
 
 /// A rule: a filter and what its elements get.
@@ -271,6 +273,8 @@ impl Described {
 pub struct Annotation {
     pub label: Option<(String, String)>,
     pub dimensions: Vec<(String, Measure, bool)>,
+    /// The rules that give it a level mark.
+    pub levels: Vec<String>,
 }
 
 impl Filter {
@@ -369,6 +373,7 @@ impl DrawingSet {
                 }
                 Gives::Label { .. } => {}
                 Gives::Dimension { measure, chain } => out.dimensions.push((rule.key.clone(), *measure, *chain)),
+                Gives::Level => out.levels.push(rule.key.clone()),
             }
         }
         out
@@ -542,6 +547,7 @@ pub fn starter() -> Vec<DrawingSet> {
             rules: vec![
                 rooms(),
                 rule("slabs", "vloeren en daken", "floors and roofs", "Decken und Dächer", "planchers et toits", filter(&["IfcSlab", "IfcRoof"], &[]), labelled("slab")),
+                rule("levels", "peilmaten", "level marks", "Höhenkoten", "cotes de niveau", filter(&["IfcSlab", "IfcRoof"], &[]), Gives::Level),
                 rule("slab-thickness", "vloerdikten", "floor thicknesses", "Deckendicken", "épaisseurs des planchers", filter(&["IfcSlab", "IfcRoof"], &[]), measured(Measure::Thickness, true)),
                 rule("storey-heights", "verdiepingshoogten", "storey heights", "Geschosshöhen", "hauteurs d'étage", filter(&["IfcWall"], &["21"]), measured(Measure::Length, true)),
             ],

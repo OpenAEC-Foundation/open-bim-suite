@@ -287,7 +287,7 @@ pub fn schedule_table(
         align: Align::Left,
         angle: 0.0,
         level: false,
-        ty: None,
+        ty: None, rule: None,
         face: face.clone(),
     };
     if legend["layout"] == "lengths" {
