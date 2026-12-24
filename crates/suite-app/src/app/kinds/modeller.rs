@@ -1639,6 +1639,8 @@ use std::collections::HashMap;
 pub enum PlaceMessage {
     /// The type picked (`None`: generic).
     Kind(Option<String>),
+    /// The size picked of the service type in use, by its nominal name ("DN 25", "300x200").
+    Size(String),
     /// The material picked for a wall, a floor or a roof (`None`: of no material): its type is
     /// the one of that material alone, as thick as the strip says.
     Material(Option<String>),

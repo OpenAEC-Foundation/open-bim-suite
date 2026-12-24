@@ -9364,6 +9364,35 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_run_takes_a_size_of_its_type_from_the_list_of_the_strip() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let sizes = |app: &App| app.tool_options(Language::Dutch).into_iter().find(|(name, ..)| *name == "size").map(|(_, sizes, picked)| (sizes.len(), picked));
+        assert_eq!(sizes(&app), None, "a pipe of no type is typed");
+        let series = app.library.service_types_of(bim_library::service::Carrier::Pipe).find(|t| t.sizes.len() > 2).unwrap().clone();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some(series.id.clone()))));
+        let last = series.sizes.last().unwrap();
+        let _ = app.update(Message::Place(PlaceMessage::Size(last.nominal.clone())));
+        assert_eq!(sizes(&app), Some((series.sizes.len(), last.nominal.clone())));
+        assert_eq!(app.tool_settings().unwrap().1.width, last.width);
+        // the remote control picks in the list too; what the type is not made in is not there
+        let first = &series.sizes[0];
+        assert!(app.pick_tool_option("size", &first.nominal, Language::Dutch) && !app.pick_tool_option("size", "9999", Language::Dutch));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 3.0, 0.0);
+        let run = app.modeller.model.iter().last().unwrap();
+        assert_eq!(run.service_type.as_deref(), Some(series.id.as_str()));
+        let Shape::Linear(l) = &run.shape else { panic!("a run") };
+        assert!((l.profile.profile().unwrap().outer().iter().map(|p| p.x).fold(f64::MIN, f64::max) * 2.0 - first.width).abs() < 1e-3);
+        // the list is in the pane while the type is, and goes with it
+        let shows = |app: &App| iced_test::simulator(app.placement_bar(crate::theme::ThemeKind::Light.palette(), Language::Dutch).unwrap()).find("Maat").is_ok();
+        assert!(shows(&app));
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.0333".into()));
+        assert!(!shows(&app));
+    }
+
+    #[test]
     fn a_pile_is_placed_of_a_type_of_the_library_and_changed_to_another() {
         use suite_modeller::placement::PlaceMessage;
         use suite_modeller::type_select::{Current, TypeSelectMessage};

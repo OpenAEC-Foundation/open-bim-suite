@@ -294,6 +294,15 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
     }
 }
 
+/// The sizes the service type `tool` places is made in, by their nominal names and in the order
+/// of the library, and the one its settings `s` have; none without such a type.
+fn sizes_of(library: &bim_library::Library, tool: ModelTool, s: &Settings) -> Option<(Vec<String>, Option<String>)> {
+    let kind = tool.linear_kind().filter(|k| k.is_service())?;
+    let series = library.service_type(s.kind.as_deref()?)?;
+    let same = |size: &&bim_library::service::Size| (size.width - s.width).abs() < 1e-6 && (kind.is_round(s.round) || (size.height - s.depth).abs() < 1e-6);
+    Some((series.sizes.iter().map(|size| size.nominal.clone()).collect(), series.sizes.iter().find(same).map(|size| size.nominal.clone())))
+}
+
 /// Whether what is placed as `role` can be of object type `t`: one of that kind of thing, and an
 /// object without a kind of anything but what has a tool of its own.
 pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::ObjectType) -> bool {
@@ -551,6 +560,12 @@ pub impl App {
                 if let Some(t) = roof_system(&self.library, &s).filter(|_| tool == ModelTool::Slab) {
                     s.sill = t.pitch.unwrap_or(0.0);
                 }
+            }
+            PlaceMessage::Size(nominal) => {
+                let Some(size) = s.kind.as_deref().and_then(|id| self.library.service_type(id)).and_then(|series| series.size(&nominal)) else { return };
+                (s.width, s.depth) = (size.width, size.height);
+                // what was typed gives way to the size
+                placement.typing = None;
             }
             PlaceMessage::Material(material) => {
                 s.kind = material.and_then(|key| {
@@ -850,6 +865,10 @@ pub impl App {
             let services = std::iter::once(("-".to_string(), "-".to_string())).chain(bim_core::Service::ALL.into_iter().filter(fits).map(|v| (v.name().to_string(), service_label(v, l).to_string()))).collect();
             lists.push(("service", services, s.service.map_or("-", |v| v.name()).to_string()));
         }
+        if let Some((sizes, picked)) = sizes_of(&self.library, tool, &s) {
+            let sizes = sizes.into_iter().map(|size| (size.clone(), size)).collect();
+            lists.push(("size", sizes, picked.unwrap_or_else(|| "-".to_string())));
+        }
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // the material of a wall, a floor or a roof of one layer
             let lang = crate::app::kinds::library::explorer_tab::lang(l);
@@ -870,6 +889,11 @@ pub impl App {
             return false;
         }
         let message = match list {
+            "size" => self
+                .tool_settings()
+                .and_then(|(tool, s)| sizes_of(&self.library, tool, &s))
+                .and_then(|(sizes, _)| sizes.into_iter().find(|size| is(size, size)))
+                .map(PlaceMessage::Size),
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.on_face()) => bim_core::CastInKind::ALL.into_iter().chain(bim_core::CastInKind::RECESSES).find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
@@ -917,6 +941,11 @@ pub impl App {
             let picked = choices.iter().find(|c| c.id == one_layer.as_ref().map(|(material, _)| material.clone())).cloned();
             let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Material(c.id))).text_size(12).padding([2, 6]).width(150);
             bar = bar.push(pair(label(l.text("Materiaal", "Material")), pick));
+        }
+        // the sizes the type of a run is made in; another size typed below is of no type
+        if let Some((sizes, picked)) = sizes_of(&self.library, tool, &s) {
+            let pick = pick_list(sizes, picked, |size: String| Message::Place(PlaceMessage::Size(size))).text_size(12).padding([2, 6]).width(150);
+            bar = bar.push(pair(label(l.text("Maat", "Size")), pick));
         }
         let typing = self.modeller.placement.typing.clone();
         let linked = matches!(self.modeller.placement.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
