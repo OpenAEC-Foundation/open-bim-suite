@@ -27,6 +27,10 @@ pub struct Layer {
     /// Pickable elements (BIM formats): element id, first index and index count in `indices`,
     /// sorted by first index.
     pub elements: Vec<(u64, u32, u32)>,
+    /// The stretches of `indices` (first and count, in order) that lie wholly within the closed
+    /// body the same element has on another layer: bars in their concrete. A view leaves them
+    /// out while that body is closed.
+    pub inside: Vec<(u32, u32)>,
     /// Element properties as flat JSON objects; moved into [`Model::props`] by [`Model::new`].
     pub props: Vec<(u64, String)>,
     /// Hidden in the file (a hidden SketchUp tag): starts switched off.
@@ -1669,7 +1673,8 @@ pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> V
     if !part.indices.is_empty() {
         parts.push(part);
     }
-    for &(id, first, count) in &layer.elements {
+    // where a stretch of the indices came to lie: its part, and its first index and count there
+    let mapped = |first: u32, count: u32, place: &mut dyn FnMut(usize, u32, u32)| {
         let mut run: Option<(usize, u32, u32)> = None;
         for t in (first / 3)..(first + count) / 3 {
             let Some((p, at)) = placed.get(t as usize).copied().flatten() else { continue };
@@ -1677,15 +1682,21 @@ pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> V
                 Some((rp, rf, rc)) if *rp == p && *rf + *rc == at => *rc += 3,
                 _ => {
                     if let Some((rp, rf, rc)) = run.take() {
-                        parts[rp].elements.push((id, rf, rc));
+                        place(rp, rf, rc);
                     }
                     run = Some((p, at, 3));
                 }
             }
         }
         if let Some((rp, rf, rc)) = run {
-            parts[rp].elements.push((id, rf, rc));
+            place(rp, rf, rc);
         }
+    };
+    for &(id, first, count) in &layer.elements {
+        mapped(first, count, &mut |part, first, count| parts[part].elements.push((id, first, count)));
+    }
+    for &(first, count) in &layer.inside {
+        mapped(first, count, &mut |part, first, count| parts[part].inside.push((first, count)));
     }
     let n = parts.len();
     for (k, p) in parts.iter_mut().enumerate() {

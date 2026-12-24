@@ -8,6 +8,9 @@ pub(super) enum Resident {
     Full,
     Empty,
     Partial(Vec<(u32, u32, u32)>),
+    /// All but what lies within closed bodies, whatever the camera sees; and the vertices of the
+    /// layer that are there, in their order.
+    Outer(Vec<(u32, u32, u32)>, Vec<u32>),
 }
 
 impl Resident {
@@ -15,12 +18,23 @@ impl Resident {
         match self {
             Self::Full => Some(first),
             Self::Empty => None,
-            Self::Partial(ranges) => {
+            Self::Partial(ranges) | Self::Outer(ranges, _) => {
                 let k = ranges.partition_point(|&(_, b, _)| b <= first);
                 let &(a, b, base) = ranges.get(k)?;
                 (first >= a && end <= b).then(|| base + (first - a))
             }
         }
+    }
+
+    /// Per vertex of a layer of `count`, its number on the card (`u32::MAX`: not there); `None`
+    /// where they are numbered as in the layer.
+    pub fn places(&self, count: usize) -> Option<Vec<u32>> {
+        let Self::Outer(_, ids) = self else { return None };
+        let mut places = vec![u32::MAX; count];
+        for (k, &id) in ids.iter().enumerate() {
+            places[id as usize] = k as u32;
+        }
+        Some(places)
     }
 }
 
@@ -113,12 +127,17 @@ impl ScenePipeline {
             let layer = &model.layers[l];
             let visible = primitive.visible.get(l).copied().unwrap_or(true);
             let ranges = &mut wanted[l];
-            let n = merge(ranges);
             // Edge and cap passes refer to the source vertex numbering.
             let fixed = visible
                 && (caps
                     || !layer.lines.is_empty()
                     || primitive.settings.mode != RenderMode::Solid);
+            // what no camera sees for now is not sent at all, however the rest is asked for
+            let outer = fixed && !caps && layer.lines.is_empty() && self.closed.get(l) == Some(&true);
+            if outer {
+                *ranges = gpu.chunks.iter().filter(|c| !c.inside).map(|c| (c.start, c.start + c.end_of(c.steps.len() as u32))).collect();
+            }
+            let n = merge(ranges);
             let full = layer.vertex_count() as u64 * std::mem::size_of::<Vertex>() as u64
                 + gpu.index_count as u64 * 4;
             full_bytes += full;
@@ -143,7 +162,9 @@ impl ScenePipeline {
             // when less than half of the cached triangle range is still used.
             let used = gpu.indices.size() / 4;
             let shrink = !fixed && trim && (n as u64) * 2 < used && full >= 65536;
-            let ready = if fixed {
+            let ready = if outer {
+                matches!(mesh.state, Resident::Full | Resident::Outer(..))
+            } else if fixed {
                 matches!(mesh.state, Resident::Full)
             } else {
                 ranges
@@ -177,7 +198,15 @@ impl ScenePipeline {
                         .unwrap_or([base[0], base[1], base[2], 255]),
                     unit: units.get(i).copied().unwrap_or(0),
                 };
-                let (vertices, indices): (Vec<Vertex>, Vec<u32>) = if !fixed
+                let (vertices, indices): (Vec<Vertex>, Vec<u32>) = if outer {
+                    let (ids, indices, map) = packed(&source, ranges);
+                    let vertices = ids.iter().map(|&i| vertex(i as usize)).collect();
+                    mesh.state = match map {
+                        Resident::Partial(ranges) => Resident::Outer(ranges, ids),
+                        other => other,
+                    };
+                    (vertices, indices)
+                } else if !fixed
                     && full >= 65536
                     && (n as u64) * 4 < (gpu.index_count as u64) * 3
                     && (trim || matches!(mesh.state, Resident::Empty))
@@ -241,6 +270,15 @@ mod tests {
         assert!(!trim_at_rest(true, true, REUSE_BYTES + 1));
         assert!(trim_at_rest(false, true, 0));
         assert!(trim_at_rest(false, false, 0));
+    }
+
+    #[test]
+    fn the_vertices_that_are_there_are_found_by_their_number_in_the_layer() {
+        let state = Resident::Outer(vec![(0, 3, 0)], vec![4, 1, 2]);
+        assert_eq!(state.places(6), Some(vec![u32::MAX, 1, 2, u32::MAX, 0, u32::MAX]));
+        assert_eq!(state.offset(0, 3), Some(0));
+        assert_eq!(state.offset(3, 6), None);
+        assert_eq!(Resident::Full.places(6), None);
     }
 
     #[test]

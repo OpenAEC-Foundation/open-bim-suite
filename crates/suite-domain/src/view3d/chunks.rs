@@ -40,6 +40,8 @@ pub struct Chunk {
     /// Per element, where its triangles lie in the layer's own indices.
     pub ranges: Vec<(u32, u32)>,
     pub glass: bool,
+    /// All of it lies in the closed bodies of its elements (`Layer::inside`).
+    pub inside: bool,
     /// Largest opaque faces of the first element, which survives every detail level.
     pub faces: Vec<Face>,
 }
@@ -67,6 +69,9 @@ pub struct Sight {
     /// each smaller than a pixel is a surface all the same, so the small is only left out while
     /// the view moves.
     pub still: bool,
+    /// Bodies are closed: nothing cuts them, sees through them or leaves them out, so what lies
+    /// within them shows nowhere.
+    pub closed: bool,
 }
 
 /// Puts a layer's triangles in chunks. `origin` and `cell` are the grid of the whole model.
@@ -81,13 +86,13 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
     };
     let glassy = |i: u32| layer.colors.as_ref().and_then(|c| c.get(i as usize)).is_some_and(|c| c[3] < 253);
     // the elements' ranges, and what lies between them in runs
-    let mut ranges: Vec<(usize, usize, bool)> = Vec::new();
+    let mut ranges: Vec<(usize, usize, bool, bool)> = Vec::new();
     let mut at = 0usize;
-    let loose = |from: usize, to: usize, ranges: &mut Vec<(usize, usize, bool)>| {
+    let loose = |from: usize, to: usize, ranges: &mut Vec<(usize, usize, bool, bool)>| {
         let mut from = from;
         while from < to {
             let end = (from + RUN).min(to);
-            ranges.push((from, end, false));
+            ranges.push((from, end, false, false));
             from = end;
         }
     };
@@ -97,11 +102,38 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
             loose(at, first, &mut ranges);
         }
         if end > first.max(at) {
-            ranges.push((first.max(at), end, true));
+            ranges.push((first.max(at), end, true, false));
             at = end;
         }
     }
     loose(at, layer.indices.len() / 3 * 3, &mut ranges);
+
+    // what lies within its element apart from the rest of it
+    if !layer.inside.is_empty() {
+        let mut runs = layer.inside.iter().map(|&(first, count)| (first as usize, (first + count) as usize)).peekable();
+        let mut split = Vec::with_capacity(ranges.len());
+        for (from, to, element, _) in ranges {
+            let mut from = from;
+            while let Some(&(first, end)) = runs.peek().filter(|r| r.0 < to) {
+                let (first, stop) = (first.max(from), end.min(to));
+                if first > from {
+                    split.push((from, first, element, false));
+                }
+                if stop > first {
+                    split.push((first, stop, element, true));
+                }
+                from = from.max(stop);
+                if end > to {
+                    break;
+                }
+                runs.next();
+            }
+            if to > from {
+                split.push((from, to, element, false));
+            }
+        }
+        ranges = split;
+    }
 
     struct Part {
         radius: f32,
@@ -110,9 +142,9 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
         range: (u32, u32),
         indices: Vec<u32>,
     }
-    // by cell and by glass or not
-    let mut cells: BTreeMap<([i32; 3], bool), Vec<Part>> = BTreeMap::new();
-    for (from, to, element) in ranges {
+    // by cell, by within its element or not, and by glass or not
+    let mut cells: BTreeMap<([i32; 3], bool, bool), Vec<Part>> = BTreeMap::new();
+    for (from, to, element, inside) in ranges {
         let slice = &layer.indices[from..to];
         let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for &i in slice {
@@ -128,12 +160,12 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
         }
         for (indices, is_glass) in [(solid, false), (glass, true)] {
             if !indices.is_empty() {
-                cells.entry((key, is_glass)).or_default().push(Part { radius, min, max, range: (from as u32, to as u32), indices });
+                cells.entry((key, inside, is_glass)).or_default().push(Part { radius, min, max, range: (from as u32, to as u32), indices });
             }
         }
     }
     let mut out = Chunked { indices: Vec::with_capacity(layer.indices.len()), chunks: Vec::with_capacity(cells.len()) };
-    for ((_, glass), mut parts) in cells {
+    for ((_, inside, glass), mut parts) in cells {
         parts.sort_by(|a, b| b.radius.total_cmp(&a.radius));
         let start = out.indices.len() as u32;
         let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -165,7 +197,7 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
                 faces.insert(slot, Face { points, unit });
             }
         }
-        out.chunks.push(Chunk { min, max, start, steps, ranges, glass, faces });
+        out.chunks.push(Chunk { min, max, start, steps, ranges, glass, inside, faces });
     }
     out
 }
@@ -291,6 +323,9 @@ impl Chunk {
     /// How many of its elements a frame draws.
     pub fn shown_steps(&self, sight: &Sight) -> u32 {
         let all = self.steps.len() as u32;
+        if self.inside && sight.closed {
+            return 0;
+        }
         if sight.all {
             return all;
         }
@@ -340,7 +375,25 @@ mod tests {
     fn sight(eye: Vec3, target: Vec3) -> Sight {
         let clip = Mat4::perspective_rh(1.0, 1.0, 0.1, 10_000.0) * Mat4::look_at_rh(eye, target, Vec3::Y);
         // 1000 pixels high, 1 radian: a length of 1 at distance 1 is some 915 pixels
-        Sight { clip, eye, scale: 500.0 / (0.5f32).tan(), parallel: false, all: false, still: false }
+        Sight { clip, eye, scale: 500.0 / (0.5f32).tan(), parallel: false, all: false, still: false, closed: false }
+    }
+
+    #[test]
+    fn what_lies_in_a_closed_body_is_left_out_until_that_opens() {
+        let mut bars = layer(&[(Vec3::ZERO, 1.0, 255), (Vec3::X * 0.2, 1.0, 255), (Vec3::X * 0.4, 1.0, 255)]);
+        bars.inside = vec![(3, 3)];
+        let made = chunked(&bars, Vec3::ZERO, 10.0);
+        assert_eq!(made.indices.len(), 9);
+        let open = sight(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO);
+        let drawn = |sight: &Sight| made.chunks.iter().map(|c| c.shown(sight)).sum::<u32>();
+        assert_eq!(drawn(&open), 9);
+        assert_eq!(drawn(&Sight { closed: true, ..open }), 6);
+        // one element in part within, over the border of two: every triangle once
+        bars.elements = vec![(1, 0, 9)];
+        bars.inside = vec![(0, 3), (6, 3)];
+        let made = chunked(&bars, Vec3::ZERO, 10.0);
+        assert_eq!(made.indices.len(), 9);
+        assert_eq!(made.chunks.iter().map(|c| c.shown(&Sight { closed: true, ..open })).sum::<u32>(), 3);
     }
 
     #[test]

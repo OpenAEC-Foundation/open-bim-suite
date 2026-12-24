@@ -308,6 +308,10 @@ pub struct ScenePipeline {
     /// Per layer, the number of its first chunk among the boxes asked about, and the state of the
     /// model besides the camera those answers hold for.
     first_box: Vec<u32>,
+    /// Per layer with something within its elements' bodies: the layers those bodies are on.
+    bodies: Vec<Vec<usize>>,
+    /// Per layer, whether what lies within its elements' bodies is left out of this frame.
+    closed: Vec<bool>,
     hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Arc<Vec<[f32; 4]>>)>,
     /// What the view from the sun sees of them.
     sun_draws: Vec<(u32, u32, u32)>,
@@ -811,6 +815,8 @@ impl ScenePipeline {
             hidden,
             first_box: Vec::new(),
             hidden_for: None,
+            bodies: Vec::new(),
+            closed: Vec::new(),
             sun_draws: Vec::new(),
             shadows: false,
             sun: false,
@@ -977,6 +983,13 @@ impl ScenePipeline {
                 chunks: chunked.chunks,
             });
         }
+        self.bodies = model.layers.iter().enumerate().map(|(l, layer)| {
+            if layer.inside.is_empty() {
+                return Vec::new();
+            }
+            let ids: std::collections::HashSet<u64> = layer.elements.iter().map(|e| e.0).collect();
+            (0..model.layers.len()).filter(|&k| k != l && model.layers[k].elements.iter().any(|e| ids.contains(&e.0))).collect()
+        }).collect();
     }
 
     /// Cut faces need the whole of each visible shell, including its back faces.
@@ -1002,8 +1015,15 @@ impl ScenePipeline {
                 continue;
             }
             // found ahead when the model came in, else here
-            let mut edges = chunks::ChunkedEdges::new(&layer_edges(&model, i), &layer.indices, layer.vertex_count(), &gpu.chunks);
-            let lines = std::mem::take(&mut edges.lines);
+            let found = layer_edges(&model, i);
+            // where only a part of the vertices is on the card: the edges of that part, by its numbers
+            let there = gpu.mesh.as_ref().and_then(|m| m.state.places(layer.vertex_count()));
+            let kept: Option<Vec<u32>> = there.as_ref().map(|there| found.chunks_exact(2).filter(|l| l.iter().all(|&v| there[v as usize] != u32::MAX)).flatten().copied().collect());
+            let mut edges = chunks::ChunkedEdges::new(kept.as_deref().unwrap_or(&found), &layer.indices, layer.vertex_count(), &gpu.chunks);
+            let mut lines = std::mem::take(&mut edges.lines);
+            if let Some(there) = &there {
+                lines.iter_mut().for_each(|v| *v = there[*v as usize]);
+            }
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.edges"),
                 contents: bytemuck::cast_slice(&lines),
@@ -1288,6 +1308,7 @@ impl ScenePipeline {
             parallel: camera.ortho,
             all: self.moved,
             still: !primitive.moving,
+            closed: false,
         };
         // The visibility proof uses this frame's geometry only. Cuts, per-unit
         // transparency and explosion invalidate that proof. Keep their usual path.
@@ -1298,6 +1319,10 @@ impl ScenePipeline {
             && settings.section.is_none() && settings.plane.is_none()
             && settings.mode != RenderMode::Wireframe
             && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
+        // bars in their concrete show nowhere while that is there, opaque and whole
+        let whole = !*DISABLED && !self.moved && !self.see_through && settings.section.is_none() && settings.plane.is_none() && settings.mode != RenderMode::Wireframe;
+        let on = |l: usize| primitive.visible.get(l).copied().unwrap_or(true);
+        self.closed = self.bodies.iter().map(|bodies| whole && !bodies.is_empty() && bodies.iter().all(|&l| on(l))).collect();
         let extent = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).length());
         let margin = extent * 2e-4;
         let look = hidden::Look { clip: sight.clip, eye: sight.eye, size: extent };
@@ -1348,6 +1373,7 @@ impl ScenePipeline {
             let first = self.first_box.get(l).map_or(0, |n| *n as usize);
             let hidden = left_out.get(first..first + layer.chunks.len()).unwrap_or(&[]);
             let from = self.parts.len();
+            let sight = chunks::Sight { closed: self.closed.get(l) == Some(&true), ..sight };
             chunks::parts(&layer.chunks, &sight, l as u32, hidden, &mask, &mut self.parts, &mut self.behind);
             for part in &self.parts[from..] {
                 let chunk = &layer.chunks[part.chunk as usize];
@@ -1390,9 +1416,10 @@ impl ScenePipeline {
         // what the sun sees, in the frame or not: that throws its shadows
         self.sun_draws.clear();
         if let Some((_, _, light)) = &sun {
-            let from_sun = chunks::Sight { clip: light.view_proj * settings.model_matrix, eye: Vec3::ZERO, scale: sun_texels as f32 / light.size, parallel: true, all: self.moved, still: !primitive.moving };
+            let from_sun = chunks::Sight { clip: light.view_proj * settings.model_matrix, eye: Vec3::ZERO, scale: sun_texels as f32 / light.size, parallel: true, all: self.moved, still: !primitive.moving, closed: false };
             for (l, layer) in self.layers.iter().enumerate() {
                 if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
+                    let from_sun = chunks::Sight { closed: self.closed.get(l) == Some(&true), ..from_sun };
                     chunks::draws(&layer.chunks, &from_sun, false, l as u32, &mut self.sun_draws);
                 }
             }
@@ -1944,7 +1971,7 @@ fn edge_slots(model: &Model) -> Vec<LayerEdges> {
 /// thread that is at it).
 fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
     !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
-        && a.color == b.color && a.elements == b.elements && a.indices == b.indices
+        && a.color == b.color && a.elements == b.elements && a.inside == b.inside && a.indices == b.indices
         && a.lines == b.lines && a.colors == b.colors
         && bytemuck::cast_slice::<f32, u8>(&a.positions) == bytemuck::cast_slice::<f32, u8>(&b.positions)
         && bytemuck::cast_slice::<f32, u8>(&a.normals) == bytemuck::cast_slice::<f32, u8>(&b.normals)

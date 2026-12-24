@@ -730,6 +730,8 @@ pub struct Shown {
     pub parts: Vec<(u32, u32, u32)>,
     /// The first vertex and the vertex count of each reinforcing bar.
     pub bars: Vec<(u32, u32)>,
+    /// The first index and the index count of the bars that lie wholly in its own concrete.
+    pub inside: Vec<(u32, u32)>,
     /// The first vertex and the vertex count of what a floor plan draws by a symbol: a door's
     /// leaf, a window's pane.
     pub symbol: Option<(u32, u32)>,

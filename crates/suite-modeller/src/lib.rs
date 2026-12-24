@@ -64,6 +64,7 @@ pub mod type_select;
 pub mod sample_building;
 pub use type_select::TypeSelectExt;
 pub mod dutch_cover;
+mod embedded;
 pub mod element_props;
 pub use dutch_cover::DutchCoverExt;
 pub use element_props::ElementPropsExt;
@@ -2161,6 +2162,12 @@ fn layer_of(name: String, color: [f32; 3], hidden: bool, of: Vec<(ElementId, Arc
                 _ => bars.push((base + bar_first, count)),
             }
         }
+        for &(from, count) in &shown.inside {
+            match layer.inside.last_mut() {
+                Some(run) if run.0 + run.1 == first + from => run.1 += count,
+                _ => layer.inside.push((first + from, count)),
+            }
+        }
         symbolised.extend(shown.symbol.map(|(symbol_first, count)| (base + symbol_first, count)));
         assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { first: first + a.first, ..a.clone() }));
         layer.elements.push((id.0, first, shown.indices.len() as u32));
@@ -2261,7 +2268,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             ends.push(parts.len());
         }
     }
-    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), rows: Vec::new(), props: String::new() };
+    let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), inside: Vec::new(), symbol: None, assemblies: Vec::new(), planks: Vec::new(), bolts: Vec::new(), rows: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
     let system = matches!(&element.shape, Shape::System(s) if s.group() == bim_library::SystemGroup::CurtainWall && s.system_type.as_ref().is_none_or(|t| {
         t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
@@ -2351,6 +2358,13 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     let level = element.level.as_deref().and_then(|path| levels.iter().find(|(p, _)| p == path)).map(|(_, name)| name.as_str());
     // the element's own layer first: its properties are told there
     pieces.sort_by_key(|s| s.class == bim_core::reinforcement::BAR_CLASS);
+    let (concrete, bars): (Vec<_>, Vec<_>) = pieces.iter_mut().partition(|s| s.class != bim_core::reinforcement::BAR_CLASS);
+    if !concrete.is_empty() {
+        let around: Vec<embedded::Body> = concrete.iter().map(|s| (&s.positions[..], &s.indices[..])).collect();
+        for piece in bars {
+            piece.inside = embedded::inside(&piece.positions, &piece.indices, &piece.bars, &around);
+        }
+    }
     let first = pieces.first_mut()?;
     let bolts = model.bolts(element.id);
     (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, linear, library));
