@@ -2161,6 +2161,9 @@ pub impl App {
                     } else {rows}
                 };
             }
+            if let Some(row) = self.join_alike_row(c, p, l) {
+                rows = rows.push(row);
+            }
             // walls may be kept apart by a joint, as prefab elements are
             if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall())) {
                 let set = |label: &'static str, on: bool, message: Message| {

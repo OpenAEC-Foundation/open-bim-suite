@@ -776,6 +776,8 @@ pub enum Message {
     ReinforceEqual,
     /// Give every element of the type of the selected one that has no reinforcement its own.
     ReinforceType,
+    /// Gives every meeting like that of the selected connection what it is.
+    JoinAlike,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.

@@ -10526,6 +10526,33 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn a_connection_is_given_to_every_meeting_alike_in_one_step() {
+        use bim_core::join::FinPlate;
+        let mut app = modelling();
+        let member = |a: DVec3, b: DVec3, size: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: size, height: size }, roll: 0.0, role: bim_core::LinearRole::Member });
+        // a girder with three equal beams on its side, a heavier one, and one at a slant
+        let girder = app.add_element("Beam", None, member(DVec3::ZERO, DVec3::new(20.0, 0.0, 0.0), 0.4)).unwrap();
+        let mut on = |x: f64, to: f64, size: f64| {
+            let beam = app.add_element("Beam", None, member(DVec3::new(x, 0.0, 0.0), DVec3::new(to, 4.0, 0.0), size)).unwrap();
+            let joined = app.modeller.model.connections_of(beam).next().map(|e| e.id);
+            joined.unwrap_or_else(|| app.add_element("Connection", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, girder, beam))).unwrap())
+        };
+        let joints = [on(2.0, 2.0, 0.2), on(6.0, 6.0, 0.2), on(10.0, 10.0, 0.2), on(14.0, 14.0, 0.3), on(16.0, 18.0, 0.2)];
+        let _ = app.update(Message::Escape);
+        app.select_modelled(joints[0]);
+        let plate = ConnectionKind::FinPlate(FinPlate::default());
+        let _ = app.update(Message::JoinKind(plate));
+        assert_eq!(app.modeller.refusal, None);
+        let kinds = |app: &App| joints.map(|id| match &app.modeller.model.get(id).unwrap().shape { Shape::Connection(c) => c.kind == plate, _ => false });
+        assert_eq!(kinds(&app), [true, false, false, false, false]);
+        let _ = app.update(Message::JoinAlike);
+        assert_eq!(kinds(&app), [true, true, true, false, false], "only those of the same members at the same angle");
+        assert_eq!(app.selected_modelled(), [joints[0]]);
+        let _ = app.update(Message::Undo);
+        assert_eq!(kinds(&app), [true, false, false, false, false]);
+    }
+
+    #[test]
     fn two_runs_beside_each_other_are_joined_by_one_fitting() {
         use bim_core::join::{Offset, Transition};
         let mut app = modelling();

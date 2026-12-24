@@ -367,6 +367,7 @@ pub impl App {
             Message::Basket(on) => self.set_basket(on),
             Message::ReinforceEqual => self.reinforce_equal(),
             Message::ReinforceType => self.reinforce_type(),
+            Message::JoinAlike => self.join_all_alike(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
