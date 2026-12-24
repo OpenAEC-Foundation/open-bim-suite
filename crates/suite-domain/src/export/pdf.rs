@@ -60,10 +60,10 @@ pub fn literal(text: &str) -> String {
 
 /// The page's drawing operators.
 struct DrawingFont {
-    family: &'static str,
+    family: std::sync::Arc<str>,
     bold: bool,
     italic: bool,
-    resource: &'static str,
+    resource: std::borrow::Cow<'static, str>,
     name: &'static str,
     font: super::pdf_font::Font,
 }
@@ -110,9 +110,9 @@ fn content(d: &Drawing2d, fonts: &[DrawingFont]) -> String {
         let [r, g, b] = t.color.unwrap_or_default().map(|c| num(f64::from(c) / 255.0));
         let _ = writeln!(s, "{r} {g} {b} rg");
         let size = t.height * k / if t.family.is_some() { 1.0 } else { CAPITALS };
-        let face = fonts.iter().find(|f| t.family.as_deref() == Some(f.family) && t.bold == f.bold && t.italic == f.italic);
+        let face = fonts.iter().find(|f| t.family.as_deref() == Some(&*f.family) && t.bold == f.bold && t.italic == f.italic);
         let (font, width) = match face {
-            Some(f) => (f.resource, t.text.chars().map(|c| f64::from(f.font.widths[usize::from(win_ansi(c))])).sum::<f64>() * size / 1000.0),
+            Some(f) => (&*f.resource, t.text.chars().map(|c| f64::from(f.font.widths[usize::from(win_ansi(c))])).sum::<f64>() * size / 1000.0),
             None => (if t.bold { "F2" } else { "F1" }, width(&t.text, size)),
         };
         let shift = match t.align {
@@ -208,15 +208,22 @@ pub fn book(pages: &[Drawing2d], title: &str) -> Vec<u8> {
             ("Segoe UI", [true, false], "F5", "SegoeUI-Bold", || crate::typeface::segoe_ui(true)),
             ("Segoe UI", [false, true], "F9", "SegoeUI-Italic", || crate::typeface::segoe_ui_of(false, true)),
         ];
-        let embedded: Vec<_> = choices.into_iter().filter_map(|(family, [bold, italic], resource, name, load)| {
+        let mut embedded: Vec<_> = choices.into_iter().filter_map(|(family, [bold, italic], resource, name, load)| {
             if !d.texts.iter().any(|t| t.family.as_deref() == Some(family) && t.bold == bold && t.italic == italic)
                 && (bold || italic || !d.dimensions.iter().any(|dim| dim.style.label_family().as_deref() == Some(family))) { return None; }
             let bytes = load()?;
             use ttf_parser::Permissions::{Editable, Installable, PreviewAndPrint};
             let face = ttf_parser::Face::parse(bytes, 0).ok()?;
             (face.is_outline_embedding_allowed() && matches!(face.permissions(), Some(Editable | Installable | PreviewAndPrint)))
-                .then(|| DrawingFont { family, bold, italic, resource, name, font: super::pdf_font::font(bytes) })
+                .then(|| DrawingFont { family: family.into(), bold, italic, resource: resource.into(), name, font: super::pdf_font::font(bytes) })
         }).collect();
+        // the other typefaces the texts name (those of an office's house style), as installed
+        let of_dimensions = d.dimensions.iter().filter_map(|dim| Some((dim.style.label_family()?, false, false)));
+        for (family, bold, italic) in d.texts.iter().filter_map(|t| Some((t.family.clone()?, t.bold, t.italic))).chain(of_dimensions) {
+            if choices.iter().any(|c| c.0 == &*family) || embedded.iter().any(|f| f.family == family && f.bold == bold && f.italic == italic) { continue; }
+            let Some((bytes, name)) = crate::typeface::installed_file(&family, bold, italic) else { continue };
+            embedded.push(DrawingFont { family, bold, italic, resource: format!("F{}", 11 + embedded.len()).into(), name, font: super::pdf_font::font(bytes) });
+        }
         let stream = content(d, &embedded);
         for f in &embedded {
             if !fonts_there.contains_key(f.name) {
@@ -403,6 +410,23 @@ mod tests {
         let output = String::from_utf8_lossy(&bytes);
         assert!(output.contains("/BaseFont /SegoeUI ") && output.contains("/BaseFont /SegoeUI-Bold "));
         assert!(output.contains("BT /F4 10.006 Tf") && output.contains("BT /F5 10.006 Tf"));
+    }
+
+    #[test]
+    fn another_installed_typeface_is_embedded_by_its_name() {
+        // (a computer without this family has nothing to embed)
+        if crate::typeface::installed_file("Arial", false, false).is_none() || crate::typeface::installed_file("Arial", true, false).is_none() { return; }
+        let mut page = sheet();
+        for (i, t) in page.texts.iter_mut().enumerate() {
+            t.family = Some("Arial".into());
+            t.bold = i == 1;
+        }
+        let output = text(&pdf(&page));
+        assert!(output.contains("/BaseFont /ArialMT ") && output.contains("/BaseFont /Arial-BoldMT "));
+        assert!(output.contains("BT /F11 ") && output.contains("BT /F12 "));
+        // a family the system lacks is set in the sheet's own
+        page.texts.iter_mut().for_each(|t| t.family = Some("No Such Family 12345".into()));
+        assert!(!text(&pdf(&page)).contains("/FontFile2"));
     }
 
     #[test]

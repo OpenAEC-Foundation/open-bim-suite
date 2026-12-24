@@ -611,6 +611,34 @@ pub mod house {
     }
 
     #[test]
+    fn the_drawings_write_their_dimensions_as_the_house_style_says() {
+        use crate::document::Tick;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.keep_model_history();
+        let look = |app: &App| {
+            let s = app.document.dimension_style(0);
+            (s.tick, s.tick_size, s.size, s.gap, s.extension)
+        };
+        let start = look(&app);
+        // a change in the house style changes that on the drawings, and nothing else
+        let _ = app.update(Message::House(HouseMessage::Typed(Typed::TextHeight, "3,5".into(), Lang::En)));
+        assert_eq!(look(&app), (start.0, start.1, 0.0035, start.3, start.4));
+        let _ = app.update(Message::House(HouseMessage::Terminator(Terminator::Arrow)));
+        assert_eq!((look(&app).0, look(&app).1), (Tick::Arrow, app.house.dimensions.terminator_size / 1000.0));
+        // one step takes both back
+        let _ = app.update(Message::Undo);
+        assert_eq!((look(&app).0, app.house.dimensions.terminator), (start.0, Terminator::Tick));
+        // the button gives the drawings all of it; then there is nothing left to give
+        let shown = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.house_pane(app.theme.palette(), Language::English)).find("Use on the drawings").is_ok();
+        assert!(shown(&app));
+        let _ = app.update(Message::House(HouseMessage::UseDimensions));
+        let d = app.house.dimensions.clone();
+        assert_eq!(look(&app), (Tick::Slash, d.terminator_size / 2000.0, 0.0035, d.gap / 1000.0, d.overshoot / 1000.0));
+        assert!(!shown(&app));
+    }
+
+    #[test]
     fn the_house_style_names_the_hatch_standard_and_the_project_hatches_by_it() {
         let mut app = App::default();
         let chosen = |app: &App| app.library.hatch_standard().map(|s| s.key.clone());
@@ -724,6 +752,57 @@ pub mod house {
         assert_eq!((app.house.colours.len(), app.house_view.colour.as_deref()), (colours + 1, Some("own-1")));
         let _ = app.house_update(HouseMessage::RemoveColour);
         assert_eq!((app.house.colours.len(), app.house_view.colour.clone()), (colours, None));
+    }
+
+    #[test]
+    fn a_house_style_goes_to_another_project_as_a_file_of_its_own() {
+        let mut app = App::default();
+        let _ = app.house_update(HouseMessage::Typed(Typed::Name, "Office".into(), Lang::En));
+        let _ = app.house_update(HouseMessage::Colour("primary".into()));
+        let _ = app.house_update(HouseMessage::Typed(Typed::Hex, "#a0522d".into(), Lang::En));
+        let bytes = house_bytes(&app.house, "Office.ifcx");
+        let mut other = App::default();
+        let _ = other.house_update(HouseMessage::FileRead(Some(("Office.ifcx".into(), bytes))));
+        assert_eq!((&other.house, other.house_view.file.as_deref(), other.house_view.refused.clone()), (&app.house, Some("Office.ifcx"), None));
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 3000.0), other.house_pane(other.theme.palette(), Language::English));
+        assert!(pane.find("Save the house style…").is_ok() && pane.find("Open a house style…").is_ok() && pane.find("Office.ifcx").is_ok());
+        drop(pane);
+        // a file without one changes nothing and says so; no file picked says nothing
+        for bytes in [b"no json".to_vec(), br#"{"data": []}"#.to_vec()] {
+            let _ = other.house_update(HouseMessage::FileRead(Some(("x.ifcx".into(), bytes))));
+            assert!(other.house_view.refused.is_some() && other.house_view.file.is_none() && other.house == app.house);
+        }
+        let _ = other.house_update(HouseMessage::FileSaved(Some(Ok("Copy.ifcx".into()))));
+        let _ = other.house_update(HouseMessage::FileRead(None));
+        assert_eq!((other.house_view.file.as_deref(), other.house_view.refused.clone()), (Some("Copy.ifcx"), None));
+    }
+
+    #[test]
+    fn a_house_style_has_sheet_formats_of_its_own_that_a_sheet_can_have() {
+        let mut app = App::default();
+        let formats = app.house.sheets.len();
+        let _ = app.house_update(HouseMessage::Sheet("A3".into()));
+        let _ = app.house_update(HouseMessage::AddSheet);
+        assert_eq!((app.house.sheets.len(), app.house_view.sheet.as_deref()), (formats + 1, Some("A3-2")));
+        for (field, typed) in [(Typed::SheetKey, "Strip"), (Typed::SheetWidth, "900"), (Typed::SheetMargin(0), "15")] {
+            let _ = app.house_update(HouseMessage::Typed(field, typed.into(), Lang::En));
+        }
+        assert_eq!(app.house.sheet("Strip").map(|s| (s.width, s.height, s.margins[0])), Some((900.0, 297.0, 15.0)));
+        // a sheet can be on it; the usual papers stay
+        let papers = app.sheet_papers();
+        assert!(papers.contains(&("Strip".to_string(), [0.9, 0.297])) && papers.iter().any(|p| p.0 == "A1"));
+        // one its title block does not fit on is refused, as is a name another format has
+        for (field, typed) in [(Typed::SheetWidth, "100"), (Typed::SheetKey, "A1")] {
+            let _ = app.house_update(HouseMessage::Typed(field, typed.into(), Lang::En));
+            assert!(app.house_view.refused.is_some() && app.house.sheet("Strip").is_some_and(|s| s.width == 900.0), "{typed}");
+        }
+        let _ = app.house_update(HouseMessage::RemoveSheet);
+        assert_eq!(app.house.sheets.len(), formats);
+        // the last one stays
+        for _ in 0..formats + 1 {
+            let _ = app.house_update(HouseMessage::RemoveSheet);
+        }
+        assert_eq!(app.house.sheets.len(), 1);
     }
 
     #[test]

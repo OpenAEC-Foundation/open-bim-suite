@@ -1161,6 +1161,8 @@ pub struct HouseView {
     /// What the last `brand.yaml` did: how many things were taken from one, or where one was
     /// saved.
     pub brand: Option<String>,
+    /// The house style file last saved or opened, by its name.
+    pub file: Option<String>,
 }
 
 /// Where the house styles kept on this machine are: beside the preferences.
@@ -1221,6 +1223,8 @@ pub enum HouseMessage {
     Sheet(String),
     Typed(Typed, String, Lang),
     Terminator(Terminator),
+    /// The drawings of the project write their dimensions as the house style says.
+    UseDimensions,
     /// The hatch standard the office hatches by (its key); none: the library's own choice.
     HatchStandard(Option<String>),
     /// Pick a picture for the logo.
@@ -1237,6 +1241,18 @@ pub enum HouseMessage {
     SaveBrand,
     /// The name of the file it was saved as, or why not; none: nothing was picked.
     BrandSaved(Option<Result<String, String>>),
+    /// Save the whole house style as a file of its own (IFCX), to take to another project.
+    SaveFile,
+    /// The name of the file it was saved as, or why not; none: nothing was picked.
+    FileSaved(Option<Result<String, String>>),
+    /// Pick a file with a house style in it, for the project to take over whole.
+    OpenFile,
+    /// The name and the bytes of the file picked; none: nothing was picked.
+    FileRead(Option<(String, Vec<u8>)>),
+    /// A sheet format more: a copy of the one the sample shows.
+    AddSheet,
+    /// Removes the sheet format the sample shows.
+    RemoveSheet,
 }
 
 /// A field of the house style that is typed.
@@ -1263,6 +1279,37 @@ pub enum Typed {
     Gap,
     Overshoot,
     BlockWidth,
+    /// The name of the sheet format the sample shows, and its sizes.
+    SheetKey,
+    SheetWidth,
+    SheetHeight,
+    /// A margin of it: left, top, right or bottom.
+    SheetMargin(usize),
+}
+}
+
+pub mod prices {
+use super::materials::Price;
+use bim_library::cost::Unit;
+
+/// The price of the type picked in the project as it is being typed, and why it is not taken.
+#[derive(Debug, Clone, Default)]
+pub struct PriceView {
+    /// The type (the path of its node), the fields, the unit and whether it was checked.
+    pub draft: Option<(String, [String; 11], Unit, bool)>,
+    pub refused: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PriceMessage {
+    /// Typed as a part of the price, or as where it is from.
+    Typed(Price, String),
+    /// The unit it is per.
+    Unit(Unit),
+    /// Whether it was checked against its source.
+    Verified(bool),
+    /// Take the price away.
+    Remove,
 }
 }
 

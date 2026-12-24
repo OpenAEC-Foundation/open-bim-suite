@@ -370,11 +370,7 @@ impl Default for State {
             share_removed: Vec::new(),
             share_known: HashMap::new(),
             share_seen: 0,
-            house: {
-                let house: crate::export::report::House = house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-                crate::export::report::set_house(house.clone());
-                house
-            },
+            house: house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
             only_mine: false,
             setup_open: false,
             server: server_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),

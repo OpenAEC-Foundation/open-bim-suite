@@ -150,6 +150,12 @@ pub impl App {
         .to_string()
     }
 
+    /// The house the PDF is in the style of: what is set for the reports, else the project's house
+    /// style.
+    fn report_house(&self) -> crate::export::report::House {
+        self.collab.house.in_style(&self.house)
+    }
+
     /// The cover: the project, what was checked and by whom, and the picture of the model.
     fn report_cover(&self, scope: Scope, l: Language, picture: Option<Jpeg>) -> Cover {
         let project = self.collab.checked.iter().filter_map(|c| c.report.as_ref().ok()?.model.as_ref()?.project_name.clone()).find(|n| !n.trim().is_empty());
