@@ -556,6 +556,9 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if let ElementField::FactName(k) | ElementField::FactValue(k) = field {
+            return e.facts.get(k).map_or(String::new(), |(name, value)| if matches!(field, ElementField::FactName(_)) { name.clone() } else { value.clone() });
+        }
         if let Some(text) = self.void_field_text(e, field).or_else(|| crate::recesses::field_text(e, field)) {
             return text;
         }
@@ -663,6 +666,14 @@ pub impl App {
                 let mut renamed = e.clone();
                 renamed.name = name.to_string();
                 self.change_element(renamed);
+            }
+        } else if let ElementField::FactName(k) | ElementField::FactValue(k) = field {
+            let mut changed = e.clone();
+            if let Some((name, value)) = changed.facts.get_mut(k) {
+                *if matches!(field, ElementField::FactName(_)) { name } else { value } = typed.clone();
+            }
+            if changed != e {
+                self.change_element(changed);
             }
         } else if crate::recesses::is_field(field) {
             if let Some(changed) = number(&typed).and_then(|v| crate::recesses::with_field(&e, field, v / 1000.0)).filter(|c| *c != e) {
@@ -1560,9 +1571,60 @@ pub impl App {
         ]
     }
 
+    /// A property more for the selected element, or one less. One step to take back.
+    fn change_facts(&mut self, change: crate::app::kinds::modeller::FactChange) {
+        use crate::app::kinds::modeller::FactChange as C;
+        let Some(mut e) = self.defined().cloned() else { return };
+        let more: &[&str] = match change {
+            C::Add => &[""],
+            C::Planning => &["PlannedStart", "PlannedFinish"],
+            C::Costs => &["Cost"],
+            C::Remove(k) => {
+                if k < e.facts.len() {
+                    e.facts.remove(k);
+                }
+                &[]
+            }
+        };
+        for name in more {
+            // (what it has already is not given twice)
+            if name.is_empty() || !e.facts.iter().any(|(n, _)| n == name) {
+                e.facts.push((name.to_string(), String::new()));
+            }
+        }
+        self.modeller.typing = None;
+        if self.defined() != Some(&e) {
+            self.change_element(e);
+        }
+    }
+
+    /// The properties the user gave the element: a name and what it says a row, and what adds one.
+    fn fact_rows(&self, e: &Element, p: Palette, l: Language) -> iced::widget::Column<'static, Message> {
+        use crate::app::kinds::modeller::FactChange as C;
+        let input = |k: usize, name: bool| {
+            let field = if name { ElementField::FactName(k) } else { ElementField::FactValue(k) };
+            let said = if name { l.text("Naam van de eigenschap", "Name of the property") } else { l.text("Waarde", "Value") };
+            let shown = self.element_field_text(e, field);
+            crate::app::view_props::said_field(text_input(said, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), said, &shown)
+        };
+        let act = |label: &'static str, change: C| button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::Facts(change));
+        let mut rows = column![text(l.text("Eigen eigenschappen", "Own properties")).size(12).color(p.text_secondary)].spacing(5);
+        for k in 0..e.facts.len() {
+            let off = a11y::named(button(text("×").size(12)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(Message::Facts(C::Remove(k))), a11y::Role::Button, l.text("Eigenschap weghalen", "Remove the property"));
+            rows = rows.push(row![input(k, true), input(k, false), off].spacing(4).align_y(iced::Alignment::Center));
+        }
+        rows.push(row![act(l.text("+ Eigenschap", "+ Property"), C::Add), act(l.text("+ Planning", "+ Planning"), C::Planning), act(l.text("+ Kosten", "+ Costs"), C::Costs)].spacing(4).wrap())
+    }
+
+    /// See [`Self::definition_rows`]; under them the properties the user gave the element.
+    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let e = self.defined()?;
+        Some(column![self.definition_rows(p, l)?, self.fact_rows(e, p, l)].spacing(10).into())
+    }
+
     /// The Definition section: the selected modelled element's values to type in, and the openings
     /// of a wall or a timber frame.
-    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+    fn definition_rows(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates { return None; }
         // area reinforcement picked: its own properties, not those of its slab
         if let Some(rows) = self.area_rows(p, l) {

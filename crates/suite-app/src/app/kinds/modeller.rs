@@ -1053,6 +1053,18 @@ pub enum LevelDatum {
     Nap,
 }
 
+/// What becomes of the properties the user gives an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FactChange {
+    /// One more, to be named.
+    Add,
+    /// When it is built: its start and its finish.
+    Planning,
+    /// What it costs.
+    Costs,
+    Remove(usize),
+}
+
 /// A value of a modelled element typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
@@ -1122,6 +1134,9 @@ pub enum ElementField {
     /// A joint between two prefab units of a timber frame that the user asked for: how far from
     /// the frame's start it lies.
     Break(usize),
+    /// A property the user gave the element, by its place among them: its name, and what it says.
+    FactName(usize),
+    FactValue(usize),
     /// A grid line of a curtain wall's own grid: an upright one's distance from its start, a
     /// level one's height above its base.
     GridAlong(usize),

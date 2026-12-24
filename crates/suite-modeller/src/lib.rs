@@ -2397,6 +2397,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
+    // (first: what the element says by itself goes over a property of that name)
+    for (key, value) in e.facts.iter().filter(|(key, value)| !key.trim().is_empty() && !value.trim().is_empty()) { put(key.trim(), value.clone()); }
     if !bolts.is_empty() {
         let (rows, l) = (structure::tables::bolt_rows(std::iter::once((e.id.0, bolts)), openaec_ui::Language::English), ";");
         let told = |k: usize| rows.iter().filter(|r| !r.1.is_empty()).map(|r| r.0[k].as_str()).collect::<Vec<_>>().join(l);

@@ -1169,3 +1169,38 @@ fn a_figure_of_a_dimension_is_put_aside_as_one_step() {
     let _ = app.update(Message::Undo);
     assert_eq!(shift(&app), 0.0, "one step");
 }
+
+#[test]
+fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs() {
+    use suite_app::app::kinds::modeller::{ElementField, FactChange};
+    let mut app = two_walls();
+    let wall = WALLS[0];
+    app.keep_model_history();
+    app.select_modelled(wall);
+    let facts = |app: &App| app.modeller.model.get(wall).unwrap().facts.clone();
+    let _ = app.update(Message::Facts(FactChange::Planning));
+    let _ = app.update(Message::Facts(FactChange::Planning));
+    assert_eq!(facts(&app).iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["PlannedStart", "PlannedFinish"], "once");
+    // typed a letter at a time: one step
+    for typed in ["2", "20", "202", "2027"] {
+        let _ = app.update(Message::ElementField(ElementField::FactValue(0), typed.into()));
+    }
+    let _ = app.update(Message::Facts(FactChange::Add));
+    let _ = app.update(Message::ElementField(ElementField::FactName(2), "Supplier".into()));
+    let _ = app.update(Message::ElementField(ElementField::FactValue(2), "North".into()));
+    // they are among what the element says, so in schedules, labels and files; an empty one is not
+    let props = app.model.as_ref().unwrap().props.values().find(|json| json.contains("Supplier")).expect("told").clone();
+    let props: serde_json::Value = serde_json::from_str(&props).unwrap();
+    assert_eq!((props["PlannedStart"].as_str(), props["Supplier"].as_str(), props.get("PlannedFinish")), (Some("2027"), Some("North"), None));
+    // moved, it keeps them
+    app.transform_elements(&[wall], &suite_modeller::transform::Map::Shift(glam::DVec3::new(1.0, 0.0, 0.0)), false);
+    assert_eq!(facts(&app).len(), 3);
+    let _ = app.update(Message::Undo);
+    app.select_modelled(wall);
+    let _ = app.update(Message::Facts(FactChange::Remove(1)));
+    assert_eq!(facts(&app), [("PlannedStart".to_string(), "2027".to_string()), ("Supplier".to_string(), "North".to_string())]);
+    for left in [3, 3, 3, 2, 2, 0] {
+        let _ = app.update(Message::Undo);
+        assert_eq!(facts(&app).len(), left);
+    }
+}

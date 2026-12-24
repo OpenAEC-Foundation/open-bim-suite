@@ -236,6 +236,7 @@ pub impl App {
             Message::CoverByClass => self.take_dutch_covers(),
             Message::CoverSideClear(k) => self.clear_cover_side(k),
             Message::CoverOwn(own) => self.set_own_cover(own),
+            Message::Facts(change) => self.change_facts(change),
             Message::ExtraRemove(k) => self.remove_extra(k),
             Message::ExtraAdd(what) => self.add_member_extra(what),
             Message::ExtraForm(k) => self.next_extra_form(k),

@@ -816,6 +816,8 @@ pub enum Message {
     /// The nets of the selected slab or wall get a cover of their own, or lie inside that of
     /// their element again.
     CoverOwn(bool),
+    /// The properties the user gave the selected element.
+    Facts(crate::app::kinds::modeller::FactChange),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
