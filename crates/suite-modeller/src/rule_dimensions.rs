@@ -232,7 +232,7 @@ pub impl App {
     /// Gives section or elevation `view` the dimensions and the level marks the rules of `set` ask
     /// for: (how many were added, how many no rule asks for any more were taken off).
     fn apply_section_rules(&mut self, view: &str, set: &DrawingSet) -> (usize, usize) {
-        use crate::dim_refs::Plane;
+        use crate::dim_refs::DimRefsExt;
         let Some(section) = self.document.section(view).filter(|s| s.is_upright()) else { return (0, 0) };
         let Some(plane) = self.dimension_plane(view) else { return (0, 0) };
         let (scale, crop) = (section.scale, section.crop);

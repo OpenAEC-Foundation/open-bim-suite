@@ -201,7 +201,7 @@ pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevatio
 pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
-    let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
+    let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None, rule: None };
     let piles = piles(model, level, elevation);
     let mut notes = Vec::new();
     // a precast floor's planks: each its mark and its length, along the way it spans
@@ -301,7 +301,7 @@ pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: 
             lines.push([end.to_array(), (end + (way * BARB.x + way.perp() * BARB.y) * scale * turn).to_array()]);
         }
         bind(notes.len(), e.id);
-        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: name(&t.id), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None });
+        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: name(&t.id), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None, rule: None });
     }
     (notes, lines)
 }
