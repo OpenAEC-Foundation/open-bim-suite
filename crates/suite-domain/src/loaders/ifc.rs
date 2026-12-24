@@ -253,6 +253,8 @@ impl IfcLoader {
             ],
             ..ProjectData::default()
         };
+        let facts = super::ifc_facts::IfcFacts::read(header, scale);
+        project.facts = (!facts.is_empty()).then(|| Arc::new(facts));
         project.level_branches = spatial.level_branches;
         project.spatial_containment = spatial.spatial_containment;
         project.info.extend(located);

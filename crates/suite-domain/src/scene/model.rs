@@ -371,6 +371,8 @@ pub struct ProjectData {
     /// carry: a JSON array of `[name, value]` pairs as the reader wrote it, read when the part
     /// is picked.
     pub drawn_pairs: std::collections::HashMap<u64, String>,
+    /// What an IFC file says of its elements besides their shape, by their ids in that file.
+    pub facts: Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>,
     /// Project information: (key, value). Built-in keys: `number`, `name`, `client`, `status`;
     /// other keys are the captions of the project's own parameters.
     pub info: Vec<(String, String)>,

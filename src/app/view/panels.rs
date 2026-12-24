@@ -1,6 +1,7 @@
 use super::*;
 use openaec_ui::design::a11y::action::button;
 use super::column;
+use crate::loaders::ifc_facts::Facet;
 
 #[easy_ext::ext(PanelsExt)]
 pub impl App {
@@ -486,6 +487,16 @@ pub impl App {
             }
             // the order Revit's properties palette uses, unknown keys after
             props.sort_by_key(|(k, _)| PROP_ORDER.iter().position(|o| o.0 == k).unwrap_or(PROP_ORDER.len()));
+            // what its IFC file says besides: the attributes with these, the rest under headings
+            let mut facts = element.map(|id| self.element_facts(id)).unwrap_or_default();
+            facts.retain(|f| {
+                if f.facet != Facet::Attributes {
+                    return true;
+                }
+                let more: Vec<(String, String)> = f.rows.iter().filter(|(k, _)| k != "Class" && !props.iter().any(|(own, _)| own == k)).cloned().collect();
+                props.extend(more);
+                false
+            });
             if sounding {
                 const ORDER: &[&str] = &["Name", "RD X [m]", "RD Y [m]", "Maaiveld [m NAP]", "Einddiepte gecorrigeerd [m]", "Meetregels", "Bron"];
                 props.retain(|(k, _)| !matches!(k.as_str(), "GEF (bronbestand)" | "SHA-256 GEF" | "Diepte-intervallen (NAP, qc, RGB)" | "Class" | "Path" | "Id" | "Objecttype" | "Laag"));
@@ -511,6 +522,25 @@ pub impl App {
                 content = content.push(row![container(prop_row(p, label, v)).width(Fill), pick].spacing(2).align_y(Center));
             }
             content = content.push(rule::horizontal(1));
+            for f in facts {
+                let title = match f.facet {
+                    Facet::Attributes => l.text("Kenmerken", "Attributes"),
+                    Facet::Type => l.text("Type", "Type"),
+                    Facet::Classification => l.text("Classificatie", "Classification"),
+                    Facet::PartOf => l.text("Onderdeel van", "Part of"),
+                    Facet::PropertySet | Facet::Quantities => f.name.as_str(),
+                };
+                content = content.push(section(title));
+                for (k, v) in f.rows {
+                    let said = match v.as_str() {
+                        "true" => l.text("Ja", "Yes").to_string(),
+                        "false" => l.text("Nee", "No").to_string(),
+                        _ => v,
+                    };
+                    content = content.push(prop_row(p, property_label(&k, l), said));
+                }
+                content = content.push(rule::horizontal(1));
+            }
             if let Some((data, id)) = parameters.filter(|_| self.sel.len() == 1) {
                 let record = &data["elements"][&id];
                 let key = record["symbol"].as_u64().map(|n| n.to_string()).unwrap_or_default();
@@ -894,6 +924,20 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Risers" => "Optreden",
         "Riser height" => "Optredehoogte",
         "Going" => "Aantrede",
+        "Description" => "Omschrijving",
+        "ObjectType" => "Objecttype",
+        "PredefinedType" => "Vast type",
+        "LongName" => "Lange naam",
+        "Class" => "Klasse",
+        "IfcProject" => "Project",
+        "IfcSite" => "Terrein",
+        "IfcBuilding" => "Gebouw",
+        "IfcBuildingStorey" => "Bouwlaag",
+        "IfcSpace" => "Ruimte",
+        "IfcZone" | "IfcSpatialZone" => "Zone",
+        "IfcSystem" | "IfcDistributionSystem" => "Installatiesysteem",
+        "IfcGroup" | "Group" => "Groep",
+        "IfcElementAssembly" | "Assembly" => "Samenstel",
         "Pile type" => "Paaltype",
         "Head level" => "Paalkopniveau",
         "Tip level" => "Paalpuntniveau",

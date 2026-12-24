@@ -317,6 +317,7 @@ pub fn wire_word(relation: Relation, l: Language) -> &'static str {
         Relation::Contains => l.text("bevat", "contains"),
         Relation::Voids => l.text("sparing in", "voids"),
         Relation::Fills => l.text("vult", "fills"),
+        Relation::Groups => l.text("groepeert", "groups"),
         Relation::Part => l.text("onderdeel", "has part"),
         Relation::Type => l.text("is van type", "is typed by"),
         Relation::Material => l.text("heeft materiaal", "has material"),

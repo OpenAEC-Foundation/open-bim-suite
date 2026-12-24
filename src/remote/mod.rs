@@ -346,6 +346,11 @@ fn kind_name(k: ViewKind) -> &'static str {
     }
 }
 
+/// What the IFC file of an element says of it, a group with its rows each.
+fn facts_json(facts: Vec<crate::loaders::ifc_facts::Facts>) -> Value {
+    facts.into_iter().map(|f| json!({ "of": format!("{:?}", f.facet), "name": f.name, "values": props_json(f.rows) })).collect()
+}
+
 fn props_json(props: Vec<(String, String)>) -> Value {
     Value::Object(props.into_iter().map(|(k, v)| (k, Value::String(v))).collect())
 }
@@ -1144,6 +1149,7 @@ pub impl App {
             "element": element,
             "elements": ids,
             "properties": element.map(|id| props_json(model.element_props(id))),
+            "facts": element.map(|id| facts_json(self.element_facts(id))),
             "structural": structural,
             "bounds": self.selection_bounds().map(|b| jbounds(&b)),
         })
@@ -1526,6 +1532,7 @@ pub impl App {
             "id": crate::structural::id_json(id),
             "layers": layers,
             "properties": props_json(model.element_props(id)),
+            "facts": facts_json(self.element_facts(id)),
             "triangles": tris.len(),
             "bounds": jbounds(&b),
             "surface_area_m2": (area * 1e4).round() / 1e4,
