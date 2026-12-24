@@ -10060,7 +10060,7 @@ pub mod services_more2 {
     #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use crate::app::{App};
+    use crate::app::{App, Message};
     use bim_core::{Shape};
     use suite_modeller::ModelTool;
 
@@ -10159,7 +10159,7 @@ pub mod services_more2 {
         app.select_modelled(id);
         let line = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l, _ => unreachable!() };
         let before = line(&app);
-        let ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
+        let bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
         app.type_element_field(F::Invert, "-0.8".into());
         app.finish_element_field();
         let after = line(&app);
