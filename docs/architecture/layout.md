@@ -32,6 +32,10 @@ Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_con
 - `document.rs` and `document/`: levels, plans, sections, sheets, dimensions, texts.
 - `drawing/`: `projection.rs` (plans, sections and views of the model, made by `bim-projection`), `primitives.rs` (2D primitives), hatching, sheet
   layout, title block, element drawing, underlay, raster, typeface.
+  The projection itself is tested in its own crate, on bodies made in the test: `cargo test -p
+  bim-projection` (what is cut, seen, hidden or nothing at all). The tests beside
+  `projection.rs` are of the app: that a model, its layers and what a view hides reach it as they
+  should.
 - `export/`: IFC, IFCX (and `ifcx_structure.rs`), CAD, PDF, SVG, XLSX, report.
 - `loaders/`: one adapter per file format.
 - `structural/`: analysis display, diagrams, pick and solids.

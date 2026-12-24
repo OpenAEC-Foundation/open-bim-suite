@@ -74,6 +74,12 @@ jobs:
       # Headless Docs: a project folder, its sync tool, the register as IFCX
       - name: Tests (bim-docs)
         run: cargo test --release --locked -p bim-docs
+      # The projection of drawings on its own (no window, no files), then the crates of the app:
+      # the first line of tests above runs those of the root package only
+      - name: Tests (bim-projection)
+        run: cargo test --release --locked -p bim-projection
+      - name: Tests (the other crates)
+        run: cargo test --release --locked --lib -p bim-core -p suite-domain -p suite-app -p suite-modeller -p suite-library -p suite-validator -p suite-site -p suite-pointcloud -p suite-fm -p bim-validator-core -p bim-bcf -p bim-civil -p bim-gis -p bim-nl
       - name: Web build (wasm32)
         run: |
           cargo check --locked --target wasm32-unknown-unknown --lib --bin open-3d-viewer --bin open-bim-modeller --bin open-bim-validator --bin open-bim-pointcloud
