@@ -31,6 +31,9 @@
 //! - **A text block** under it: its mark and how many of it there are, its name, its type or
 //!   profile, its sizes in millimetres, its strength class, its volume and its weight.
 //! - **Several elements** selected give a sheet for every mark among them: equal pieces have one.
+//! - **The sheet of a mark** is what its piece is made from: its bars count from 1 on it, its
+//!   bending schedule is a table beside the text block, and a reinforced one is drawn at 1:20 on
+//!   the paper that takes.
 //! - **The sheet**: A3, named after the element, the view at the largest usual scale that fits.
 //!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
 //! - **No grid lines or levels** through a reinforcement drawing: they would run through its bars.
@@ -880,6 +883,10 @@ impl App {
             };
             lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
             lines.push(format!("{}: {weight:.0} kg", l.text("Wapeningsstaal", "Reinforcing steel")));
+            // (the sheet of a mark has them in a table)
+            if e.mark.is_some() {
+                return lines;
+            }
             // the bars, as the bending schedule lists them
             let mark = self.first_mark(e.id);
             lines.push(format!("{}:", l.text("Buigstaat", "Bar schedule")));
@@ -903,9 +910,15 @@ impl App {
     fn element_weight(&self, e: &Element) -> Option<f64> {
         let grade = e.grade.as_deref()?;
         let density = if grade.starts_with('C') && grade.contains('/') { 2500.0 } else if grade.starts_with('S') { 7850.0 } else { return None };
+        self.made_volume(e).map(|volume| volume * density)
+    }
+
+    /// The volume of an element as it is made (m³), its recesses taken off; its bars count with
+    /// the concrete. None for one without solids.
+    fn made_volume(&self, e: &Element) -> Option<f64> {
         let parts = self.modeller.model.evaluate(e.id).ok()?;
         let volume: f64 = parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS).map(|p| p.solid.volume()).sum();
-        (volume > 0.0).then_some(volume * density)
+        (volume > 0.0).then_some(volume)
     }
 
     /// The place of the modelled elements among the models shown, as their keys have it.
@@ -1088,7 +1101,7 @@ impl App {
         };
         let view = view?;
         let mut scale = scale_for(frame.hi - frame.lo);
-        let mark = self.first_mark(e.id);
+        let mark = if e.mark.is_some() { 1 } else { self.first_mark(e.id) };
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
         // the ducts and starter bars of its connections with what stands under and on it
@@ -1110,7 +1123,7 @@ impl App {
             let room = |b: &BarDrawing, scale: f64| b.room(ends.to - ends.from, frame.hi.y - frame.lo.y, scale);
             let mut fits = scale_for(room(b, scale));
             // the steps of a section and small bars are read at 1 : 20, on larger paper
-            if fits > CAGE_SCALE && b.fine {
+            if fits > CAGE_SCALE && (b.fine || e.mark.is_some()) {
                 let large = draw(CAGE_SCALE).map(|b| room(&b, CAGE_SCALE) / CAGE_SCALE);
                 if large.is_some_and(|r| r.x <= CAGE_ROOM[0] && r.y <= CAGE_ROOM[1]) {
                     fits = CAGE_SCALE;
@@ -1175,7 +1188,13 @@ impl App {
         self.document.add_dimension(&view, [ends.from - (columns - 1.0) * step, lo.y], [ends.from - (columns - 1.0) * step, hi.y]);
         // its text block under the dimensions
         let line = scale * NOTE_HEIGHT * 1.6;
-        let mut text = self.element_text(&e, &shape, &frame, l);
+        // (a member its connections make shorter is as long as it is made)
+        let mut made = frame.clone();
+        if ends.to - ends.from != frame.hi.x - frame.lo.x {
+            made.sizes[0] = ends.to - ends.from;
+            made.volume = self.made_volume(&e).unwrap_or(frame.volume);
+        }
+        let mut text = self.element_text(&e, &shape, &made, l);
         text.extend(coupled.text(l));
         let top = lo.y - (rows + 2.0) * step;
         for (k, row) in text.iter().enumerate() {
@@ -1200,7 +1219,8 @@ impl App {
         self.document.set_view_hidden(&view, others.clone());
         // its sections, each at its place beside or over the elevation, which shows their marks
         let point = |p: [f64; 2]| DVec2::from(p);
-        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: l.text("Aanzicht", "Elevation").to_string() }];
+        let seen = if frame.side.is_some() { l.text("Aanzicht", "Elevation") } else { l.text("Plattegrond", "Plan") };
+        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: seen.to_string() }];
         let mut marks = Vec::new();
         for slice in bars.iter().flat_map(|b| &b.slices) {
             let span = if slice.level.is_some() { (lo.x, hi.x) } else { (lo.y, hi.y) };
@@ -1213,6 +1233,10 @@ impl App {
             let (own, all) = ((point(part.crop.0) - part.origin) / scale, (point(crop.1) - lo) / scale);
             let at = if slice.over { DVec2::new(0.0, all.y + BETWEEN + CAPTION - own.y) } else { DVec2::new(all.x + BETWEEN - own.x, 0.0) };
             parts.push(Part { at, ..part });
+        }
+        if e.mark.is_some() {
+            let beside = text.iter().map(|t| t.chars().count()).max().unwrap_or(0) as f64 * NOTE_HEIGHT * 0.6 + BETWEEN;
+            parts.extend(self.piece_bars(&e, &name, DVec2::new(beside, (top - lo.y) / scale), scale, l));
         }
         let sheet = self.document.add_sheet(&name);
         if parts.len() > 1 {
@@ -1235,6 +1259,20 @@ impl App {
             }
         }
         Some(sheet)
+    }
+
+    /// The bending schedule of piece `e` for its drawing `name` at 1 : `scale`: a table whose upper
+    /// left corner stands at `at` on the paper. None for a piece without bars.
+    fn piece_bars(&mut self, e: &Element, name: &str, at: DVec2, scale: f64, l: Language) -> Option<Part> {
+        let rows = crate::app::common::bars::bars_of(&self.modeller.model, e)?.ok()?.len();
+        let level = e.level.clone().or_else(|| self.document.levels().first().map(|l| l.path.clone()))?;
+        let view = self.document.add_plan_of(&level, PlanKind::Floor, name)?;
+        self.document.set_view_name(&view, &format!("{name} · {}", l.text("Buigstaat", "Bar schedule")));
+        self.document.set_view_scale(&view, scale);
+        self.document.set_view_presentation(&view, serde_json::json!({ "schedule": { "of": "bars", "element": e.id.0 }, "grids": false, "section_marks": false, "sheet_caption": false }));
+        // about as large as it gets: its heads, its rows and the total
+        let size = DVec2::new(0.17, 0.008 + 0.005 * (rows + 2) as f64) * scale;
+        Some(Part { view, crop: ([0.0, -size.y], [size.x, 0.0]), origin: DVec2::ZERO, at, caption: String::new() })
     }
 
     /// Makes the view of `slice` of element `id` in the drawing `name`: it cuts the model, and has
@@ -1302,6 +1340,10 @@ impl App {
             // its caption is its own, under what it shows, and no frame stands round it
             let foot = (DVec2::from(part.crop.0) - part.origin) / scale - DVec2::Y * CAPTION * 0.6;
             self.present(&part.view, "sheet_caption", false.into());
+            // (a table has its title)
+            if part.caption.is_empty() {
+                continue;
+            }
             self.present(&part.view, "caption", serde_json::json!({"text": part.caption, "offset": foot.to_array()}));
         }
     }

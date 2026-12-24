@@ -1100,13 +1100,14 @@ impl Model {
                     return Ok(vec![part(crate::reinforcement::hairpin_solid(l, leg)?)]);
                 }
                 let joined = self.joined(element.id, element.tile);
-                let body = join::finish(&Member::of(l)?, joined.start, joined.end, &joined.additions, &joined.removals);
+                let [start, end] = joined.ends();
+                let body = join::finish(&Member::of(l)?, start, end, &joined.additions, &joined.removals);
                 // additions or removals that cannot be made leave the member with its trims only
                 // and trims that would leave nothing of it are not made: a member never goes from
                 // the model (or from the file it is saved in) by what it is joined to
                 let body = match body {
                     Ok(body) => body,
-                    Err(_) => match join::finish(&Member::of(l)?, joined.start, joined.end, &[], &[]) {
+                    Err(_) => match join::finish(&Member::of(l)?, start, end, &[], &[]) {
                         Ok(body) => body,
                         Err(_) => join::finish(&Member::of(l)?, None, None, &[], &[])?,
                     },
@@ -1193,10 +1194,12 @@ impl Model {
     }
 
     /// What the connections joining member `id` do to it (in its tile's frame), where they can be
-    /// made: its end planes, and what they add to it and take out of it.
+    /// made: its end planes, and what they add to it and take out of it. Where several cut one
+    /// end, it is cut by the one that leaves it shortest: it runs into none of what they join it to.
     fn joined(&self, id: ElementId, tile: TileKey) -> Joined {
         let mut joined = Joined::default();
         let offset = self.grid.offset(TileKey::default(), tile);
+        let axes = self.member(id).and_then(|l| crate::element::linear_axes(&l)).ok().map(|(axes, _)| axes);
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
             if !c.joins(id) {
@@ -1206,10 +1209,13 @@ impl Model {
             let mine = |k: usize| members.get(k) == Some(&id);
             for (k, which, plane) in result.trims {
                 if mine(k) {
-                    let plane = Plane { point: plane.point + offset, normal: plane.normal };
-                    match which {
-                        MemberEnd::Start => joined.start = Some(plane),
-                        MemberEnd::End => joined.end = Some(plane),
+                    let at = axes.as_ref().and_then(|axes| join::along(axes, &plane));
+                    let own = match which {
+                        MemberEnd::Start => &mut joined.start,
+                        MemberEnd::End => &mut joined.end,
+                    };
+                    if own.as_ref().is_none_or(|(before, _)| join::shorter(which, *before, at)) {
+                        *own = Some((at, Plane { point: plane.point + offset, normal: plane.normal }));
                     }
                 }
             }
@@ -1224,7 +1230,8 @@ impl Model {
         let Some(e) = self.get(id) else { return false };
         let Shape::Linear(l) = &e.shape else { return false };
         let joined = self.joined(id, e.tile);
-        (joined.start.is_some() || joined.end.is_some()) && Member::of(l).and_then(|m| join::finish(&m, joined.start, joined.end, &[], &[])).is_err()
+        let [start, end] = joined.ends();
+        (start.is_some() || end.is_some()) && Member::of(l).and_then(|m| join::finish(&m, start, end, &[], &[])).is_err()
     }
 
     /// Whether a connection joins a building system (its other member must be one too).
@@ -1356,10 +1363,17 @@ fn profile_area(l: &LinearDef) -> f64 {
 /// What the connections joining a member do to it, in its tile's frame.
 #[derive(Debug, Default)]
 struct Joined {
-    start: Option<Plane>,
-    end: Option<Plane>,
+    /// The plane an end is cut to, and how far along the member it crosses its axis.
+    start: Option<(Option<f64>, Plane)>,
+    end: Option<(Option<f64>, Plane)>,
     additions: Vec<Solid>,
     removals: Vec<Solid>,
+}
+
+impl Joined {
+    fn ends(&self) -> [Option<Plane>; 2] {
+        [&self.start, &self.end].map(|e| e.as_ref().map(|(_, plane)| *plane))
+    }
 }
 
 /// Whether the boxes round two solids overlap.

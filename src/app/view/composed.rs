@@ -365,6 +365,9 @@ pub impl App {
                 .push(row(l.text("Niveau", "Level"), level))
                 .push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut))
                 .push(field(l.text("Kijkdiepte (m)", "View depth (m)"), ViewField::Depth));
+            if plan.presentation["schedule"].is_object() {
+                rows = rows.push(field(l.text("Kolomhoogte [mm op papier]", "Column height [mm on paper]"), ViewField::TableHigh));
+            }
             // a plan of the piles: the numbers of the piles alone, or the caps and beams named too
             if plan.kind.looks_up() {
                 let choices = vec![

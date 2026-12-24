@@ -89,6 +89,39 @@ pub mod tests {
     }
 
     #[test]
+    fn the_sheet_of_a_reinforced_mark_counts_its_bars_from_one_in_a_table() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut last = None;
+        for (y, mark) in [(0.0, "B1"), (4.0, "B2")] {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(7.0, y, 3.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 });
+            let id = app.add_element("Beam", None, shape).unwrap();
+            app.select_modelled(id);
+            let _ = app.update(Message::Reinforce(true));
+            let mut e = app.modeller.model.get(id).unwrap().clone();
+            e.mark = Some(mark.into());
+            app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+            last = Some(id);
+        }
+        app.show_modelled();
+        let last = last.unwrap();
+        app.select_modelled(last);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        // the bars of the second beam count from 1 on its own sheet, in the section and in the table
+        let section = app.document.sections().iter().find(|s| s.name.ends_with("Section A-A")).unwrap();
+        assert!(section.notes.iter().any(|n| n.text.starts_with("(1) ")), "{:?}", section.notes);
+        assert_eq!(section.scale, 20.0);
+        let elevation = app.document.sections().iter().find(|s| s.name == "Reinforcement drawing B2").unwrap();
+        assert!(elevation.notes.iter().all(|n| !n.text.starts_with('(') && n.text != "Bar schedule:"), "{:?}", elevation.notes);
+        let table = app.document.plans().iter().find(|p| p.name == "Reinforcement drawing B2 · Bar schedule").unwrap().path.clone();
+        let cells: Vec<String> = app.document.view_tags(&table).iter().map(|n| n.text.clone()).collect();
+        let rows = suite_modeller::element_props::bars_of(&app.modeller.model, app.modeller.model.get(last).unwrap()).unwrap().unwrap().len();
+        assert!(cells[0] == "Bar schedule" && (1..=rows).all(|n| cells.contains(&n.to_string())), "{cells:?}");
+        let [sheet] = app.document.sheets() else { panic!() };
+        assert_eq!(sheet.views.len(), 3, "the elevation, its section and the table");
+    }
+
+    #[test]
     fn a_reinforced_beam_is_drawn_with_its_bars_its_stirrups_and_its_section() {
         let mut app = App::default();
         app.new_model("Level 0");

@@ -592,6 +592,9 @@ pub impl App {
         if let (ElementField::Joint(param), true) = (field, self.selected_modelled().len() > 1) {
             return self.type_on_connectors(param, typed);
         }
+        if let ElementField::Load(of) = field {
+            return self.type_floor_load(of, typed);
+        }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         use ElementField as F;

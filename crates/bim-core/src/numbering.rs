@@ -11,7 +11,7 @@
 //!   level when it is asked to.
 //!
 //! - **Equal elements** can share one mark, as precast pieces do: those of one likeness (see
-//!   [`crate::Model::likeness`]) get the mark of the first of them, and count once.
+//!   [`crate::Model::alike`]) get the mark of the first of them, and count once.
 //!
 //! What the rule gives is only worked out here; whoever asked for it writes it down.
 
@@ -249,17 +249,126 @@ impl crate::Model {
     }
 }
 
+/// Pieces whose sizes are this near each other (metres) are one piece: what is drawn a millimetre
+/// longer than its neighbour comes out of the same mould.
+const ALIKE: f64 = 0.005;
+
+/// What makes an element the piece it is, wherever and whichever way round it stands.
+struct Piece {
+    /// What has to be the same: its class, its grade and its reinforcement, but for where along
+    /// it the extra bars and stirrups lie.
+    key: String,
+    /// Those, each by what it is and where it runs from and to; seen from its start and its end.
+    extras: [Vec<(String, f64, f64)>; 2],
+    /// Half its size along itself, across and up.
+    half: DVec3,
+    /// The corners of its solids, recesses and all, seen along itself from the middle of it.
+    points: Vec<DVec3>,
+    faces: Vec<Side>,
+}
+
+/// A face of a [`Piece`]: its rings (the outer one and its holes), what stands square to it and
+/// the box it lies in.
+struct Side {
+    rings: Vec<Vec<DVec3>>,
+    normal: DVec3,
+    low: DVec3,
+    high: DVec3,
+}
+
+impl Side {
+    /// `None` for a face without a surface.
+    fn new(rings: Vec<Vec<DVec3>>) -> Option<Self> {
+        let outer = rings.first()?;
+        let normal = outer.iter().zip(outer.iter().cycle().skip(1)).map(|(a, b)| a.cross(*b)).sum::<DVec3>().try_normalize()?;
+        let (low, high) = outer.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
+        Some(Self { rings, normal, low, high })
+    }
+
+    /// Whether `p` lies on it.
+    fn has(&self, p: DVec3) -> bool {
+        if (self.low - p).max_element() > ALIKE || (p - self.high).max_element() > ALIKE || (p - self.rings[0][0]).dot(self.normal).abs() > ALIKE {
+            return false;
+        }
+        let (u, v) = self.normal.any_orthonormal_pair();
+        let mut within = false;
+        for ring in &self.rings {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let along = *b - *a;
+                let t = ((p - *a).dot(along) / along.length_squared().max(1e-18)).clamp(0.0, 1.0);
+                if p.distance(*a + along * t) <= ALIKE {
+                    return true;
+                }
+                let ([ax, ay], [bx, by]) = ([(*a - p).dot(u), (*a - p).dot(v)], [(*b - p).dot(u), (*b - p).dot(v)]);
+                within ^= (ay > 0.0) != (by > 0.0) && ax - ay * (bx - ax) / (by - ay) > 0.0;
+            }
+        }
+        within
+    }
+}
+
+/// `p` turned `quarters` quarters round about the middle.
+fn quarters(p: DVec3, quarters: usize) -> DVec3 {
+    match quarters % 4 {
+        0 => p,
+        1 => DVec3::new(-p.y, p.x, p.z),
+        2 => DVec3::new(-p.x, -p.y, p.z),
+        _ => DVec3::new(p.y, -p.x, p.z),
+    }
+}
+
+impl Piece {
+    /// Whether `p` lies on its surface.
+    fn has(&self, p: DVec3) -> bool {
+        self.faces.iter().any(|f| f.has(p))
+    }
+
+    /// Whether `other` is the same piece, whichever of the four ways round it is turned: every
+    /// corner of the one lies on the surface of the other (not on a corner of it: a round recess
+    /// has its corners elsewhere in every piece). A mirrored one is another.
+    fn is(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= ALIKE;
+        self.key == other.key && (0..4).any(|turn| {
+            let half = quarters(other.half, turn).abs();
+            let extras = &other.extras[usize::from(turn == 2)];
+            (self.half - half).abs().max_element() <= ALIKE / 2.0
+                && self.extras[0].len() == extras.len()
+                && self.extras[0].iter().zip(extras).all(|(a, b)| a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2))
+                && other.points.iter().all(|p| self.has(quarters(*p, turn)))
+                && self.points.iter().all(|p| other.has(quarters(*p, 4 - turn)))
+        })
+    }
+}
+
 impl crate::Model {
-    /// What says that element `id` is the same piece as another, wherever and whichever way round
-    /// it stands: its class, its grade, its reinforcement and its solids to a millimetre, recesses
-    /// and all, seen along itself. A mirrored piece is another one. `None` without solids.
-    pub fn likeness(&self, id: crate::ElementId) -> Option<String> {
+    /// Which of the elements `ids` are the same piece: elements with the same word are, wherever
+    /// and whichever way round they stand (see [`Piece`]). One without solids is left out.
+    pub fn alike(&self, ids: impl IntoIterator<Item = crate::ElementId>) -> std::collections::HashMap<crate::ElementId, String> {
+        let mut found: Vec<(crate::ElementId, Piece)> = Vec::new();
+        let mut said = std::collections::HashMap::new();
+        for id in ids {
+            let Some(piece) = self.piece(id) else { continue };
+            let same = found.iter().find(|(_, other)| other.is(&piece)).map(|(first, _)| *first);
+            let first = match same {
+                Some(first) => first,
+                None => {
+                    found.push((id, piece));
+                    id
+                }
+            };
+            said.insert(id, format!("as {}", first.0));
+        }
+        said
+    }
+
+    fn piece(&self, id: crate::ElementId) -> Option<Piece> {
         use crate::element::{PlanarForm, Shape};
         use glam::DVec2;
-        use std::hash::{Hash, Hasher};
         let e = self.get(id)?;
+        let mut long = 0.0;
         let way = match e.shape_in_project(&self.grid) {
             Shape::Linear(l) => {
+                long = l.start.distance(l.end);
                 let flat = (l.end - l.start).truncate();
                 if flat.length() > crate::LINEAR_TOLERANCE { flat } else { DVec2::from_angle(l.roll) }
             }
@@ -273,25 +382,43 @@ impl crate::Model {
             _ => DVec2::X,
         }.try_normalize()?;
         let parts = self.evaluate(id).ok()?;
-        let concrete: Vec<&crate::model::Part> = parts.iter().filter(|p| p.class != crate::reinforcement::BAR_CLASS).collect();
-        if concrete.is_empty() {
+        let solids = || parts.iter().filter(|p| p.class != crate::reinforcement::BAR_CLASS);
+        let seen = |part: &crate::model::Part, p: DVec3| {
+            let p = p + self.grid.origin(part.tile);
+            DVec3::new(p.truncate().dot(way), way.perp_dot(p.truncate()), p.z)
+        };
+        let mut points: Vec<DVec3> = solids().flat_map(|part| part.solid.positions.iter().map(move |p| seen(part, *p))).collect();
+        if points.is_empty() {
             return None;
         }
-        // the same whichever of the four ways round it is turned: the least of them
-        let seen = |turn: usize| -> u64 {
-            let along = (0..turn).fold(way, |w, _| w.perp());
-            let placed: Vec<DVec3> = concrete.iter().flat_map(|part| part.solid.positions.iter().map(|p| *p + self.grid.origin(part.tile)))
-                .map(|p| DVec3::new(p.truncate().dot(along), along.perp_dot(p.truncate()), p.z)).collect();
-            let low = placed.iter().copied().fold(DVec3::INFINITY, DVec3::min);
-            let mut points: Vec<[i64; 3]> = placed.iter().map(|p| ((*p - low) * 1000.0).to_array().map(|v| v.round() as i64)).collect();
-            points.sort_unstable();
-            points.dedup();
-            let mut hash = std::hash::DefaultHasher::new();
-            points.hash(&mut hash);
-            hash.finish()
+        let (low, high) = points.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
+        let middle = (low + high) / 2.0;
+        points.iter_mut().for_each(|p| *p -= middle);
+        // (a corner is there once for every face it is of)
+        let fine = |p: &DVec3| (*p * 1e4).round().to_array().map(|v| v as i64);
+        points.sort_by_key(fine);
+        points.dedup_by_key(|p| fine(p));
+        let faces = solids().flat_map(|part| part.solid.faces.iter().filter_map(move |f| {
+            Side::new(f.rings.iter().map(|ring| ring.iter().map(|i| seen(part, part.solid.positions[*i as usize]) - middle).collect()).collect())
+        })).collect();
+        let said = |extras: Vec<crate::reinforcement::Extra>| -> Vec<(String, f64, f64)> {
+            let mut own: Vec<(String, f64, f64)> = extras.iter().map(|x| {
+                let mut value = serde_json::to_value(x).unwrap_or_default();
+                let mut take = |key: &str| value.as_object_mut().and_then(|o| o.remove(key)).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let (from, to) = (take("from"), take("to"));
+                (value.to_string(), from, to)
+            }).collect();
+            own.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            own
         };
-        let form = (0..4).map(seen).min()?;
-        Some(format!("{} {} {form:016x} {:?} {:?} {:?}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets, e.extras))
+        let round = e.extras.iter().map(|x| x.turned_end_for_end(long)).collect();
+        Some(Piece {
+            key: format!("{} {} {:?} {:?}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets),
+            extras: [said(e.extras.clone()), said(round)],
+            half: (high - low) / 2.0,
+            points,
+            faces,
+        })
     }
 }
 
@@ -515,9 +642,25 @@ mod tests {
         let back = beam(DVec3::new(-20.0, 3.0, 0.0), 180.0, 5.0, "C45/55");
         let longer = beam(DVec3::new(0.0, 9.0, 0.0), 0.0, 5.01, "C45/55");
         let weaker = beam(DVec3::new(0.0, 19.0, 0.0), 0.0, 5.0, "C30/37");
-        let like = |id| model.likeness(id).unwrap();
-        assert!(like(one) == like(turned) && like(one) == like(back), "{}\n{}\n{}", like(one), like(turned), like(back));
-        assert!(like(one) != like(longer) && like(one) != like(weaker));
+        let about = beam(DVec3::new(0.0, 29.0, 0.0), 0.0, 5.002, "C45/55");
+        // more stirrups at one end: the same piece turned end for end, another with them in the middle
+        let mut denser = |y: f64, degrees: f64, from: f64| {
+            let id = beam(DVec3::new(50.0, y, 0.0), degrees, 5.0, "C45/55");
+            (id, crate::reinforcement::Extra::Stirrups { from, to: from + 1.0, diameter: 0.008, spacing: 0.1, sort: None })
+        };
+        let (near, far, middle) = (denser(0.0, 0.0, 0.1), denser(9.0, 180.0, 3.9), denser(18.0, 0.0, 2.0));
+        for (id, extra) in [near, far, middle] {
+            let mut e = model.get(id).unwrap().clone();
+            e.extras = vec![extra];
+            model.replace(e).unwrap();
+        }
+        let (near, far, middle) = (near.0, far.0, middle.0);
+        let all = [one, turned, back, longer, weaker, about, near, far, middle];
+        let words = model.alike(all);
+        let like = |id| words[&id].as_str();
+        assert!([turned, back, about].iter().all(|id| like(*id) == like(one)), "{words:?}");
+        assert!([longer, weaker, near, middle].iter().all(|id| like(*id) != like(one)), "{words:?}");
+        assert!(like(near) == like(far) && like(near) != like(middle), "{words:?}");
     }
 
     #[test]

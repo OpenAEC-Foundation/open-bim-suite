@@ -163,8 +163,9 @@ pub impl App {
     /// Says of the items the numbering in the pane takes which are equal, where it asks that.
     fn liken(&self, all: &mut [Item]) {
         let Some(rule) = self.modeller.numbering.as_ref().map(|ui| &ui.rule).filter(|r| r.equal) else { return };
-        for item in all.iter_mut().filter(|i| rule.takes(i)) {
-            item.likeness = self.modeller.model.likeness(ElementId(item.id)).unwrap_or_default();
+        let alike = self.modeller.model.alike(all.iter().filter(|i| rule.takes(i)).map(|i| ElementId(i.id)));
+        for item in all.iter_mut() {
+            item.likeness = alike.get(&ElementId(item.id)).cloned().unwrap_or_default();
         }
     }
 

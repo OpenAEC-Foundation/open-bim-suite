@@ -58,8 +58,9 @@ pub fn numbering(app: &mut App, a: &Value) -> Answer {
             let mut all = app.numbering_items(None, in_sight);
             if rule.equal {
                 let own: HashMap<u64, bim_core::ElementId> = app.modeller.model.iter().filter_map(|e| Some((app.shown_id(e.id)?, e.id))).collect();
-                for item in all.iter_mut().filter(|i| rule.takes(i)) {
-                    item.likeness = own.get(&item.id).and_then(|id| app.modeller.model.likeness(*id)).unwrap_or_default();
+                let alike = app.modeller.model.alike(all.iter().filter(|i| rule.takes(i)).filter_map(|i| own.get(&i.id).copied()));
+                for item in all.iter_mut() {
+                    item.likeness = own.get(&item.id).and_then(|id| alike.get(id)).cloned().unwrap_or_default();
                 }
             }
             let items: Vec<Item> = all.iter().filter(|i| ids.as_ref().is_none_or(|ids| ids.contains(&i.id))).cloned().collect();

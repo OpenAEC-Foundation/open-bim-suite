@@ -84,6 +84,26 @@ fn a_plan_measures_a_fan_of_grid_lines_and_the_rings_across_it() {
 }
 
 #[test]
+fn rings_that_start_apart_are_measured_where_all_of_them_run() {
+    let mut app = fan();
+    let centre = DVec2::new(0.0, -20.0);
+    let on = |degrees: f64, far: f64| centre + DVec2::from_angle(degrees.to_radians()) * far;
+    app.modeller.model.add_grid_along(Course::through(on(84.0, 32.4), on(97.0, 32.4), on(110.0, 32.4)).unwrap()).unwrap();
+    app.show_modelled();
+    let level = app.work_plane().2.unwrap();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    app.dimension_grids(&plan);
+    let (dims, ..) = app.document.view_marks(&plan).unwrap();
+    let rings = dims.iter().find(|d| d.references().count() == 3).expect("one row across the three");
+    for (p, _) in rings.references() {
+        // between the first two axes that cross all three: 85 and 90 degrees
+        let way = (DVec2::from(p) - centre).to_angle().to_degrees();
+        assert!((way - 87.5).abs() < 0.01, "{way}");
+    }
+    assert_eq!(lengths(&app, &plan)[4..], [7200, 7200]);
+}
+
+#[test]
 fn curved_grid_lines_come_back_from_the_file() {
     let app = fan();
     let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "rings.ifcx").unwrap();
@@ -104,15 +124,19 @@ fn a_structural_plan_says_sizes_only_beside_its_columns() {
     let level = app.work_plane().2;
     let column = Shape::Linear(LinearDef { start: DVec3::new(2.0, 1.0, 0.0), end: DVec3::new(2.0, 1.0, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() });
     app.add_element("Column", level.clone(), column).unwrap();
+    // one of another storey that runs on through the cut, and one that ends under it
+    let other = |x: f64, top: f64| Shape::Linear(LinearDef { start: DVec3::new(x, 1.0, -3.0), end: DVec3::new(x, 1.0, top), profile: ProfileDef::Catalogue { designation: "Round column 420".into(), shape: bim_library::ProfileShape::Circle { diameter: 0.42 } }, roll: 0.0, role: Default::default() });
+    app.add_element("Column", Some("below".into()), other(5.0, 3.0)).unwrap();
+    app.add_element("Column", Some("below".into()), other(8.0, 0.5)).unwrap();
     let _ = app.update(Message::NewPlanOf(level.unwrap().as_str().into(), crate::document::PlanKind::Structural, "structure"));
     let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
     let _ = app.update(Message::OpenPlan(plan.as_str().into()));
     let _ = app.update(Message::ViewField(ViewField::MemberNames, "size".into()));
     let scale = app.document.view_scale(&plan).unwrap();
     let tags = app.document.view_tags(&plan);
-    assert_eq!(tags.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["400×400"]);
+    assert_eq!(tags.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["400×400", "Ø420"]);
     // a line from the column to its size
-    let [[from, to]] = app.document.view_symbols(&plan)[..] else { panic!("{:?}", app.document.view_symbols(&plan)) };
+    let [[from, to], _] = app.document.view_symbols(&plan)[..] else { panic!("{:?}", app.document.view_symbols(&plan)) };
     assert_eq!(to, tags[0].at);
     assert!((to[0] - from[0] - 0.004 * scale).abs() < 1e-9 && from[0] > 2.0 && from[0] < 2.2, "{from:?}");
     let _ = app.update(Message::Undo);
@@ -142,6 +166,18 @@ fn a_hollow_core_floor_gets_its_laying_plan_and_its_table_on_a_sheet() {
     let marks = app.document.view_tags(&plan).iter().filter(|n| n.text.starts_with('P')).count();
     let said: Vec<String> = app.document.view_tags(&table).iter().map(|n| n.text.clone()).collect();
     assert!(marks == 6 && said.contains(&"P1".to_string()) && said.contains(&marks.to_string()), "{marks} {said:?}");
+    // a table higher than it may be goes on beside itself, under the same heads
+    let wide = |app: &mut App| { let i = &app.layout_items(&[table.clone()])[0]; [i.hi[0] - i.lo[0], i.hi[1] - i.lo[1]] };
+    let before = wide(&mut app);
+    let rows = said.len();
+    app.present(&table, "table_high", "18".into());
+    app.tag_plans();
+    let after = wide(&mut app);
+    assert!(after[0] > before[0] * 1.5 && after[1] < before[1], "{before:?} {after:?}");
+    assert!(app.document.view_tags(&table).len() > rows, "its heads again");
+    app.present(&table, "table_high", "".into());
+    app.tag_plans();
+    assert_eq!(wide(&mut app), before);
     // the two stand clear of each other
     let views = [plan.clone(), table.clone()];
     let sheet = app.document.sheets()[0].clone();

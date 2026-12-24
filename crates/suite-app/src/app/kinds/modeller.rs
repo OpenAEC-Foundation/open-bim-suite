@@ -639,8 +639,9 @@ pub struct Shown {
 }
 
 /// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
-/// millimetres, and whether it spans along the project's y axis.
-pub type PlankBox = (glam::DVec2, [i64; 3], bool);
+/// millimetres, and the way it spans, as a text along it is turned (radians, read from the foot or
+/// from the right of the sheet).
+pub type PlankBox = (glam::DVec2, [i64; 3], f64);
 
 pub const SERVICE_HEIGHT: f64 = 2.6;
 
@@ -986,6 +987,8 @@ pub enum ElementField {
     ZoneCone,
     /// A member's strength class (S235, C30/37), as text; empty: not given.
     Grade,
+    /// A load on a floor (kN/m²).
+    Load(bim_core::FloorLoad),
     /// A wall's, curtain wall's or object's height.
     Height,
     /// A wall's or slab's thickness, a curtain wall's panel thickness.

@@ -290,7 +290,11 @@ impl GridDef {
     }
 }
 
-/// The place of a lettered name in A, B … Z, A2, B2 …; `None` for any other name.
+/// The letters grid lines are named by: no I and no O, which read as 1 and 0 in a bubble.
+const LETTERS: &[u8; 24] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/// The place of a lettered name in A, B … Z, A2, B2 …; `None` for any other name. (An I or an O
+/// someone typed has the place of the letter before it.)
 fn letter_index(name: &str) -> Option<u64> {
     let mut chars = name.chars();
     let letter = chars.next().filter(char::is_ascii_uppercase)?;
@@ -298,13 +302,13 @@ fn letter_index(name: &str) -> Option<u64> {
         "" => 1,
         digits => digits.parse::<u64>().ok().filter(|r| *r >= 2)?,
     };
-    Some((round - 1) * 26 + (letter as u64 - 'A' as u64))
+    Some((round - 1) * 24 + LETTERS.iter().rposition(|l| char::from(*l) <= letter)? as u64)
 }
 
 /// The lettered name at place `index` of A, B … Z, A2, B2 …
 fn letter_name(index: u64) -> String {
-    let letter = (b'A' + (index % 26) as u8) as char;
-    match index / 26 {
+    let letter = char::from(LETTERS[(index % 24) as usize]);
+    match index / 24 {
         0 => letter.to_string(),
         round => format!("{letter}{}", round + 1),
     }
@@ -410,6 +414,9 @@ mod tests {
         // after Z comes A2
         m.insert_grid(GridDef { name: "Z".into(), start: p(0.0, 20.0), end: p(10.0, 20.0), z_offsets: [0.; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
         assert_eq!(m.next_grid_name(p(0.0, 0.0), p(1.0, 0.0)), "A2");
+        // no I and no O: they read as 1 and 0
+        assert_eq!((0..24).map(letter_name).collect::<String>(), "ABCDEFGHJKLMNPQRSTUVWXYZ");
+        assert_eq!((letter_index("H"), letter_index("I"), letter_index("J"), letter_index("A2")), (Some(7), Some(7), Some(8), Some(24)));
         m.insert_grid(GridDef { name: "Z2".into(), start: p(0.0, 21.0), end: p(10.0, 21.0), z_offsets: [0.; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
         assert_eq!(m.next_grid_name(p(0.0, 0.0), p(1.0, 0.0)), "A3");
         // names of one's own do not count

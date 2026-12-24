@@ -1,8 +1,8 @@
 //! The tables on the sheet of an assembly, made again from the model with every change of it: the
 //! bending schedule of the bars in its elements and the list of what is cast in them; and that of
 //! the precast planks of a level on its laying plan. Each is a view of its own that shows nothing
-//! of the model (`schedule` in its presentation says which table, of which group or level), so it
-//! stands on a sheet and moves there as any view.
+//! of the model (`schedule` in its presentation says which table, of which group, element or
+//! level), so it stands on a sheet and moves there as any view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use bim_core::{Element, ElementId, Model, Shape};
@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 /// The height of a row, and the room before and after a text (millimetres on paper).
 const ROW: f64 = 5.0;
+/// Between a table and where it goes on beside itself.
+const BESIDE: f64 = 5.0;
 const PAD: f64 = 1.5;
 /// The height of the title (metres on paper).
 const TITLE: f64 = 0.0035;
@@ -219,12 +221,14 @@ fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -
 }
 
 /// The table view `plan` is, when it is one: its texts and its lines; `planks` gives the title and
-/// the rows of the precast planks of a level. Its crop is made as large as
-/// the table, from the upper left corner at the origin.
+/// the rows of the precast planks of a level. A table higher than its view says it may be
+/// (`table_high`, millimetres on paper) goes on beside itself, under the same heads. Its crop is
+/// made as large as the table, from the upper left corner at the origin.
 pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22], planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
-    if group.is_none() && level.is_none() {
+    let element = of["element"].as_u64().map(ElementId);
+    if group.is_none() && level.is_none() && element.is_none() {
         return None;
     }
     let l = crate::app::widgets::standalone_language();
@@ -237,7 +241,11 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
         (l.text("Algemene opmerkingen", "General notes"), general_rows(model, zero, &own, l), &[])
     } else if what == "bars" {
         // by its mark first: that is what the labels in the plan say
-        let own: Vec<_> = bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect();
+        let own: Vec<_> = match element {
+            // the sheet of one piece: its own bars, counted from 1
+            Some(id) => bar_rows_of(model.get(id).and_then(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))).into_iter(), words),
+            None => bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect(),
+        };
         let total: f64 = own.iter().map(|r| r.2).sum();
         let mut rows = vec![vec![words[2], words[1], words[3], words[4], words[5], words[6], words[7], words[8], words[9], words[10]].into_iter().map(str::to_string).collect::<Vec<_>>()];
         rows.extend(own.into_iter().map(|(_, mut cells, _)| {
@@ -267,19 +275,29 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
     let at = |x: f64, y: f64| [x * unit, -y * unit];
     let note = |x: f64, y: f64, text: &str, size: f64, align: Align| Note { at: at(x, y), text: text.to_string(), size, align, angle: 0.0, level: false, ty: None, face: face.clone() };
     let mut notes = vec![note(0.0, 5.0, title, TITLE, Align::Left)];
+    let mut lines: Vec<[[f64; 2]; 2]> = Vec::new();
     let top = 8.0;
-    let bottom = top + rows.len() as f64 * ROW;
-    for (r, row) in rows.iter().enumerate() {
-        let foot = top + (r + 1) as f64 * ROW - 1.4;
-        for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
-            // (figures stand under each other by their last)
-            let (x, align) = if numbers.contains(&c) { (edge[c + 1] - PAD, Align::Right) } else { (edge[c] + PAD, Align::Left) };
-            notes.push(note(x, foot, text, NOTE_HEIGHT, align));
+    // the heads and at least one row under them
+    let high = plan.presentation["table_high"].as_str().and_then(|t| t.trim().replace(',', ".").parse::<f64>().ok()).filter(|h| *h > 0.0);
+    let most = high.map_or(usize::MAX, |high| (((high - top) / ROW).floor() as usize).max(2) - 1);
+    let parts: Vec<&[Vec<String>]> = rows[1..].chunks(most.min(rows.len())).collect();
+    let (mut left, mut bottom) = (0.0, top);
+    for part in &parts {
+        for (r, row) in std::iter::once(&rows[0]).chain(part.iter()).enumerate() {
+            let foot = top + (r + 1) as f64 * ROW - 1.4;
+            for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
+                // (figures stand under each other by their last)
+                let (x, align) = if numbers.contains(&c) { (edge[c + 1] - PAD, Align::Right) } else { (edge[c] + PAD, Align::Left) };
+                notes.push(note(left + x, foot, text, NOTE_HEIGHT, align));
+            }
         }
+        let foot = top + (part.len() + 1) as f64 * ROW;
+        lines.extend(edge.iter().map(|x| [at(left + x, top), at(left + x, foot)]));
+        lines.extend((0..=part.len() + 1).map(|r| top + r as f64 * ROW).map(|y| [at(left, y), at(left + full, y)]));
+        bottom = f64::max(bottom, foot);
+        left += full + BESIDE;
     }
-    let mut lines: Vec<[[f64; 2]; 2]> = edge.iter().map(|x| [at(*x, top), at(*x, bottom)]).collect();
-    lines.extend((0..=rows.len()).map(|r| top + r as f64 * ROW).map(|y| [at(0.0, y), at(full, y)]));
     // (a hair of room, so the outer lines are not cut by the crop)
-    plan.crop = Some((at(-0.2, bottom + 0.2), at(full + 0.2, 0.0)));
+    plan.crop = Some((at(-0.2, bottom + 0.2), at(left - BESIDE + 0.2, 0.0)));
     Some((notes, lines))
 }

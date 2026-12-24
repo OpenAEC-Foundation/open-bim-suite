@@ -128,14 +128,16 @@ pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
         }
         return Some(Meeting { crossing: true, inside: false, depth: (c_hi - c_lo).min_element(), at: (c_lo + c_hi) * 0.5 });
     }
-    // no crossing: apart, or one wholly inside the other
-    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle]| {
-        inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer).then(|| {
+    // no crossing: apart, or one wholly inside the other (one that is not within the box of the
+    // other is not: it lies against it, and the point tried may fall just within its face)
+    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle], (o_lo, o_hi): (Vec3, Vec3)| {
+        let fits = i_lo.cmpge(o_lo - Vec3::splat(1e-4)).all() && i_hi.cmple(o_hi + Vec3::splat(1e-4)).all();
+        (fits && inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer)).then(|| {
             let size = i_hi - i_lo;
             Meeting { crossing: false, inside: true, depth: size.min_element(), at: (i_lo + i_hi) * 0.5 }
         })
     };
-    within(a, (a_lo, a_hi), b).or_else(|| within(b, (b_lo, b_hi), a))
+    within(a, (a_lo, a_hi), b, (b_lo, b_hi)).or_else(|| within(b, (b_lo, b_hi), a, (a_lo, a_hi)))
 }
 
 /// The answer for one pair, as the command gives it.
@@ -188,6 +190,19 @@ mod tests {
         let wall = block([0.0, -2.0, 0.0], [0.2, 2.0, 3.0]);
         let beam = block([-1.0, -0.1, 1.0], [0.0, 0.1, 1.3]);
         assert_eq!(meeting(&beam, &wall), None);
+    }
+
+    #[test]
+    fn a_beam_that_runs_on_in_line_with_another_does_not_lie_inside_it() {
+        // their end faces a hair into each other, as rounding leaves them
+        let first = block([0.0, 0.0, 0.0], [5.0, 0.4, 0.6]);
+        let mut second = block([4.999_98, 0.0, 0.0], [9.0, 0.4, 0.6]);
+        // (whichever of its faces is tried first)
+        for _ in 0..second.len() {
+            second.rotate_left(1);
+            assert_eq!(meeting(&first, &second), None);
+            assert_eq!(meeting(&second, &first), None);
+        }
     }
 
     #[test]

@@ -11,6 +11,8 @@ use openaec_ui::Language;
 const SCALES: [f64; 3] = [50.0, 100.0, 200.0];
 /// The room round the plan for its grid bubbles, and between it and the table (metres on paper).
 const ROUND: f64 = 0.015;
+/// A table this high (metres on paper) stands in one column whatever the plan's height.
+const LOW: f64 = 0.2;
 
 impl App {
     /// Makes the laying plan of the level the floor selected lies on and shows its sheet. Nothing
@@ -32,11 +34,29 @@ impl App {
             for view in &views {
                 self.document.set_view_scale(view, scale);
             }
-            // (the table is as large as what it lists, on paper)
-            self.tag_plans();
-            let items = self.layout_items(&views);
-            let [plan, table] = &items[..] else { return };
             let size = |i: &crate::sheet_layout::Item| [(i.hi[0] - i.lo[0]) / scale, (i.hi[1] - i.lo[1]) / scale];
+            // (the table is as large as what it lists, on paper; one higher than the plan, and than
+            // the smallest sheet, goes on beside itself)
+            self.present(&views[1], "table_high", "".into());
+            self.tag_plans();
+            let mut items = self.layout_items(&views);
+            if let [plan, table] = &items[..] {
+                // as high as the plan, or as the largest sheet when it gets too wide so
+                let widest = papers().last().map(|p| self.placement_area(p)).map_or([f64::MAX; 2], |(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1]]);
+                let (own, own_high) = (size(plan)[0], size(table)[1]);
+                for most in [size(plan)[1].max(LOW), widest[1] - 2.0 * ROUND] {
+                    if own_high <= most {
+                        break;
+                    }
+                    self.present(&views[1], "table_high", format!("{:.0}", most * 1000.0).into());
+                    self.tag_plans();
+                    items = self.layout_items(&views);
+                    if items.get(1).is_none_or(|table| own + size(table)[0] + 3.0 * ROUND <= widest[0]) {
+                        break;
+                    }
+                }
+            }
+            let [plan, table] = &items[..] else { return };
             let (a, b) = (size(plan), size(table));
             let need = [a[0] + b[0] + 3.0 * ROUND, a[1].max(b[1]) + 2.0 * ROUND];
             let room = |paper: [f64; 2]| {

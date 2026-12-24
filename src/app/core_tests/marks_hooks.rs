@@ -91,6 +91,9 @@ pub mod tests {
         let made = lengths(&app, &section);
         assert!(made.contains(&3000.0), "{made:?}");
         assert!(made.contains(&3000.0) && made.iter().any(|&l| l >= 8000.0), "{made:?}");
+        // the heights are clear of the level lines, that begin 1 m before the room, and their figures
+        let heights: Vec<f64> = app.document.view_marks(&section).unwrap().0.iter().filter(|d| d.from[0] == d.to[0]).map(|d| d.from[0]).collect();
+        assert!(!heights.is_empty() && heights.iter().all(|u| *u < 0.0), "{heights:?}");
     }
 
     #[test]

@@ -140,8 +140,8 @@ pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
 }
 
 /// The distances between grid lines that are not parallel: of straight ones that fan out, from
-/// each to the next at their wider ends; of curved ones about one centre, across them along the
-/// line their first ends lie on. Each row runs so that its left side is outward.
+/// each to the next at their wider ends; of curved ones about one centre, across them where
+/// [`across_rings`] says. Each row runs so that its left side is outward.
 pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
     use glam::DVec2;
     let mut rows = Vec::new();
@@ -187,7 +187,7 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
     for (centre, mut ring) in rings.into_iter().filter(|(_, ring)| ring.len() > 1) {
         ring.sort_by(|a, b| a.0.total_cmp(&b.0));
         let widest = ring[ring.len() - 1].1;
-        let ray = (widest.start - centre).normalize_or_zero();
+        let ray = across_rings(centre, &ring, &straight);
         let mut points: Vec<[f64; 2]> = ring.iter().map(|(r, _)| (centre + ray * *r).to_array()).collect();
         if ray.perp().dot(-widest.way(0.0)) < 0.0 {
             points.reverse();
@@ -195,6 +195,31 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
         rows.push(points);
     }
     rows
+}
+
+/// The way from `centre` along which the distances between the curved grid lines about it are
+/// measured: along the line their first ends lie on, when that is one line; else through a part
+/// all of them run through, between the first two straight ones that cross it there, clear of what
+/// stands on those. When no way crosses all, along the first end of the widest.
+fn across_rings(centre: glam::DVec2, ring: &[(f64, bim_core::Course)], straight: &[bim_core::Course]) -> glam::DVec2 {
+    let way = |p: glam::DVec2| (p - centre).normalize_or_zero();
+    let first = way(ring[ring.len() - 1].1.start);
+    // each from its first end on, as turns from the widest's, all the same way round
+    let on = first.angle_to(way(ring[ring.len() - 1].1.at(0.5))).signum();
+    let turn = |p: glam::DVec2| first.angle_to(way(p)) * on;
+    let ends: Vec<(f64, f64)> = ring.iter().map(|(_, c)| (turn(c.start), turn(c.end))).map(|(a, b)| (a.min(b), a.max(b))).collect();
+    let (from, to) = ends.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(from, to), (a, b)| (from.max(*a), to.min(*b)));
+    if ends.iter().all(|(a, _)| a.abs() < 0.5f64.to_radians()) || from >= to {
+        return first;
+    }
+    let mut crossing: Vec<f64> = straight.iter().filter(|c| c.way(0.0).perp_dot(centre - c.start).abs() < 0.5).map(|c| turn(c.at(0.5))).filter(|t| (from..=to).contains(t)).collect();
+    crossing.sort_by(f64::total_cmp);
+    crossing.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let at = match crossing[..] {
+        [a, b, ..] => (a + b) / 2.0,
+        _ => (from + to) / 2.0,
+    };
+    glam::DVec2::from_angle(at * on).rotate(first)
 }
 
 fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measurement>{

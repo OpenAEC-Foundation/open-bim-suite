@@ -33,6 +33,9 @@ pub enum ViewField {
     MemberNames,
     /// What a structural plan says of its floors: the marks of their planks, or how they span.
     FloorNames,
+    /// How high a table may be (millimetres on paper); its other rows stand beside it (empty: all
+    /// under each other).
+    TableHigh,
 }
 
 impl App {
@@ -64,6 +67,7 @@ impl App {
             ViewField::BarColours => self.document.view_presentation(path)["bar_colours"].as_str().unwrap_or_default().to_string(),
             ViewField::MemberNames => self.document.view_presentation(path)["member_names"].as_str().unwrap_or_default().to_string(),
             ViewField::FloorNames => self.document.view_presentation(path)["floor_names"].as_str().unwrap_or_default().to_string(),
+            ViewField::TableHigh => self.document.view_presentation(path)["table_high"].as_str().unwrap_or_default().to_string(),
             ViewField::Depth => {
                 let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
                 depth.map_or(String::new(), |d| format!("{d:.3}"))
@@ -94,6 +98,10 @@ impl App {
                 }
                 return;
             }
+            ViewField::TableHigh => {
+                self.present(&path, "table_high", typed.into());
+                return self.tag_plans();
+            }
             _ => {}
         }
         let drawn_again = match field {
@@ -109,7 +117,7 @@ impl App {
                 }
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
-            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames | ViewField::TableHigh => false,
         };
         if drawn_again {
             self.view_changed(&path);

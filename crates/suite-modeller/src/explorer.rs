@@ -172,7 +172,10 @@ pub impl App {
         rows.push(branch(1, "grids", l.text("Stramienen", "Grid lines"), grids.len()));
         if open("grids") {
             let picked_grids = self.picked_modelled_grids();
-            for (i, g) in grids.iter().enumerate().take(MOST) {
+            // as they are counted: 2 before 10
+            let mut named: Vec<_> = grids.iter().enumerate().collect();
+            named.sort_by_key(|(_, g)| counted(&g.name));
+            for (i, g) in named.into_iter().take(MOST) {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { format!("{:.3} m", (g.end - g.start).length()) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
             }
         }
@@ -455,5 +458,30 @@ pub impl App {
             list = list.push(row![indent, chevron, body].align_y(Center));
         }
         scrollable(container(list).padding(Padding { top: 2.0, right: 4.0, bottom: 6.0, left: 2.0 })).height(Fill).into()
+    }
+}
+
+/// What a list of names is sorted by, so that 2 comes before 10: its stretches of digits as
+/// numbers, before the letters.
+fn counted(name: &str) -> Vec<(bool, u64, String)> {
+    let mut found: Vec<(bool, u64, String)> = Vec::new();
+    for c in name.chars() {
+        match (c.to_digit(10), found.last_mut()) {
+            (Some(d), Some((false, n, _))) => *n = n.saturating_mul(10).saturating_add(u64::from(d)),
+            (Some(d), _) => found.push((false, u64::from(d), String::new())),
+            (None, Some((true, _, text))) => text.push(c),
+            (None, _) => found.push((true, 0, c.to_string())),
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod counted_tests {
+    #[test]
+    fn names_are_listed_as_they_are_counted() {
+        let mut names = vec!["10", "A", "2a", "1", "2", "B", "11"];
+        names.sort_by_key(|n| super::counted(n));
+        assert_eq!(names, ["1", "2", "2a", "10", "11", "A", "B"]);
     }
 }

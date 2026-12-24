@@ -65,10 +65,10 @@ impl Model {
         all
     }
 
-    /// The stretches connection `c` cuts off the ends of member `id`, up to where it is whole
+    /// The stretches connection `c` cuts off the ends of member `id` that `of` says, up to where it is whole
     /// again: none where it makes that longer, and none of a round member (its hoops are not cut
     /// lower, nor left out).
-    fn cut_off(&self, id: ElementId, c: &ConnectionDef) -> Vec<crate::reinforcement::Tongue> {
+    fn cut_off(&self, id: ElementId, c: &ConnectionDef, of: impl Fn(MemberEnd) -> bool) -> Vec<crate::reinforcement::Tongue> {
         let (Ok(def), true) = (self.member(id), c.joins(id)) else { return Vec::new() };
         let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return Vec::new() };
         let Ok((ids, made)) = self.join(c) else { return Vec::new() };
@@ -76,7 +76,7 @@ impl Model {
         if crate::reinforcement::caged(&profile).is_some_and(|(_, round)| round) {
             return Vec::new();
         }
-        let ends = made.trims.iter().filter(|(k, _, plane)| ids.get(*k) == Some(&id) && plane.normal.dot(axes.z).abs() > 1e-3);
+        let ends = made.trims.iter().filter(|(k, end, plane)| ids.get(*k) == Some(&id) && of(*end) && plane.normal.dot(axes.z).abs() > 1e-3);
         ends.map(|(_, end, plane)| {
             let along = |x: f64, y: f64| (plane.point - axes.origin - axes.x * x - axes.y * y).dot(plane.normal) / plane.normal.dot(axes.z);
             let corners = [along(lo.x, lo.y), along(hi.x, lo.y), along(hi.x, hi.y), along(lo.x, hi.y)].into_iter();
@@ -99,7 +99,7 @@ impl Model {
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
             if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::ButtToProfile) {
-                for t in self.cut_off(id, c) {
+                for t in self.cut_off(id, c, |_| true) {
                     if t.from + t.to < length { from = from.max(t.to) } else { to = to.min(t.from) }
                 }
             }
@@ -124,11 +124,24 @@ impl Model {
         let Ok(def) = self.member(id) else { return found };
         let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return found };
         let (lo, hi) = profile.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        // where several cut the same end, one of them does (see `Model::joined`)
+        let mut by: std::collections::HashMap<MemberEnd, (Option<f64>, ElementId)> = Default::default();
+        for e in self.connections_of(id) {
+            let Shape::Connection(c) = &e.shape else { continue };
+            let Some((ids, made)) = Some(c).filter(|c| c.joins(id)).and_then(|c| self.join(c).ok()) else { continue };
+            for (_, end, plane) in made.trims.iter().filter(|(k, ..)| ids.get(*k) == Some(&id)) {
+                let at = crate::join::along(&axes, plane);
+                if by.get(end).is_none_or(|(before, _)| crate::join::shorter(*end, *before, at)) {
+                    by.insert(*end, (at, e.id));
+                }
+            }
+        }
+        let cuts = |end: MemberEnd, c: ElementId| by.get(&end).is_some_and(|(_, own)| *own == c);
         for e in others {
             if let Shape::Connection(c) = &e.shape {
                 // (what joins slabs and walls does nothing to the ends of what they lie on)
                 if !matches!(&c.kind, ConnectionKind::Joint(j) if precast::joins_blocks(j.form)) {
-                    found.extend(self.cut_off(id, c));
+                    found.extend(self.cut_off(id, c, |end| cuts(end, e.id)));
                 }
             }
         }
@@ -152,11 +165,11 @@ impl Model {
                 found.push(crate::reinforcement::Tongue { from: a.z, to: b.z, lo: left.0, hi: left.1, cut });
             }
             if found.len() == from {
-                found.extend(self.cut_off(id, c));
+                found.extend(self.cut_off(id, c, |end| cuts(end, e.id)));
                 continue;
             }
             // each as far as the member is left
-            for (_, end, plane) in made.trims.iter().filter(|(k, ..)| own(k)) {
+            for (_, end, plane) in made.trims.iter().filter(|(k, end, _)| own(k) && cuts(*end, e.id)) {
                 let at = (plane.point - axes.origin).dot(axes.z);
                 for t in &mut found[from..] {
                     if *end == MemberEnd::Start { t.from = t.from.max(at) } else { t.to = t.to.min(at) }

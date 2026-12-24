@@ -64,7 +64,7 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
                 let Ok((lo, hi)) = l.profile.profile().map(|p| p.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)))) else { continue };
                 let half = (hi - lo) / 2.0;
                 let (a, b) = (place(l.start.truncate()), place(l.end.truncate()));
-                let name = l.profile.name();
+                let name = l.profile.size_text();
                 if kind == LinearKind::Column {
                     let (at, z) = ((a + b) / 2.0, (l.start.z + l.end.z) / 2.0);
                     // cut, or standing within the depth it looks

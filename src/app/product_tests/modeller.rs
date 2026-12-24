@@ -6360,7 +6360,24 @@ pub mod structure {
         let first: Vec<&Plank> = planks.iter().filter(|p| p.floor == floor).collect();
         assert_eq!(first.len(), 4, "{planks:?}");
         assert_eq!(first.iter().map(|p| p.sizes).collect::<Vec<_>>(), [[6000,1197,200],[6000,1197,200],[6000,1197,200],[6000,599,200]]);
-        assert!(first.iter().all(|p| p.turned) && first[1].mark == first[2].mark);
+        assert!(first.iter().all(|p| (p.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9) && first[1].mark == first[2].mark);
+        // one laid askew has the same planks, each named along the way it spans
+        {
+            let on = |x: f64, y: f64| DVec2::new(20.0, 0.0) + DVec2::from_angle(0.5).rotate(DVec2::new(x, y));
+            let mut other = App::default();
+            let _ = other.update(Message::NewModel("Level 0"));
+            let level = other.work_plane().2;
+            let askew = SystemDef { start: on(0.0, 0.0), end: on(4.2, 0.0), ..generic.clone() };
+            other.add_element("Floor", level.clone(), Shape::System(askew.laid(&t).unwrap())).unwrap();
+            let own = suite_modeller::structure::planks(&other.modeller.model, &other.library, &level.unwrap());
+            let mut sizes: Vec<_> = own.iter().map(|p| p.sizes).collect();
+            sizes.sort();
+            // (the narrow one is 598.5 wide, which rounds either way)
+            assert!(matches!(sizes[..], [[6000, 598 | 599, 200], [6000, 1197, 200], [6000, 1197, 200], [6000, 1197, 200]]), "{sizes:?}");
+            assert!(own.iter().all(|p| (p.angle - (0.5 - std::f64::consts::FRAC_PI_2)).abs() < 1e-9), "{own:?}");
+            let foot = own.iter().map(|p| (p.at - on(0.0, 0.0)).dot(DVec2::from_angle(0.5))).fold(f64::INFINITY, f64::min);
+            assert!((0.25..0.7).contains(&foot), "{foot}");
+        }
         let other: Vec<&Plank> = planks.iter().filter(|p| p.floor != floor).collect();
         assert!(!other.is_empty() && other.iter().all(|p| p.sizes[0] == 4000 && p.mark != first[0].mark), "{planks:?}");
         // whole and narrow of 6 m, and whole of 4 m
@@ -6397,6 +6414,23 @@ pub mod structure {
         // the arrow of the first: along the 6 m it spans, over seven tenths of that
         let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0], b[1] - a[1]);
         assert!(lines.iter().map(long).any(|(x, y)| x.abs() < 1e-9 && (y - 4.2).abs() < 1e-9), "{lines:?}");
+        // the loads typed for two floors at once stand in the field of each, one step to take back
+        {
+            use crate::app::modeller::element_props::ElementField;
+            use bim_core::FloorLoad;
+            app.select_modelled_all(&[floor, slab]);
+            app.keep_model_history();
+            let _ = app.update(Message::ElementField(ElementField::Load(FloorLoad::Imposed), "4".into()));
+            let with = |app: &App, line: &str| said(app).iter().filter(|t| t.lines().any(|own| own == line)).count();
+            assert_eq!((with(&app, "imposed 4 kN/m²"), app.selected_modelled().len()), (2, 2), "{:?}", said(&app));
+            let _ = app.update(Message::ElementField(ElementField::Load(FloorLoad::Finish), "1,2".into()));
+            assert_eq!((with(&app, "imposed 4 kN/m²"), with(&app, "finish 1.2 kN/m²")), (2, 2), "{:?}", said(&app));
+            assert!(app.floor_load_rows(app.theme.palette(), openaec_ui::Language::English).is_some());
+            let _ = app.update(Message::Undo);
+            assert_eq!((with(&app, "imposed 4 kN/m²"), with(&app, "finish 1.2 kN/m²")), (2, 0), "{:?}", said(&app));
+            let _ = app.update(Message::Undo);
+            assert_eq!(said(&app), spans);
+        }
         let _ = app.update(Message::Undo);
         assert_eq!(said(&app).len(), planks.len(), "one step back");
     }

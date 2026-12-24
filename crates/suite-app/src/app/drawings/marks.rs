@@ -1097,8 +1097,9 @@ impl App {
     /// Gives a view its standard dimensions, outside its drawing: a floor plan its overall width
     /// below and depth on the left, a section or elevation its overall width below and height on
     /// the left. Where grids (a plan) or grids and levels (a section) divide a side, a chain
-    /// between them goes on first and the overall dimension 1 m further out. A dimension the view
-    /// has already is not made twice. Gives how many were added.
+    /// between them goes on first and the overall dimension 1 m further out. The heights stand clear
+    /// of the figures at the level lines. A dimension the view has already is not made twice.
+    /// Gives how many were added.
     pub fn standard_dimensions(&mut self, view: &str) -> usize {
         self.cut_view(view);
         let Some((lo, hi)) = self.cuts.get(view).and_then(|c| c.extent) else { return 0 };
@@ -1129,6 +1130,14 @@ impl App {
         } else {
             return 0;
         };
+        // where the heights go: left of the drawing, and of the level lines with their figures
+        // (as wide as those are on paper, less how far a dimension stands off what it measures)
+        const FIGURES: f64 = 0.004;
+        let side = self.document.section(view).filter(|s| s.is_upright()).map_or(lo[0], |s| {
+            let (along, _) = s.axes();
+            let levels = self.section_datums(s, &[]).into_iter().filter(|d| matches!(d.kind, crate::annotations::DatumKind::Level(_)));
+            levels.map(|d| (f64::from(d.line.a[0]) - s.from[0]) * along[0] + (f64::from(d.line.a[1]) - s.from[1]) * along[1] - FIGURES * s.scale).fold(lo[0], f64::min)
+        });
         // the divisions within a side (with its ends); none when they are only its ends
         let chain = |mut at: Vec<f64>, from: f64, to: f64| -> Vec<f64> {
             at.retain(|v| (from - 0.5..=to + 0.5).contains(v));
@@ -1145,9 +1154,9 @@ impl App {
         let y = lo[1] - if below.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[hi[0],y], [lo[0],y]]);
         if !left.is_empty() {
-            rows.push(left.iter().map(|&y| [lo[0],y]).collect());
+            rows.push(left.iter().map(|&y| [side,y]).collect());
         }
-        let x = lo[0] - if left.is_empty() { 0.0 } else { 1.0 };
+        let x = side - if left.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[x,lo[1]], [x,hi[1]]]);
         // the distances between grid lines that fan out or run about one centre
         if self.document.plan(view).is_some() {
