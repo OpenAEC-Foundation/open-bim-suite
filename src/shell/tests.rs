@@ -1675,6 +1675,30 @@ fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
 }
 
 #[test]
+fn f4_frees_the_next_click_of_snaps_and_the_snaps_and_angles_are_kept() {
+    use crate::app::modeller::snaps::Snap;
+    use iced::keyboard::{key::Named as NamedKey, Key, Modifiers};
+    let mut studio = modeller();
+    let press = |studio: &mut Studio, key: NamedKey| {
+        let _ = studio.update(Msg::KeyDown(KeyPress { key: Key::Named(key), modifiers: Modifiers::empty() }));
+    };
+    press(&mut studio, NamedKey::F4);
+    assert!(studio.app.modeller.snaps_off_once);
+    press(&mut studio, NamedKey::F4);
+    assert!(!studio.app.modeller.snaps_off_once);
+    // a snap switched off and a step of 30 degrees are in the preferences
+    let _ = studio.update(Msg::App(Message::SnapToggle(Snap::Middle)));
+    let _ = studio.update(Msg::App(Message::AngleStep(30.0)));
+    assert!(!studio.prefs.snaps.is(Snap::Middle) && studio.prefs.snaps.is(Snap::End));
+    assert_eq!(studio.prefs.angles.step, 30.0);
+    // F3 puts them all off for now: what is kept stays
+    press(&mut studio, NamedKey::F3);
+    assert!(!studio.app.modeller.snaps.is(Snap::End) && studio.prefs.snaps.is(Snap::End));
+    let kept: Prefs = serde_json::from_str(&serde_json::to_string(&studio.prefs).unwrap()).unwrap();
+    assert_eq!((kept.snaps, kept.angles), (studio.prefs.snaps, studio.prefs.angles));
+}
+
+#[test]
 fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
     use iced::keyboard::{Key, Modifiers};
     let mut app = App::default();

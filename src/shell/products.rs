@@ -209,6 +209,8 @@ impl Studio {
         self.app.front_cut = self.prefs.front_cut;
         self.app.thin_lines = self.prefs.thin_lines;
         self.app.gizmo_parts = self.prefs.gizmo;
+        self.app.modeller.snaps = self.prefs.snaps;
+        self.app.modeller.angles = self.prefs.angles;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);

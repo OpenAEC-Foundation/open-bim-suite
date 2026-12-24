@@ -442,6 +442,7 @@ impl Studio {
         let named = |n: NamedKey| Keys::Chord(Shortcut::named(n));
         for (id, label, message, keys) in [
             ("key.snaps", l.text("Objectsnaps aan of uit", "Object snaps on or off"), Message::SnapsMaster, named(NamedKey::F3)),
+            ("key.next-click-free", l.text("Volgende klik zonder snaps", "Next click without snaps"), Message::SnapsOffOnce, named(NamedKey::F4)),
             ("key.ortho", l.text("Ortho aan of uit", "Ortho on or off"), Message::SnapToggle(Snap::Ortho), named(NamedKey::F8)),
             ("key.polar", l.text("Polar aan of uit", "Polar on or off"), Message::SnapToggle(Snap::Polar), named(NamedKey::F10)),
             ("key.cursor-home", l.text("3D-cursor naar de oorsprong", "3D cursor home"), Message::Cursor3dHome, shift('c')),
