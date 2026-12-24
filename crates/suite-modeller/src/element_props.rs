@@ -1605,7 +1605,7 @@ pub impl App {
             let field = if name { ElementField::FactName(k) } else { ElementField::FactValue(k) };
             let said = if name { l.text("Naam van de eigenschap", "Name of the property") } else { l.text("Waarde", "Value") };
             let shown = self.element_field_text(e, field);
-            crate::app::view_props::said_field(text_input(said, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), said, &shown)
+            crate::app::common::view_props::said_field(text_input(said, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), said, &shown)
         };
         let act = |label: &'static str, change: C| button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::Facts(change));
         let mut rows = column![text(l.text("Eigen eigenschappen", "Own properties")).size(12).color(p.text_secondary)].spacing(5);

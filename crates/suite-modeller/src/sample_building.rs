@@ -3,7 +3,8 @@
 //! and a radiator of its services. The Library draws it as a view template says, so what a rule
 //! does is seen at once.
 
-use bim_core::{BuildUpDef, Element, LinearDef, LinearRole, OpeningKind, PlanarDef, PlanarForm, PointDef, PointRole, ProfileDef, Shape, SlabRole};
+use bim_core::{BuildUpDef, Element, LinearDef, LinearRole, OpeningKind, PlanarDef, PointDef, PointRole, ProfileDef, Shape, SlabRole};
+use bim_core::element::PlanarForm;
 use bim_library::{Library, Role};
 use glam::{DVec2, DVec3};
 
