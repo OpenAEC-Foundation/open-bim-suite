@@ -325,6 +325,21 @@ fn fs_none() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0);
 }
 
+// The box round a chunk (an instance: its lowest and its highest corner), to ask whether any pixel
+// of it would show.
+@vertex
+fn vs_box(@location(0) low: vec3<f32>, @location(1) high: vec3<f32>, @builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    // two triangles a side; of a corner bit 0 is x, bit 1 y and bit 2 z
+    var corners = array<u32, 36>(
+        0u, 3u, 1u, 0u, 2u, 3u, 4u, 7u, 6u, 4u, 5u, 7u,
+        0u, 1u, 5u, 0u, 5u, 4u, 2u, 6u, 7u, 2u, 7u, 3u,
+        0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u,
+    );
+    let c = corners[vi];
+    let at = select(low, high, vec3<bool>((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u));
+    return u.view_proj * (u.model * vec4<f32>(at, 1.0));
+}
+
 @vertex
 fn vs_face(v: VertexIn, @builtin(instance_index) face: u32) -> FaceOut {
     var out: FaceOut;

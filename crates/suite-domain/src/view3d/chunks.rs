@@ -32,6 +32,8 @@ pub struct Chunk {
     pub start: u32,
     /// Per element, the largest first: its radius, and the indices up to and with it.
     pub steps: Vec<(f32, u32)>,
+    /// Per element, where its triangles lie in the layer's own indices.
+    pub ranges: Vec<(u32, u32)>,
     pub glass: bool,
     /// Largest opaque faces of the first element, which survives every detail level.
     pub faces: Vec<Face>,
@@ -100,6 +102,7 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
         radius: f32,
         min: Vec3,
         max: Vec3,
+        range: (u32, u32),
         indices: Vec<u32>,
     }
     // by cell and by glass or not
@@ -120,7 +123,7 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
         }
         for (indices, is_glass) in [(solid, false), (glass, true)] {
             if !indices.is_empty() {
-                cells.entry((key, is_glass)).or_default().push(Part { radius, min, max, indices });
+                cells.entry((key, is_glass)).or_default().push(Part { radius, min, max, range: (from as u32, to as u32), indices });
             }
         }
     }
@@ -130,11 +133,13 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
         let start = out.indices.len() as u32;
         let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         let mut steps = Vec::with_capacity(parts.len());
+        let mut ranges = Vec::with_capacity(parts.len());
         for part in parts {
             min = min.min(part.min);
             max = max.max(part.max);
             out.indices.extend(part.indices);
             steps.push((part.radius, out.indices.len() as u32 - start));
+            ranges.push(part.range);
         }
         let mut faces = Vec::new();
         if !glass {
@@ -155,30 +160,136 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
                 faces.insert(slot, Face { points, unit });
             }
         }
-        out.chunks.push(Chunk { min, max, start, steps, glass, faces });
+        out.chunks.push(Chunk { min, max, start, steps, ranges, glass, faces });
     }
     out
+}
+
+/// Whether a box shows in the frame at all: not when every corner lies beyond one side of what
+/// the camera sees.
+pub fn in_view(clip: &Mat4, min: Vec3, max: Vec3) -> bool {
+    let mut beyond = [true; 6];
+    for k in 0..8 {
+        let corner = Vec3::new(if k & 1 == 0 { min.x } else { max.x }, if k & 2 == 0 { min.y } else { max.y }, if k & 4 == 0 { min.z } else { max.z });
+        let c: Vec4 = *clip * corner.extend(1.0);
+        let inside = [c.x >= -c.w, c.x <= c.w, c.y >= -c.w, c.y <= c.w, c.z >= 0.0, c.z <= c.w];
+        for (side, ok) in beyond.iter_mut().zip(inside) {
+            *side &= !ok;
+        }
+    }
+    !beyond.contains(&true)
+}
+
+/// A chunk in a frame, and how many of its elements are drawn, the largest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub layer: u32,
+    pub chunk: u32,
+    pub steps: u32,
+}
+
+/// The chunks of a layer in view: those to draw in `shown`, and those wholly behind something
+/// else (`hidden` says so per chunk, or `mask`) in `behind`.
+pub fn parts(chunks: &[Chunk], sight: &Sight, layer: u32, hidden: &[bool], mask: &Occlusion, shown: &mut Vec<Part>, behind: &mut Vec<Part>) {
+    for (k, chunk) in chunks.iter().enumerate() {
+        let steps = chunk.shown_steps(sight);
+        if steps == 0 {
+            continue;
+        }
+        let part = Part { layer, chunk: k as u32, steps };
+        let covered = !sight.all && (hidden.get(k) == Some(&true) || mask.hides(chunk.min, chunk.max));
+        if covered { &mut *behind } else { &mut *shown }.push(part);
+    }
+}
+
+/// Adds the index range of `part` to `out`; one that follows the last is drawn with it as one.
+pub fn add_range(out: &mut Vec<(u32, u32, u32)>, layer: u32, from: u32, to: u32) {
+    if from == to {
+        return;
+    }
+    match out.last_mut() {
+        Some((l, _, end)) if *l == layer && *end == from => *end = to,
+        _ => out.push((layer, from, to)),
+    }
+}
+
+/// The feature edges of a layer (pairs of its vertices) in the order of its chunks, so a frame
+/// draws those of the elements it draws and no others.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ChunkedEdges {
+    pub lines: Vec<u32>,
+    /// Per element, in the order of the chunks and their steps, where its edges end in `lines`.
+    ends: Vec<u32>,
+    /// Per chunk, its first element in `ends`.
+    first: Vec<u32>,
+}
+
+impl ChunkedEdges {
+    pub fn new(lines: &[u32], indices: &[u32], vertices: usize, chunks: &[Chunk]) -> Self {
+        // which element a vertex is of
+        let mut owner = vec![0u32; vertices];
+        let mut first = Vec::with_capacity(chunks.len());
+        let mut n = 0u32;
+        for chunk in chunks {
+            first.push(n);
+            for &(from, to) in &chunk.ranges {
+                for &v in &indices[from as usize..to as usize] {
+                    if let Some(o) = owner.get_mut(v as usize) {
+                        *o = n;
+                    }
+                }
+                n += 1;
+            }
+        }
+        let of = |line: &[u32]| owner.get(line[0] as usize).copied().unwrap_or(0) as usize;
+        let mut ends = vec![0u32; n as usize];
+        if n == 0 {
+            return Self { lines: Vec::new(), ends, first };
+        }
+        for line in lines.chunks_exact(2) {
+            ends[of(line)] += 2;
+        }
+        // where each element's edges begin, moving up to where they end as they are laid
+        let mut at = 0;
+        for end in &mut ends {
+            at += std::mem::replace(end, at);
+        }
+        let mut sorted = vec![0u32; at as usize];
+        for line in lines.chunks_exact(2) {
+            let place = &mut ends[of(line)];
+            sorted[*place as usize..*place as usize + 2].copy_from_slice(line);
+            *place += 2;
+        }
+        Self { lines: sorted, ends, first }
+    }
+
+    /// The range of the edges of the first `steps` elements of a chunk.
+    pub fn range(&self, chunk: u32, steps: u32) -> (u32, u32) {
+        let Some(&first) = self.first.get(chunk as usize) else { return (0, 0) };
+        let end = |k: u32| k.checked_sub(1).map_or(0, |k| self.ends[k as usize]);
+        (end(first), end(first + steps))
+    }
 }
 
 impl Chunk {
     /// How many of its indices a frame draws: none out of view, else those of the elements
     /// large enough to show.
     pub fn shown(&self, sight: &Sight) -> u32 {
-        let all = self.steps.last().map_or(0, |s| s.1);
+        self.end_of(self.shown_steps(sight))
+    }
+
+    /// How many indices its first `steps` elements have.
+    pub fn end_of(&self, steps: u32) -> u32 {
+        steps.checked_sub(1).map_or(0, |k| self.steps[k as usize].1)
+    }
+
+    /// How many of its elements a frame draws.
+    pub fn shown_steps(&self, sight: &Sight) -> u32 {
+        let all = self.steps.len() as u32;
         if sight.all {
             return all;
         }
-        // out of view: every corner beyond one side of what the camera sees
-        let mut beyond = [true; 6];
-        for k in 0..8 {
-            let corner = Vec3::new(if k & 1 == 0 { self.min.x } else { self.max.x }, if k & 2 == 0 { self.min.y } else { self.max.y }, if k & 4 == 0 { self.min.z } else { self.max.z });
-            let c: Vec4 = sight.clip * corner.extend(1.0);
-            let inside = [c.x >= -c.w, c.x <= c.w, c.y >= -c.w, c.y <= c.w, c.z >= 0.0, c.z <= c.w];
-            for (side, ok) in beyond.iter_mut().zip(inside) {
-                *side &= !ok;
-            }
-        }
-        if beyond.contains(&true) {
+        if !in_view(&sight.clip, self.min, self.max) {
             return 0;
         }
         // the smallest radius that still shows at the chunk's nearest point
@@ -189,34 +300,16 @@ impl Chunk {
         let least = SMALLEST / 2.0 / sight.scale.max(1e-6) * if sight.parallel { 1.0 } else { nearest };
         let count = self.steps.partition_point(|s| s.0 >= least);
         // the largest element of a chunk in view always shows, however small
-        self.steps[count.max(1).min(self.steps.len()) - 1].1
+        count.max(1).min(self.steps.len()) as u32
     }
 }
 
 /// The index ranges of a layer a frame draws, of its opaque or its transparent chunks; ranges
 /// that follow each other are drawn as one.
 pub fn draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut Vec<(u32, u32, u32)>) {
-    visible_draws(chunks, sight, glass, layer, out, &Occlusion::default());
-}
-
-/// Returns the number of triangles wholly behind opaque faces.
-pub fn visible_draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut Vec<(u32, u32, u32)>, mask: &Occlusion) -> u64 {
-    let mut skipped = 0;
     for chunk in chunks.iter().filter(|c| c.glass == glass) {
-        let count = chunk.shown(sight);
-        if count == 0 {
-            continue;
-        }
-        if !sight.all && mask.hides(chunk.min, chunk.max) {
-            skipped += u64::from(count / 3);
-            continue;
-        }
-        match out.last_mut() {
-            Some((l, _, end)) if *l == layer && *end == chunk.start => *end = chunk.start + count,
-            _ => out.push((layer, chunk.start, chunk.start + count)),
-        }
+        add_range(out, layer, chunk.start, chunk.start + chunk.shown(sight));
     }
-    skipped
 }
 
 #[cfg(test)]
@@ -275,10 +368,36 @@ mod tests {
             }
             let items = layer(&[(Vec3::new(1.,1.,-1.),0.5,255), (Vec3::new(2.,2.,-1.),0.5,255)]);
             let parts = chunked(&items, Vec3::ZERO, 0.5);
-            let mut out = Vec::new();
-            assert_eq!(visible_draws(&parts.chunks, &sight, false, 1, &mut out, &mask), expected);
-            assert_eq!(out.iter().map(|(_,a,b)| b-a).sum::<u32>(), 6-3*expected as u32);
+            let (mut shown, mut behind) = (Vec::new(), Vec::new());
+            super::parts(&parts.chunks, &sight, 1, &[], &mask, &mut shown, &mut behind);
+            assert_eq!((shown.len(), behind.len()), (2 - expected, expected));
         }
+    }
+
+    #[test]
+    fn a_chunk_known_to_be_hidden_is_left_out_with_its_edges() {
+        // two walls and a bolt on the first, far enough apart for a chunk each
+        let l = layer(&[(Vec3::ZERO, 3.0, 255), (Vec3::new(0.5, 0.5, 0.0), 0.01, 255), (Vec3::new(20.0, 0.0, 0.0), 3.0, 255)]);
+        let c = chunked(&l, Vec3::ZERO, 10.0);
+        assert_eq!(c.chunks.len(), 2);
+        // each triangle has its three edges, given in no order at all
+        let lines = [6, 7, 0, 1, 3, 4, 7, 8, 1, 2, 4, 5, 8, 6, 2, 0, 5, 3];
+        let edges = ChunkedEdges::new(&lines, &l.indices, 9, &c.chunks);
+        let drawn = |hidden: &[bool], still: bool, eye: f32| {
+            let s = Sight { still, ..sight(Vec3::new(10.0, 1.0, eye), Vec3::new(10.0, 1.01, 0.0)) };
+            let (mut shown, mut behind) = (Vec::new(), Vec::new());
+            super::parts(&c.chunks, &s, 0, hidden, &Occlusion::default(), &mut shown, &mut behind);
+            let mut vertices: Vec<u32> = shown.iter().flat_map(|p| {
+                let (a, b) = edges.range(p.chunk, p.steps);
+                edges.lines[a as usize..b as usize].to_vec()
+            }).collect();
+            vertices.sort_unstable();
+            vertices.dedup();
+            (vertices, behind.len())
+        };
+        assert_eq!(drawn(&[], true, 400.0), ((0..9).collect(), 0));
+        assert_eq!(drawn(&[], false, 400.0), (vec![0, 1, 2, 6, 7, 8], 0), "moving, the edges of the bolt go with it");
+        assert_eq!(drawn(&[true, false], true, 400.0), (vec![6, 7, 8], 1));
     }
 
     #[test]

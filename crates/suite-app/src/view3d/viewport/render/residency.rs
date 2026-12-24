@@ -96,6 +96,11 @@ impl ScenePipeline {
         for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws).chain(&self.sun_draws) {
             wanted[l as usize].push((a, b));
         }
+        // what is hidden now shows a turn further on: it stays, so that turning uploads nothing
+        for part in &self.behind {
+            let chunk = &self.layers[part.layer as usize].chunks[part.chunk as usize];
+            wanted[part.layer as usize].push((chunk.start, chunk.start + chunk.end_of(part.steps)));
+        }
         let resident: u64 = self.layers.iter().enumerate()
             .filter(|(l, gpu)| gpu.mesh.is_some() && primitive.visible.get(*l).copied().unwrap_or(true))
             .map(|(_, gpu)| gpu.vertices.size() + gpu.indices.size())

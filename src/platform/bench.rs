@@ -15,6 +15,10 @@
 //! objects it also times, on the CPU, deriving the display, building the hover grid and a click,
 //! and adds a pass (and a throughput run) with every third member selected.
 //!
+//! `O3V_BENCH_EDGES=1` runs `--throughput` with the edges of the elements, as the Modeller shows
+//! them; `O3V_NO_OCCLUSION=1` draws what is hidden and every edge too, to tell what leaving them
+//! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn.
+//!
 //! Of every model it first times what the processor still does and a user waits for: a plan, a
 //! section and an elevation, the edges of the 3D view, and a click.
 
@@ -163,7 +167,16 @@ pub fn synthetic(n: usize) -> crate::model::Model {
 
 pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
     crate::app::wiring::install();
-    let model = Arc::new(scenario(file)?);
+    let mut model = Arc::new(scenario(file)?);
+    // a project of the Modeller has its meshes from the app, as the window shows it
+    let mut patterns = Arc::default();
+    if model.layers.is_empty() && model.structural_display.is_none() {
+        let mut app = crate::app::App::default();
+        app.set_model(model.clone());
+        patterns = app.surface_pattern_lines.clone();
+        model = app.model.clone().ok_or("an empty project")?;
+    }
+    let edges = std::env::var_os("O3V_BENCH_EDGES").is_some();
     println!(
         "{}: {} layers, {} vertices, {} triangles, {} points, loaded in {:.2} s",
         model.file_name(),
@@ -228,7 +241,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
     if throughput {
         let settings = RenderSettings {
             covered: false,
-            mode: RenderMode::Solid,
+            mode: if edges { RenderMode::SolidEdges } else { RenderMode::Solid },
             grid: true,
             background: srgb3(p.viewport),
             grid_minor: srgb4(p.grid_minor),
@@ -261,7 +274,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
-                patterns: Default::default(),
+                patterns: patterns.clone(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -423,7 +436,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
-                patterns: Default::default(),
+                patterns: patterns.clone(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),

@@ -206,6 +206,7 @@ impl shader::Primitive for ScenePrimitive {
     }
 }
 
+mod hidden;
 mod residency;
 
 struct GpuLayer {
@@ -218,7 +219,7 @@ struct GpuLayer {
     points: u32,
     /// The feature edges as a line list, uploaded on first use: what wireframe, edges and
     /// hidden lines draw.
-    features: Option<(wgpu::Buffer, u32)>,
+    features: Option<(wgpu::Buffer, chunks::ChunkedEdges)>,
     /// Triangles that enclose volume (cut fill), built on first use.
     solid: Option<(wgpu::Buffer, u32)>,
     /// The layer's own line segments (curves, text, hatches) as a line list.
@@ -295,6 +296,19 @@ pub struct ScenePipeline {
     /// the chunks in view, without the elements too small to show.
     lit_draws: Vec<(u32, u32, u32)>,
     glass_draws: Vec<(u32, u32, u32)>,
+    /// The chunks this frame draws, and those left out as wholly hidden.
+    parts: Vec<chunks::Part>,
+    behind: Vec<chunks::Part>,
+    /// The feature edges this frame draws: those of the elements it draws.
+    edge_draws: Vec<(u32, u32, u32)>,
+    /// The lines of the patterns this frame draws (first, end).
+    pattern_draws: Vec<(u32, u32)>,
+    /// What the graphics card said is hidden; none in the browser, where it cannot be asked.
+    hidden: Option<hidden::Hidden>,
+    /// Per layer, the number of its first chunk among the boxes asked about, and the state of the
+    /// model besides the camera those answers hold for.
+    first_box: Vec<u32>,
+    hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Arc<Vec<[f32; 4]>>)>,
     /// What the view from the sun sees of them.
     sun_draws: Vec<(u32, u32, u32)>,
     /// This frame draws the ambient shadows.
@@ -317,6 +331,8 @@ pub struct ScenePipeline {
     overlay_source: Arc<Vec<crate::views3d::Colored>>,
     patterns: Option<wgpu::Buffer>,
     patterns_source: Arc<crate::surface_pattern::Drawn>,
+    /// The pattern lines by where they lie: the layer, the first line, how many, and their box.
+    pattern_parts: Vec<(usize, u32, u32, Vec3, Vec3)>,
     overlay_faces: Option<(wgpu::Buffer, u32)>,
     overlay_faces_source: Arc<Vec<crate::structural::diagrams::Face>>,
     /// The cut faces in their hatches: their triangles, their lines, and what they were built from.
@@ -652,6 +668,9 @@ impl ScenePipeline {
             cache: None,
         });
 
+        // the browser's WebGL2 has no way back for the answers without waiting for them
+        let hidden = (!cfg!(target_arch = "wasm32")).then(|| hidden::Hidden::new(device, format, &shader, &layout));
+
         // Blit
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("o3v.blit.layout"),
@@ -785,6 +804,13 @@ impl ScenePipeline {
             layers: Vec::new(),
             lit_draws: Vec::new(),
             glass_draws: Vec::new(),
+            parts: Vec::new(),
+            behind: Vec::new(),
+            edge_draws: Vec::new(),
+            pattern_draws: Vec::new(),
+            hidden,
+            first_box: Vec::new(),
+            hidden_for: None,
             sun_draws: Vec::new(),
             shadows: false,
             sun: false,
@@ -798,6 +824,7 @@ impl ScenePipeline {
             overlay_source: Default::default(),
             patterns: None,
             patterns_source: Default::default(),
+            pattern_parts: Vec::new(),
             overlay_faces: None,
             overlay_faces_source: Default::default(),
             cut_faces: None,
@@ -970,13 +997,14 @@ impl ScenePipeline {
                 continue;
             }
             // found ahead when the model came in, else here
-            let lines = layer_edges(&model, i);
+            let mut edges = chunks::ChunkedEdges::new(&layer_edges(&model, i), &layer.indices, layer.vertex_count(), &gpu.chunks);
+            let lines = std::mem::take(&mut edges.lines);
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.edges"),
                 contents: bytemuck::cast_slice(&lines),
                 usage: wgpu::BufferUsages::INDEX,
             });
-            gpu.features = Some((buffer, lines.len() as u32));
+            gpu.features = Some((buffer, edges));
         }
     }
 
@@ -1024,7 +1052,26 @@ impl ScenePipeline {
         if Arc::ptr_eq(&primitive.patterns, &self.patterns_source) {
             return;
         }
-        let vertices: Vec<Vertex> = primitive.patterns.lines.iter().flat_map(|([a, b], color, unit)| [*a, *b].map(|p| Vertex { position: p, normal: [0.0, 0.0, 1.0], color: *color, unit: *unit })).collect();
+        // by where they lie, as the chunks of the model
+        let drawn = &primitive.patterns;
+        let cell = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).max_element() / chunks::CELLS).max(1e-3);
+        let mut order: Vec<u32> = Vec::with_capacity(drawn.lines.len());
+        self.pattern_parts.clear();
+        for &(layer, first, count) in &drawn.runs {
+            let mut cells: std::collections::BTreeMap<[i32; 3], Vec<u32>> = Default::default();
+            for k in first..first + count {
+                let [a, b] = drawn.lines[k as usize].0.map(Vec3::from);
+                cells.entry(((a + b) / 2.0 / cell).floor().as_ivec3().to_array()).or_default().push(k);
+            }
+            for lines in cells.into_values() {
+                let ends = lines.iter().flat_map(|k| drawn.lines[*k as usize].0).map(Vec3::from);
+                let (min, max) = ends.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+                self.pattern_parts.push((layer, order.len() as u32, lines.len() as u32, min, max));
+                order.extend(lines);
+            }
+        }
+        self.hidden_for = None;
+        let vertices: Vec<Vertex> = order.iter().map(|k| &drawn.lines[*k as usize]).flat_map(|([a, b], color, unit)| [*a, *b].map(|p| Vertex { position: p, normal: [0.0, 0.0, 1.0], color: *color, unit: *unit })).collect();
         self.patterns = (!vertices.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("o3v.patterns"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX }));
         self.patterns_source = primitive.patterns.clone();
     }
@@ -1246,7 +1293,30 @@ impl ScenePipeline {
             && settings.section.is_none() && settings.plane.is_none()
             && settings.mode != RenderMode::Wireframe
             && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
-        if enabled {
+        let extent = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).length());
+        let margin = extent * 2e-4;
+        let look = hidden::Look { clip: sight.clip, eye: sight.eye, size: extent };
+        if let Some(hidden) = &mut self.hidden {
+            hidden.collect(device);
+            // the answers hold as long as the model shows as it did when they were asked
+            let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, looks)| {
+                *id == self.model_id && *visible == primitive.visible && Arc::ptr_eq(offsets, &primitive.offsets) && Arc::ptr_eq(looks, &primitive.looks)
+            });
+            if enabled && !same {
+                let model = self.hidden_for.as_ref().map(|f| f.0);
+                if model != Some(self.model_id) {
+                    let mut n = 0;
+                    self.first_box = self.layers.iter().map(|l| std::mem::replace(&mut n, n + l.chunks.len() as u32)).collect();
+                    let boxes = self.layers.iter().flat_map(|l| l.chunks.iter().map(|c| (c.min, c.max)));
+                    hidden.set_boxes(device, boxes.chain(self.pattern_parts.iter().map(|p| (p.3, p.4))), margin);
+                } else {
+                    hidden.forget();
+                }
+                self.hidden_for = Some((self.model_id, primitive.visible.clone(), primitive.offsets.clone(), primitive.looks.clone()));
+            }
+        }
+        // without the graphics card's answers: what single large faces prove
+        if enabled && self.hidden.is_none() {
             for (i, layer) in self.layers.iter().enumerate() {
                 if primitive.visible.get(i).copied().unwrap_or(true) {
                     for face in layer.chunks.iter().flat_map(|c| &c.faces) {
@@ -1255,18 +1325,57 @@ impl ScenePipeline {
                 }
             }
         }
-        let mut skipped = 0;
         self.lit_draws.clear();
         self.glass_draws.clear();
+        self.parts.clear();
+        self.behind.clear();
+        self.pattern_draws.clear();
+        let left_out = self.hidden.as_ref().filter(|_| enabled).map_or(&[][..], |h| h.left_out(&look, primitive.moving));
         for (l, layer) in self.layers.iter().enumerate() {
-            if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
-                skipped += chunks::visible_draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws, &mask);
-                skipped += chunks::visible_draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws, &mask);
-                // a unit made see-through by the view: its opaque surfaces blend in the glass pass
-                if self.see_through {
-                    chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
+            if !primitive.visible.get(l).copied().unwrap_or(true) || layer.index_count == 0 {
+                continue;
+            }
+            let first = self.first_box.get(l).map_or(0, |n| *n as usize);
+            let hidden = left_out.get(first..first + layer.chunks.len()).unwrap_or(&[]);
+            let from = self.parts.len();
+            chunks::parts(&layer.chunks, &sight, l as u32, hidden, &mask, &mut self.parts, &mut self.behind);
+            for part in &self.parts[from..] {
+                let chunk = &layer.chunks[part.chunk as usize];
+                let draws = if chunk.glass { &mut self.glass_draws } else { &mut self.lit_draws };
+                chunks::add_range(draws, part.layer, chunk.start, chunk.start + chunk.end_of(part.steps));
+            }
+            // a unit made see-through by the view: its opaque surfaces blend in the glass pass
+            if self.see_through {
+                chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
+            }
+        }
+        // the patterns on what shows
+        let first_pattern = self.first_box.last().zip(self.layers.last()).map_or(0, |(n, l)| *n as usize + l.chunks.len());
+        for (k, &(layer, first, count, min, max)) in self.pattern_parts.iter().enumerate() {
+            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max));
+            if !shows || left_out.get(first_pattern + k) == Some(&true) {
+                continue;
+            }
+            match self.pattern_draws.last_mut() {
+                Some((_, end)) if *end == first => *end = first + count,
+                _ => self.pattern_draws.push((first, first + count)),
+            }
+        }
+        // ask about all of it again, unless this very view was answered already
+        if let Some(hidden) = self.hidden.as_mut().filter(|h| enabled && !settings.covered && !(h.knows(&look) && !primitive.moving)) {
+            let mut boxes = Vec::with_capacity(self.parts.len() + self.behind.len());
+            for part in self.parts.iter().chain(&self.behind) {
+                let chunk = &self.layers[part.layer as usize].chunks[part.chunk as usize];
+                if hidden::before(&sight.clip, chunk.min, chunk.max, margin) {
+                    boxes.push((self.first_box[part.layer as usize] + part.chunk, chunk.end_of(part.steps) / 3));
                 }
             }
+            for (k, &(layer, _, count, min, max)) in self.pattern_parts.iter().enumerate() {
+                if primitive.visible.get(layer).copied().unwrap_or(true) && chunks::in_view(&sight.clip, min, max) && hidden::before(&sight.clip, min, max, margin) {
+                    boxes.push(((first_pattern + k) as u32, count));
+                }
+            }
+            hidden.ask(boxes, look);
         }
         // what the sun sees, in the frame or not: that throws its shadows
         self.sun_draws.clear();
@@ -1281,11 +1390,30 @@ impl ScenePipeline {
         }
         let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
         self.prepare_meshes(device,primitive,caps,*STATS);
-        if settings.mode != RenderMode::Solid { self.ensure_edges(device,&primitive.visible); }
+        self.edge_draws.clear();
+        if settings.mode != RenderMode::Solid {
+            self.ensure_edges(device,&primitive.visible);
+            // (measuring without it all: every chunk, in view or not)
+            let all: Vec<chunks::Part> = if *DISABLED {
+                self.layers.iter().enumerate().filter(|(l, _)| primitive.visible.get(*l).copied().unwrap_or(true))
+                    .flat_map(|(l, layer)| layer.chunks.iter().enumerate().map(move |(k, c)| chunks::Part { layer: l as u32, chunk: k as u32, steps: c.steps.len() as u32 })).collect()
+            } else {
+                Vec::new()
+            };
+            for part in if *DISABLED { &all } else { &self.parts } {
+                if let Some((_, edges)) = &self.layers[part.layer as usize].features {
+                    let (from, to) = edges.range(part.chunk, part.steps);
+                    chunks::add_range(&mut self.edge_draws, part.layer, from, to);
+                }
+            }
+        }
         if caps {self.ensure_solids(device,&primitive.visible);}
         if *STATS {
             let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
-            eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped}");
+            let skipped: u64 = self.behind.iter().map(|p| u64::from(self.layers[p.layer as usize].chunks[p.chunk as usize].end_of(p.steps) / 3)).sum();
+            let edges: u64 = self.edge_draws.iter().map(|(_, a, b)| u64::from((b-a)/2)).sum();
+            let patterns: u64 = self.pattern_draws.iter().map(|(a, b)| u64::from(b-a)).sum();
+            eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped} edges={edges} patterns={patterns} parts={}+{}", self.parts.len(), self.behind.len());
         }
         // the edges darker than their colour; black in hidden lines
         let wire_scale = match settings.mode {
@@ -1412,6 +1540,7 @@ impl ScenePipeline {
             }
         }
         {
+            let hidden = self.hidden.as_ref().filter(|h| h.asks());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("o3v.scene.pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1426,7 +1555,7 @@ impl ScenePipeline {
                     stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
                 }),
                 timestamp_writes: None,
-                occlusion_query_set: None,
+                occlusion_query_set: hidden.map(|h| &h.queries),
             });
 
             let mode = primitive.settings.mode;
@@ -1436,6 +1565,9 @@ impl ScenePipeline {
                 pass.set_pipeline(&self.lit);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 self.draw_layers(&mut pass, &self.lit_draws);
+            }
+            if let Some(hidden) = hidden {
+                hidden.draw(&mut pass, &self.model_group);
             }
             // point clouds in every mode: they have no faces or edges
             if self.layers.iter().any(|l| l.points > 0) {
@@ -1454,8 +1586,8 @@ impl ScenePipeline {
                 pass.set_pipeline(&self.pattern_lines);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 pass.set_vertex_buffer(0, patterns.slice(..));
-                for &(_, first, count) in self.patterns_source.runs.iter().filter(|r| visible(r.0)) {
-                    pass.draw(first * 2..(first + count) * 2, 0..1);
+                for &(from, to) in &self.pattern_draws {
+                    pass.draw(from * 2..to * 2, 0..1);
                 }
             }
             // splat scenes in every mode, over the opaque surfaces and clouds
@@ -1533,12 +1665,16 @@ impl ScenePipeline {
             pass.set_pipeline(&self.lines);
             if mode != RenderMode::Solid {
                 pass.set_bind_group(0, &self.edge_group, &[]);
-                for (i, layer) in self.layers.iter().enumerate() {
-                    if let (true, Some((edges, count))) = (visible(i), &layer.features) {
+                let mut bound = u32::MAX;
+                for &(l, from, to) in &self.edge_draws {
+                    let layer = &self.layers[l as usize];
+                    let Some((edges, _)) = &layer.features else { continue };
+                    if l != bound {
                         pass.set_vertex_buffer(0, layer.vertices.slice(..));
                         pass.set_index_buffer(edges.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..*count, 0, 0..1);
+                        bound = l;
                     }
+                    pass.draw_indexed(from..to, 0, 0..1);
                 }
             }
             if let (true, Some((datum, count))) = (primitive.settings.grids, &self.datum) {
@@ -1558,6 +1694,10 @@ impl ScenePipeline {
                     pass.draw(0..*count, 0..1);
                 }
             }
+        }
+
+        if let Some(hidden) = &self.hidden {
+            hidden.send(encoder);
         }
 
         // Copy into iced's frame
