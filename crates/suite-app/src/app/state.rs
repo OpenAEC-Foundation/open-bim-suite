@@ -387,6 +387,7 @@ pub struct App {
     pub buildup_view: crate::app::kinds::library::buildups::BuildUpView,
     /// The material edited on the Library page, and what is being typed of it.
     pub material_view: crate::app::kinds::library::materials::MaterialView,
+    pub price_view: crate::app::kinds::library::prices::PriceView,
     pub code_view: crate::app::kinds::library::codes::CodeView,
     pub object_view: crate::app::kinds::library::objects::ObjectView,
     pub connection_view: crate::app::kinds::library::connections::ConnectionView,
@@ -706,6 +707,7 @@ impl Default for App {
             standard_view: crate::app::kinds::library::standards::StandardView::default(),
             buildup_view: crate::app::kinds::library::buildups::BuildUpView::default(),
             material_view: crate::app::kinds::library::materials::MaterialView::default(),
+            price_view: crate::app::kinds::library::prices::PriceView::default(),
             code_view: crate::app::kinds::library::codes::CodeView::default(),
             object_view: crate::app::kinds::library::objects::ObjectView::default(),
             connection_view: crate::app::kinds::library::connections::ConnectionView::default(),

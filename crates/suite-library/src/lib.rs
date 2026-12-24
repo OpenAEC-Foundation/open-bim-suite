@@ -43,6 +43,8 @@ pub mod buildups;
 pub use buildups::BuildupsExt;
 pub mod codes;
 pub use codes::CodesExt;
+pub mod compare;
+pub use compare::CompareExt;
 pub mod connections;
 pub use connections::ConnectionsExt;
 pub mod drawing_sets;
@@ -51,6 +53,8 @@ pub mod house;
 pub use house::HouseExt;
 pub mod materials;
 pub use materials::MaterialsExt;
+pub mod prices;
+pub use prices::PricesExt;
 pub mod objects;
 pub use objects::ObjectsExt;
 pub mod online;
@@ -241,6 +245,7 @@ pub impl App {
             }
             LibrariesMessage::Page(page) => self.libraries.page = page,
             LibrariesMessage::Apart(apart) => self.libraries.apart = apart,
+            LibrariesMessage::Beside(other) => self.libraries.beside = other,
             LibrariesMessage::Copy(text) => return iced::clipboard::write(text),
             LibrariesMessage::Look(item) => {
                 let place = |shelf: Shelf| match shelf {
@@ -265,7 +270,7 @@ pub impl App {
                 };
                 if let Some(((source, country), category)) = found {
                     self.edit_none();
-                    self.libraries = LibrariesView { source, country, query: String::new(), category: None, looked: None, page: self.libraries.page, apart: self.libraries.apart };
+                    self.libraries = LibrariesView { source, country, query: String::new(), category: None, looked: None, page: self.libraries.page, apart: self.libraries.apart, beside: None };
                     self.set_category(category);
                     self.libraries.looked = Some(item);
                 }
@@ -334,6 +339,7 @@ pub impl App {
         (material.props, material.props_refused) = (None, None);
         (material.price, material.price_refused) = (None, None);
         (material.maker, material.maker_refused) = (None, None);
+        self.price_view = Default::default();
         material.picked = material.picked.take().filter(|key| library.material(key).is_some());
         let buildup = &mut self.buildup_view;
         (buildup.draft, buildup.refused) = (None, None);
@@ -701,10 +707,10 @@ pub impl App {
         }
         if view.source == Source::Project {
             return match () {
-                _ if self.material_view.picked.is_some() => scrolled(self.material_pane(p, l)),
-                _ if self.profile_view.picked.is_some() => scrolled(self.profile_pane(p, l)),
-                _ if self.buildup_view.picked.is_some() => scrolled(self.buildup_pane(p, l)),
-                _ if self.system_view.picked.is_some() => self.system_pane(p, l),
+                _ if self.material_view.picked.is_some() => scrolled(self.with_more(p, l, self.material_pane(p, l))),
+                _ if self.profile_view.picked.is_some() => scrolled(self.with_more(p, l, self.profile_pane(p, l))),
+                _ if self.buildup_view.picked.is_some() => scrolled(self.with_more(p, l, self.buildup_pane(p, l))),
+                _ if self.system_view.picked.is_some() => scrolled(self.with_more(p, l, self.system_editor(p, l))),
                 _ if self.code_view.picked.is_some() => scrolled(self.code_pane(p, l)),
                 _ => hint(l.text("Klik een tegel om hem te bewerken. De laatste tegel maakt een nieuwe.", "Click a tile to edit it. The last tile makes a new one.")),
             };

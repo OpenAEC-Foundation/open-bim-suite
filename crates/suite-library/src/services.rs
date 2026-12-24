@@ -21,6 +21,7 @@
 
 use crate::ext::library::*;
 use crate::{Category, Shelf};
+use crate::app::type_follow::{use_note_asked, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::service::{BendStyle, Carrier, Joint, Section, ServiceType, Size, TeeStyle, TransitionStyle};
@@ -213,6 +214,12 @@ pub impl App {
                         self.show_in_project(Category::Covers);
                     }
                     Err(why) => self.service_view.refused = Some(why.to_string()),
+                }
+            }
+            ServiceMessage::Follow => {
+                if let Some(id) = self.service_view.picked.clone() {
+                    self.follow_refused.clear();
+                    let _ = self.follow_type(TypeRef::Service(&id));
                 }
             }
             ServiceMessage::Copy => {
@@ -429,6 +436,9 @@ pub impl App {
         } else {
             row![act(l.text("Naar het project", "Take into the project"), ServiceMessage::Take(shelf, service.id.clone())), Space::new().width(Fill)]
         };
+        if own {
+            pane = pane.push(use_note_asked(p, l, &self.type_use(TypeRef::Service(&service.id)), &self.follow_refused, ServiceMessage::Follow));
+        }
         pane = pane.push(actions.spacing(4));
         let refused = view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         container(Element::from(pane.push(refused)).map(Message::Service)).padding(8).into()

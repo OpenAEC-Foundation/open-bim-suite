@@ -21,6 +21,7 @@
 
 use crate::ext::library::*;
 use crate::{Category, Shelf};
+use crate::app::type_follow::{use_note_asked, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
@@ -207,6 +208,12 @@ pub impl App {
                     Err(why) => self.object_view.refused = Some(why.to_string()),
                 }
             }
+            ObjectMessage::Follow => {
+                if let Some(id) = self.object_view.picked.clone() {
+                    self.follow_refused.clear();
+                    let _ = self.follow_type(TypeRef::Object(&id));
+                }
+            }
             ObjectMessage::Remove => {
                 if let Some(id) = self.object_view.picked.take() {
                     self.library.object_types.retain(|o| o.id != id);
@@ -315,6 +322,7 @@ pub impl App {
             text(format!("{class} · {predefined}")).size(11).color(p.text_muted),
             fields,
             properties,
+            use_note_asked(p, l, &self.type_use(TypeRef::Object(&object.id)), &self.follow_refused, ObjectMessage::Follow),
             row![act(l.text("Kopiëren", "Copy"), ObjectMessage::Copy), act(l.text("Verwijderen", "Remove"), ObjectMessage::Remove), Space::new().width(Fill)].spacing(4),
         ]
         .push(refused)

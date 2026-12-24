@@ -981,6 +981,67 @@ pub mod materials {
     }
 
     #[test]
+    fn an_item_is_compared_with_another_of_its_kind_in_its_pane() {
+        use suite_library::{compare::CompareExt, materials::MaterialMessage, LibrariesMessage};
+        let mut app = App::default();
+        assert!(app.compared().is_none(), "nothing is picked");
+        let (a, b) = (app.library.materials[0].key.clone(), app.library.materials[1].key.clone());
+        let _ = app.material_update(MaterialMessage::Pick(a.clone()));
+        assert_eq!(app.compared(), Some((bim_library::compare::Kind::Material, a.clone())));
+        let _ = app.libraries_update(LibrariesMessage::Beside(Some(b.clone())));
+        assert_eq!(app.libraries.beside.as_deref(), Some(b.as_str()));
+        let name = app.library.material(&b).unwrap().name(Lang::En).to_string();
+        let rows = app.library.compare(bim_library::compare::Kind::Material, &a, &b, Lang::En);
+        assert!(rows.iter().any(|r| !r.same() && r.values[1].as_deref() == Some(name.as_str())));
+        // drawn, with and without the other item
+        let _ = app.compare_pane(app.theme.palette(), openaec_ui::Language::English);
+        let _ = app.libraries_update(LibrariesMessage::Beside(None));
+        let _ = app.compare_pane(app.theme.palette(), openaec_ui::Language::Dutch);
+        assert!(app.libraries.beside.is_none());
+    }
+
+    #[test]
+    fn a_type_has_a_price_of_its_own_and_the_prices_go_to_an_estimate() {
+        use crate::app::Message;
+        use suite_library::{buildups::BuildUpMessage, profiles::ProfileMessage};
+        use suite_library::prices::{catalogue_bytes, PriceMessage, PricesExt};
+        use bim_library::cost::Unit;
+        let mut app = App::default();
+        let wall = app.library.buildups[0].id.clone();
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(wall.clone())));
+        let item = bim_library::ifcx::buildup_path(&wall);
+        assert_eq!(app.priced_type().as_deref(), Some(item.as_str()));
+        assert!(catalogue_bytes(&app.library, "2026-12-24").is_none(), "no price is made up");
+        for (field, typed) in [(Price::Material, "48"), (Price::Labour, "31,5")] {
+            let _ = app.update(Message::Price(PriceMessage::Typed(field, typed.into())));
+        }
+        assert!(app.library.cost(&item).is_none() && app.price_view.refused.is_some(), "not without a source and a date");
+        for (field, typed) in [(Price::Source, "an offer"), (Price::Date, "2026-03-12")] {
+            let _ = app.update(Message::Price(PriceMessage::Typed(field, typed.into())));
+        }
+        assert_eq!(app.library.cost(&item).map(|(c, o)| (c.unit, c.unit_price(), o.source.clone())), Some((Unit::SquareMetre, 79.5, "an offer".to_string())));
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.price_pane(app.theme.palette(), Language::English));
+            assert!(pane.find("79.50 EUR/m²").is_ok() && pane.find("Remove the price").is_ok() && pane.find("Save all prices for an estimate…").is_ok());
+        }
+        // the catalogue has an article for each part of the price
+        let (bytes, taken, left) = catalogue_bytes(&app.library, "2026-12-24").unwrap();
+        let catalogue: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!((catalogue["resources"].as_array().map(Vec::len), catalogue["version"].as_str(), taken, left), (Some(2), Some("2026-12-24"), 1, 0));
+        // a linear type is priced per metre, and what was typed for the wall is not its price
+        let beam = app.library.linear_types[0].id.clone();
+        let _ = app.update(Message::Profile(ProfileMessage::Pick(beam.clone())));
+        let line = bim_library::ifcx::linear_type_path(&beam);
+        assert_eq!((app.priced_type().as_deref(), app.typed_price(&line).1, app.typed_price(&line).0[Price::Material.at()].as_str()), (Some(line.as_str()), Unit::Metre, ""));
+        // taken away in one step, and that step taken back
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(wall)));
+        let _ = app.update(Message::Price(PriceMessage::Remove));
+        assert!(app.library.cost(&item).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.library.cost(&item).map(|(c, _)| c.unit_price()), Some(79.5));
+    }
+
+    #[test]
     fn the_price_of_a_material_is_typed_and_taken_with_a_source_and_a_date() {
         use bim_library::cost::Unit;
         let mut app = App::default();

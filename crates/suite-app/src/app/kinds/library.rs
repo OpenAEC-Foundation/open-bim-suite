@@ -23,6 +23,8 @@ pub struct LibrariesView {
     pub page: Page,
     /// The 3D view shows its thing with its layers pulled apart.
     pub apart: bool,
+    /// The item the picked one of the project is compared with, by its key.
+    pub beside: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,8 @@ pub enum LibrariesMessage {
     Apart(bool),
     /// Put this text on the clipboard: the IFCX code of a thing.
     Copy(String),
+    /// Compare the picked item of the project with this one of its kind, or with none.
+    Beside(Option<String>),
 }
 
 /// Where library content comes from.
@@ -343,6 +347,10 @@ pub enum LibraryMessage {
     ExportPart(Part),
     /// The file written, or why not; `None` when the dialog was cancelled.
     Exported(Option<Result<String, String>>),
+    /// Save the prices of the project's library as a catalogue of articles for an estimate.
+    ExportPrices,
+    /// What was written, or why not; `None` when the dialog was cancelled.
+    PricesExported(Option<Result<String, String>>),
 }
 
 /// One item of the project's library, by its key, that is given back alone.
@@ -807,6 +815,8 @@ pub enum ObjectMessage {
     /// A property more, to be named.
     AddProperty,
     RemoveProperty(usize),
+    /// Make the elements of the picked type as the type is now.
+    Follow,
 }
 
 /// A field of an object that is typed into.
@@ -927,6 +937,8 @@ pub enum ServiceMessage {
     Take(Shelf, String),
     /// Take this cover type of another library into the project's.
     TakeCover(Shelf, String),
+    /// Make the elements of the picked type as the type is now.
+    Follow,
     /// A copy of the picked type of the project, under a key of its own.
     Copy,
     /// Remove the picked type from the project's library.

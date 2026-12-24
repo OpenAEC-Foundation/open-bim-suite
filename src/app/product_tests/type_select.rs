@@ -11,6 +11,7 @@ use glam::DVec2;
 use openaec_ui::Language;
 use suite_modeller::element_props::ElementField;
 use suite_modeller::type_select::{type_defined, Current, TypeSelectMessage};
+use suite_library::ObjectsExt;
 use suite_modeller::*;
 
 fn model() -> App {
@@ -719,8 +720,11 @@ fn an_object_type_edited_follows_to_its_elements_and_a_door_takes_the_sill_of_it
     assert!((foot(&app) - 0.2).abs() < 1e-9, "the sill is the type's");
     // the type's size changes: the door follows
     app.library.object_types[at].size[0] = 1.1;
-    let followed = app.follow_type(TypeRef::Object(&doors[0]));
-    assert_eq!(followed.changed, vec![id]);
+    // the object's pane in the Library says so, and its button makes the door as the type is now
+    app.object_update(crate::app::objects::ObjectMessage::Pick(doors[0].clone()));
+    let used = app.type_use(TypeRef::Object(&doors[0]));
+    assert_eq!((used.elements, used.stale), (vec![id], vec![id]));
+    app.object_update(crate::app::objects::ObjectMessage::Follow);
     assert_eq!(point_size(&app, id).x, 1.1);
     assert_eq!(app.type_use(TypeRef::Object(&doors[0])).stale, Vec::<ElementId>::new());
 }

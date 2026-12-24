@@ -26,6 +26,7 @@ pub mod aspect;
 pub mod bolt;
 pub mod buildup;
 pub mod class;
+pub mod compare;
 pub mod component;
 pub mod connection;
 pub mod cost;

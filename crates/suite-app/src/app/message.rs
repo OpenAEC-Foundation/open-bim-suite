@@ -134,6 +134,8 @@ pub enum Message {
     BuildUp(crate::app::kinds::library::buildups::BuildUpMessage),
     /// The materials of the project on the Library page: picking and editing one.
     Material(crate::app::kinds::library::materials::MaterialMessage),
+    /// The price of the type picked in the project, and the catalogue of prices.
+    Price(crate::app::kinds::library::prices::PriceMessage),
     Code(crate::app::kinds::library::codes::CodeMessage),
     Object(crate::app::kinds::library::objects::ObjectMessage),
     Connection(crate::app::kinds::library::connections::ConnectionMessage),

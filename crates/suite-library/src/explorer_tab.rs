@@ -8,6 +8,7 @@
 //! project's library as a file of types only.
 
 use crate::app::{App, Message, Status, FONT_BOLD};
+use crate::prices::PricesExt;
 use crate::theme::Palette;
 use bim_library::profile::{self, LinearRole, Series};
 use bim_core::element::PlanarForm;
@@ -97,6 +98,10 @@ pub impl App {
             LibraryMessage::Exported(None) => {}
             LibraryMessage::Exported(Some(Ok(name))) => self.status = Status::Loaded(format!("Library saved as {name}")),
             LibraryMessage::Exported(Some(Err(e))) => self.status = Status::Error(e),
+            LibraryMessage::ExportPrices => return self.export_prices(),
+            LibraryMessage::PricesExported(None) => {}
+            LibraryMessage::PricesExported(Some(Ok(done))) => self.status = Status::Loaded(done),
+            LibraryMessage::PricesExported(Some(Err(e))) => self.status = Status::Error(e),
         }
         Task::none()
     }
