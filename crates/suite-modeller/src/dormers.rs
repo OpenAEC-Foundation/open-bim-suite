@@ -138,7 +138,7 @@ pub impl App {
         ] {
             let shown = self.modeller.dormer_typed.as_ref().filter(|(f, _)| *f == field).map_or_else(|| format!("{value}"), |(_, t)| t.clone());
             let input = text_input(label, &shown).on_input(move |t| Message::Dormer(DormerMessage::Typed(field, t))).on_submit(Message::Dormer(DormerMessage::Apply)).size(12).padding([2, 6]);
-            let input = crate::app::view_props::said_field(input, label, &shown);
+            let input = crate::app::common::view_props::said_field(input, label, &shown);
             rows = rows.push(row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), iced::widget::container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         }
         Some(rows.into())

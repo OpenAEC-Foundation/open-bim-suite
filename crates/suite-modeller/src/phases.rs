@@ -3,7 +3,6 @@
 
 use crate::app::common::phases::{show_words, PhaseMessage};
 use crate::app::{App, Message};
-use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::Element;
 use iced::widget::{column, row, text, text_input};
@@ -181,7 +180,7 @@ pub impl App {
             rows = rows.push(
                 row![
                     text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    iced::widget::container(crate::app::view_props::said_field(text_input("", &typed).on_input(|t| Message::Phase(PhaseMessage::Names(t))).on_submit(Message::Phase(PhaseMessage::Apply)).size(12).padding([2, 6]), label, &typed)).width(Length::FillPortion(3)),
+                    iced::widget::container(crate::app::common::view_props::said_field(text_input("", &typed).on_input(|t| Message::Phase(PhaseMessage::Names(t))).on_submit(Message::Phase(PhaseMessage::Apply)).size(12).padding([2, 6]), label, &typed)).width(Length::FillPortion(3)),
                 ]
                 .spacing(8)
                 .align_y(Center),

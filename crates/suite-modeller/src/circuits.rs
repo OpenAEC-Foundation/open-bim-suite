@@ -5,7 +5,6 @@ use crate::app::kinds::modeller::circuits::{CircuitField, CircuitMessage};
 use crate::app::{App, Message};
 use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, COUNT};
 use crate::element_props::number;
-use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::electric::{Cable, Circuit, Electric};
 use bim_core::{Element, ElementId, PointDef, PointRole, Shape};
@@ -258,7 +257,7 @@ pub impl App {
         }
         let send = Message::Circuit;
         let shown = |field: CircuitField, now: String| self.modeller.circuit_typed.as_ref().filter(|(f, _)| *f == field).map_or(now, |(_, t)| t.clone());
-        let typing = move |field: CircuitField, value: String, label: &str| crate::app::view_props::said_field(text_input(label, &value).on_input(move |t| send(CircuitMessage::Typed(field, t))).on_submit(send(CircuitMessage::Apply)).size(12).padding([2, 6]), label, &value);
+        let typing = move |field: CircuitField, value: String, label: &str| crate::app::common::view_props::said_field(text_input(label, &value).on_input(move |t| send(CircuitMessage::Typed(field, t))).on_submit(send(CircuitMessage::Apply)).size(12).padding([2, 6]), label, &value);
         let press = move |label: String, on: bool, message: CircuitMessage| button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(send(message));
         let label = |words: &'static str| text(words).size(12).color(p.text_secondary).width(Length::FillPortion(2));
         if let Some(board) = self.selected_board() {

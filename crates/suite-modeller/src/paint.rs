@@ -2,7 +2,6 @@
 //! side among the properties, shown in the colour of the material, with the area it covers.
 
 use crate::app::{App, Message};
-use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::paint::{Finishes, Paint, Side};
 use bim_core::{Element, Part};

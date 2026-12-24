@@ -116,7 +116,7 @@ pub impl App {
         }
         let label = l.text("Afschot (%)", "Fall (%)");
         let shown = self.modeller.fall_typed.clone().unwrap_or_else(|| percent(falls.fall));
-        let input = crate::app::view_props::said_field(text_input(label, &shown).on_input(move |t| send(FallMessage::Typed(t))).on_submit(send(FallMessage::Apply)).size(12).padding([2, 6]), label, &shown);
+        let input = crate::app::common::view_props::said_field(text_input(label, &shown).on_input(move |t| send(FallMessage::Typed(t))).on_submit(send(FallMessage::Apply)).size(12).padding([2, 6]), label, &shown);
         rows = rows.push(row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), iced::widget::container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         rows = rows.push(checkbox(!falls.even).label(l.text("Onderkant vlak", "Level underside")).on_toggle(move |on| send(FallMessage::Even(!on))).size(14).text_size(12));
         for (k, at) in falls.drains.iter().enumerate() {
