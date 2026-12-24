@@ -1022,6 +1022,51 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{}/{k}", v.host)))))?;
         }
     }
+    // the building services: the ports of each element (nested in it), the connections between
+    // them, and a system for all that is connected in one service
+    let services = modelled.as_ref().map(|m| m.services()).unwrap_or_default();
+    let mut port_ids: Vec<Option<u64>> = vec![None; services.ports.len()];
+    let mut nested: Vec<(u64, u64, Vec<u64>)> = Vec::new();
+    for (k, port) in services.ports.iter().enumerate() {
+        let Some(&(element, storey, _)) = written.get(&port.of) else { continue };
+        let at = match nested.iter().position(|(of, ..)| *of == port.of) {
+            Some(at) => at,
+            None => {
+                nested.push((port.of, element, Vec::new()));
+                nested.len() - 1
+            }
+        };
+        let number = nested[at].2.len() + 1;
+        let (_, storey_placement, elevation) = storeys[storey];
+        let q = |x: f64| fixed(units.quantise(x), units.decimals);
+        let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", q(port.at.x), q(port.at.y), fixed(units.quantise(port.at.z) - elevation, units.decimals)))?;
+        let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},$,$)"))?;
+        let placement = f.add(format!("IFCLOCALPLACEMENT(#{storey_placement},#{axes})"))?;
+        let id = f.add(format!(
+            "IFCDISTRIBUTIONPORT({},$,'Port {number}',$,$,#{placement},$,.NOTDEFINED.,.{}.,.{}.)",
+            text(&ids.get(&format!("port/{}/{number}", port.of))),
+            port.kind,
+            port.system
+        ))?;
+        nested[at].2.push(id);
+        port_ids[k] = Some(id);
+    }
+    for (of, element, ports) in &nested {
+        f.add(format!("IFCRELNESTS({},$,$,$,#{element},{})", text(&ids.get(&format!("ports/{of}"))), refs(ports)))?;
+    }
+    for (k, (a, b)) in services.pairs.iter().enumerate() {
+        if let (Some(a), Some(b)) = (port_ids[*a], port_ids[*b]) {
+            f.add(format!("IFCRELCONNECTSPORTS({},$,$,$,#{a},#{b},$)", text(&ids.get(&format!("connects/{k}")))))?;
+        }
+    }
+    for system in &services.systems {
+        let members: Vec<u64> = system.members.iter().filter_map(|id| written.get(id)).map(|(element, ..)| *element).collect();
+        if members.is_empty() {
+            continue;
+        }
+        let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
+        f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
+    }
     // the labels of the plans: an IfcAnnotation each, assigned to the element it labels
     for (plan, label) in document.plans().iter().flat_map(|p| p.labels.iter().map(move |l| (p, l))) {
         let Some(&(element, storey, _)) = written.get(&label.element) else { continue };

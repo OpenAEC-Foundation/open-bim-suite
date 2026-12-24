@@ -10199,6 +10199,22 @@ pub mod services_more2 {
         app.select_network();
         assert_eq!(app.selected_modelled().len(), 7, "a radiator, four pipes and two bends");
         assert_eq!(PointRole::Radiator.class(), "IfcSpaceHeater");
+        // in IFC: each part with its ports, connected, in a system for the supply and one for the
+        // return that both hold the radiator
+        let ifc = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "heating.ifc").unwrap();
+        let ifc = String::from_utf8(ifc).unwrap();
+        let count = |what: &str| ifc.lines().filter(|line| line.contains(what)).count();
+        assert_eq!([count("=IFCDISTRIBUTIONPORT("), count("=IFCRELNESTS("), count("=IFCRELCONNECTSPORTS(")], [14, 7, 6]);
+        assert!(ifc.contains(",.NOTDEFINED.,.PIPE.,.HEATING.)"), "{ifc}");
+        let of = |line: &str| line.split('=').next().unwrap().to_string();
+        let heater = ifc.lines().find(|line| line.contains("=IFCSPACEHEATER(")).map(of).unwrap();
+        for name in ["Heating supply", "Heating return"] {
+            let system = ifc.lines().find(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains(&format!("'{name}'"))).map(of).unwrap_or_else(|| panic!("{name} in {ifc}"));
+            let group = ifc.lines().find(|line| line.contains("=IFCRELASSIGNSTOGROUP(") && line.ends_with(&format!(",$,{system});"))).unwrap();
+            let members = group.split('(').nth(2).unwrap().split(')').next().unwrap();
+            assert_eq!(members.split(',').count(), 4, "two pipes, a bend and the radiator: {group}");
+            assert!(members.split(',').any(|m| m == heater), "{group}");
+        }
     }
 
     #[test]

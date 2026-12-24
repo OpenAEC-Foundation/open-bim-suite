@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 mod connectors;
 mod held;
 mod nodes;
+mod ports;
+pub use ports::{ServicePort, ServicePorts};
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
 const STANDS_IN: f64 = 0.01;
