@@ -20,6 +20,11 @@ use std::collections::BTreeMap;
 pub const SMALLEST: f32 = 2.0;
 /// How many cells the grid has along the model's longest side.
 pub const CELLS: f32 = 16.0;
+/// How many cells along the longest side for a model of `triangles`: more for a heavy one, so
+/// that a chunk stays small enough to lie behind something as a whole.
+pub fn cells(triangles: usize) -> f32 {
+    CELLS * (triangles as f32 / 2.0e6).cbrt().clamp(1.0, 2.0)
+}
 /// Triangles that belong to no element are taken this many indices at a time.
 const RUN: usize = 30_000;
 

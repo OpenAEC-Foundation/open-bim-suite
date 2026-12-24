@@ -933,7 +933,7 @@ impl ScenePipeline {
         }
         // the grid of cells the layers' triangles are put in
         let (low, high) = (Vec3::from(model.bounds.min), Vec3::from(model.bounds.max));
-        let cell = ((high - low).max_element() / chunks::CELLS).max(1e-3);
+        let cell = ((high - low).max_element() / chunks::cells(model.triangle_count())).max(1e-3);
         // the heights of the model's clouds, for colouring them by height
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
@@ -1305,7 +1305,8 @@ impl ScenePipeline {
             hidden.collect(device);
             // the answers hold as long as the model shows as it did when they were asked
             let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, looks)| {
-                *id == self.model_id && *visible == primitive.visible && Arc::ptr_eq(offsets, &primitive.offsets) && Arc::ptr_eq(looks, &primitive.looks)
+                let alike = |a: &Arc<Vec<[f32; 4]>>, b: &Arc<Vec<[f32; 4]>>| Arc::ptr_eq(a, b) || (a.is_empty() && b.is_empty());
+                *id == self.model_id && *visible == primitive.visible && alike(offsets, &primitive.offsets) && alike(looks, &primitive.looks)
             });
             if enabled && !same {
                 let model = self.hidden_for.as_ref().map(|f| f.0);
