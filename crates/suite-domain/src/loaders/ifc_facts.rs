@@ -38,6 +38,9 @@ struct Set {
 
 /// How an object is part of a group, a system or a zone.
 const IN_GROUP: &str = "Group";
+/// The way a part is in a spatial element besides the one that holds it: a spatial zone, or the
+/// other storeys a shaft runs through.
+const REFERENCED: &str = "Referenced in";
 
 /// The facts of every object of a file, by the ids of its records.
 #[derive(Debug, Default)]
@@ -219,11 +222,12 @@ impl IfcFacts {
                         }
                     }
                 }
-                "IFCRELAGGREGATES" | "IFCRELNESTS" | "IFCRELCONTAINEDINSPATIALSTRUCTURE" | "IFCRELASSIGNSTOGROUP" | "IFCRELASSIGNSTOGROUPBYFACTOR" => {
+                "IFCRELAGGREGATES" | "IFCRELNESTS" | "IFCRELCONTAINEDINSPATIALSTRUCTURE" | "IFCRELREFERENCEDINSPATIALSTRUCTURE" | "IFCRELASSIGNSTOGROUP" | "IFCRELASSIGNSTOGROUPBYFACTOR" => {
                     let (how, whole, parts) = match kind.as_str() {
                         "IFCRELAGGREGATES" => ("Assembly", 4, 5),
                         "IFCRELNESTS" => ("Nested in", 4, 5),
                         "IFCRELCONTAINEDINSPATIALSTRUCTURE" => ("Contained in", 5, 4),
+                        "IFCRELREFERENCEDINSPATIALSTRUCTURE" => (REFERENCED, 5, 4),
                         _ => (IN_GROUP, 6, 4),
                     };
                     if let Some(whole) = args.get(whole).and_then(|a| reference(a)) {
@@ -371,8 +375,9 @@ impl IfcFacts {
     pub fn storey_of(&self, id: u32) -> Option<String> {
         let (mut at, mut seen) = (vec![id], vec![id]);
         while let Some(part) = at.pop() {
-            for (_, whole) in self.part_of.get(&part).into_iter().flatten() {
-                if seen.contains(whole) {
+            for (how, whole) in self.part_of.get(&part).into_iter().flatten() {
+                // (it stands on the storey that holds it, not on one it only passes)
+                if seen.contains(whole) || &*self.texts[*how as usize] == REFERENCED {
                     continue;
                 }
                 seen.push(*whole);
@@ -385,7 +390,7 @@ impl IfcFacts {
         None
     }
 
-    /// The names of the groups, systems and zones the record `id` is in, itself or by what holds
+    /// The names of the groups, systems and zones (spatial zones too) the record `id` is in, itself or by what holds
     /// it (the zone of the space it stands in).
     pub fn groups_of(&self, id: u32) -> Vec<String> {
         let mut groups: Vec<String> = Vec::new();
@@ -397,7 +402,8 @@ impl IfcFacts {
                 }
                 seen.push(*whole);
                 at.push(*whole);
-                if &*self.texts[*how as usize] == IN_GROUP {
+                let zone = || self.attribute(*whole, "Class").is_some_and(|class| class == "IfcSpatialZone");
+                if &*self.texts[*how as usize] == IN_GROUP || zone() {
                     let name = self.attribute(*whole, "Name").or_else(|| self.attribute(*whole, "LongName")).unwrap_or_else(|| format!("#{whole}"));
                     if !groups.contains(&name) {
                         groups.push(name);
@@ -464,6 +470,9 @@ DATA;
 #3=IFCBUILDINGSTOREY('2abcdefghijklmnopqrstu',$,'Ground',$,$,$,$,'Ground floor',.ELEMENT.,0.);
 #4=IFCBUILDING('3abcdefghijklmnopqrstu',$,'House',$,$,$,$,$,.ELEMENT.,$,$,$);
 #5=IFCZONE('4abcdefghijklmnopqrstu',$,'Zone A',$,$,$);
+#6=IFCSPATIALZONE('fabcdefghijklmnopqrstu',$,'Fire 2','Compartment',$,$,$,'Fire compartment 2',.FIRESAFETY.);
+#7=IFCSPACE('gabcdefghijklmnopqrstu',$,'0.01',$,'Office',$,$,'Meeting room',.ELEMENT.,.INTERNAL.,$);
+#8=IFCBUILDINGSTOREY('habcdefghijklmnopqrstu',$,'First',$,$,$,$,$,.ELEMENT.,3.);
 #10=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.T.),$);
 #11=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);
 #12=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 30'),$);
@@ -482,6 +491,9 @@ DATA;
 #34=IFCRELAGGREGATES('cabcdefghijklmnopqrstu',$,$,$,#4,(#3));
 #35=IFCRELASSIGNSTOGROUP('dabcdefghijklmnopqrstu',$,$,$,(#1),$,#5);
 #36=IFCRELASSOCIATESCLASSIFICATION('eabcdefghijklmnopqrstu',$,$,$,(#1),#40);
+#37=IFCRELREFERENCEDINSPATIALSTRUCTURE('iabcdefghijklmnopqrstu',$,$,$,(#7),#6);
+#38=IFCRELREFERENCEDINSPATIALSTRUCTURE('jabcdefghijklmnopqrstu',$,$,$,(#7),#8);
+#39=IFCRELAGGREGATES('kabcdefghijklmnopqrstu',$,$,$,#3,(#7));
 #40=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#41,$,$);
 #41=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);
 ENDSEC;
@@ -509,6 +521,17 @@ END-ISO-10303-21;
         assert!(facts.of(99).is_empty(), "no such record");
         assert_eq!((facts.groups_of(1), facts.groups_of(3).len()), (vec!["Zone A".to_string()], 0), "the group alone, not the storey");
         assert_eq!((facts.storey_of(1).as_deref(), facts.storey_of(99)), (Some("Ground"), None));
+    }
+
+    #[test]
+    fn a_space_says_the_spatial_zone_it_is_in_and_a_zone_its_own_attributes() {
+        let facts = IfcFacts::read(FILE, 0.001);
+        let space = facts.of(7);
+        assert_eq!(rows(&space, Facet::Attributes), [("Class", "IfcSpace"), ("Name", "0.01"), ("ObjectType", "Office"), ("LongName", "Meeting room"), ("PredefinedType", "INTERNAL")]);
+        assert!(rows(&space, Facet::PartOf).contains(&("IfcSpatialZone", "Fire 2")), "{space:?}");
+        assert_eq!(facts.groups_of(7), ["Fire 2"], "the zone, not the other storey it reaches");
+        assert_eq!(facts.storey_of(7).as_deref(), Some("Ground"));
+        assert_eq!(rows(&facts.of(6), Facet::Attributes), [("Class", "IfcSpatialZone"), ("Name", "Fire 2"), ("Description", "Compartment"), ("LongName", "Fire compartment 2"), ("PredefinedType", "FIRESAFETY")]);
     }
 
     #[test]

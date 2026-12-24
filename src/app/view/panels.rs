@@ -745,6 +745,8 @@ pub impl App {
             .push(section(l.text("Bestand", "File")))
             .push(prop(l.text("Naam", "Name"), name))
             .push(prop(l.text("Formaat", "Format"), if together { l.text("Meerdere modellen", "Multiple models").to_string() } else { model.format.to_string() }))
+            // the release of the shared schema the file says it was written by
+            .push(model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| prop(l.text("IFCX-schema", "IFCX schema"), v.clone())))
             .push(prop(l.text("Grootte", "Size"), format_bytes(model.file_size)))
             .push(prop(l.text("Map", "Folder"), model.path.parent().map(|d| d.display().to_string()).unwrap_or_default()))
             .push(prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32())))

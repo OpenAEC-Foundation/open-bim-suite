@@ -775,6 +775,8 @@ impl Studio {
             self.edition.name(),
             vec![
                 (l.text("Versie", "Version"), SHOWN_VERSION.to_string()),
+                // the release of the shared schema every IFCX file is written by
+                (l.text("IFCX-schema", "IFCX schema"), bim_library::schema::RELEASE.to_string()),
                 (l.text("Licentie", "License"), "LGPL-3.0".to_string()),
                 ("Blueprint", "OpenAEC UI 0.4".to_string()),
             ],

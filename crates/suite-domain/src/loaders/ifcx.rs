@@ -725,7 +725,11 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     }
     // the release of the shared schema a file was written by; what it says is known, not read
     let imports = || files.iter().flat_map(|r| &r.file.imports);
-    let releases: std::collections::BTreeSet<&str> = imports().filter_map(|i| bim_library::schema::release_of(&i.uri)).collect();
+    let mut releases: std::collections::BTreeSet<&str> = imports().filter_map(|i| bim_library::schema::release_of(&i.uri)).collect();
+    if releases.is_empty() {
+        // some tools say it in the header alone
+        releases.extend(files.iter().filter_map(|r| r.file.header.as_ref()?.additional.get("openaecSchema")?.as_str()).map(|v| v.trim().trim_start_matches('v')).filter(|v| !v.is_empty()));
+    }
     if !releases.is_empty() {
         info.push(("IFCX schema".into(), releases.into_iter().collect::<Vec<_>>().join(", ")));
     }
@@ -957,6 +961,22 @@ mod tests {
         assert!(room.hidden);
         assert_eq!(room.colors.as_ref().unwrap()[0][3], 77);
         assert!(model.project.info.iter().any(|(k, v)| k == "IFCX imports not read (web)" && v == "1"));
+    }
+
+    #[test]
+    fn the_release_of_the_schema_is_read_from_the_imports_or_else_from_the_header() {
+        let said = |header: Option<&str>, import: Option<Value>| {
+            let mut file: Value = serde_json::from_str(BASE).unwrap();
+            if let Some(v) = header {
+                file["header"]["openaecSchema"] = v.into();
+            }
+            file["imports"] = import.into_iter().collect();
+            let model = crate::loaders::load_with(&bytes("house.ifcx", &file.to_string()), &Progress::default()).unwrap();
+            model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| v.clone())
+        };
+        assert_eq!(said(None, None), None);
+        assert_eq!(said(Some("v2026.52.0"), None).as_deref(), Some("2026.52.0"));
+        assert_eq!(said(Some("v2026.52.0"), Some(bim_library::schema::import())).as_deref(), Some(bim_library::schema::RELEASE), "what it imports counts");
     }
 
     #[test]
