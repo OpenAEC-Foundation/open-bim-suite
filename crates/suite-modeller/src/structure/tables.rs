@@ -16,16 +16,40 @@ const PAD: f64 = 1.5;
 /// The height of the title (metres on paper).
 const TITLE: f64 = 0.0035;
 
+/// A row of the bending schedule: its element, its cells and its weight (kg).
+pub type BarLine = (ElementId, [String; 10], f64);
+
 /// The rows of the bending schedule: per row its element, its cells and its weight (kg). They are
 /// marked 1, 2, 3 … through the project, and are the bars as the shop makes them: cut to the
 /// length of their centre line round their bends, and one longer than the stock as the pieces that
 /// lap (3a, 3b, …), by `rules` in the concrete of the element itself when it names one.
-pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) -> Vec<BarLine> {
     bar_rows_of(model.iter().filter_map(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))), rules, words)
 }
 
+/// The elements of `model` with bars in them and the rows of those: as counted when they were
+/// last shown, where `kept` is of the model as it is. (A cage is laid bar by bar to count it: of
+/// a building with some hundreds of them that takes a second.)
+pub fn counted_bars<'a>(model: &'a Model, kept: &'a crate::app::kinds::modeller::base::Kept) -> impl Iterator<Item = (&'a Element, std::borrow::Cow<'a, [bim_core::reinforcement::BarRow]>)> {
+    // (elements held twice are told by their place: this goes through no element)
+    let current = kept.model.as_ref() == Some(model);
+    model.iter().filter_map(move |e| Some((e, match kept.shown.get(&e.id).filter(|_| current) {
+        Some(Some(pieces)) => std::borrow::Cow::Borrowed(pieces.first()?.rows.as_slice()),
+        _ => std::borrow::Cow::Owned(crate::element_props::bars_of(model, e)?.ok()?),
+    })))
+}
+
+/// As `bar_rows`, from the bars counted already.
+pub fn kept_bar_rows(model: &Model, kept: &crate::app::kinds::modeller::base::Kept, rules: &Detailing, words: &[&'static str; 22]) -> Vec<BarLine> {
+    let rows = bar_rows_of(counted_bars(model, kept), rules, words);
+    if suite_app::testing::active() {
+        assert!(rows == bar_rows(model, rules, words), "the bars kept are those of the model");
+    }
+    rows
+}
+
 /// As `bar_rows`, of elements whose bars are counted already.
-pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, rules: &Detailing, words: &[&'static str; 22]) -> Vec<BarLine> {
     use bim_core::reinforcement::{BarKind, BarShape};
     let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
     let (mut rows, mut mark) = (Vec::new(), 0);
@@ -162,8 +186,9 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
 }
 
 /// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
-/// the table, from the upper left corner at the origin. `said` gives what an element is, row by row.
-pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+/// the table, from the upper left corner at the origin. `bars` gives
+/// the rows of the bending schedule, `said` what an element is, row by row.
+pub fn assembly_table<'a>(model: &Model, bars: &dyn Fn() -> &'a [BarLine], plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let what = of["of"].as_str()?.to_string();
     // a part of the drawing of a framed element, no table
@@ -179,7 +204,7 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
     };
     let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "bars" {
         // by its mark first: that is what the labels in the plan say
-        let own: Vec<_> = bar_rows(model, rules, words).into_iter().filter(|(id, ..)| members.contains(id)).collect();
+        let own: Vec<_> = bars().iter().filter(|(id, ..)| members.contains(id)).cloned().collect();
         let total: f64 = own.iter().map(|r| r.2).sum();
         let mut rows = vec![vec![words[2], words[1], words[3], words[4], words[5], words[6], words[7], words[8], words[9], words[10]].into_iter().map(str::to_string).collect::<Vec<_>>()];
         rows.extend(own.into_iter().map(|(_, mut cells, _)| {

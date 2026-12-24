@@ -641,6 +641,9 @@ pub impl App {
             crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills, tag_targets: Vec::new() }
         });
         let rules = self.document.bar_rules();
+        // (counted for the first table that asks, once for them all)
+        let (counted, shown_before) = (std::cell::OnceCell::new(), &self.modeller.kept);
+        let bars = || counted.get_or_init(|| super::structure::tables::kept_bar_rows(model, shown_before, &rules, &bar_words)).as_slice();
         self.document.set_plan_tags(|plan| {
             if let Some(table) = own.iter().find(|t| t.0 == plan.path) {
                 return super::structure::tables::table_drawing(plan, &table.1, &table.2, &table.3);
@@ -668,7 +671,7 @@ pub impl App {
                 plan.symbol_fills = made.fills;
                 return (made.notes, made.lines);
             }
-            if let Some(table) = super::structure::tables::assembly_table(model, &rules, plan, &bar_words, &said) {
+            if let Some(table) = super::structure::tables::assembly_table(model, &bars, plan, &bar_words, &said) {
                 return table;
             }
             if plan.presentation["schedule"]["of"] == "element" {

@@ -467,11 +467,11 @@ pub impl crate::app::App {
     /// mark. Empty when nothing is reinforced.
     fn bending_marks(&self) -> Vec<bim_core::reinforcement::detailing::Mark> {
         let rules = self.document.bar_rules();
-        let model = &self.modeller.model;
-        let bars: Vec<_> = model
-            .iter()
-            .filter_map(|e| Some((rules.in_concrete(e.grade.as_deref()), crate::element_props::bars_of(model, e)?.ok()?)))
-            .flat_map(|(rules, rows)| rows.into_iter().flat_map(move |row| row.pieces(&rules)))
+        let bars: Vec<_> = tables::counted_bars(&self.modeller.model, &self.modeller.kept)
+            .flat_map(|(e, rows)| {
+                let rules = rules.in_concrete(e.grade.as_deref());
+                rows.iter().flat_map(|row| row.pieces(&rules)).collect::<Vec<_>>()
+            })
             .collect();
         bim_core::reinforcement::detailing::marks(&bars)
     }
@@ -489,8 +489,7 @@ pub impl crate::app::App {
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
     fn first_mark_impl(&self, id: bim_core::ElementId) -> usize {
-        let model = &self.modeller.model;
-        1 + model.iter().take_while(|e| e.id != id).filter_map(|e| crate::element_props::bars_of(model, e)?.ok()).map(|rows| rows.len()).sum::<usize>()
+        1 + tables::counted_bars(&self.modeller.model, &self.modeller.kept).take_while(|(e, _)| e.id < id).map(|(_, rows)| rows.len()).sum::<usize>()
     }
 
     /// What the bar schedule and its columns are called.
@@ -530,16 +529,7 @@ pub impl crate::app::App {
         let words = self.bar_words();
         let alone = self.models.len() <= 1;
         // the bars of what stayed as it was are counted already
-        let (model, kept) = (&self.modeller.model, &self.modeller.kept.shown);
-        let of = model.iter().filter_map(|e| Some((e, match kept.get(&e.id) {
-            Some(Some(pieces)) => std::borrow::Cow::Borrowed(pieces.first()?.rows.as_slice()),
-            _ => std::borrow::Cow::Owned(crate::element_props::bars_of(model, e)?.ok()?),
-        })));
-        let rules = self.document.bar_rules();
-        let rows = tables::bar_rows_of(of, &rules, &words);
-        if suite_app::testing::active() {
-            assert!(rows == tables::bar_rows(model, &rules, &words), "the bars kept are those of the model");
-        }
+        let rows = tables::kept_bar_rows(&self.modeller.model, &self.modeller.kept, &self.document.bar_rules(), &words);
         let rows: Vec<_> = rows.into_iter()
             .map(|(id, cells, _)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { vec![id.0] } else { Vec::new() }, ..Default::default() })
             .collect();

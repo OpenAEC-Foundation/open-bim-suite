@@ -2115,18 +2115,23 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         plan.push((bim_core::reinforcement::BAR_CLASS, None, loose));
     }
     let mut before = std::mem::take(&mut kept.layers);
-    kept.layers = plan
+    type Coming<'a> = Box<dyn FnOnce() -> crate::app::kinds::modeller::base::KeptLayer + Send + 'a>;
+    let coming: Vec<Coming<'_>> = plan
         .into_iter()
-        .map(|(class, part, of)| {
+        .map(|(class, part, of)| -> Coming<'_> {
             let name = part.map_or_else(|| class.to_string(), |part| format!("{class}{SUB_LAYER}{part}"));
             // loose bars alone start switched off, as before
             let hidden = class == bim_core::reinforcement::BAR_CLASS && !has_rebar_areas && !carried;
             match before.iter().position(|l| l.is_of(&name, hidden, &of)) {
-                Some(same) => before.swap_remove(same),
-                None => layer_of(name, class_colour(part.unwrap_or(class)), hidden, of),
+                Some(same) => {
+                    let same = before.swap_remove(same);
+                    Box::new(move || same)
+                }
+                None => Box::new(move || layer_of(name, class_colour(part.unwrap_or(class)), hidden, of)),
             }
         })
         .collect();
+    kept.layers = at_once(coming);
     let mut made = ViewerLayers { props, ..Default::default() };
     for (k, l) in kept.layers.iter().enumerate() {
         made.layers.push(l.ready.clone());
@@ -2140,6 +2145,18 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     made.bars.sort_unstable();
     made.symbolised.sort_unstable();
     made
+}
+
+/// What each of `work` gives, in its order: each on a thread of its own where there are several
+/// (the browser has one).
+fn at_once<T: Send>(work: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
+    if cfg!(target_arch = "wasm32") || work.len() < 2 {
+        return work.into_iter().map(|w| w()).collect();
+    }
+    std::thread::scope(|scope| {
+        let under_way: Vec<_> = work.into_iter().map(|w| scope.spawn(w)).collect();
+        under_way.into_iter().map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
 }
 
 /// The pieces `of` put together in one layer.
@@ -2647,6 +2664,22 @@ mod tests {
     use super::*;
     use bim_core::join::{Bend, Tee, Transition};
     use bim_core::{ConnectionDef, LinearRole};
+
+    #[test]
+    fn what_is_done_at_once_comes_back_in_its_order() {
+        let work = |n: u64| -> Vec<Box<dyn FnOnce() -> u64 + Send>> {
+            (0..n).map(|k| -> Box<dyn FnOnce() -> u64 + Send> {
+                Box::new(move || {
+                    // the first is ready last
+                    std::thread::sleep(std::time::Duration::from_millis(5 * (n - k)));
+                    k
+                })
+            }).collect()
+        };
+        assert_eq!(at_once(work(6)), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(at_once(work(1)), [0]);
+        assert!(at_once(work(0)).is_empty());
+    }
 
     /// The words the exported "Kind" property of a connection holds: data, in English as an IFC
     /// file's, and so the same whatever the interface language.
