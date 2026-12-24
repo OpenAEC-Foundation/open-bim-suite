@@ -8,7 +8,7 @@
 use crate::ext::validator::*;
 use crate::panel::{field, Side};
 use crate::app::{App, Message};
-use crate::collab::rules::{value_matches, SelectionSet, Takeoff, BETWEEN_CLASSES};
+use crate::collab::rules::{value_matches, Amount, SelectionSet, Takeoff, BETWEEN_CLASSES};
 use crate::explode::UnitOwner;
 use crate::model::{Model, Schedule, ScheduleRow};
 use crate::selection::Pickable;
@@ -21,6 +21,26 @@ use openaec_ui::design::Look;
 use openaec_ui::Language;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+
+/// The most values of a property that get a column of their own in a takeoff; the values with the
+/// fewest elements then share one.
+const MOST_ACROSS: usize = 30;
+
+/// What the cells of a takeoff may say, to choose from.
+fn amount_choices(l: Language) -> &'static [AmountChoice] {
+    const NL: [AmountChoice; 4] = [AmountChoice(Amount::Count, "Aantal"), AmountChoice(Amount::Length, "Lengte (m)"), AmountChoice(Amount::Area, "Oppervlak (m²)"), AmountChoice(Amount::Volume, "Volume (m³)")];
+    const EN: [AmountChoice; 4] = [AmountChoice(Amount::Count, "Count"), AmountChoice(Amount::Length, "Length (m)"), AmountChoice(Amount::Area, "Area (m²)"), AmountChoice(Amount::Volume, "Volume (m³)")];
+    if l == Language::Dutch { &NL } else { &EN }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AmountChoice(Amount, &'static str);
+
+impl std::fmt::Display for AmountChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
 
 /// The properties every element has: its model, its layer, its class.
 pub const MODEL: &str = "@model";
@@ -349,6 +369,61 @@ pub impl App {
             groups.entry(key).or_default().push(id);
         }
         let number = |v: f32, places: usize| format!("{v:.places$}");
+        let name = if takeoff.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff").to_string() } else { takeoff.name.trim().to_string() };
+        if !takeoff.across.is_empty() {
+            // each element's value and amount, once
+            let value: HashMap<u64, String> = taken.iter().map(|&(id, layer)| (id, self.inform_value(&model, id, layer, &takeoff.across).filter(|v| !v.is_empty()).unwrap_or_else(|| "—".to_string()))).collect();
+            let amount: HashMap<u64, Option<f32>> = taken.iter().map(|&(id, _)| (id, match takeoff.shows {
+                Amount::Count => Some(1.0),
+                Amount::Length => Some(measure(id).0),
+                Amount::Area => Some(measure(id).1),
+                Amount::Volume => measure(id).2,
+            })).collect();
+            let mut many: BTreeMap<&str, usize> = BTreeMap::new();
+            value.values().for_each(|v| *many.entry(v).or_default() += 1);
+            let mut heads: Vec<&str> = many.keys().copied().collect();
+            let rest = l.text("Overige", "Other");
+            if heads.len() > MOST_ACROSS {
+                heads.sort_by_key(|v| std::cmp::Reverse(many[v]));
+                heads.truncate(MOST_ACROSS);
+                heads.sort_unstable();
+                heads.push(rest);
+            }
+            let column: HashMap<&str, usize> = heads.iter().enumerate().map(|(k, v)| (*v, k)).collect();
+            // the cells of some elements: one per value, and all together
+            let summed = |ids: &[u64]| -> Vec<Option<String>> {
+                let mut sums = vec![(0usize, 0.0f32, true); heads.len() + 1];
+                for id in ids {
+                    let at = column.get(value[id].as_str()).copied().unwrap_or(heads.len() - 1);
+                    for k in [at, heads.len()] {
+                        sums[k].0 += 1;
+                        sums[k].1 += amount[id].unwrap_or(0.0);
+                        sums[k].2 &= amount[id].is_some();
+                    }
+                }
+                sums.into_iter().map(|(n, sum, whole)| Some(match takeoff.shows {
+                    _ if n == 0 => String::new(),
+                    Amount::Count => n.to_string(),
+                    Amount::Volume => format!("{}{}", number(sum, 3), if whole { "" } else { " *" }),
+                    _ => number(sum, 2),
+                })).collect()
+            };
+            let leading = takeoff.group_by.len().max(1);
+            columns.truncate(leading);
+            columns.extend(heads.iter().map(|v| v.to_string()));
+            columns.push(l.text("Totaal", "Total").to_string());
+            let mut rows: Vec<ScheduleRow> = Vec::new();
+            for (key, ids) in groups {
+                let mut cells: Vec<Option<String>> = key.into_iter().take(leading).map(|v| Some(if v.is_empty() { "—".to_string() } else { v })).collect();
+                cells.extend(summed(&ids));
+                rows.push(ScheduleRow { cells, images: Vec::new(), elements: ids, total: false });
+            }
+            let all: Vec<u64> = taken.iter().map(|e| e.0).collect();
+            let mut cells: Vec<Option<String>> = (0..leading).map(|k| Some(if k == 0 { l.text("Totaal", "Total").to_string() } else { String::new() })).collect();
+            cells.extend(summed(&all));
+            rows.push(ScheduleRow { cells, images: Vec::new(), elements: all, total: true });
+            return Some(Schedule { name: name.clone(), title: name, columns, rows, computed: true });
+        }
         let mut rows = Vec::new();
         let mut total = (0usize, 0.0f32, 0.0f32, 0.0f32, true);
         for (key, ids) in groups {
@@ -372,7 +447,6 @@ pub impl App {
         let mut cells: Vec<Option<String>> = (0..leading).map(|k| Some(if k == 0 { l.text("Totaal", "Total").to_string() } else { String::new() })).collect();
         cells.extend([Some(total.0.to_string()), Some(number(total.1, 2)), Some(number(total.2, 2)), Some(if total.4 { number(total.3, 3) } else { format!("{} *", number(total.3, 3)) })]);
         rows.push(ScheduleRow { cells, images: Vec::new(), elements: taken.iter().map(|e| e.0).collect(), total: true });
-        let name = if takeoff.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff").to_string() } else { takeoff.name.trim().to_string() };
         Some(Schedule { name: name.clone(), title: name, columns, rows, computed: true })
     }
 
@@ -490,6 +564,8 @@ pub impl App {
                     group.push(key.key);
                 }
             }
+            Event::TakeoffAcross(key) => self.collab.inform.draft.across = key.key,
+            Event::TakeoffShows(amount) => self.collab.inform.draft.shows = amount,
             Event::MakeTakeoff => {
                 let draft = self.collab.inform.draft.clone();
                 return self.show_takeoff(&draft);
@@ -586,6 +662,12 @@ pub impl App {
                     }
                     for g in a.get("group_by").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|g| g.as_str()).take(2) {
                         draft.group_by.push(key_named(self, g)?.key);
+                    }
+                    if let Some(across) = text("across") {
+                        draft.across = key_named(self, &across)?.key;
+                    }
+                    if let Some(shows) = text("shows") {
+                        draft.shows = serde_json::from_value(json!(shows.to_lowercase())).map_err(|_| format!("shows: count, length, area or volume, not {shows}"))?;
                     }
                     self.collab.inform.draft = draft;
                     if text("action").as_deref() == Some("keep") {
@@ -720,6 +802,20 @@ pub impl App {
             let title = if k == 0 { l.text("Groeperen op", "Group by") } else { l.text("en dan op", "then by") };
             out = out.push(row![label(title), container(w::select_named(look, title, &state.keys, now, move |key: Key| go(Event::TakeoffGroup(k, key)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
         }
+        // a column per value of a property, with one amount under them
+        let across = key_of(&draft.across).or_else(|| key_of(""));
+        let choices = amount_choices(l);
+        let shows = choices.iter().find(|c| c.0 == draft.shows).copied();
+        let mut line = row![
+            label(l.text("Kolom per", "A column per")),
+            container(w::select_named(look, l.text("Kolom per", "A column per"), &state.keys, across, move |key: Key| go(Event::TakeoffAcross(key)), D::Compact)).width(Length::FillPortion(3)),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        if !draft.across.is_empty() {
+            line = line.push(container(w::select_named(look, l.text("In de cellen", "In the cells"), choices, shows, move |c: AmountChoice| go(Event::TakeoffShows(c.0)), D::Compact)).width(Length::FillPortion(2)));
+        }
+        out = out.push(line);
         out = out.push(
             row![
                 w::button(look, l.text("Staat maken", "Make takeoff"), K::Primary, D::Compact, None, self.model.is_some().then(|| go(Event::MakeTakeoff))),

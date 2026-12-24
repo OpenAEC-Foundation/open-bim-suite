@@ -793,12 +793,13 @@ pub fn tools() -> Vec<Value> {
                 "pair": { "type": "object" },
                 "classification": { "type": "object", "description": "{name, classes: [{code, name, colour: [r,g,b], rules: [{take, conditions: [{property, value}]}]}]}" }
             }), &[], false),
-        tool("collab_takeoff", "Information takeoff: the elements (by class, e.g. [\"IfcWall*\"], and/or a property value) grouped by up to two properties (model, layer, class, type or a property key), with count, length, area and volume from the geometry. make shows it as a table under the 3D view (Excel from there) and returns its rows; keep stores it in the rule set; list gives those kept.",
+        tool("collab_takeoff", "Information takeoff: the elements (by class, e.g. [\"IfcWall*\"], and/or a property value) grouped by up to two properties (model, layer, class, type or a property key), with count, length, area and volume from the geometry; or with across (a property) a column per value of it, and under them the sum of what shows says. make shows it as a table under the 3D view (Excel from there) and returns its rows; keep stores it in the rule set; list gives those kept.",
             json!({
                 "action": { "type": "string", "enum": ["make", "keep", "list"] },
                 "name": { "type": "string" }, "classes": { "type": "array", "items": { "type": "string" } },
                 "property": { "type": "string" }, "value": { "type": "string" },
-                "group_by": { "type": "array", "items": { "type": "string" } }
+                "group_by": { "type": "array", "items": { "type": "string" } },
+                "across": { "type": "string" }, "shows": { "type": "string", "enum": ["count", "length", "area", "volume"] }
             }), &[], false),
         tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share, by place or by a property of the first element), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes. list with class (21, 5*) gives only those with an element of such a class of the rule set's classifications, until class is an empty text.",
             json!({

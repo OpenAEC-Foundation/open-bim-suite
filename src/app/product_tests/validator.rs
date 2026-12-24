@@ -291,6 +291,25 @@ pub mod panel {
         assert_eq!(wall.cells[2..].iter().map(|c| c.clone().unwrap()).collect::<Vec<_>>(), ["4.00", "12.00", "2.400"]);
         let _ = app.collab_update(Event::Inform(I::MakeTakeoff));
         assert!(app.schedules.iter().any(|s| s.computed && s.columns[0] == "Class"));
+        // the same with the layers across: a column for each, and the total of a row and of a column
+        let layer = app.collab.inform.keys.iter().find(|k| k.key == suite_validator::inform::LAYER).cloned().unwrap();
+        let _ = app.collab_update(Event::Inform(I::TakeoffAcross(layer)));
+        let _ = app.collab_update(Event::Inform(I::TakeoffShows(crate::collab::rules::Amount::Length)));
+        let takeoff = app.collab.inform.draft.clone();
+        let table = app.takeoff_schedule(&takeoff).unwrap();
+        assert_eq!((table.columns.len(), table.columns[0].as_str(), table.columns.last().unwrap().as_str()), (3, "Class", "Total"), "{:?}", table.columns);
+        let wall = table.rows.iter().find(|r| r.cells[0].as_deref() == Some("IfcWall")).unwrap();
+        assert_eq!((wall.elements.as_slice(), wall.cells[1].as_deref(), wall.cells[2].as_deref()), (&[1u64][..], Some("4.00"), Some("4.00")));
+        assert_eq!(table.rows.last().unwrap().elements.len(), 2);
+        // by class both ways: a cell without elements stays empty
+        let class = app.collab.inform.keys.iter().find(|k| k.key == CLASS).cloned().unwrap();
+        let _ = app.collab_update(Event::Inform(I::TakeoffAcross(class)));
+        let _ = app.collab_update(Event::Inform(I::TakeoffShows(crate::collab::rules::Amount::Count)));
+        let table = app.takeoff_schedule(&app.collab.inform.draft.clone()).unwrap();
+        let wall = table.rows.iter().find(|r| r.cells[0].as_deref() == Some("IfcWall")).unwrap();
+        let mut cells: Vec<&str> = wall.cells[1..3].iter().map(|c| c.as_deref().unwrap()).collect();
+        cells.sort_unstable();
+        assert_eq!((cells, wall.cells[3].as_deref()), (vec!["", "1"], Some("1")));
     }
 
     #[test]

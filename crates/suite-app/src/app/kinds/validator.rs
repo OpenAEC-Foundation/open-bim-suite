@@ -1115,6 +1115,22 @@ pub struct Takeoff {
     pub value: String,
     /// The properties the rows are grouped by; none: a row for each element.
     pub group_by: Vec<String>,
+    /// A property whose values each get a column, with `shows` summed for every row and value;
+    /// empty: the columns are the number and the quantities.
+    pub across: String,
+    pub shows: Amount,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the cells of a takeoff with a property across say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Amount {
+    #[default]
+    Count,
+    Length,
+    Area,
+    Volume,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1455,6 +1471,9 @@ pub enum Event {
     TakeoffFilter(Key),
     TakeoffValue(String),
     TakeoffGroup(usize, Key),
+    /// The property whose values become columns, and what is summed under them.
+    TakeoffAcross(Key),
+    TakeoffShows(crate::app::kinds::validator::rules::Amount),
     MakeTakeoff,
     KeepTakeoff,
     RunTakeoff(usize),
