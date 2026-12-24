@@ -8155,9 +8155,10 @@ pub mod transform {
     #![allow(dead_code)]
     use suite_modeller::*;
     use suite_modeller::transform::*;
+    use super::modeller_lib::modelling;
     use crate::app::App;
     use bim_core::element::{Opening, PlanarForm};
-    use bim_core::{ElementId, Shape};
+    use bim_core::{ElementId, LinearDef, Shape};
     use glam::{DVec2, DVec3};
 
 
@@ -10737,7 +10738,7 @@ pub mod services_more2 {
     use suite_modeller::*;
     use super::modeller_lib::*;
     use crate::app::{App, Message};
-    use bim_core::{ConnectionDef, ConnectionKind, Shape};
+    use bim_core::{ConnectionDef, ConnectionKind, LinearDef, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -14248,6 +14249,7 @@ pub mod labels {
     use crate::document::{LabelField, LabelType};
     use bim_core::ElementId;
     use glam::DVec3;
+    use std::sync::Arc;
 
     fn said(app: &App, plan: &str) -> Vec<(String, [f64; 2])> {
         app.document.view_tags(plan).iter().map(|n| (n.text.clone(), n.at)).collect()

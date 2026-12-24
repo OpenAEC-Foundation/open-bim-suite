@@ -2350,7 +2350,7 @@ impl ViewMarks {
 
     /// The grip a picked text is turned by: past the end of its first line. Which text, and where
     /// the grip is on screen for a text turned `angle`.
-    pub(crate) fn turn_grip(&self, screen: &Screen, angle: Option<f64>) -> Option<(usize, Point)> {
+    pub fn turn_grip(&self, screen: &Screen, angle: Option<f64>) -> Option<(usize, Point)> {
         let k = self.turnable.filter(|_| !self.busy() && !self.transforming && self.also.len() <= 1)?;
         let note = self.notes.get(k)?;
         let (at, [x, y]) = (self.px(screen, note.at)?, self.turn_arm(screen, note));
@@ -2360,7 +2360,7 @@ impl ViewMarks {
 
     /// The grip the leader of the picked label is pulled by: on its end, or before the start of the
     /// text of a label that has none, which a pull gives it one.
-    pub(crate) fn leader_grip(&self, screen: &Screen) -> Option<Point> {
+    pub fn leader_grip(&self, screen: &Screen) -> Option<Point> {
         let leads = self.leads.filter(|_| !self.busy() && !self.transforming && self.also.len() <= 1)?;
         if let Some(end) = leads.end {
             return self.px(screen, end);
