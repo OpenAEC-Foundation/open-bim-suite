@@ -1172,7 +1172,7 @@ fn a_figure_of_a_dimension_is_put_aside_as_one_step() {
 
 #[test]
 fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs() {
-    use suite_app::app::kinds::modeller::{ElementField, FactChange};
+    use suite_app::app::kinds::modeller::element_props::{ElementField, FactChange};
     let mut app = two_walls();
     let wall = WALLS[0];
     app.keep_model_history();

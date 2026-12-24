@@ -1572,8 +1572,8 @@ pub impl App {
     }
 
     /// A property more for the selected element, or one less. One step to take back.
-    fn change_facts(&mut self, change: crate::app::kinds::modeller::FactChange) {
-        use crate::app::kinds::modeller::FactChange as C;
+    fn change_facts(&mut self, change: crate::app::kinds::modeller::element_props::FactChange) {
+        use crate::app::kinds::modeller::element_props::FactChange as C;
         let Some(mut e) = self.defined().cloned() else { return };
         let more: &[&str] = match change {
             C::Add => &[""],
@@ -1600,7 +1600,7 @@ pub impl App {
 
     /// The properties the user gave the element: a name and what it says a row, and what adds one.
     fn fact_rows(&self, e: &Element, p: Palette, l: Language) -> iced::widget::Column<'static, Message> {
-        use crate::app::kinds::modeller::FactChange as C;
+        use crate::app::kinds::modeller::element_props::FactChange as C;
         let input = |k: usize, name: bool| {
             let field = if name { ElementField::FactName(k) } else { ElementField::FactValue(k) };
             let said = if name { l.text("Naam van de eigenschap", "Name of the property") } else { l.text("Waarde", "Value") };
