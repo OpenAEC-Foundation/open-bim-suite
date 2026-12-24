@@ -230,7 +230,17 @@ impl Studio {
         w::with_tooltip(look, cell.into(), tip, None)
     }
 
+    /// The look of the title bar: black in every theme, with what stands on it as the dark theme
+    /// (with high contrast: the dark one of those) draws it.
+    pub(super) fn on_black(look: Look) -> Look {
+        let dark = if look.high_contrast() { ThemeId::HighContrastDark } else { ThemeId::Dark };
+        let mut black = Look::from(dark).with_text_size(look.text_size);
+        black.color.frame = iced::Color::BLACK;
+        black
+    }
+
     fn title_bar(&self, look: Look) -> Element<'_, Msg> {
+        let look = Self::on_black(look);
         let _timing = crate::frame_log::canvas("title_bar");
         // the Modeller changes the model, so taking a step back or forth is at hand there
         let modelling = self.product() == Product::Modeller;

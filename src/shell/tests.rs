@@ -2731,3 +2731,21 @@ fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
     assert!(studio.panels_made > made);
     assert_eq!(frame(&studio, cache, 0.0).1, by);
 }
+
+#[test]
+fn the_title_bar_is_black_in_every_theme_and_what_stands_on_it_is_read() {
+    let light = |c: iced::Color| {
+        let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    };
+    for theme in ThemeId::ALL {
+        let look = Look::from(theme);
+        let bar = Studio::on_black(look);
+        assert_eq!(bar.color.frame, iced::Color::BLACK);
+        assert_eq!((bar.text_size, bar.high_contrast()), (look.text_size, look.high_contrast()));
+        // on black the contrast is (light + 0.05) / 0.05; text asks 4.5 at the least
+        for text in [bar.color.text, bar.color.text_secondary, bar.color.accent_text] {
+            assert!((light(text) + 0.05) / 0.05 >= 4.5, "{theme:?}: {text:?}");
+        }
+    }
+}
