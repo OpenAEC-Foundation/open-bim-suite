@@ -9956,8 +9956,8 @@ pub mod modeller_lib {
         for grid in ["1", "2", "A", "B"] {
             assert!(texts.contains(&grid), "grid {grid}: {texts:?}");
         }
-        for number in 1..=4 {
-            assert!(texts.iter().any(|t| t.trim() == number.to_string() || t.lines().any(|l| l.trim() == number.to_string())), "pile {number}: {texts:?}");
+        for number in ["01", "02", "03", "04"] {
+            assert!(texts.iter().any(|t| t.lines().any(|l| l.trim() == number)), "pile {number}: {texts:?}");
         }
         // the distances between the piles, and the marks of the two types: half a shaft filled for
         // each of the two screwed piles

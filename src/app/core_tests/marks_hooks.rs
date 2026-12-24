@@ -489,8 +489,9 @@ pub mod tests {
         let (_, from) = grip(&app).expect("a grip");
         let about = on_screen(&app, [4.0, 2.0]);
         assert!(from.x > about.x + 14.0, "past the end of the text");
-        // to nearly straight above its point: upright, in one step
-        let sent = drag_to(&mut app, from, about + iced::Vector::new(1.0, -80.0)).expect("a turn");
+        // to nearly where the grip of an upright text is: upright, in one step
+        let upright = { let marks = layer(&app); marks.turn_grip(&marks.screen(bounds()), Some(std::f64::consts::FRAC_PI_2)).unwrap().1 };
+        let sent = drag_to(&mut app, from, upright + iced::Vector::new(1.0, 0.0)).expect("a turn");
         assert!(matches!(sent, Message::TurnNote(_, 0, _)), "{sent:?}");
         let _ = app.update(sent);
         let note = |app: &App| app.document.view_notes(&plan).unwrap()[0].clone();

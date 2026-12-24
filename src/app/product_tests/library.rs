@@ -1907,7 +1907,7 @@ pub mod services {
         let p = app.theme.palette();
         let l = Language::English;
         let per: Vec<usize> = Carrier::ALL.iter().map(|carrier| app.service_tiles(p, l, &app.library, *carrier).len()).collect();
-        assert_eq!(per, [2, 5, 1, 1, 1]);
+        assert_eq!(per, [3, 5, 1, 1, 1]);
         assert_eq!(app.cover_tiles(p, l, &app.library).len(), app.library.cover_types.len());
         let starter = Library::starter();
         let of = |id: &str| starter.service_type(id).cloned().expect("the type");
