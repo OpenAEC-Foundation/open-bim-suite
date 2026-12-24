@@ -130,6 +130,10 @@ impl Studio {
                 .toggle(app.flip_up)
                 .enabled(loaded),
             Command::new("view.left", l.text("Verkenner", "Explorer"), Msg::ToggleLeft).icon(small("panel.left"), large("panel.left")).shortcut(Shortcut::ctrl('1')).toggle(self.panel_shown(Side::Left)),
+            Command::new("view.looks", l.text("Zichtbaarheid en opmaak", "Visibility and look"), Msg::ViewLooks)
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Toont rechts wat deze weergave laat zien, en hoe: per soort element de lijnen, de kleur en de arcering.", "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch."))
+                .enabled(loaded),
             Command::new("view.right", l.text("Eigenschappen", "Properties"), Msg::ToggleRight)
                 .icon(small("panel.right"), large("panel.right"))
                 .shortcut(Shortcut::ctrl('2'))

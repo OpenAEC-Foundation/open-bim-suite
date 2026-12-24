@@ -3885,6 +3885,9 @@
     "Chart": "Gráfico",
     "Chart of": "Gráfico de",
     "rows in the table": "filas en la tabla",
-    "IFCX schema": "Esquema IFCX"
+    "IFCX schema": "Esquema IFCX",
+    "Visibility and look": "Visibilidad y aspecto",
+    "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Muestra a la derecha lo que muestra esta vista y cómo: por tipo de elemento sus líneas, color y sombreado.",
+    "about the axis": "alrededor del eje"
   }
 }

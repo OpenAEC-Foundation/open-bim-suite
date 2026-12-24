@@ -479,6 +479,29 @@ pub mod tests {
     }
 
     #[test]
+    fn a_picked_text_turns_by_its_grip_and_takes_steps_of_fifteen_degrees() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddNote(plan.clone(), [4.0, 2.0], "Kitchen".into()));
+        let _ = app.update(Message::PickMark(None));
+        let grip = |app: &App| { let marks = layer(app); marks.turn_grip(&marks.screen(bounds()), None) };
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        let (_, from) = grip(&app).expect("a grip");
+        let about = on_screen(&app, [4.0, 2.0]);
+        assert!(from.x > about.x + 14.0, "past the end of the text");
+        // to nearly straight above its point: upright, in one step
+        let sent = drag_to(&mut app, from, about + iced::Vector::new(1.0, -80.0)).expect("a turn");
+        assert!(matches!(sent, Message::TurnNote(_, 0, _)), "{sent:?}");
+        let _ = app.update(sent);
+        let note = |app: &App| app.document.view_notes(&plan).unwrap()[0].clone();
+        assert!((note(&app).angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9 && note(&app).at == [4.0, 2.0], "{:?}", note(&app).angle);
+        let (_, up) = grip(&app).expect("it goes along");
+        assert!(up.y < about.y - 14.0);
+        app.undo_step();
+        assert_eq!(note(&app).angle, 0.0);
+    }
+
+    #[test]
     fn a_double_click_on_a_text_types_into_it_where_it_stands() {
         let (mut app, plan) = plan_shown();
         app.document.add_note(&plan, [2.0, 3.0], "Kitchen");

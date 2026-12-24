@@ -3885,6 +3885,9 @@
     "Chart": "Diagram",
     "Chart of": "Diagram över",
     "rows in the table": "rader i tabellen",
-    "IFCX schema": "IFCX-schema"
+    "IFCX schema": "IFCX-schema",
+    "Visibility and look": "Synlighet och utseende",
+    "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Visar till höger vad vyn visar och hur: per elementslag dess linjer, färg och skraffering.",
+    "about the axis": "kring axeln"
   }
 }

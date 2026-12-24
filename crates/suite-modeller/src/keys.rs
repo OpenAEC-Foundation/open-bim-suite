@@ -102,6 +102,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ll", "project.level"),
     ("sh", "project.sheet"),
     ("tl", "view.thin-lines"),
+    ("vv", "view.looks"),
+    ("vg", "view.looks"),
     ("pn", "grid.lock"),
 ];
 

@@ -452,6 +452,16 @@ impl Studio {
                 self.prefs.left = !self.prefs.left;
                 self.save_prefs();
             }
+            // the pane at the right with nothing picked: what the view itself shows and how
+            Msg::ViewLooks => {
+                if self.compact() {
+                    self.compact_panel = Some(Side::Right);
+                } else if !self.prefs.right {
+                    self.prefs.right = true;
+                    self.save_prefs();
+                }
+                return self.update(Msg::App(Message::DropSelection));
+            }
             Msg::ToggleRight => {
                 self.prefs.right = !self.prefs.right;
                 self.save_prefs();
@@ -648,6 +658,12 @@ impl Studio {
                             if !press.modifiers.shift() || "*+()<".contains(c) {
                                 return self.update(Msg::App(Message::ToolDigit(c)));
                             }
+                        }
+                    }
+                    // X, Y and Z are the axis something is turned about
+                    if let Key::Character(c) = &press.key {
+                        if !press.modifiers.shift() && ["x", "y", "z"].contains(&c.to_ascii_lowercase().as_str()) && self.app.turns_in_3d() {
+                            return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
                         }
                     }
                     // X and Y hold the line being drawn to an axis, as in the grab

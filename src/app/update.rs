@@ -1191,6 +1191,13 @@ pub impl App {
                 self.document.add_note(&view, at, &wording);
             }
             Message::ShiftMark(view, pick, delta) => self.shift_marks(&view, pick, delta),
+            Message::TurnNote(view, k, angle) => {
+                if let Some(label) = self.document.label_of_text(&view, k) {
+                    self.alter_label(&view, label, crate::app::LabelChange::Turn(Some(angle)));
+                } else if let Some(now) = self.document.view_notes(&view).and_then(|n| n.get(k)).map(|n| n.angle) {
+                    self.document.turn_note(&view, k, angle - now, &|at| at);
+                }
+            }
             Message::MoveNote(view, k, at) => {
                 if self.document.move_view_tag(&view, k, at) {
                     self.tag_plans();
@@ -1854,11 +1861,14 @@ pub impl App {
                     return Task::none();
                 }
                 if !self.measure.escape() {
-                    self.pick_mark(None);
-                    self.sel.clear();
-                    self.selection_changed();
-                    self.set_structural_selection(Vec::new());
+                    return self.update(Message::DropSelection);
                 }
+            }
+            Message::DropSelection => {
+                self.pick_mark(None);
+                self.sel.clear();
+                self.selection_changed();
+                self.set_structural_selection(Vec::new());
             }
         }
         Task::none()

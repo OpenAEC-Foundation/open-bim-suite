@@ -235,6 +235,14 @@ pub impl App {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
+                None if self.turns_in_3d() => {
+                    let axis = match t.upright.map(|a| a.x > 0.5) {
+                        Some(true) => "X",
+                        Some(false) => "Y",
+                        None => "Z",
+                    };
+                    format!("{}: {hint} · {} {axis} (X, Y, Z)", t.kind.label(l), l.text("om de as", "about the axis"))
+                }
                 None => format!("{}: {}{}{}", t.kind.label(l), hint, self.copy_grids_hint(l), self.array_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {

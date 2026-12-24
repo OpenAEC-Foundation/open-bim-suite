@@ -76,6 +76,12 @@ pub impl App {
         self.grid_copying() || self.transform_typing().is_some() || self.array_counting() || self.scale_typing() || (tool && !self.modeller.points.is_empty())
     }
 
+    /// Whether elements are being turned in the 3D view, where the axis is to choose. (On a drawing
+    /// they turn in its plane, and grid lines stay upright.)
+    fn turns_in_3d(&self) -> bool {
+        self.shown_view().is_none() && self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Rotate && t.grids.is_empty() && t.origin.is_none())
+    }
+
     /// The move, copy or rotation under way that has its first point and takes a typed distance
     /// (a rotation: an angle).
     fn transform_typing(&self) -> Option<crate::transform::TransformKind> {
@@ -194,8 +200,22 @@ pub impl App {
     }
 
     /// X or Y typed while a tool draws: the line is held to that axis from the last point until
-    /// the same key (or the click) lets it go.
+    /// the same key (or the click) lets it go. While something is turned in 3D, X, Y or Z is the
+    /// axis it turns about.
     fn tool_axis(&mut self, c: char) {
+        if self.turns_in_3d() {
+            let axis = match c.to_ascii_lowercase() {
+                'x' => Some(DVec3::X),
+                'y' => Some(DVec3::Y),
+                _ => None,
+            };
+            if let Some(t) = self.modeller.transform.as_mut() {
+                t.upright = if t.upright == axis { None } else { axis };
+                // the points after the centre were of the other plane
+                t.points.truncate(1);
+            }
+            return;
+        }
         let axis = match c.to_ascii_lowercase() {
             'x' => snaps::AxisHold::X,
             'y' => snaps::AxisHold::Y,

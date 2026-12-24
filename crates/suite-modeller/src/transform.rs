@@ -596,7 +596,14 @@ pub impl App {
     /// The point under (x, y) of a move in an upright drawing, which has no unique intersection
     /// with the horizontal work plane: it moves in the drawing's own horizontal and vertical axes.
     fn upright_point(&self, x: f32, y: f32, width: f32, height: f32) -> Option<DVec3> {
-        self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Rotate))?;
+        let t = self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Rotate))?;
+        // a turn in 3D about x or y: in the plane square to that axis, through the centre
+        if let (None, Some(axis), Some(about)) = (self.shown_view(), t.upright, t.points.first()) {
+            let (from, way) = self.screen(width, height).ray(glam::Vec2::new(x, y));
+            let (from, way) = (from.as_dvec3(), way.as_dvec3());
+            let square = way.dot(axis);
+            return (square.abs() > 0.05).then(|| from + way * ((*about - from).dot(axis) / square));
+        }
         let view = self.shown_view().filter(|v| self.document.section(v).is_some())?;
         let frame = self.drawing_frame(view)?;
         let q = frame.drawing(self.screen(width, height).ray(glam::Vec2::new(x, y)))?;

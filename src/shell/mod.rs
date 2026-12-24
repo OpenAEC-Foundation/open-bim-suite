@@ -235,6 +235,8 @@ pub enum Msg {
     Scale(f64),
     ToggleLeft,
     ToggleRight,
+    /// What the view shows and how, in the pane at the right.
+    ViewLooks,
     SplitterPress(Side),
     SplitterMove(Point),
     SplitterRelease,

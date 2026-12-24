@@ -319,6 +319,8 @@ pub enum Message {
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.
     MoveNote(Arc<str>, usize, [f64; 2]),
+    /// A text or label of a view turned about its point: the way it stands now (radians).
+    TurnNote(Arc<str>, usize, f64),
     ShiftMark(Arc<str>, marks::MarkPick, [f64; 2]),
     /// A drawing tool on (or off): lines, rectangles and circles drawn on the view shown.
     DrawTool(Option<marks::DrawKind>),
@@ -810,6 +812,8 @@ pub enum Message {
     RepeatCommand,
     /// X or Y typed while a tool draws: the line is held to that axis (again: released).
     ToolAxis(char),
+    /// Nothing is picked any more, in the model or on a drawing.
+    DropSelection,
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,

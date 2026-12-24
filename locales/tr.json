@@ -3885,6 +3885,9 @@
     "Chart": "Grafik",
     "Chart of": "Grafik konusu",
     "rows in the table": "satır tabloda",
-    "IFCX schema": "IFCX şeması"
+    "IFCX schema": "IFCX şeması",
+    "Visibility and look": "Görünürlük ve görünüm",
+    "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Bu görünümün neyi nasıl gösterdiğini sağda gösterir: öğe türü başına çizgileri, rengi ve taraması.",
+    "about the axis": "eksen etrafında"
   }
 }

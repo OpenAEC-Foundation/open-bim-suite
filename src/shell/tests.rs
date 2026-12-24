@@ -1748,6 +1748,21 @@ fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
 }
 
 #[test]
+fn vv_and_vg_show_what_the_view_shows_with_nothing_picked() {
+    for second in ['v', 'g'] {
+        let mut studio = modeller();
+        studio.app.add_demo_building();
+        let id = studio.app.modeller.model.iter().next().unwrap().id;
+        studio.app.select_modelled(id);
+        studio.prefs.right = false;
+        letter(&mut studio, 'v');
+        letter(&mut studio, second);
+        assert!(studio.prefs.right && studio.app.selected_modelled().is_empty(), "V{second}");
+        let _ = studio.view();
+    }
+}
+
+#[test]
 fn f4_frees_the_next_click_of_snaps_and_the_snaps_and_angles_are_kept() {
     use crate::app::modeller::snaps::Snap;
     use iced::keyboard::{key::Named as NamedKey, Key, Modifiers};

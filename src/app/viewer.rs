@@ -51,7 +51,7 @@ pub impl Message {
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
             SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ToggleRevealHidden | UnhideSelection | ContextMenu(_) | CloseContextMenu |
-            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | Crew(_) | ClearMeasurements |
+            Escape | DropSelection | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | Crew(_) | ClearMeasurements |
             // a drawing the page around the viewer lays under the model
             UnderlayRead(..)
         )
@@ -65,7 +65,7 @@ pub impl Message {
             NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewDependentView | MakeIndependent(_) | NewSection(..) | NewIsometric(_) | IsometricFrom(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
             PlaceOnSheet(..) | MoveOnSheet(..) | DragOnSheet(..) | ShiftPicked(..) | MoveTitle(..) | SetTitleType(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
             DimensionTool(_) | AddDimension(..) | FlipDimension | ShiftDimensionLine(..) | MoveDimensionReference(..) | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
-            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |
+            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | TurnNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |
             LabelTool(_) | LabelType(_) | LabelAt(..)
         )
     }

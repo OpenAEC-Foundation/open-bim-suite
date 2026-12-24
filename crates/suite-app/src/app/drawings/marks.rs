@@ -727,6 +727,11 @@ impl App {
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
             transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
+            turnable: match self.mark_pick {
+                // a level mark stays level, and what the program writes itself stands as it does
+                Some(MarkPick::Note(k)) if self.document.view_notes(view).and_then(|n| n.get(k)).map_or(self.document.label_of_text(view, k).is_some(), |n| !n.level) => Some(k),
+                _ => None,
+            },
             outlines: self.selected_outlines(view),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
@@ -1955,6 +1960,8 @@ pub struct ViewMarks {
     pub shapes: Vec<crate::document::Shape>,
     /// A move, copy, turn or mirror is under way: its clicks are points, and pick nothing here.
     pub transforming: bool,
+    /// The text or label picked that can be turned by its grip.
+    pub turnable: Option<usize>,
 }
 
 /// The first point of a dimension being made, where the pointer snaps to now, a text being
@@ -1989,6 +1996,8 @@ pub struct MarksState {
     pub image_drag: Option<(usize, Option<usize>, [f64; 2])>,
     /// A grip of the picked dimension being dragged.
     pub dimension_drag: Option<DimensionDrag>,
+    /// The picked text being turned by its grip: which, and the way it has now (radians).
+    pub note_turn: Option<(usize, f64)>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -2006,6 +2015,9 @@ pub enum SectionGrip {
     /// The line itself: it moves with the pointer.
     Line,
 }
+
+/// How far past the end of a text its turning grip stands (logical pixels).
+const TURN_GRIP: f32 = 14.0;
 
 /// How near the pointer must come to an end of a picked section's mark to take hold of that end
 /// (logical pixels).
@@ -2309,6 +2321,34 @@ impl ViewMarks {
             return None;
         }
         Some((k, self.grips_of(screen, self.dimensions.get(k)?)))
+    }
+
+    /// The grip a picked text is turned by: past the end of its first line. Which text, and where
+    /// the grip is on screen for a text turned `angle`.
+    pub(crate) fn turn_grip(&self, screen: &Screen, angle: Option<f64>) -> Option<(usize, Point)> {
+        let k = self.turnable.filter(|_| !self.busy() && !self.transforming && self.also.len() <= 1)?;
+        let note = self.notes.get(k)?;
+        let (at, [x, y]) = (self.px(screen, note.at)?, self.turn_arm(screen, note));
+        let (s, c) = (angle.unwrap_or(note.angle) as f32).sin_cos();
+        Some((k, Point::new(at.x + c * x + s * y, at.y - s * x + c * y)))
+    }
+
+    /// Where that grip is from the point of `note` when it lies level (pixels, y down).
+    fn turn_arm(&self, screen: &Screen, note: &Note) -> [f32; 2] {
+        let r = text_rect(note, self.note_font_size(screen, note));
+        [if note.align == Align::Right { r.x - TURN_GRIP } else { r.x + r.width + TURN_GRIP }, -0.35 * self.note_font_size(screen, note)]
+    }
+
+    /// The way text `k` comes with its grip at `p`: near a step of 15 degrees it is that step.
+    fn turned_to(&self, screen: &Screen, k: usize, p: Point) -> Option<f64> {
+        let note = self.notes.get(k)?;
+        let (at, [x, y]) = (self.px(screen, note.at)?, self.turn_arm(screen, note));
+        if at.distance(p) < 2.0 {
+            return None;
+        }
+        let angle = f64::from((at.y - p.y).atan2(p.x - at.x) - (-y).atan2(x)).to_degrees().rem_euclid(360.0);
+        let step = (angle / 15.0).round() * 15.0;
+        Some((if (angle - step).abs() < 3.0 { step.rem_euclid(360.0) } else { angle }).to_radians())
     }
 
     /// Dimension `k` as the drag has it now.
@@ -2840,6 +2880,10 @@ impl canvas::Program<Message> for ViewMarks {
                     }
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                if let (Some((k, _)), Some(p)) = (state.note_turn, pointer) {
+                    state.note_turn = Some((k, self.turned_to(&screen, k, p)?));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((_, _, u)), Some(p)) = (state.level_drag.as_mut(), pointer) {
                     *u = self.level_end_at(&screen, p)?;
                     return Some(canvas::Action::request_redraw().and_capture());
@@ -2909,6 +2953,11 @@ impl canvas::Program<Message> for ViewMarks {
                         state.dimension_drag = Some(DimensionDrag { dimension: k, grip, pressed: p, from, to: None });
                         return Some(canvas::Action::request_redraw().and_capture());
                     }
+                }
+                // the grip of the picked text: a drag turns it about its point
+                if let Some((k, _)) = self.turn_grip(&screen, None).filter(|(_, at)| at.distance(p) <= GRIP) {
+                    state.note_turn = Some((k, self.notes[k].angle));
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 // a corner of the picked image, or the image itself: a drag takes it along
                 if let Some((k, corners)) = self.image_corners() {
@@ -3084,6 +3133,11 @@ impl canvas::Program<Message> for ViewMarks {
                         (None, _) => canvas::Action::request_redraw(),
                     });
                 }
+                if let Some((k, angle)) = state.note_turn.take() {
+                    return Some(if (self.notes.get(k)?.angle - angle).abs() < 1e-9 { canvas::Action::request_redraw() } else {
+                        canvas::Action::publish(Message::TurnNote(self.view.clone(), k, angle)).and_capture()
+                    });
+                }
                 if let (Some((k, _)), Some(to)) = (state.drag, state.drag_to.take()) {
                     state.drag = None;
                     return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, to)).and_capture());
@@ -3108,7 +3162,7 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.goes_through() && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.goes_through() && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
-                let text = state.drag_to.take().is_some() && state.drag.take().is_some();
+                let text = (state.drag_to.take().is_some() && state.drag.take().is_some()) | state.note_turn.take().is_some();
                 if state.dimension_drag.take().is_some_and(|d| d.to.is_some()) || text { return Some(canvas::Action::request_redraw().and_capture()); }
                 if self.level_copying { return Some(canvas::Action::publish(Message::LevelCopyCancel).and_capture()); }
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
@@ -3393,6 +3447,7 @@ impl canvas::Program<Message> for ViewMarks {
                 let text = if note.level { bim_core::nap::level_label(at[1], self.heights.0, crate::document::level_text_basis(&note.text)) } else { note.text.clone() };
                 Note { at, text, ..note.clone() }
             });
+            let moved = moved.or_else(|| state.note_turn.filter(|(i, _)| *i == k).map(|(_, angle)| Note { angle, ..note.clone() }));
             let note = moved.as_ref().unwrap_or(note);
             let Some(at) = self.px(&screen, note.at) else { continue };
             let picked = self.pick == Some(MarkPick::Note(k)) || self.also.contains(&MarkPick::Note(k));
@@ -3407,6 +3462,17 @@ impl canvas::Program<Message> for ViewMarks {
                     frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
                 }
             }
+        }
+        // the grip the picked text turns by, with its arm
+        if let Some((k, grip)) = self.turn_grip(&screen, state.note_turn.map(|(_, angle)| angle)) {
+            if state.note_turn.is_some() {
+                if let Some(at) = self.px(&screen, self.notes[k].at) {
+                    frame.stroke(&Path::line(at, grip), Stroke::default().with_color(Color { a: 0.5, ..p.accent }).with_width(1.0));
+                }
+            }
+            let round = Path::circle(grip, 5.0);
+            frame.fill(&round, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            frame.stroke(&round, Stroke::default().with_color(p.accent).with_width(1.5));
         }
         // the dimension or text being made, where the pointer is
         if let Some(q) = state.aim.and_then(|q| Some((q, self.px(&screen, q)?))) {

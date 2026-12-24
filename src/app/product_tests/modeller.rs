@@ -8321,6 +8321,31 @@ pub mod transform {
         assert!(near(a, [0.0, 0.0]) && near(b, [0.0, 4.0]), "a quarter turn: {a} {b}");
     }
 
+    #[test]
+    fn x_and_y_typed_while_turning_in_3d_are_the_axis_it_turns_about() {
+        let mut app = modelling();
+        let run = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
+        let id = app.add_element("Pipe", None, run(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0))).unwrap();
+        let _ = app.update(Message::Escape);
+        app.select_modelled(id);
+        app.keep_model_history();
+        let _ = app.update(Message::Transform(TransformKind::Rotate));
+        assert!(app.turns_in_3d());
+        // X, then Y in its place; the same key again is upright
+        for (key, axis) in [('x', Some(DVec3::X)), ('y', Some(DVec3::Y)), ('y', None), ('y', Some(DVec3::Y)), ('z', None), ('y', Some(DVec3::Y))] {
+            let _ = app.update(Message::ToolAxis(key));
+            assert_eq!(app.modeller.transform.as_ref().unwrap().upright, axis, "{key}");
+        }
+        click(&mut app, 0.0, 0.0);
+        enter(&mut app, "-90");
+        let grid = app.modeller.model.grid;
+        let Shape::Linear(l) = app.modeller.model.get(id).unwrap().shape_in_project(&grid) else { panic!("a pipe") };
+        assert!(l.start.length() < 1e-6 && (l.end - DVec3::new(0.0, 0.0, 4.0)).length() < 1e-6, "a riser now: {l:?}");
+        let _ = app.update(Message::Undo);
+        let Shape::Linear(l) = app.modeller.model.get(id).unwrap().shape_in_project(&grid) else { panic!("a pipe") };
+        assert!((l.end.x - 4.0).abs() < 1e-6, "in one step");
+    }
+
     /// The walls of the model as they lie, in the order they were made.
     fn walls_of(app: &App) -> Vec<(DVec2, DVec2)> {
         let ids: Vec<ElementId> = app.modeller.model.iter().filter(|e| e.class() == "IfcWall").map(|e| e.id).collect();
