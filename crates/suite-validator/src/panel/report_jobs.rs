@@ -290,7 +290,7 @@ pub impl App {
         let blocks = self.report_blocks(job.scope, l, &job.pictures, &job.issue_pictures);
         let title = self.report_title(job.scope, l);
         let date = self.report_date();
-        let pdf = crate::export::report::report_pdf(&cover, &title, &date, &blocks);
+        let pdf = crate::export::report::report_pdf(&self.report_house(), &cover, &title, &date, &blocks);
         match std::fs::write(&job.path, pdf) {
             Ok(()) => self.collab_note(
                 Tone::Success,

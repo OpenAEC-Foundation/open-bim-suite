@@ -313,6 +313,19 @@ pub mod panel {
     }
 
     #[test]
+    fn the_report_is_in_the_house_style_of_the_project_until_one_is_set_for_it() {
+        let mut app = App::default();
+        app.collab.house = Default::default();
+        assert_eq!(app.report_house(), Default::default(), "the suite's own style");
+        app.house.company.name = "Office".into();
+        app.house.logo = Some("data:image/png;base64,AAAA".into());
+        let house = app.report_house();
+        assert_eq!((house.company.as_str(), house.style.logo.as_deref()), ("Office", Some("data:image/png;base64,AAAA")));
+        app.collab.house.company = "Other office".into();
+        assert_eq!(app.report_house().company, "Other office");
+    }
+
+    #[test]
     fn the_report_holds_the_clashes_as_pdf_and_as_a_workbook() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
@@ -331,7 +344,7 @@ pub mod panel {
         assert!(blocks.iter().any(|b| matches!(b, Block::Table { rows, .. } if rows.iter().any(|r| r.cells.iter().any(|c| c == "E1 (IfcWall)")))));
         let cover = app.report_cover(Scope::All, Language::English, Some(picture));
         assert!(cover.title == "Check and clash report" && cover.facts.iter().any(|(k, v)| k == "Clashes" && v.starts_with("1 in 1")), "{cover:?}");
-        let pdf = crate::export::report::report_pdf(&cover, &app.report_title(Scope::All, Language::English), &app.report_date(), &blocks);
+        let pdf = crate::export::report::report_pdf(&app.report_house(), &cover, &app.report_title(Scope::All, Language::English), &app.report_date(), &blocks);
         let text: String = pdf.iter().map(|&b| b as char).collect();
         assert!(text.starts_with("%PDF-1.4") && text.contains("/Im2 ") && text.contains("/DCTDecode"));
         let sheets = app.report_sheets(Language::English);

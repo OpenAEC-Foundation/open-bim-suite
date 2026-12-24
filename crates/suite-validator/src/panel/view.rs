@@ -310,14 +310,14 @@ pub impl App {
         let logo = state.house.logo.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         list = list.push(
             column![
-                w::secondary(look, l.text("Huisstijl van de rapporten", "House style of the reports")),
+                w::secondary(look, l.text("Huisstijl van de rapporten (wat leeg is, volgt de huisstijl van het project)", "House style of the reports (what is empty follows the house style of the project)")),
                 row![
                     container(w::text_field(look, l.text("Naam van het bureau", "Name of the firm"), &state.house.company, Some(|t| go(Event::House(0, t))), D::Compact, None)).width(Length::FillPortion(3)),
                     container(w::text_field(look, l.text("Kleur #RRGGBB", "Colour #RRGGBB"), &state.house.accent, Some(|t| go(Event::House(1, t))), D::Compact, (!state.house.accent_reads()).then_some(l.text("Schrijf de kleur als #RRGGBB", "Write the colour as #RRGGBB")))).width(Length::FillPortion(2)),
                 ]
                 .spacing(6),
                 row![
-                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van Open BIM Suite", "Logo of Open BIM Suite").to_string())).width(Length::Fill),
+                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van de huisstijl", "Logo of the house style").to_string())).width(Length::Fill),
                     w::button(look, l.text("Logo kiezen", "Choose logo"), K::Secondary, D::Compact, None, Some(go(Event::HouseLogo))),
                     w::button(look, l.text("Standaard", "Default"), K::Quiet, D::Compact, None, state.house.logo.is_some().then(|| go(Event::HouseLogoOff))),
                 ]

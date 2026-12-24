@@ -896,6 +896,7 @@ pub impl App {
             Message::Standard(message) => return self.standard_update(message),
             Message::BuildUp(message) => return self.buildup_update(message),
             Message::Material(message) => return self.material_update(message),
+            Message::Price(message) => return self.price_update(message),
             Message::Code(message) => return self.code_update(message),
             Message::Object(message) => self.object_update(message),
             Message::Connection(message) => self.connection_update(message),

@@ -832,6 +832,16 @@ fn title_field<'a>(drawing: &PaperDrawing) -> Element<'a, Message> {
 }
 
 impl App {
+    /// The papers a sheet may have, by name: the usual ones, and the sheet formats of the house
+    /// style that are none of those. A usual one the house style names is called as it says.
+    pub fn sheet_papers(&self) -> Vec<(String, [f64; 2])> {
+        let formats: Vec<(&str, [f64; 2])> = self.house.sheets.iter().map(|s| (s.key.as_str(), [s.width / 1000.0, s.height / 1000.0])).collect();
+        let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        let usual = PAPERS.iter().map(|&(name, size)| (formats.iter().find(|f| same(f.1, size)).map_or(name, |f| f.0).to_string(), size));
+        let own = formats.iter().filter(|f| !PAPERS.iter().any(|p| same(p.1, f.1))).map(|f| (f.0.to_string(), f.1));
+        usual.chain(own).collect()
+    }
+
     /// The house styles to choose from: the suite's, each as it is kept on this machine when it
     /// is, the others kept, and the project's own when it is none of those.
     pub fn offered_styles(&self) -> Vec<bim_library::house::HouseStyle> {
@@ -1009,7 +1019,7 @@ impl App {
             let framed = &self.house.framed().key;
             rows = rows.push(choices(self.offered_styles().into_iter().map(|s| small(s.company.name.clone(), s.key == *framed, Message::House(crate::app::kinds::library::house::HouseMessage::Frame(s.key.clone())))).collect()));
             rows = rows.push(label(l.text("Papier", "Paper")));
-            rows = rows.push(choices(PAPERS.iter().map(|&(name, size)| small(name.to_string(), sheet.paper == size, Message::SetPaper(key.clone(), size))).collect()));
+            rows = rows.push(choices(self.sheet_papers().into_iter().map(|(name, size)| small(name, sheet.paper == size, Message::SetPaper(key.clone(), size))).collect()));
             if !sheet.views.is_empty() {
                 rows = rows.push(small(l.text("Indelen", "Arrange").to_string(), false, Message::ArrangeSheet(key.clone())));
             }

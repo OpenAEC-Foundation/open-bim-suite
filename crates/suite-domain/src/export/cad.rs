@@ -3,17 +3,20 @@
 //! profile on IFCX, through ifccad. Millimetres: a view 1:1, a sheet at paper size. One layer per
 //! pen, with the pen's line weight; lines of another width (what is cut and what is seen beyond it,
 //! as a view's kind of drawing draws them) go on a layer of their own, named after the pen and the
-//! width.
+//! width. The fills lie under the lines, as solid hatches on a layer of their own.
 
 use crate::drawing2d::{Align, Drawing2d, Pen, Space};
+use opencaddocument::entities::hatch::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use opencaddocument::entities::{Dimension, DimensionAligned, DimensionLinear, Line, Text, TextHorizontalAlignment};
 use opencaddocument::tables::{DimStyle, Layer};
-use opencaddocument::{Document, Dwg, Dxf, EntityType, Format, Ifcx, LineWeight, Vector3};
+use opencaddocument::{Document, Dwg, Dxf, EntityType, Format, Ifcx, LineWeight, Vector2, Vector3};
 
 /// Millimetres per metre.
 const MM: f64 = 1000.0;
 /// The dimension style of the drawing's dimensions.
 const STYLE: &str = "O3V";
+/// The layer of the fills, apart from the lines: a reader that wants lines alone puts it off.
+const FILL: &str = "O3V-Fill";
 /// `INSUNITS` of millimetres.
 const MILLIMETRES: i16 = 4;
 
@@ -32,6 +35,27 @@ fn layer_of(pen: Pen, width: f64) -> String {
     }
 }
 
+/// The fills of a drawing as solid hatches, in the order they are drawn in. White on the bare
+/// paper shows nothing, and is a white block on the dark ground a CAD program has: white counts
+/// from the first area of a colour on, where it may lie over it.
+fn fills(d: &Drawing2d) -> Vec<Hatch> {
+    d.polygons
+        .iter()
+        .skip_while(|area| area.color == [255; 3])
+        .filter(|area| area.points.len() > 2)
+        .map(|area| {
+            let mut hatch = Hatch::solid();
+            hatch.common.layer = FILL.into();
+            let [r, g, b] = area.color;
+            hatch.common.color = opencaddocument::Color::from_rgb(r, g, b);
+            let mut edge = BoundaryPath::external();
+            edge.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(area.points.iter().map(|q| Vector2::new(q[0] * MM, q[1] * MM)).collect(), true)));
+            hatch.add_path(edge);
+            hatch
+        })
+        .collect()
+}
+
 /// The drawing in the shared CAD model.
 pub fn cad_document(d: &Drawing2d) -> Document {
     let mut doc = Document::new();
@@ -48,6 +72,15 @@ pub fn cad_document(d: &Drawing2d) -> Document {
             layer.line_weight = LineWeight::Value((width * 100.0).round() as i16);
             let _ = doc.layers.add(layer);
         }
+    }
+    let fills = fills(d);
+    if !fills.is_empty() {
+        let mut layer = Layer::new(FILL);
+        layer.handle = doc.allocate_handle();
+        let _ = doc.layers.add(layer);
+    }
+    for hatch in fills {
+        let _ = doc.add_entity(EntityType::Hatch(Box::new(hatch)));
     }
     // Use native CAD dimension entities and retain the view's paper style.
     let unit = MM / d.paper_per_unit();
@@ -162,7 +195,7 @@ pub fn ifccad(d: &Drawing2d) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawing2d::{Align, Dim2d, Line2d, Pen, Space, Text2d};
+    use crate::drawing2d::{Align, Dim2d, Line2d, Pen, Polygon2d, Space, Text2d};
     use opencaddocument::{EntityType, Format, LineWeight};
 
     /// Two cut walls of 8 m and 5 m, a line beyond, a text and an 8 m dimension, at 1:100.
@@ -218,6 +251,31 @@ mod tests {
             assert_eq!(layer.line_weight, LineWeight::Value(50), "{}", format.name());
             assert!(read.entities().any(|e| matches!(e, EntityType::Dimension(_))), "{}", format.name());
         }
+    }
+
+    #[test]
+    fn the_fills_are_solid_hatches_under_the_lines_on_a_layer_of_their_own() {
+        let area = |x: f64, color| Polygon2d { points: vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 0.2], [x, 0.2]], color };
+        let d = Drawing2d { polygons: vec![area(0.0, [255; 3]), area(2.0, [230, 190, 155]), area(4.0, [255; 3])], ..drawing() };
+        for (bytes, format) in [(dwg(&d).unwrap(), &opencaddocument::Dwg as &dyn Format), (dxf(&d).unwrap(), &opencaddocument::Dxf)] {
+            let (read, _) = format.read(&bytes).unwrap();
+            let kinds: Vec<(bool, f64)> = read
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Hatch(h) => {
+                        assert!(h.is_solid && h.common.layer == FILL, "{}", format.name());
+                        let BoundaryEdge::Polyline(edge) = &h.paths[0].edges[0] else { panic!("a polyline") };
+                        Some((true, edge.vertices.iter().map(|v| v.x).fold(f64::MAX, f64::min)))
+                    }
+                    EntityType::Line(_) => Some((false, 0.0)),
+                    _ => None,
+                })
+                .collect();
+            // the white on bare paper is left out, the white over a colour is there
+            assert_eq!(kinds[..3], [(true, 2000.0), (true, 4000.0), (false, 0.0)], "{}", format.name());
+        }
+        // without fills there is no layer for them
+        assert!(cad_document(&drawing()).layers.get(FILL).is_none());
     }
 
     #[test]

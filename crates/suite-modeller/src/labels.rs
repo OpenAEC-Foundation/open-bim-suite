@@ -130,6 +130,8 @@ fn said_of(element: &Element, field: LabelField, from: Said, marks: &std::collec
         LabelField::Code => prop(crate::export::ifc::NLSFB),
         LabelField::Material => prop("Material"),
         LabelField::Property(name) => prop(&name),
+        // (its own, else that of what its type is made of)
+        LabelField::Grade => crate::grade_of(element, crate::linear_type_of(element, from.library), from.library),
         LabelField::Reinforcement => reinforcement(element, marks.get(&element.id).copied()),
         field => field_value(element, field, levels, grid),
     }
@@ -346,9 +348,11 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         }
         _ => {}
     }
-    if let Some(grade) = &element.grade {
-        props.push(("Grade".into(), grade.clone()));
+    let linear = crate::linear_type_of(element, library);
+    if let Some(grade) = crate::grade_of(element, linear, library) {
+        props.push(("Grade".into(), grade));
     }
+    props.extend(crate::delivery_of(element, linear, library).into_iter().map(|(key, value)| (key.to_string(), value)));
     if let Some(name) = element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name) {
         props.push(("Level".into(), name.clone()));
     }

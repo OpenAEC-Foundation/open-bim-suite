@@ -23,6 +23,8 @@ pub struct LibrariesView {
     pub page: Page,
     /// The 3D view shows its thing with its layers pulled apart.
     pub apart: bool,
+    /// The item the picked one of the project is compared with, by its key.
+    pub beside: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,8 @@ pub enum LibrariesMessage {
     Apart(bool),
     /// Put this text on the clipboard: the IFCX code of a thing.
     Copy(String),
+    /// Compare the picked item of the project with this one of its kind, or with none.
+    Beside(Option<String>),
 }
 
 /// Where library content comes from.
@@ -333,7 +337,8 @@ pub enum LibraryMessage {
     /// Give the selected modelled systems this system type (its id).
     AssignSystem(String),
     Import,
-    /// Add the types of the INB template to the project's library.
+    /// Add the types of the Dutch library to the project's: those of the INB template, the
+    /// materials beside them and the usual layered build-ups.
     AddInb,
     /// The name and bytes of the library file picked.
     Imported(Option<(String, Vec<u8>)>),
@@ -343,6 +348,10 @@ pub enum LibraryMessage {
     ExportPart(Part),
     /// The file written, or why not; `None` when the dialog was cancelled.
     Exported(Option<Result<String, String>>),
+    /// Save the prices of the project's library as a catalogue of articles for an estimate.
+    ExportPrices,
+    /// What was written, or why not; `None` when the dialog was cancelled.
+    PricesExported(Option<Result<String, String>>),
 }
 
 /// One item of the project's library, by its key, that is given back alone.
@@ -878,6 +887,49 @@ pub struct ConnectionView {
     pub find: String,
 }
 
+/// Where the types last given to a join are kept on this machine: beside the preferences.
+#[cfg(not(target_arch = "wasm32"))]
+fn recent_file() -> Option<std::path::PathBuf> {
+    // a test starts as a first run: it does not take over what the person did on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("connections-used.txt"))
+}
+
+/// The keys in a file of the last used types: one a line, five at most, each once.
+pub fn recent_in(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in text.lines().map(str::trim).filter(|key| !key.is_empty()) {
+        if keys.len() < 5 && !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// The types last given to a join on this machine, the latest first.
+pub fn kept_recent() -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(text) = recent_file().and_then(|file| std::fs::read_to_string(file).ok()) {
+        return recent_in(&text);
+    }
+    Vec::new()
+}
+
+/// Keeps the types last given to a join on this machine. That it cannot is no matter to the
+/// join that was given its type: the next start lists none.
+pub fn keep_recent(recent: &[String]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(file) = recent_file() {
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::write(file, recent.join("\n"));
+    }
+    let _ = recent;
+}
+
 #[derive(Debug, Clone)]
 pub enum ConnectionMessage {
     /// Show this type of the source shown.
@@ -943,6 +995,8 @@ pub enum ServiceMessage {
     Take(Shelf, String),
     /// Take this cover type of another library into the project's.
     TakeCover(Shelf, String),
+    /// Make the elements of the picked type as the type is now.
+    Follow,
     /// A copy of the picked type of the project, under a key of its own.
     Copy,
     /// Remove the picked type from the project's library.
@@ -1189,6 +1243,8 @@ pub struct HouseView {
     /// What the last `brand.yaml` did: how many things were taken from one, or where one was
     /// saved.
     pub brand: Option<String>,
+    /// The house style file last saved or opened, by its name.
+    pub file: Option<String>,
 }
 
 /// Where the house styles kept on this machine are: beside the preferences.
@@ -1249,6 +1305,8 @@ pub enum HouseMessage {
     Sheet(String),
     Typed(Typed, String, Lang),
     Terminator(Terminator),
+    /// The drawings of the project write their dimensions as the house style says.
+    UseDimensions,
     /// The hatch standard the office hatches by (its key); none: the library's own choice.
     HatchStandard(Option<String>),
     /// Pick a picture for the logo.
@@ -1265,6 +1323,18 @@ pub enum HouseMessage {
     SaveBrand,
     /// The name of the file it was saved as, or why not; none: nothing was picked.
     BrandSaved(Option<Result<String, String>>),
+    /// Save the whole house style as a file of its own (IFCX), to take to another project.
+    SaveFile,
+    /// The name of the file it was saved as, or why not; none: nothing was picked.
+    FileSaved(Option<Result<String, String>>),
+    /// Pick a file with a house style in it, for the project to take over whole.
+    OpenFile,
+    /// The name and the bytes of the file picked; none: nothing was picked.
+    FileRead(Option<(String, Vec<u8>)>),
+    /// A sheet format more: a copy of the one the sample shows.
+    AddSheet,
+    /// Removes the sheet format the sample shows.
+    RemoveSheet,
 }
 
 /// A field of the house style that is typed.
@@ -1291,6 +1361,37 @@ pub enum Typed {
     Gap,
     Overshoot,
     BlockWidth,
+    /// The name of the sheet format the sample shows, and its sizes.
+    SheetKey,
+    SheetWidth,
+    SheetHeight,
+    /// A margin of it: left, top, right or bottom.
+    SheetMargin(usize),
+}
+}
+
+pub mod prices {
+use super::materials::Price;
+use bim_library::cost::Unit;
+
+/// The price of the type picked in the project as it is being typed, and why it is not taken.
+#[derive(Debug, Clone, Default)]
+pub struct PriceView {
+    /// The type (the path of its node), the fields, the unit and whether it was checked.
+    pub draft: Option<(String, [String; 11], Unit, bool)>,
+    pub refused: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PriceMessage {
+    /// Typed as a part of the price, or as where it is from.
+    Typed(Price, String),
+    /// The unit it is per.
+    Unit(Unit),
+    /// Whether it was checked against its source.
+    Verified(bool),
+    /// Take the price away.
+    Remove,
 }
 }
 

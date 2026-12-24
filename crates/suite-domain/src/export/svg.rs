@@ -119,6 +119,15 @@ pub fn png(d: &Drawing2d, dpi: f64) -> Result<Vec<u8>, String> {
     if d.texts.iter().any(|t| t.italic && t.family.as_deref() == Some("Segoe UI")) {
         if let Some(font) = crate::typeface::segoe_ui_of(false, true) { fonts.load_font_data(font.to_vec()); }
     }
+    // the other typefaces the texts name, as installed
+    let mut loaded: Vec<(&str, bool, bool)> = Vec::new();
+    for t in &d.texts {
+        let Some(family) = t.family.as_deref().filter(|f| ![crate::typeface::SWISS_CONDENSED, crate::typeface::ARIAL_NARROW, "Segoe UI"].contains(f)) else { continue };
+        if !loaded.contains(&(family, t.bold, t.italic)) {
+            loaded.push((family, t.bold, t.italic));
+            if let Some((font, _)) = crate::typeface::installed_file(family, t.bold, t.italic) { fonts.load_font_data(font.to_vec()); }
+        }
+    }
     let options = usvg::Options { fontdb: Arc::new(fonts), ..usvg::Options::default() };
     let tree = usvg::Tree::from_str(&svg(d), &options).map_err(|e| format!("Cannot draw the drawing: {e}"))?;
     let (w, h) = page_mm(d);

@@ -39,6 +39,8 @@ pub enum Typing {
     BuildUpRating(String),
     /// The price typed for a material (its key).
     MaterialPrice(String),
+    /// The price typed for a type (the path of its node).
+    TypePrice(String),
     /// The physics typed for a material (its key).
     MaterialProperty(String),
     /// A field of a view template (its key).
@@ -107,6 +109,15 @@ fn one_keystroke(before: &str, now: &str) -> bool {
 }
 
 impl App {
+    /// The path of the node of the type picked in the project: what a price is typed for.
+    pub fn priced_type(&self) -> Option<String> {
+        use bim_library::ifcx::{buildup_path, linear_type_path, system_type_path};
+        let buildup = self.buildup_view.picked.as_deref().filter(|id| self.library.buildup(id).is_some()).map(buildup_path);
+        let linear = || self.profile_view.picked.as_deref().filter(|id| self.library.linear_type(id).is_some()).map(linear_type_path);
+        let system = || self.system_view.picked.as_deref().filter(|id| self.library.system_type(id).is_some()).map(system_type_path);
+        buildup.or_else(linear).or_else(system)
+    }
+
     /// The field `message` types into, when it is one that takes every keystroke.
     pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
@@ -116,6 +127,7 @@ impl App {
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
+            Message::Price(crate::app::kinds::library::prices::PriceMessage::Typed(..)) => Some(Typing::TypePrice(self.priced_type()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),

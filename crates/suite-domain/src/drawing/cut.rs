@@ -862,6 +862,88 @@ pub fn cut_along(model: &Model, shown: Shown, plane: crate::document::CutPlane) 
     beyond_plane(model, shown, move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32), plane.depth)
 }
 
+/// The most lines the hatches of the faces of one drawing take: a pattern over a whole town would
+/// only turn it grey.
+const MOST_FACE_LINES: usize = 200_000;
+/// The width of those lines on paper (millimetres): the thinnest a drawing has.
+const FACE_LINE: f32 = 0.13;
+/// How far the lines of a face stand before it (metres), so the face does not cover them.
+const BEFORE_FACE: f32 = 0.005;
+
+/// The hatches of the faces an upright section or an elevation along `plane` sees at 1 : `scale`:
+/// the joints of brickwork, the boards of a cladding, on every face beyond the cut whose material
+/// has a hatch for it, left out where something nearer covers them. A drawing of what is only
+/// faintly shown has none on it.
+pub fn face_hatches(model: &Model, shown: Shown, plane: crate::document::CutPlane, scale: f64) -> Vec<Inked> {
+    let materials = &model.project.part_materials;
+    let face = |k: usize| materials.get(k)?.face.as_ref().filter(|f| f.drawn_at(scale)).map(|f| &f.pattern);
+    if plane.level.is_some() || !(0..materials.len()).any(|k| face(k).is_some()) {
+        return Vec::new();
+    }
+    let map = move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32);
+    let depth = plane.depth as f32;
+    let by_name: HashMap<&str, usize> = materials.iter().enumerate().rev().map(|(k, m)| (m.name.as_str(), k)).collect();
+    // an element of one material names it in its properties
+    let mut of_element: HashMap<u64, Option<usize>> = HashMap::new();
+    let mut named = |id: u64| *of_element.entry(id).or_insert_with(|| model.element_props(id).iter().find(|(k, _)| k == "Material").and_then(|(_, v)| by_name.get(v.as_str()).copied()));
+    let mut beyond = Vec::new();
+    // the corners of the faces that take each hatch
+    let mut taken: std::collections::BTreeMap<usize, Vec<f32>> = std::collections::BTreeMap::new();
+    for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
+        let corner = |k: u32| layer.positions.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
+        for (k, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
+            let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
+            let seen = [a, b, c].map(map);
+            let (near, far) = (seen[0][2].min(seen[1][2]).min(seen[2][2]), seen[0][2].max(seen[1][2]).max(seen[2][2]));
+            if far <= 0.0 || near >= depth {
+                continue;
+            }
+            beyond.push(seen);
+            // a face seen edge on would show its hatch as one line
+            let (u, v) = (glam::Vec3::from(sub(seen[1], seen[0])), glam::Vec3::from(sub(seen[2], seen[0])));
+            let n = u.cross(v);
+            if n.z.abs() <= SIDE * n.length() || shown.faint.is_some_and(|faint| faint(i, t[0])) {
+                continue;
+            }
+            let of = model.project.part_at(i, k).map(|part| part as usize).or_else(|| named(layer.element_at(k)?));
+            if let Some(material) = of.filter(|k| face(*k).is_some()) {
+                taken.entry(material).or_default().extend([a, b, c].into_iter().flatten());
+            }
+        }
+    }
+    let mut left = MOST_FACE_LINES;
+    let mut out: Vec<Inked> = Vec::new();
+    for (material, positions) in taken {
+        let Some(pattern) = face(material) else { continue };
+        let corners: Vec<u32> = (0..positions.len() as u32 / 3).collect();
+        let (lines, _) = crate::surface_pattern::lines(&positions, &corners, pattern, left);
+        left -= lines.len().min(left);
+        // what lies before the cut is gone, and what lies too far is not looked at
+        let edges: Vec<[[f32; 3]; 2]> = lines.into_iter().filter_map(|l| between_depths(l.map(map), 0.0, depth)).map(|l| l.map(|p| [p[0], p[1], p[2] - BEFORE_FACE])).collect();
+        let lines = visible(&beyond, &edges);
+        if !lines.is_empty() {
+            out.push(Inked { ink: Ink { color: Some(pattern.line), width: Some(FACE_LINE) }, cut: false, lines });
+        }
+    }
+    out
+}
+
+/// The part of a line (u, v, depth) from depth `low` to `high`.
+fn between_depths([a, b]: [[f32; 3]; 2], low: f32, high: f32) -> Option<[[f32; 3]; 2]> {
+    let run = b[2] - a[2];
+    let (mut from, mut to) = (0.0f32, 1.0f32);
+    if run.abs() < 1e-9 {
+        if a[2] < low || a[2] > high {
+            return None;
+        }
+    } else {
+        let (p, q) = ((low - a[2]) / run, (high - a[2]) / run);
+        (from, to) = (p.min(q).max(0.0), p.max(q).min(1.0));
+    }
+    let at = |t: f32| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+    (from < to).then(|| [at(from), at(to)])
+}
+
 /// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for
 /// its u and v): the outlines and creases of what is shown, seen from a corner and from above
 /// along the way to the left of `from` → `to`, left out where something nearer covers them.
@@ -1945,6 +2027,30 @@ mod tests {
         assert!(section.fills.iter().any(|f| f.layer == 1));
         assert_eq!(section.fills.first().map(|f| f.layer), Some(0), "the earth is drawn first, behind the wall");
         assert!(section_at(&model, Shown::all(), [0.0, -1.0], [10.0, -1.0], 20.0).fills.is_empty());
+    }
+
+    #[test]
+    fn an_elevation_draws_the_hatch_of_the_faces_it_sees_from_its_scale_on() {
+        use crate::hatching::{FacePattern, PartMaterial};
+        use crate::surface_pattern::{PatternGrid, SurfacePattern};
+        // a wall 4 m wide and 3 m high of a material with courses of 0.5 m, and a box of another
+        // material before its left half
+        let mut wall = block("IfcWall", [0.0, 2.0, 0.0], [4.0, 2.3, 3.0]);
+        (wall.elements, wall.props) = (vec![(1, 0, 36)], vec![(1, r#"{"Name":"W","Material":"brickwork"}"#.into())]);
+        let mut model = Model::new(PathBuf::from("house.ifcx"), "IFCX", vec![wall, block("Box", [0.0, 0.0, 0.0], [2.0, 1.0, 3.0])]);
+        let courses = SurfacePattern { line: [10, 20, 30], grids: vec![PatternGrid { offset: 0.5, ..PatternGrid::default() }] };
+        model.project.part_materials = vec![PartMaterial { name: "brickwork".into(), kind: bim_library::HatchKind::Brick, pattern: None, face: Some(FacePattern { pattern: courses, from: 50.0 }) }];
+        let plane = |y: f64| crate::document::CutPlane { from: [-1.0, y], to: [9.0, y], depth: 20.0, level: None };
+        let seen = |layers: &[bool], scale: f64, y: f64| face_hatches(&model, Shown::layers(layers), plane(y), scale);
+        let length = |all: &[Inked]| all.iter().flat_map(|i| &i.lines).map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
+        // five courses over the wall alone; half of each where the box stands before it
+        let alone = seen(&[true, false], 50.0, -1.0);
+        assert!((length(&alone) - 20.0).abs() < 0.3, "{}", length(&alone));
+        assert_eq!((alone.len(), alone[0].cut, alone[0].ink.color), (1, false, Some([10, 20, 30])));
+        let behind = seen(&[true, true], 50.0, -1.0);
+        assert!((length(&behind) - 10.0).abs() < 0.3 && behind[0].lines.iter().flatten().all(|p| p[0] >= 2.9), "{}", length(&behind));
+        // a smaller drawing has none, and one that looks the other way sees no wall
+        assert!(seen(&[true, false], 100.0, -1.0).is_empty() && seen(&[true, false], 50.0, 5.0).is_empty());
     }
 
     #[test]

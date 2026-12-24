@@ -176,7 +176,7 @@ pub mod ext {
         pub use crate::remote::RemoteExt;
     }
     pub mod library {
-        pub use crate::app::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
+        pub use crate::app::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, PricesExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
     }
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub use pointcloud::*;

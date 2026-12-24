@@ -921,7 +921,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             "IFCELEMENTASSEMBLY" => format!("{head},.FACTORY.,.{}.)", who.predefined),
             _ => format!("{head},.{}.)", who.predefined),
         })?;
-        property_set(&mut f, &ids, &key, &model.format, &props, element)?;
+        // what IFC has a property set of its own for goes there, the rest in the model's
+        let (common, props_own) = common_properties(who.class, &props);
+        common_set(&mut f, &ids, &key, who.class, &common, element)?;
+        property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
         if let Key::Element(id) = product.key {
             written.insert(id, (element, storey, body_bounds(&body, scale)));
         }
@@ -1194,6 +1197,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             refs(elements)
         ))?;
     }
+    material_properties(&mut f, model, &material_ids, x3)?;
     for (name, representations) in &by_layer {
         f.add(format!("IFCPRESENTATIONLAYERASSIGNMENT({},$,{},$)", text(name), refs(representations)))?;
     }
@@ -1218,6 +1222,154 @@ fn curve_style(f: &mut Step<impl Write>, c: [u8; 4]) -> io::Result<u64> {
     let colour = f.add(format!("IFCCOLOURRGB($,{},{},{})", ratio(c[0]), ratio(c[1]), ratio(c[2])))?;
     let name = format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
     f.add(format!("IFCCURVESTYLE({},$,$,#{colour},$)", text(&name)))
+}
+
+/// The property set IFC has for what elements of `class` have in common, and which of the
+/// properties a delivery asks for it holds.
+fn common_set_of(class: &str) -> Option<(&'static str, &'static [&'static str])> {
+    const ALL: &[&str] = &["IsExternal", "LoadBearing", "FireRating"];
+    const CLOSING: &[&str] = &["IsExternal", "FireRating"];
+    Some(match class {
+        "IFCWALL" => ("Pset_WallCommon", ALL),
+        "IFCSLAB" => ("Pset_SlabCommon", ALL),
+        "IFCBEAM" => ("Pset_BeamCommon", ALL),
+        "IFCCOLUMN" => ("Pset_ColumnCommon", ALL),
+        "IFCMEMBER" => ("Pset_MemberCommon", ALL),
+        "IFCPLATE" => ("Pset_PlateCommon", ALL),
+        "IFCCOVERING" => ("Pset_CoveringCommon", CLOSING),
+        "IFCDOOR" => ("Pset_DoorCommon", CLOSING),
+        "IFCWINDOW" => ("Pset_WindowCommon", CLOSING),
+        "IFCCURTAINWALL" => ("Pset_CurtainWallCommon", CLOSING),
+        "IFCSTAIR" => ("Pset_StairCommon", CLOSING),
+        "IFCRAILING" => ("Pset_RailingCommon", &["IsExternal"]),
+        _ => return None,
+    })
+}
+
+/// Of the properties of an element of `class`: those of the property set IFC has for the class,
+/// each with its value as STEP writes it, and the others. A yes or no that is written otherwise
+/// stays with the others, as the text it is.
+fn common_properties(class: &str, props: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let names = common_set_of(class).map_or(&[][..], |(_, names)| names);
+    let (mut common, mut own) = (Vec::new(), Vec::new());
+    for (k, v) in props {
+        let value = match k.as_str() {
+            _ if !names.contains(&k.as_str()) => None,
+            "FireRating" => Some(v.trim()).filter(|v| !v.is_empty() && v.chars().count() <= 255).map(|v| format!("IFCLABEL({})", text(v))),
+            _ if v.trim().eq_ignore_ascii_case("true") => Some("IFCBOOLEAN(.T.)".to_string()),
+            _ if v.trim().eq_ignore_ascii_case("false") => Some("IFCBOOLEAN(.F.)".to_string()),
+            _ => None,
+        };
+        match value {
+            Some(value) => common.push((k.clone(), value)),
+            None => own.push((k.clone(), v.clone())),
+        }
+    }
+    (common, own)
+}
+
+/// The property set IFC has for the class of an element, with `values` as STEP writes them (none
+/// when there are no values).
+fn common_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, class: &str, values: &[(String, String)], object: u64) -> io::Result<()> {
+    let Some((name, _)) = common_set_of(class).filter(|_| !values.is_empty()) else { return Ok(()) };
+    let mut refs_of = Vec::new();
+    for (k, value) in values {
+        refs_of.push(f.add(format!("IFCPROPERTYSINGLEVALUE({},$,{value},$)", text(k)))?);
+    }
+    let set = f.add(format!("IFCPROPERTYSET({},$,{},$,{})", text(&ids.get(&format!("common/{key}"))), text(name), refs(&refs_of)))?;
+    f.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{object}),#{set})", text(&ids.get(&format!("defines/common/{key}")))))?;
+    Ok(())
+}
+
+/// The units the values of a strength class are in, each written when it is first asked for: a
+/// file in millimetres has its lengths in those, and a stress is in pascals all the same.
+#[derive(Default)]
+struct ClassUnits {
+    pressure: Option<u64>,
+    elasticity: Option<u64>,
+    density: Option<u64>,
+}
+
+impl ClassUnits {
+    /// The entity of the unit of the values of IFC type `measure`.
+    fn of(&mut self, measure: &str, f: &mut Step<impl Write>, x3: bool) -> io::Result<u64> {
+        // (IFC 4x3 gives a derived unit a name after its type)
+        let end = if x3 { ",$,$)" } else { ",$)" };
+        let derived = |f: &mut Step<_>, first: &str, power: i32, kind: &str| -> io::Result<u64> {
+            let first = f.add(first)?;
+            let first = f.add(format!("IFCDERIVEDUNITELEMENT(#{first},1)"))?;
+            let metre = f.add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)")?;
+            let per = f.add(format!("IFCDERIVEDUNITELEMENT(#{metre},{power})"))?;
+            f.add(format!("IFCDERIVEDUNIT((#{first},#{per}),.{kind}.{end}"))
+        };
+        let slot = match measure {
+            "IFCMASSDENSITYMEASURE" => &mut self.density,
+            "IFCMODULUSOFELASTICITYMEASURE" => &mut self.elasticity,
+            _ => &mut self.pressure,
+        };
+        if let Some(unit) = *slot {
+            return Ok(unit);
+        }
+        let unit = match measure {
+            "IFCMASSDENSITYMEASURE" => derived(f, "IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.)", -3, "MASSDENSITYUNIT")?,
+            "IFCMODULUSOFELASTICITYMEASURE" => derived(f, "IFCSIUNIT(*,.FORCEUNIT.,$,.NEWTON.)", -2, "MODULUSOFELASTICITYUNIT")?,
+            _ => f.add("IFCSIUNIT(*,.PRESSUREUNIT.,$,.PASCAL.)")?,
+        };
+        *slot = Some(unit);
+        Ok(unit)
+    }
+}
+
+/// Writes what the project's library says of the materials that were written (`written`: their
+/// entities by name): the strength class a material names, with the standard its values come
+/// from, and those values in the property sets IFC has for a material.
+fn material_properties(f: &mut Step<impl Write>, model: &Model, written: &HashMap<String, u64>, x3: bool) -> io::Result<()> {
+    use bim_library::class::STRENGTH_CLASS;
+    let mut units = ClassUnits::default();
+    let mut done: HashSet<&str> = HashSet::new();
+    for node in &model.project.types {
+        let attributes = &node["attributes"];
+        let class = &attributes[STRENGTH_CLASS];
+        let (Some(name), Some(class_name)) = (attributes["bsi::ifc::prop::Name"].as_str(), class["name"].as_str()) else { continue };
+        let Some(&material) = written.get(name) else { continue };
+        if !done.insert(name) {
+            continue;
+        }
+        let family = class["family"].as_str().unwrap_or_default();
+        // a yield stress of steel, of its bars and bolts too, stands in the set of steel; the
+        // strengths of what IFC has no set for stand with the class itself
+        let strengths = match family {
+            "concrete" => "Pset_MaterialConcrete",
+            "steel" | "reinforcement" | "prestressing" | "bolt" => "Pset_MaterialSteel",
+            _ => "Strength class",
+        };
+        let mut sets: Vec<(&str, Vec<u64>)> = Vec::new();
+        let mut put = |set: &'static str, property: u64| match sets.iter_mut().find(|(name, _)| *name == set) {
+            Some((_, list)) => list.push(property),
+            None => sets.push((set, vec![property])),
+        };
+        put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('StrengthClass',$,IFCLABEL({}),$)", text(class_name)))?);
+        if let Some(standard) = class["source"]["standard"].as_str() {
+            let of = class["source"]["year"].as_u64().map_or(standard.to_string(), |year| format!("{standard}:{year}"));
+            put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Standard',$,IFCLABEL({}),$)", text(&of)))?);
+        }
+        for (property, measure, set) in [
+            ("MassDensity", "IFCMASSDENSITYMEASURE", "Pset_MaterialCommon"),
+            ("YoungModulus", "IFCMODULUSOFELASTICITYMEASURE", "Pset_MaterialMechanical"),
+            ("ShearModulus", "IFCMODULUSOFELASTICITYMEASURE", "Pset_MaterialMechanical"),
+            ("CompressiveStrength", "IFCPRESSUREMEASURE", strengths),
+            ("YieldStress", "IFCPRESSUREMEASURE", strengths),
+            ("UltimateStress", "IFCPRESSUREMEASURE", strengths),
+        ] {
+            let Some(value) = attributes[format!("bsi::ifc::prop::{property}").as_str()].as_f64() else { continue };
+            let unit = units.of(measure, f, x3)?;
+            put(set, f.add(format!("IFCPROPERTYSINGLEVALUE('{property}',$,{measure}({}),#{unit})", real(value)))?);
+        }
+        for (set, properties) in &sets {
+            f.add(format!("IFCMATERIALPROPERTIES({},$,{},#{material})", text(set), refs(properties)))?;
+        }
+    }
+    Ok(())
 }
 
 /// A property set of text values for one object (none when there are no values).
@@ -1671,6 +1823,47 @@ mod tests {
         assert!(!beam.contains("0jkHcwGzv0G8EA3Z1pFnsL") && beam.ends_with(",'5726',.BEAM.);"), "{beam}");
         assert_eq!(s.matches("=IFCBUILDINGSTOREY(").count(), 2);
         assert_eq!(own_global_id(&[("IFC GlobalId".into(), "not a guid".into())]), None);
+    }
+
+    #[test]
+    fn what_ifc_has_a_common_property_set_for_is_written_there() {
+        let props = |list: &[(&str, &str)]| list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let given = props(&[("Name", "W1"), ("IsExternal", "True"), ("LoadBearing", "partly"), ("FireRating", "REI 60")]);
+        let (common, own) = common_properties("IFCWALL", &given);
+        assert_eq!(common, props(&[("IsExternal", "IFCBOOLEAN(.T.)"), ("FireRating", "IFCLABEL('REI 60')")]));
+        assert_eq!(own, props(&[("Name", "W1"), ("LoadBearing", "partly")]), "no yes or no stays the text it is");
+        // a door does not bear in IFC's set; a class without such a set keeps all with the model's own
+        assert_eq!(common_properties("IFCDOOR", &props(&[("LoadBearing", "true")])).0, Vec::new());
+        assert_eq!(common_properties("IFCBUILDINGELEMENTPROXY", &given), (vec![], given.clone()));
+    }
+
+    #[test]
+    fn a_material_has_its_strength_class_in_the_property_sets_of_ifc() {
+        let library = bim_library::ocondat::library();
+        let concrete = library.material("concrete-c20-25").expect("the material");
+        let mut model = tekla_model();
+        // both parts are of it: its properties are written once
+        let named = concrete.name(bim_library::Lang::En).to_string();
+        for (_, props) in &mut model.layers[0].props {
+            *props = props.replace("S355J2", &named);
+        }
+        model.project.types = bim_library::ifcx::nodes(&library);
+        for (s, end) in [(ifc(&model), ",$)"), (ifc4x3(&model), ",$,$)")] {
+            let entity = |part: &str| s.lines().filter(|l| l.contains(part)).collect::<Vec<_>>();
+            let material = entity("=IFCMATERIAL(")[0].split('=').next().unwrap().to_string();
+            let sets = entity("=IFCMATERIALPROPERTIES(");
+            assert!(sets.iter().all(|l| l.ends_with(&format!(",{material});"))), "{sets:?}");
+            for name in ["Strength class", "Pset_MaterialCommon", "Pset_MaterialMechanical", "Pset_MaterialConcrete"] {
+                assert_eq!(sets.iter().filter(|l| l.contains(&format!("('{name}',"))).count(), 1, "{name}");
+            }
+            assert_eq!(entity("'StrengthClass',$,IFCLABEL('C20/25'),$)").len(), 1);
+            // in pascals and kilograms per cubic metre, whatever the file has its lengths in
+            assert!(entity("'CompressiveStrength',$,IFCPRESSUREMEASURE(20000000.),#").len() == 1 && entity("'MassDensity',$,IFCMASSDENSITYMEASURE(2400.),#").len() == 1);
+            assert!(entity("=IFCSIUNIT(*,.PRESSUREUNIT.,$,.PASCAL.)").len() == 1);
+            assert!(entity("=IFCDERIVEDUNIT(").iter().all(|l| l.ends_with(&format!("UNIT.{end};"))));
+        }
+        // a material of no strength class has none
+        assert!(!ifc(&tekla_model()).contains("IFCMATERIALPROPERTIES"));
     }
 
     #[test]

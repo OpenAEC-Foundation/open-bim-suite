@@ -8724,6 +8724,32 @@ pub mod type_follow {
     }
 
     #[test]
+    fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs_own_sets() {
+        let mut app = project();
+        let id = "wall.cavity-pir-360";
+        let a = app.add_element("Wall", None, wall(&app, 0.0, id)).unwrap();
+        let shown = |app: &App| app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+        let said = |app: &App, key: &str| shown(app).element_props(a.0).into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        // an external wall by its code; a fire rating nobody filled in is not made up
+        assert_eq!((said(&app, "IsExternal").as_deref(), said(&app, "FireRating")), (Some("true"), None));
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(id.into())));
+        let _ = app.update(Message::BuildUp(BuildUpMessage::FireRating("60".into())));
+        assert_eq!(said(&app, "FireRating").as_deref(), Some("60"));
+        // the strength classes of its layers, each once
+        let layer = app.library.buildup(id).unwrap().layers[0].material.clone();
+        app.library.materials.iter_mut().find(|m| m.key == layer).unwrap().grade = Some("C20/25".into());
+        app.show_modelled();
+        assert_eq!(said(&app, "Grade").map(|g| g.matches("C20/25").count()), Some(1));
+        let mut out = Vec::new();
+        crate::export::ifc::write(&shown(&app), &app.document, "delivery.ifc", &mut out).unwrap();
+        let step = String::from_utf8(out).unwrap();
+        for line in ["'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
+            assert!(step.contains(line), "{line}");
+        }
+        assert_eq!(step.matches("'IsExternal'").count(), 1, "not twice");
+    }
+
+    #[test]
     fn systems_follow_their_type() {
         let mut app = project();
         let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };

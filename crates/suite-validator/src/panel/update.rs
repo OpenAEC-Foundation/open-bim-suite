@@ -1123,7 +1123,6 @@ pub impl App {
                     Event::HouseLogoOff => self.collab.house.logo = None,
                     _ => {}
                 }
-                crate::export::report::set_house(self.collab.house.clone());
                 if let (Some(file), Ok(bytes)) = (house_file(), serde_json::to_vec_pretty(&self.collab.house)) {
                     let _ = file.parent().map(std::fs::create_dir_all);
                     let _ = std::fs::write(file, bytes);

@@ -408,6 +408,19 @@ pub mod connections {
             let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &butt));
             assert!(picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_err());
         }
+        // looking at a type, copying one and taking one leave the last used and the words typed
+        let key = "steel.end-plate.m20-2x2";
+        app.connection_update(ConnectionMessage::Copy);
+        app.connection_update(ConnectionMessage::Remove);
+        app.connection_update(ConnectionMessage::Pick(key.into()));
+        assert_eq!((app.connection_view.recent.len(), app.connection_view.find.as_str()), (2, "fin"));
+        // the tiles of the family stand in the same order, with the same marks
+        {
+            let mut tiles = crate::app::test_ui_of(iced::Size::new(900.0, 4000.0), iced::widget::Column::with_children(app.connection_tiles(p, l, &app.library, Family::Steel)).into());
+            assert!(tiles.find(format!("★ {}", name(key))).is_ok() && tiles.find(format!("↺ {}", name("steel.butt"))).is_ok());
+        }
+        // what the machine keeps of them: a key a line, each once, five at most
+        assert_eq!(crate::app::kinds::library::connections::recent_in("a\n\n b \na\nc\nd\ne\nf\n"), ["a", "b", "c", "d", "e"]);
         // no longer a favourite; a type removed leaves the last used as they were
         app.connection_update(ConnectionMessage::Favourite);
         assert!(!app.library.connection_type("steel.end-plate.m20-2x2").unwrap().favourite);
@@ -700,6 +713,34 @@ pub mod house {
     }
 
     #[test]
+    fn the_drawings_write_their_dimensions_as_the_house_style_says() {
+        use crate::document::Tick;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.keep_model_history();
+        let look = |app: &App| {
+            let s = app.document.dimension_style(0);
+            (s.tick, s.tick_size, s.size, s.gap, s.extension)
+        };
+        let start = look(&app);
+        // a change in the house style changes that on the drawings, and nothing else
+        let _ = app.update(Message::House(HouseMessage::Typed(Typed::TextHeight, "3,5".into(), Lang::En)));
+        assert_eq!(look(&app), (start.0, start.1, 0.0035, start.3, start.4));
+        let _ = app.update(Message::House(HouseMessage::Terminator(Terminator::Arrow)));
+        assert_eq!((look(&app).0, look(&app).1), (Tick::Arrow, app.house.dimensions.terminator_size / 1000.0));
+        // one step takes both back
+        let _ = app.update(Message::Undo);
+        assert_eq!((look(&app).0, app.house.dimensions.terminator), (start.0, Terminator::Tick));
+        // the button gives the drawings all of it; then there is nothing left to give
+        let shown = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.house_pane(app.theme.palette(), Language::English)).find("Use on the drawings").is_ok();
+        assert!(shown(&app));
+        let _ = app.update(Message::House(HouseMessage::UseDimensions));
+        let d = app.house.dimensions.clone();
+        assert_eq!(look(&app), (Tick::Slash, d.terminator_size / 2000.0, 0.0035, d.gap / 1000.0, d.overshoot / 1000.0));
+        assert!(!shown(&app));
+    }
+
+    #[test]
     fn the_house_style_names_the_hatch_standard_and_the_project_hatches_by_it() {
         let mut app = App::default();
         let chosen = |app: &App| app.library.hatch_standard().map(|s| s.key.clone());
@@ -813,6 +854,57 @@ pub mod house {
         assert_eq!((app.house.colours.len(), app.house_view.colour.as_deref()), (colours + 1, Some("own-1")));
         let _ = app.house_update(HouseMessage::RemoveColour);
         assert_eq!((app.house.colours.len(), app.house_view.colour.clone()), (colours, None));
+    }
+
+    #[test]
+    fn a_house_style_goes_to_another_project_as_a_file_of_its_own() {
+        let mut app = App::default();
+        let _ = app.house_update(HouseMessage::Typed(Typed::Name, "Office".into(), Lang::En));
+        let _ = app.house_update(HouseMessage::Colour("primary".into()));
+        let _ = app.house_update(HouseMessage::Typed(Typed::Hex, "#a0522d".into(), Lang::En));
+        let bytes = house_bytes(&app.house, "Office.ifcx");
+        let mut other = App::default();
+        let _ = other.house_update(HouseMessage::FileRead(Some(("Office.ifcx".into(), bytes))));
+        assert_eq!((&other.house, other.house_view.file.as_deref(), other.house_view.refused.clone()), (&app.house, Some("Office.ifcx"), None));
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 3000.0), other.house_pane(other.theme.palette(), Language::English));
+        assert!(pane.find("Save the house style…").is_ok() && pane.find("Open a house style…").is_ok() && pane.find("Office.ifcx").is_ok());
+        drop(pane);
+        // a file without one changes nothing and says so; no file picked says nothing
+        for bytes in [b"no json".to_vec(), br#"{"data": []}"#.to_vec()] {
+            let _ = other.house_update(HouseMessage::FileRead(Some(("x.ifcx".into(), bytes))));
+            assert!(other.house_view.refused.is_some() && other.house_view.file.is_none() && other.house == app.house);
+        }
+        let _ = other.house_update(HouseMessage::FileSaved(Some(Ok("Copy.ifcx".into()))));
+        let _ = other.house_update(HouseMessage::FileRead(None));
+        assert_eq!((other.house_view.file.as_deref(), other.house_view.refused.clone()), (Some("Copy.ifcx"), None));
+    }
+
+    #[test]
+    fn a_house_style_has_sheet_formats_of_its_own_that_a_sheet_can_have() {
+        let mut app = App::default();
+        let formats = app.house.sheets.len();
+        let _ = app.house_update(HouseMessage::Sheet("A3".into()));
+        let _ = app.house_update(HouseMessage::AddSheet);
+        assert_eq!((app.house.sheets.len(), app.house_view.sheet.as_deref()), (formats + 1, Some("A3-2")));
+        for (field, typed) in [(Typed::SheetKey, "Strip"), (Typed::SheetWidth, "900"), (Typed::SheetMargin(0), "15")] {
+            let _ = app.house_update(HouseMessage::Typed(field, typed.into(), Lang::En));
+        }
+        assert_eq!(app.house.sheet("Strip").map(|s| (s.width, s.height, s.margins[0])), Some((900.0, 297.0, 15.0)));
+        // a sheet can be on it; the usual papers stay
+        let papers = app.sheet_papers();
+        assert!(papers.contains(&("Strip".to_string(), [0.9, 0.297])) && papers.iter().any(|p| p.0 == "A1"));
+        // one its title block does not fit on is refused, as is a name another format has
+        for (field, typed) in [(Typed::SheetWidth, "100"), (Typed::SheetKey, "A1")] {
+            let _ = app.house_update(HouseMessage::Typed(field, typed.into(), Lang::En));
+            assert!(app.house_view.refused.is_some() && app.house.sheet("Strip").is_some_and(|s| s.width == 900.0), "{typed}");
+        }
+        let _ = app.house_update(HouseMessage::RemoveSheet);
+        assert_eq!(app.house.sheets.len(), formats);
+        // the last one stays
+        for _ in 0..formats + 1 {
+            let _ = app.house_update(HouseMessage::RemoveSheet);
+        }
+        assert_eq!(app.house.sheets.len(), 1);
     }
 
     #[test]
@@ -988,6 +1080,67 @@ pub mod materials {
         // another material shows its own fields
         let _ = app.material_update(MaterialMessage::Pick("steel".into()));
         assert_eq!(app.material_view.maker, None);
+    }
+
+    #[test]
+    fn an_item_is_compared_with_another_of_its_kind_in_its_pane() {
+        use suite_library::{compare::CompareExt, materials::MaterialMessage, LibrariesMessage};
+        let mut app = App::default();
+        assert!(app.compared().is_none(), "nothing is picked");
+        let (a, b) = (app.library.materials[0].key.clone(), app.library.materials[1].key.clone());
+        let _ = app.material_update(MaterialMessage::Pick(a.clone()));
+        assert_eq!(app.compared(), Some((bim_library::compare::Kind::Material, a.clone())));
+        let _ = app.libraries_update(LibrariesMessage::Beside(Some(b.clone())));
+        assert_eq!(app.libraries.beside.as_deref(), Some(b.as_str()));
+        let name = app.library.material(&b).unwrap().name(Lang::En).to_string();
+        let rows = app.library.compare(bim_library::compare::Kind::Material, &a, &b, Lang::En);
+        assert!(rows.iter().any(|r| !r.same() && r.values[1].as_deref() == Some(name.as_str())));
+        // drawn, with and without the other item
+        let _ = app.compare_pane(app.theme.palette(), openaec_ui::Language::English);
+        let _ = app.libraries_update(LibrariesMessage::Beside(None));
+        let _ = app.compare_pane(app.theme.palette(), openaec_ui::Language::Dutch);
+        assert!(app.libraries.beside.is_none());
+    }
+
+    #[test]
+    fn a_type_has_a_price_of_its_own_and_the_prices_go_to_an_estimate() {
+        use crate::app::Message;
+        use suite_library::{buildups::BuildUpMessage, profiles::ProfileMessage};
+        use suite_library::prices::{catalogue_bytes, PriceMessage, PricesExt};
+        use bim_library::cost::Unit;
+        let mut app = App::default();
+        let wall = app.library.buildups[0].id.clone();
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(wall.clone())));
+        let item = bim_library::ifcx::buildup_path(&wall);
+        assert_eq!(app.priced_type().as_deref(), Some(item.as_str()));
+        assert!(catalogue_bytes(&app.library, "2026-12-24").is_none(), "no price is made up");
+        for (field, typed) in [(Price::Material, "48"), (Price::Labour, "31,5")] {
+            let _ = app.update(Message::Price(PriceMessage::Typed(field, typed.into())));
+        }
+        assert!(app.library.cost(&item).is_none() && app.price_view.refused.is_some(), "not without a source and a date");
+        for (field, typed) in [(Price::Source, "an offer"), (Price::Date, "2026-03-12")] {
+            let _ = app.update(Message::Price(PriceMessage::Typed(field, typed.into())));
+        }
+        assert_eq!(app.library.cost(&item).map(|(c, o)| (c.unit, c.unit_price(), o.source.clone())), Some((Unit::SquareMetre, 79.5, "an offer".to_string())));
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.price_pane(app.theme.palette(), Language::English));
+            assert!(pane.find("79.50 EUR/m²").is_ok() && pane.find("Remove the price").is_ok() && pane.find("Save all prices for an estimate…").is_ok());
+        }
+        // the catalogue has an article for each part of the price
+        let (bytes, taken, left) = catalogue_bytes(&app.library, "2026-12-24").unwrap();
+        let catalogue: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!((catalogue["resources"].as_array().map(Vec::len), catalogue["version"].as_str(), taken, left), (Some(2), Some("2026-12-24"), 1, 0));
+        // a linear type is priced per metre, and what was typed for the wall is not its price
+        let beam = app.library.linear_types[0].id.clone();
+        let _ = app.update(Message::Profile(ProfileMessage::Pick(beam.clone())));
+        let line = bim_library::ifcx::linear_type_path(&beam);
+        assert_eq!((app.priced_type().as_deref(), app.typed_price(&line).1, app.typed_price(&line).0[Price::Material.at()].as_str()), (Some(line.as_str()), Unit::Metre, ""));
+        // taken away in one step, and that step taken back
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(wall)));
+        let _ = app.update(Message::Price(PriceMessage::Remove));
+        assert!(app.library.cost(&item).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.library.cost(&item).map(|(c, _)| c.unit_price()), Some(79.5));
     }
 
     #[test]
@@ -2619,14 +2772,14 @@ pub mod library {
         assert_eq!((app.libraries.source, app.libraries.country), (Source::Country, Country::Germany));
         let germany = app.library_tree();
         assert_eq!((categories(&germany, Heading::Hatches), categories(&germany, Heading::Linear)), (vec![Category::Hatches], vec![Category::Steel]));
-        assert_eq!((app.category(), app.shown_hatches().1), (Category::Hatches, "DIN 1356"));
+        assert_eq!((app.category(), app.shown_hatches(bim_library::Lang::En).1), (Category::Hatches, "DIN 1356"));
         let _ = app.libraries_update(LibrariesMessage::Country(Country::Netherlands));
         let netherlands = app.library_tree();
         assert_eq!(categories(&netherlands, Heading::Standard), [Category::Kinds, Category::Scales, Category::LinePatterns, Category::Pens, Category::LineStyles, Category::TextStyles]);
         assert_eq!(categories(&netherlands, Heading::Hatches), [Category::HatchSet(HatchSet::Nen47), Category::HatchSet(HatchSet::OpenAec), Category::Hatches]);
         assert!(netherlands.iter().all(|(_, list)| list.iter().all(|(category, count)| *count > 0 || category.of_standard())), "only what the template has: {netherlands:?}");
         assert!(categories(&netherlands, Heading::Planar).contains(&Category::Planar(Role::Wall)) && categories(&netherlands, Heading::Systems).is_empty());
-        assert_eq!((app.category(), app.shown_hatches().1), (Category::Kinds, "NEN 47"));
+        assert_eq!((app.category(), app.shown_hatches(bim_library::Lang::En).1), (Category::Kinds, "NEN 47"));
         // a company: its house style; the project: its own library and its standard
         let _ = app.libraries_update(LibrariesMessage::Source(Source::Company));
         assert_eq!(app.library_tree(), [(Heading::House, vec![(Category::Colours, 6), (Category::Fonts, 2), (Category::Sheets, 5)])]);
@@ -2636,6 +2789,21 @@ pub mod library {
         assert_eq!(project[0].1, [(Category::Materials, 2)]);
         assert_eq!(categories(&project, Heading::Standard).first(), Some(&Category::Kinds));
         assert_eq!(categories(&project, Heading::Hatches), [Category::HatchSet(HatchSet::Nen47), Category::HatchSet(HatchSet::OpenAec), Category::Hatches]);
+    }
+
+    #[test]
+    fn the_projects_hatches_are_those_of_the_standard_it_chose() {
+        use bim_library::HatchKind;
+        let mut app = App::default();
+        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
+        let shown = |app: &App| (app.shown_hatches(bim_library::Lang::En).1.to_string(), app.chosen_hatch(HatchKind::Brick).map(|h| h.set));
+        // the signs on a colour a project starts with, then the black ones
+        assert_eq!(shown(&app), ("NEN 47 in colour".to_string(), Some(HatchSet::OpenAec)));
+        assert!(app.library.choose_hatch_standard("nen47"));
+        assert_eq!(shown(&app), ("NEN 47".to_string(), Some(HatchSet::Nen47)));
+        // another source keeps the standard it has
+        let _ = app.libraries_update(LibrariesMessage::Country(Country::Germany));
+        assert_eq!(shown(&app), ("DIN 1356".to_string(), None));
     }
 
     #[test]

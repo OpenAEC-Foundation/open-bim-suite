@@ -258,6 +258,16 @@ impl Library {
     }
 }
 
+/// The currency most of the prices of `library` are in (the first by name of as many); none when
+/// it has no price.
+pub fn main_currency(library: &Library) -> Option<String> {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for cost in library.aspects.iter().filter_map(|a| Cost::of(a).ok()) {
+        *counts.entry(cost.currency).or_default() += 1;
+    }
+    counts.into_iter().rev().max_by_key(|(_, count)| *count).map(|(currency, _)| currency)
+}
+
 /// The costs of a library as a catalogue of articles Open Calc Studio reads: one article per
 /// part of a price, with the id of the item's node and the part's resource type. Costs in
 /// another currency than `currency` are left out, as Open Calc Studio refuses them.
@@ -384,6 +394,34 @@ mod tests {
         let kg = resources.iter().find(|r| r["unit"] == "kg").unwrap();
         assert_eq!((kg["defaultUnitPrice"].as_f64(), kg["referenceUnitPrice"].is_null(), kg["resourceType"].as_str(), kg.get("region")), (Some(1.4), true, Some("materiaal"), None));
     }
+
+    #[test]
+    fn a_price_comes_along_in_a_merge_and_goes_to_no_other_type() {
+        let mut other = Library::starter();
+        let own = other.buildups[0].clone();
+        // the same id is another wall there
+        let mut wall = own.clone();
+        wall.name = Some("Priced wall".into());
+        wall.layers[0].thickness += 0.013;
+        other.buildups.retain(|b| b.id != own.id);
+        other.add_buildup(wall.clone()).unwrap();
+        let path = crate::ifcx::buildup_path(&own.id);
+        other.set_cost(&path, &super::tests::wall(), origin()).unwrap();
+        let mut library = Library::starter();
+        assert!(library.merge(&other) > 0);
+        assert_eq!(library.cost(&path), None, "the wall that had the id keeps no price of another");
+        let taken = library.matching_named(&wall).expect("the wall is taken over").id.clone();
+        assert_ne!(taken, own.id);
+        assert_eq!(library.cost(&crate::ifcx::buildup_path(&taken)).map(|(c, _)| c), Some(super::tests::wall()));
+        // one the library has under another id gets the price it lacks, and keeps the one it has
+        let mut dearer = other.clone();
+        dearer.set_cost(&path, &Cost { material: 90.0, ..super::tests::wall() }, origin()).unwrap();
+        library.merge(&dearer);
+        assert_eq!(library.cost(&crate::ifcx::buildup_path(&taken)).map(|(c, _)| c.material), Some(48.0));
+        // the currency of a catalogue: the one most prices are in
+        assert_eq!((main_currency(&library).as_deref(), main_currency(&Library::starter())), (Some("EUR"), None));
+    }
+
     #[test]
     fn a_build_up_costs_what_its_layers_cost() {
         let mut library = Library::starter();

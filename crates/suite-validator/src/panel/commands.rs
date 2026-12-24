@@ -95,7 +95,7 @@ pub impl App {
                 Some("pdf") => {
                     let scope = crate::reports::Scope::All;
                     let blocks = self.report_blocks(scope, l, &HashMap::new(), &HashMap::new());
-                    crate::export::report::report_pdf(&self.report_cover(scope, l, None), &self.report_title(scope, l), &self.report_date(), &blocks)
+                    crate::export::report::report_pdf(&self.report_house(), &self.report_cover(scope, l, None), &self.report_title(scope, l), &self.report_date(), &blocks)
                 }
                 _ => return Err("the report is .html, .json, .csv, .xlsx or .pdf".into()),
             };
