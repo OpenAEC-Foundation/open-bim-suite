@@ -44,8 +44,18 @@ pub struct Quantities {
 
 /// The quantities of `model`.
 pub fn quantities(model: &bim_core::Model) -> Quantities {
-    let (walls, slabs) = model.volumes();
+    counted(model, model.volumes())
+}
+
+fn counted(model: &bim_core::Model, (walls, slabs): (f64, f64)) -> Quantities {
     Quantities { elements: model.iter().filter(|e| !matches!(e.shape, Shape::Connection(_))).count(), walls, slabs }
+}
+
+/// The quantities of `model`, whose elements show as `kept` has them: added up, no body is made
+/// for it. The window asks this while it draws.
+pub fn quantities_shown(model: &bim_core::Model, kept: &crate::Kept) -> Quantities {
+    let known = |e: &bim_core::Element| kept.shown.get(&e.id).map(|s| s.as_ref().and_then(|s| s.first()).map_or(0.0, |s| s.volume));
+    counted(model, model.volumes_of(known).unwrap_or_else(|| model.volumes()))
 }
 
 /// A refusal of the options, in the interface language.
@@ -693,7 +703,7 @@ pub impl App {
         let new_variant = text_input(l.text("Nieuwe variant", "New variant"), &ui.new_variant).on_input(move |t| send(OptionsMessage::NewVariantName(t))).on_submit(send(OptionsMessage::AddVariant)).size(12).padding([2, 6]);
         rows = rows.push(new_variant).push(press(l.text("Variant van het getoonde toevoegen", "Add variant of what is shown").into(), OptionsMessage::AddVariant));
         // what the variant shown holds
-        let q = quantities(&self.modeller.model);
+        let q = quantities_shown(&self.modeller.model, &self.modeller.kept);
         rows = rows.push(prop_row(p, l.text("Elementen", "Elements").into(), q.elements.to_string()))
             .push(prop_row(p, l.text("Wanden (m³)", "Walls (m³)").into(), format!("{:.2}", q.walls)))
             .push(prop_row(p, l.text("Vloeren (m³)", "Slabs (m³)").into(), format!("{:.2}", q.slabs)));
@@ -804,7 +814,7 @@ pub impl App {
             return Err(r.reason().into());
         }
         let o = &self.modeller.options;
-        let q = quantities(&self.modeller.model);
+        let q = quantities_shown(&self.modeller.model, &self.modeller.kept);
         Ok(json!({
             "options": o.options.iter().map(|x| json!({ "id": x.id, "name": x.name, "group": x.group, "elements": x.elements.iter().map(|e| e.0).collect::<Vec<_>>(), "takes_away": x.removes.iter().map(|e| e.0).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "variants": o.variants.iter().map(|v| json!({ "name": v.name, "options": v.options })).collect::<Vec<_>>(),

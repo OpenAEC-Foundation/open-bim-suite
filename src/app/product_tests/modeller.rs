@@ -13406,6 +13406,32 @@ pub mod options_loose_ends {
         app
     }
 
+    #[test]
+    fn the_quantities_in_the_pane_are_added_up_from_the_bodies_already_made() {
+        use suite_modeller::options::quantities_shown;
+        let mut app = house();
+        let same = |app: &App, what: &str| {
+            let (model, kept) = (&app.modeller.model, &app.modeller.kept);
+            let known = model.volumes_of(|e| kept.shown.get(&e.id).map(|_| 0.0));
+            assert!(known.is_some(), "{what}: the body of every wall and slab is there");
+            let (shown, made) = (quantities_shown(model, kept), quantities(model));
+            assert_eq!(shown.elements, made.elements, "{what}");
+            assert!((shown.walls - made.walls).abs() < 1e-6 && (shown.slabs - made.slabs).abs() < 1e-6, "{what}: {shown:?}, not {made:?}");
+            shown
+        };
+        let base = same(&app, "the base");
+        assert!(base.walls > 1.0 && base.slabs > 1.0);
+        let variant = app.modeller.options.variants.last().expect("a variant").name.clone();
+        send(&mut app, OptionsMessage::Activate(Some(variant)));
+        assert_ne!(same(&app, "a variant"), base);
+        // a wall more, that crosses another
+        let level = app.document.levels().first().map(|l| l.path.clone());
+        let shape = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(1.0, -1.0), end: DVec2::new(1.0, 2.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let before = same(&app, "before the wall");
+        app.add_element("Wall", level, shape).unwrap();
+        assert!(same(&app, "a wall more").walls > before.walls);
+    }
+
     /// The elements (without joins) of the model shown.
     fn bodies(app: &App) -> BTreeSet<ElementId> {
         app.modeller.model.iter().filter(|e| !matches!(e.shape, Shape::Connection(_))).map(|e| e.id).collect()

@@ -25,6 +25,8 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
 - **Connections** are picked from pictures of what is made; JT gives the last one again, and one
   step gives it to every meeting alike.
 - Large models: a change costs what it touches, not what the model holds.
+- Opening a large project and changing it no longer stop the window while the volumes of the walls
+  and floors are worked out.
 - Turning, moving and zooming in 3D draw only what shows: bars in closed concrete and what lies
   behind something else are left out. A building with all its reinforcement turns some six times as
   fast.

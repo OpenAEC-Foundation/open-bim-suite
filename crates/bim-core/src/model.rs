@@ -186,6 +186,26 @@ fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>
     a.is_none() || b.is_none() || a == b
 }
 
+/// What the volume of an element counts as in [`Model::volumes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Volumed {
+    Wall,
+    Slab,
+}
+
+impl Volumed {
+    /// `None` for an element whose volume is not counted.
+    pub fn of(element: &Element) -> Option<Self> {
+        match &element.shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(Self::Wall),
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => Some(Self::Slab),
+            // (a floor laid of slabs)
+            Shape::System(s) if s.lies() => Some(Self::Slab),
+            _ => None,
+        }
+    }
+}
+
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
         Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), systems: Vec::new(), index: Kept::default() }
@@ -789,23 +809,27 @@ impl Model {
         self.evaluate_element(self.get(id).ok_or(Refusal::Missing)?)
     }
 
-    /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Worked
-    /// out once after every change of the elements: a pane may ask for it all the time.
+    /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Makes the
+    /// body of every one of them, once after every change of the elements: seconds for a large
+    /// model. Who has those bodies already adds up theirs (see [`Self::volumes_of`]).
     pub fn volumes(&self) -> (f64, f64) {
         *self.index().volumes.get_or_init(|| {
-            let (mut walls, mut slabs) = (0.0, 0.0);
-            for e in self.iter() {
-                let sum = match &e.shape {
-                    Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => &mut walls,
-                    Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => &mut slabs,
-                    // (a floor laid of slabs)
-                    Shape::System(s) if s.lies() => &mut slabs,
-                    _ => continue,
-                };
-                *sum += self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum());
-            }
-            (walls, slabs)
+            self.volumes_of(|e| Some(self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum()))).unwrap_or_default()
         })
+    }
+
+    /// [`Self::volumes`], with the volume of each wall and slab as `known`; `None` when that of
+    /// one of them is not.
+    pub fn volumes_of(&self, known: impl Fn(&Element) -> Option<f64>) -> Option<(f64, f64)> {
+        let (mut walls, mut slabs) = (0.0, 0.0);
+        for e in self.iter() {
+            match Volumed::of(e) {
+                Some(Volumed::Wall) => walls += known(e)?,
+                Some(Volumed::Slab) => slabs += known(e)?,
+                None => {}
+            }
+        }
+        Some((walls, slabs))
     }
 
     /// The solids of `element` where it is: made as it is defined, and tilted when it is.

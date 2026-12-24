@@ -744,6 +744,9 @@ pub struct Shown {
     /// The rows of its bars in the bar schedule.
     pub rows: Vec<bim_core::reinforcement::BarRow>,
     pub props: String,
+    /// The volume of the whole element (m³), told by its first piece: of a wall and a slab only
+    /// (see `bim_core::model::Volumed`).
+    pub volume: f64,
 }
 
 /// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
