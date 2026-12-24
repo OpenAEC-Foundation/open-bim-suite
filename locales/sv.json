@@ -3871,6 +3871,12 @@
     "Pools": "Pölar",
     "Where does rain run?": "Vart rinner regnet?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Bara marken räknas: inget sipprar bort och det finns inga brunnar eller avlopp. Pölar från 5 cm djup.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Visar var regnet rinner över den inlästa terrängen och var pölar blir kvar."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Visar var regnet rinner över den inlästa terrängen och var pölar blir kvar.",
+    "Landing": "Vilplan",
+    "Riser": "Steghöjd",
+    "2 × riser + going": "2 × steghöjd + stegdjup",
+    "Bbl, existing building": "Bbl, befintlig byggnad",
+    "Meets the least sizes of an existing building": "Uppfyller minsta måtten för en befintlig byggnad",
+    "A new building asks more. Headroom and handrail are not checked.": "En ny byggnad kräver mer. Fri höjd och ledstång kontrolleras inte."
   }
 }

@@ -6074,6 +6074,16 @@ pub mod sketch {
         let scene = app.model.as_ref().unwrap();
         let going: Vec<String> = scene.elements_with("Risers", "16").iter().flat_map(|e| scene.element_props(*e)).filter(|(k, _)| k == "Going" || k == "Riser height").map(|(_, v)| v).collect();
         assert_eq!(going, ["200 mm", "187.5 mm"]);
+        // the extension for the Netherlands holds it to the limits of the building decree
+        let says = |app: &App, words: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 2400.0)).find(words).is_ok();
+        let least = "Meets the least sizes of an existing building";
+        app.modeller.netherlands = false;
+        assert!(!says(&app, least));
+        app.modeller.netherlands = true;
+        assert!(says(&app, least));
+        // ten steps of 300 mm are too high
+        let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Risers, "10".into()));
+        assert!(!says(&app, least) && says(&app, "Riser 300 mm: at most 220 mm"));
     }
 
     #[test]

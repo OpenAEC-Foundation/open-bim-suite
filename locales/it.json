@@ -3871,6 +3871,12 @@
     "Pools": "Pozze",
     "Where does rain run?": "Dove scorre la pioggia?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Conta solo il terreno: nulla si infiltra e non ci sono caditoie né fognature. Pozze da 5 cm di profondità.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Mostra dove scorre la pioggia sul terreno caricato e dove restano pozze."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Mostra dove scorre la pioggia sul terreno caricato e dove restano pozze.",
+    "Landing": "Pianerottolo",
+    "Riser": "Alzata",
+    "2 × riser + going": "2 × alzata + pedata",
+    "Bbl, existing building": "Bbl, edificio esistente",
+    "Meets the least sizes of an existing building": "Rispetta le misure minime di un edificio esistente",
+    "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuovo richiede di più. Altezza libera e corrimano non sono verificati."
   }
 }

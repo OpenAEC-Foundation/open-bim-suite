@@ -66,6 +66,7 @@ pub mod type_select;
 pub mod sample_building;
 pub use type_select::TypeSelectExt;
 pub mod dutch_cover;
+pub mod dutch_stair;
 mod embedded;
 pub mod element_props;
 pub use dutch_cover::DutchCoverExt;

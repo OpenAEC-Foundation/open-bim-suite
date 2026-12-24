@@ -3871,6 +3871,12 @@
     "Pools": "Zastoiska",
     "Where does rain run?": "Dokąd spływa deszcz?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Liczy się tylko teren: nic nie wsiąka i nie ma wpustów ani kanalizacji. Zastoiska od 5 cm głębokości.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Pokazuje, dokąd spływa deszcz po wczytanym terenie i gdzie zostają zastoiska."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Pokazuje, dokąd spływa deszcz po wczytanym terenie i gdzie zostają zastoiska.",
+    "Landing": "Spocznik",
+    "Riser": "Wysokość stopnia",
+    "2 × riser + going": "2 × wysokość + szerokość stopnia",
+    "Bbl, existing building": "Bbl, budynek istniejący",
+    "Meets the least sizes of an existing building": "Spełnia minimalne wymiary dla budynku istniejącego",
+    "A new building asks more. Headroom and handrail are not checked.": "Nowy budynek wymaga więcej. Wysokość w świetle i poręcz nie są sprawdzane."
   }
 }

@@ -966,6 +966,42 @@ pub fn stair_railing(base: f64, height: f64, risers: usize, shape: &StairShape) 
     Ok(solids)
 }
 
+/// The sizes a stair is judged by (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StairSizes {
+    /// How high every step is.
+    pub riser: f64,
+    /// The shallowest tread, on the line in the middle of the stair.
+    pub tread: f64,
+    /// None for a stair in an outline, which has no one width.
+    pub width: Option<f64>,
+    /// The size of its landings, both ways, where it has any.
+    pub landing: Option<f64>,
+}
+
+/// The sizes of a stair `height` high of `risers` steps.
+pub fn stair_sizes(height: f64, risers: usize, shape: &StairShape) -> Result<StairSizes, Refusal> {
+    let steps = stair_steps(risers, shape)?;
+    let riser = height / risers as f64;
+    let sizes = |tread, width, landing| StairSizes { riser, tread, width, landing };
+    Ok(match shape {
+        StairShape::Run { path, width, winders } => {
+            // a tread's front runs from corner 0 to 1 (see `stair_steps`)
+            let straight = steps.iter().filter(|(_, _, landing)| !landing).map(|(ring, ..)| ring[0].distance(ring[1])).fold(f64::INFINITY, f64::min);
+            let turns = || path.windows(3).map(|p| (p[1] - p[0]).angle_to(p[2] - p[1]).abs());
+            if *winders > 1 {
+                // round the inner corner, half the width out
+                let turned = turns().map(|turn| turn / *winders as f64 * width / 2.0).fold(f64::INFINITY, f64::min);
+                sizes(straight.min(turned), Some(*width), None)
+            } else {
+                sizes(straight, Some(*width), (path.len() > 2).then_some(*width))
+            }
+        }
+        StairShape::Spiral { centre, foot, width, turn } => sizes(turn.abs() * (centre.distance(*foot) - width / 2.0) / (risers - 1) as f64, Some(*width), None),
+        StairShape::Outline { foot, head, .. } => sizes(foot.distance(*head) / (risers - 1) as f64, None, None),
+    })
+}
+
 /// The fewest steps a stair has.
 pub const FEWEST_RISERS: usize = 2;
 
@@ -3180,6 +3216,10 @@ mod tests {
         for y in [3.0, -3.0] {
             let shape = |winders: usize| StairShape::Run { path: vec![DVec2::ZERO, DVec2::X * 3.0, DVec2::new(3.0, y)], width: 1.0, winders };
             let treads = stair_treads(16, &shape(3)).unwrap();
+            // the winders are shallower on the middle line than the treads of the flights
+            let (wound, landed) = (stair_sizes(3.0, 16, &shape(3)).unwrap(), stair_sizes(3.0, 16, &shape(0)).unwrap());
+            assert!(wound.landing.is_none() && landed.landing == landed.width && wound.width == landed.width);
+            assert!((wound.riser - 0.1875).abs() < 1e-12 && wound.tread <= landed.width.unwrap() / 2.0 * std::f64::consts::FRAC_PI_2 / 3.0 + 1e-9, "{wound:?}");
             assert_eq!(treads.iter().map(|t| t.1).collect::<Vec<_>>(), (1..=15).collect::<Vec<_>>());
             let inner = DVec2::new(2.5, 0.5 * y.signum());
             let (corner, straight): (Vec<_>, Vec<_>) = treads.iter().partition(|t| t.0.iter().any(|p| p.distance(inner) < 1e-9) && t.0.iter().all(|p| p.x > 2.5 - 1e-9 && p.y * y.signum() < 0.5 + 1e-9));

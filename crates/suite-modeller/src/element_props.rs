@@ -2176,6 +2176,9 @@ pub impl App {
                 }
             }
         }
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, risers, shape, .. }, .. }) = &shape {
+            rows = rows.push(crate::dutch_stair::DutchStairExt::dutch_stair_rows(self, *height, *risers, shape, p, l));
+        }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
         if matches!(&shape, Shape::Planar(_)) {
             rows = rows.push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));

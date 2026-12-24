@@ -3871,6 +3871,12 @@
     "Pools": "Su birikintileri",
     "Where does rain run?": "Yağmur nereye akar?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Yalnızca zemin sayılır: hiçbir şey sızmaz, ızgara veya kanalizasyon yoktur. 5 cm derinlikten itibaren birikintiler.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Yağmurun yüklü arazi üzerinde nereye aktığını ve nerede birikinti kaldığını gösterir."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Yağmurun yüklü arazi üzerinde nereye aktığını ve nerede birikinti kaldığını gösterir.",
+    "Landing": "Sahanlık",
+    "Riser": "Rıht",
+    "2 × riser + going": "2 × rıht + basamak",
+    "Bbl, existing building": "Bbl, mevcut bina",
+    "Meets the least sizes of an existing building": "Mevcut bir binanın en küçük ölçülerini karşılar",
+    "A new building asks more. Headroom and handrail are not checked.": "Yeni bina daha fazlasını ister. Baş yüksekliği ve korkuluk kontrol edilmez."
   }
 }

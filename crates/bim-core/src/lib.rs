@@ -66,7 +66,7 @@ pub use recess::Neck;
 pub use void::VoidForm;
 pub use datum::{Course, GridDef};
 pub use group::Group;
-pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, FloorLoad, FloorLoads, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PlanarForm, PointDef, Shape, SystemDef, Division};
+pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, FloorLoad, FloorLoads, OwnGrid, PointRole, Service, StairShape, StairSizes, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PlanarForm, PointDef, Shape, SystemDef, Division};
 pub use kind_data::{BarInfo, LinearData, PileInfo};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;

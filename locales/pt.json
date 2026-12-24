@@ -3871,6 +3871,12 @@
     "Pools": "Poças",
     "Where does rain run?": "Para onde corre a chuva?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Só conta o terreno: nada se infiltra e não há sarjetas nem esgotos. Poças a partir de 5 cm de profundidade.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Mostra por onde corre a chuva sobre o terreno carregado e onde ficam poças."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Mostra por onde corre a chuva sobre o terreno carregado e onde ficam poças.",
+    "Landing": "Patamar",
+    "Riser": "Espelho",
+    "2 × riser + going": "2 × espelho + cobertor",
+    "Bbl, existing building": "Bbl, edifício existente",
+    "Meets the least sizes of an existing building": "Cumpre as medidas mínimas de um edifício existente",
+    "A new building asks more. Headroom and handrail are not checked.": "Um edifício novo exige mais. A altura livre e o corrimão não são verificados."
   }
 }

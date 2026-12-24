@@ -3871,6 +3871,12 @@
     "Pools": "Flaques",
     "Where does rain run?": "Où s’écoule la pluie ?",
     "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Seul le terrain compte : rien ne s’infiltre et il n’y a ni avaloirs ni égouts. Flaques à partir de 5 cm de profondeur.",
-    "Shows where rain runs over the terrain loaded and where pools stay.": "Montre où la pluie s’écoule sur le terrain chargé et où des flaques subsistent."
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Montre où la pluie s’écoule sur le terrain chargé et où des flaques subsistent.",
+    "Landing": "Palier",
+    "Riser": "Contremarche",
+    "2 × riser + going": "2 × hauteur + giron",
+    "Bbl, existing building": "Bbl, bâtiment existant",
+    "Meets the least sizes of an existing building": "Respecte les dimensions minimales d’un bâtiment existant",
+    "A new building asks more. Headroom and handrail are not checked.": "Un bâtiment neuf exige davantage. L’échappée et la main courante ne sont pas vérifiées."
   }
 }
