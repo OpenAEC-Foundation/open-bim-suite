@@ -1313,6 +1313,8 @@ pub enum ProfileMessage {
     External(Option<bool>),
     /// Typed as its fire rating; empty for none.
     FireRating(String),
+    /// What a pile of it is drawn with on a pile plan; none: a mark by its size.
+    Symbol(Option<bim_library::PileSymbol>),
     Role(LinearRole),
     /// The material, by its key.
     Material(String),

@@ -637,6 +637,45 @@ impl LinearRole {
     }
 }
 
+/// What a pile plan and its legend mark the shaft of a pile with, so that they tell the types
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PileSymbol {
+    /// Two lines across the shaft.
+    Cross,
+    /// The same, with two opposite quarters filled.
+    Hourglass,
+    /// The shaft alone.
+    Open,
+    Solid,
+    /// One quarter filled.
+    Quarter,
+    /// One half filled.
+    Half,
+}
+
+impl PileSymbol {
+    pub const ALL: [Self; 6] = [Self::Cross, Self::Hourglass, Self::Open, Self::Solid, Self::Quarter, Self::Half];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::Cross => ["Kruis", "Cross", "Kreuz", "Croix"],
+            Self::Hourglass => ["Kruis, twee delen gevuld", "Cross, two parts filled", "Kreuz, zwei Teile gefüllt", "Croix, deux parties pleines"],
+            Self::Open => ["Open", "Open", "Offen", "Vide"],
+            Self::Solid => ["Gevuld", "Filled", "Gefüllt", "Plein"],
+            Self::Quarter => ["Kwart gevuld", "Quarter filled", "Viertel gefüllt", "Quart plein"],
+            Self::Half => ["Half gevuld", "Half filled", "Halb gefüllt", "Demi plein"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+}
+
 /// A linear type: a role, a material and a profile; a steel designation when it is a profile of
 /// the steel table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -658,17 +697,20 @@ pub struct LinearType {
     /// its role and its code.
     #[serde(default, skip_serializing_if = "crate::ils::Delivery::is_empty")]
     pub delivery: crate::ils::Delivery,
+    /// What a pile of it is drawn with on a pile plan and in its legend; none: a mark by its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<PileSymbol>,
 }
 
 impl LinearType {
     pub fn new(id: &str, role: LinearRole, material: &str, profile: ProfileShape) -> Self {
-        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default() }
+        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None }
     }
 
     /// A type of `role` of the steel profile `designation`, of steel.
     pub fn steel(id: &str, role: LinearRole, designation: &str) -> Option<Self> {
         let p = steel(designation)?;
-        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default() })
+        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None })
     }
 
     /// Checks it against `materials`: an id, a known material, a profile that checks.

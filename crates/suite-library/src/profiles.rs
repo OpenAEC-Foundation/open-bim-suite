@@ -22,7 +22,7 @@ use crate::theme::Palette;
 use crate::free_shape;
 use glam::DVec2;
 use bim_library::profile::{steel, steel_profiles};
-use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, ProfileShape, Series, SteelProfile};
+use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, PileSymbol, ProfileShape, Series, SteelProfile};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::action::button;
@@ -311,6 +311,7 @@ pub impl App {
             ProfileMessage::Bearing(bears) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.load_bearing = bears)),
             ProfileMessage::External(external) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.is_external = external)),
             ProfileMessage::FireRating(typed) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.fire_rating = Some(typed.trim().to_string()).filter(|rating| !rating.is_empty()))),
+            ProfileMessage::Symbol(symbol) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.symbol = symbol)),
             ProfileMessage::Named(name) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.name = (!name.trim().is_empty()).then_some(name))),
             ProfileMessage::Role(role) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.role = role).map(|()| {
                 // the page follows the type to its role, unless it shows the steel table
@@ -515,6 +516,15 @@ pub impl App {
             .push(stacked(p, role_name, a11y::named(role, Aria::ComboBox, role_name)))
             .push(stacked(p, material_name, a11y::named(material, Aria::ComboBox, material_name)))
             .push(stacked(p, profile_name, a11y::named(profile, Aria::ComboBox, profile_name)));
+        // what a pile plan draws a pile of it with
+        if t.role == LinearRole::Pile {
+            let name = l.text("Symbool op palenplan", "Symbol on a pile plan");
+            let by_size = Choice { key: String::new(), label: l.text("Volgens de maat", "By its size").into() };
+            let symbols: Vec<Choice> = std::iter::once(by_size).chain(PileSymbol::ALL.map(|s| Choice { key: s.label(Lang::En).into(), label: s.label(lang).into() })).collect();
+            let now = symbols.iter().find(|c| c.key == t.symbol.map_or("", |s| s.label(Lang::En))).cloned();
+            let list = pick_list(symbols, now, |c: Choice| ProfileMessage::Symbol(PileSymbol::ALL.into_iter().find(|s| s.label(Lang::En) == c.key))).text_size(12).padding([2, 6]).width(Fill);
+            fields = fields.push(stacked(p, name, a11y::named(list, Aria::ComboBox, name)));
+        }
         // the attributes of its definition, named as IFC names them
         for (k, (name, value)) in attributes.iter().copied().enumerate() {
             let now = match &view.draft {

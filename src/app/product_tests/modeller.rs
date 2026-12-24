@@ -9421,6 +9421,41 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_pile_plan_and_its_legend_show_the_symbol_of_the_pile_type() {
+        use crate::app::kinds::library::ProfileMessage;
+        use bim_library::PileSymbol;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (id, x) in [("pile.precast-320x320", 0.0), ("pile.in-situ-round-500", 3.0)] {
+            let _ = app.update(Message::Place(PlaceMessage::Kind(Some(id.into()))));
+            click(&mut app, x, 0.0);
+        }
+        app.set_model_tool(None);
+        let level = app.document.levels()[0].path.clone();
+        let legend = app.add_pile_legend(&level, "Legend").unwrap();
+        let fills = |app: &App| app.document.plan(&legend).unwrap().symbol_fills.len();
+        assert_eq!(fills(&app), 0, "each a cross by its size");
+        for (id, symbol) in [("pile.precast-320x320", PileSymbol::Solid), ("pile.in-situ-round-500", PileSymbol::Hourglass)] {
+            let _ = app.update(Message::Profile(ProfileMessage::Pick(id.into())));
+            let _ = app.update(Message::Profile(ProfileMessage::Symbol(Some(symbol))));
+        }
+        assert_eq!(fills(&app), 3, "one filled shaft and two quarters");
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), suite_library::profiles::ProfilesExt::profile_pane(&app, app.theme.palette(), Language::English));
+            assert!(pane.find("Symbol on a pile plan").is_ok());
+        }
+        // the legend names both types
+        let text: String = app.document.plan(&legend).unwrap().tags.iter().map(|n| n.text.clone() + "\n").collect();
+        assert!(text.contains("Precast concrete 320x320") && text.contains("Concrete, cast in situ round 500"), "{text}");
+        // kept with the type in the library's file
+        let file = bim_library::ifcx::file(&app.library, "a", "b", "2026-01-01T00:00:00Z");
+        assert_eq!(bim_library::ifcx::read(&file).unwrap().linear_type("pile.in-situ-round-500").unwrap().symbol, Some(PileSymbol::Hourglass));
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.library.linear_type("pile.in-situ-round-500").unwrap().symbol, fills(&app)), (None, 1), "one step");
+    }
+
+    #[test]
     fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         use bim_core::PointRole;

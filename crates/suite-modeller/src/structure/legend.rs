@@ -32,6 +32,8 @@ struct Row {
     shaft: String,
     symbol: HeadSymbol,
     mark: ShaftMark,
+    /// The mark is the symbol of the pile's type, not one by its size.
+    own: bool,
 }
 
 fn mm(metres: f64) -> i64 {
@@ -159,6 +161,7 @@ fn by_length<'a>(groups: &'a BTreeMap<Group, Row>, title: &str) -> (Table, Vec<(
 
 pub fn schedule_table(
     model: &Model,
+    library: &bim_library::Library,
     plan: &mut PlanView,
     house: &bim_library::house::HouseStyle,
     aliases: &[String],
@@ -180,7 +183,7 @@ pub fn schedule_table(
         *legend = json!({"source":"openaec::element", "groupBy":["type","profile","length","toe","head"], "symbolSource":"pile profile"});
     }
 
-    let marks = ShaftMarks::of(model);
+    let marks = ShaftMarks::of(model, library);
     let mut groups: BTreeMap<Group, Row> = BTreeMap::new();
     let mut ids = Vec::new();
     for e in model.iter().filter(|e| e.pile_number().is_some()) {
@@ -257,6 +260,7 @@ pub fn schedule_table(
                 shaft,
                 symbol,
                 mark: marks.mark(&member.profile),
+                own: marks.own(&member.profile).is_some(),
             })
             .count += 1;
         ids.push(e.id.0);
@@ -390,7 +394,7 @@ pub fn schedule_table(
         r.symbol.draw(
             centre,
             unit * 2.0 / r.symbol.radius,
-            office,
+            office && !r.own,
             r.mark,
             &mut lines,
             &mut plan.symbol_fills,

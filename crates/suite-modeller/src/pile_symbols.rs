@@ -3,6 +3,8 @@ use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use crate::model::ElementKey;
 use crate::units::UnitKey;
 use bim_core::{Model, Shape};
+use bim_library::{Library, LinearRole};
+pub(crate) use bim_library::PileSymbol as ShaftMark;
 use glam::DVec2;
 
 /// (A plan looking down shows the piles under its floor: not those whose heads are under
@@ -10,6 +12,7 @@ use glam::DVec2;
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     model: &Model,
+    library: &Library,
     plan: &mut PlanView,
     elevation: f64,
     below: f64,
@@ -21,7 +24,7 @@ pub fn draw(
     let up = plan.kind.looks_up();
     let cut = elevation + plan.cut;
     plan.corner_labels = up && office_style;
-    let sizes = ShaftMarks::of(model);
+    let marks = ShaftMarks::of(model, library);
     for e in model.iter() {
         let Some(number) = e.pile_number() else {
             continue;
@@ -55,7 +58,7 @@ pub fn draw(
         let add = |lines: &mut Vec<_>, a: DVec2, b: DVec2| lines.push([a.to_array(), b.to_array()]);
         let first = lines.len();
         if up {
-            symbol.draw(centre, 1.0, office_style, sizes.mark(&l.profile), lines, &mut plan.symbol_fills);
+            symbol.draw(centre, 1.0, office_style && marks.own(&l.profile).is_none(), marks.mark(&l.profile), lines, &mut plan.symbol_fills);
             if office_style { plan.office_symbol_lines = lines.len(); }
             plan.symbol_hits.push(crate::document::SymbolHit {
                 element: e.id.0, centre: centre.to_array(), radius, lines: first..lines.len(),
@@ -158,31 +161,51 @@ fn draw_zones(model: &Model, plan: &PlanView, source: u32, notes: &mut Vec<Note>
     }
 }
 
-/// What a square shaft is marked with, so that a plan tells its sizes apart.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ShaftMark {
-    Cross,
-    Hourglass,
-    Open,
-    Solid,
-    Quarter,
-    Half,
+/// What the piles of a model are marked with: the symbol their type has in the library, and for
+/// the others a mark by their size. Of the square shafts without a symbol one size is marked with
+/// a cross, of more each has a mark of its own, from slender to thick; no mark is given that a
+/// type in the model has for its symbol, as long as there are others.
+pub(crate) struct ShaftMarks {
+    sizes: Vec<[i64; 2]>,
+    /// The marks the sizes take in turn.
+    free: Vec<ShaftMark>,
+    /// The symbols of the types in the model, by the name their piles hold them by.
+    own: Vec<(String, ShaftMark)>,
 }
 
-/// The sizes of the square piles of a model, from slender to thick: one size is marked with a
-/// cross, of more each has a mark of its own.
-pub(crate) struct ShaftMarks(Vec<[i64; 2]>);
-
 impl ShaftMarks {
-    pub(crate) fn of(model: &Model) -> Self {
-        let mut sizes: Vec<_> = model
+    pub(crate) fn of(model: &Model, library: &Library) -> Self {
+        use ShaftMark as M;
+        let profiles: Vec<_> = model
             .iter()
             .filter(|e| e.pile_number().is_some())
-            .filter_map(|e| match &e.shape { Shape::Linear(l) => Self::size(&l.profile), _ => None })
+            .filter_map(|e| match &e.shape { Shape::Linear(l) => Some(&l.profile), _ => None })
             .collect();
+        let mut own: Vec<_> = library
+            .linear_names(LinearRole::Pile, bim_library::Lang::En)
+            .into_iter()
+            .filter_map(|(id, name)| Some((name, library.linear_type(id)?.symbol?)))
+            .collect();
+        own.retain(|(name, _)| profiles.iter().any(|p| Self::is(p, name)));
+        let mut sizes: Vec<_> = profiles.iter().filter(|p| !own.iter().any(|(name, _)| Self::is(p, name))).filter_map(|p| Self::size(p)).collect();
         sizes.sort_by_key(|s| (s[0] * s[1], *s));
         sizes.dedup();
-        Self(sizes)
+        let all = if sizes.len() > 1 { vec![M::Hourglass, M::Open, M::Solid, M::Quarter, M::Half] } else { vec![M::Cross, M::Hourglass, M::Open, M::Solid, M::Quarter, M::Half] };
+        let mut free: Vec<_> = all.iter().copied().filter(|m| own.iter().all(|(_, o)| o != m)).collect();
+        if free.is_empty() {
+            free = all;
+        }
+        Self { sizes, free, own }
+    }
+
+    /// Whether a pile of `profile` is of the type named `name`.
+    fn is(profile: &bim_core::ProfileDef, name: &str) -> bool {
+        matches!(profile, bim_core::ProfileDef::Catalogue { designation, .. } if designation == name)
+    }
+
+    /// The symbol the type of a pile of `profile` has, if it has one.
+    pub(crate) fn own(&self, profile: &bim_core::ProfileDef) -> Option<ShaftMark> {
+        self.own.iter().find(|(name, _)| Self::is(profile, name)).map(|(_, mark)| *mark)
     }
 
     fn size(profile: &bim_core::ProfileDef) -> Option<[i64; 2]> {
@@ -192,11 +215,10 @@ impl ShaftMarks {
     }
 
     pub(crate) fn mark(&self, profile: &bim_core::ProfileDef) -> ShaftMark {
-        use ShaftMark as M;
-        match Self::size(profile).and_then(|s| self.0.iter().position(|o| *o == s)) {
-            Some(k) if self.0.len() > 1 => [M::Hourglass, M::Open, M::Solid, M::Quarter, M::Half][k % 5],
-            _ => M::Cross,
-        }
+        self.own(profile).unwrap_or_else(|| match Self::size(profile).and_then(|s| self.sizes.iter().position(|o| *o == s)) {
+            Some(k) => self.free[k % self.free.len()],
+            None => ShaftMark::Cross,
+        })
     }
 }
 
@@ -235,8 +257,8 @@ impl HeadSymbol {
                 lines.push([(centre + a * scale).to_array(), (centre + b * scale).to_array()]);
             }
         }
+        let mut fill = |ring: &[DVec2]| fills.push(crate::document::Fill { loops: vec![ring.iter().map(|p| p.to_array()).collect()], color: [41, 49, 51] });
         if outer.len() == 4 {
-            let mut fill = |ring: &[DVec2]| fills.push(crate::document::Fill { loops: vec![ring.iter().map(|p| p.to_array()).collect()], color: [41, 49, 51] });
             match mark {
                 ShaftMark::Open => {}
                 ShaftMark::Solid => fill(&outer),
@@ -252,9 +274,28 @@ impl HeadSymbol {
                 }
             }
         } else {
-            for axis in [DVec2::X, DVec2::Y] {
-                let reach = axis * self.radius * scale;
-                lines.push([(centre - reach).to_array(), (centre + reach).to_array()]);
+            // a round shaft: the same marks, in the circle round it
+            let radius = self.radius * scale;
+            // (the sector of so many quarters of a turn from quarter `from` on)
+            let sector = |from: usize, quarters: usize| {
+                let arc = (0..=8 * quarters).map(|k| centre + radius * DVec2::from_angle((from as f64 + k as f64 / 8.0) * std::f64::consts::FRAC_PI_2));
+                if quarters < 2 { std::iter::once(centre).chain(arc).collect::<Vec<_>>() } else { arc.collect() }
+            };
+            match mark {
+                ShaftMark::Open => {}
+                ShaftMark::Solid => fill(&outer),
+                ShaftMark::Half => fill(&sector(3, 2)),
+                ShaftMark::Quarter => fill(&sector(0, 1)),
+                ShaftMark::Cross | ShaftMark::Hourglass => {
+                    for axis in [DVec2::X, DVec2::Y] {
+                        let reach = axis * radius;
+                        lines.push([(centre - reach).to_array(), (centre + reach).to_array()]);
+                    }
+                    if mark == ShaftMark::Hourglass {
+                        fill(&sector(0, 1));
+                        fill(&sector(2, 1));
+                    }
+                }
             }
         }
     }
@@ -322,7 +363,7 @@ mod tests {
             doc.set_plan_tags(|p| {
                 p.pile_tag_marks = true;
                 let (mut notes, mut lines) = (Vec::new(), Vec::new());
-                draw(&model, p, 0.0, f64::NEG_INFINITY, 0, false, &mut notes, &mut lines);
+                draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, false, &mut notes, &mut lines);
                 (notes, lines)
             });
         };
@@ -342,7 +383,7 @@ mod tests {
         assert_eq!(doc.view_symbols(&plan).len(), 7 + 4); // profile, cross and leader, and the zone
         let office = |doc: &mut Document| doc.set_plan_tags(|p| {
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
-            draw(&model, p, 0.0, f64::NEG_INFINITY, 0, true, &mut notes, &mut lines);
+            draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, true, &mut notes, &mut lines);
             (notes, lines)
         });
         office(&mut doc);
@@ -371,10 +412,10 @@ mod tests {
             pile.kind_data.pile_mut().number = Some(k as u64 + 1);
             model.add(pile).unwrap();
             if k == 0 {
-                assert_eq!(ShaftMarks::of(&model).mark(&square(side)), ShaftMark::Cross, "one size needs no telling apart");
+                assert_eq!(ShaftMarks::of(&model, &Library::starter()).mark(&square(side)), ShaftMark::Cross, "one size needs no telling apart");
             }
         }
-        let marks = ShaftMarks::of(&model);
+        let marks = ShaftMarks::of(&model, &Library::starter());
         assert_eq!([0.35, 0.4, 0.45].map(|s| marks.mark(&square(s))), [ShaftMark::Hourglass, ShaftMark::Open, ShaftMark::Solid]);
         assert_eq!(marks.mark(&ProfileDef::Circle { diameter: 0.4 }), ShaftMark::Cross);
         // what each fills, and that it stays within the shaft
@@ -385,6 +426,33 @@ mod tests {
             let total: f64 = fills.iter().flat_map(|f| &f.loops).map(area).sum();
             assert!((total - filled * 0.16).abs() < 1e-9, "{mark:?} {total}");
             assert!(lines.len() >= 4);
+            // a round shaft fills as much of itself
+            let (mut lines, mut fills) = (Vec::new(), Vec::new());
+            HeadSymbol::upright(&ProfileDef::Circle { diameter: 0.4 }).unwrap().draw(DVec2::ZERO, 1.0, false, mark, &mut lines, &mut fills);
+            let total: f64 = fills.iter().flat_map(|f| &f.loops).map(area).sum();
+            assert!((total - filled * std::f64::consts::PI * 0.04).abs() < 0.002, "{mark:?} {total}");
         }
+    }
+
+    #[test]
+    fn a_pile_has_the_symbol_of_its_type_and_the_others_take_another_mark() {
+        let grid = TileGrid::default();
+        let mut library = Library::starter();
+        for (id, symbol) in [("pile.precast-250x250", ShaftMark::Hourglass), ("pile.in-situ-round-400", ShaftMark::Half), ("pile.precast-450x450", ShaftMark::Open)] {
+            library.linear_types.iter_mut().find(|t| t.id == id).unwrap().symbol = Some(symbol);
+        }
+        let typed = |id: &str| crate::app::type_follow::linear_profile(&library, id).unwrap();
+        let profiles = [typed("pile.precast-250x250"), typed("pile.in-situ-round-400"), typed("pile.precast-320x320"), typed("pile.precast-350x350")];
+        let mut model = Model::new(grid);
+        for (k, profile) in profiles.iter().enumerate() {
+            let at = |z: f64| DVec3::new(k as f64, 0.0, z);
+            let mut pile = Element::in_project(&grid, "Pile", None, Shape::Linear(LinearDef { role: Default::default(), start: at(-12.0), end: at(-0.5), profile: profile.clone(), roll: 0.0 }));
+            pile.kind_data.pile_mut().number = Some(k as u64 + 1);
+            model.add(pile).unwrap();
+        }
+        let marks = ShaftMarks::of(&model, &library);
+        // the symbol of the type that is not in the model stays free for a size
+        assert_eq!(profiles.each_ref().map(|p| marks.mark(p)), [ShaftMark::Hourglass, ShaftMark::Half, ShaftMark::Open, ShaftMark::Solid]);
+        assert_eq!(profiles.each_ref().map(|p| marks.own(p).is_some()), [true, true, false, false]);
     }
 }
