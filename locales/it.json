@@ -3718,6 +3718,11 @@
     "Battens": "Listelli",
     "Brickwork": "Muratura",
     "Insulation": "Isolamento",
-    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Fare clic sui punti; il dettaglio sta a sinistra della linea. Invio o un clic sull’ultimo punto la termina."
+    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Fare clic sui punti; il dettaglio sta a sinistra della linea. Invio o un clic sull’ultimo punto la termina.",
+    "There are no unused types or materials": "Non ci sono tipi o materiali inutilizzati",
+    "{n} unused types and materials removed": "{n} tipi e materiali inutilizzati rimossi",
+    "Purge unused": "Elimina inutilizzati",
+    "Clean up": "Pulisci",
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Toglie dalla libreria del progetto i tipi e i materiali che nulla usa. Ciò che ha ogni nuovo progetto resta."
   }
 }

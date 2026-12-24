@@ -47,6 +47,8 @@ pub enum LibrariesMessage {
     Apart(bool),
     /// Put this text on the clipboard: the IFCX code of a thing.
     Copy(String),
+    /// Take the types and materials out of the project's library that nothing in the project uses.
+    Purge,
     /// Compare the picked item of the project with this one of its kind, or with none.
     Beside(Option<String>),
 }

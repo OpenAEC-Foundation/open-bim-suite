@@ -787,6 +787,11 @@ impl Studio {
             let show = go(Message::Libraries(crate::app::LibrariesMessage::Source(source)));
             list.push(Command::new(source.command(), source.label(l), show).icon(small(source.icon()), large(source.icon())).mode(app.libraries.source == source).detail(source.purpose(l)));
         }
+        list.push(
+            Command::new("library.purge", l.text("Ongebruikt opruimen", "Purge unused"), go(Message::Libraries(crate::app::LibrariesMessage::Purge)))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .detail(l.text("Haalt de typen en materialen uit de projectbibliotheek die niets in het project gebruikt. Wat elk nieuw project heeft, blijft.", "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.")),
+        );
         // the Validator's commands: issues, checks, clashes and the rule set
         // Pointcloud: how the points show, the meshes, exports and drawing made of a cloud (on the
         // desktop) and the card with what the file holds and how the jobs are done

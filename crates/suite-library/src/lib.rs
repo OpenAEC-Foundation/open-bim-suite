@@ -222,6 +222,28 @@ pub(crate) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -
 
 #[easy_ext::ext(LibraryExt)]
 pub impl App {
+    /// Takes what nothing in the project uses out of its library: not an element, a file's member
+    /// that got a type here, a design option or a drawing. One step to take back; the status bar
+    /// says how many went.
+    fn purge_library(&mut self) {
+        use bim_library::purge::texts;
+        let mut used: std::collections::HashSet<String> = self.modeller.member_types.values().cloned().collect();
+        for e in self.modeller.model.iter() {
+            used.extend(texts(e));
+        }
+        used.extend(texts(&self.modeller.options));
+        used.extend(texts(&self.document.ifcx_drawing_nodes()));
+        let gone = self.library.purge(used);
+        if gone > 0 {
+            self.edit_none();
+        }
+        let l = crate::app::generated_language();
+        self.status = crate::app::Status::Loaded(match gone {
+            0 => l.text("Er zijn geen ongebruikte typen of materialen", "There are no unused types or materials").to_string(),
+            n => l.text("{n} ongebruikte typen en materialen verwijderd", "{n} unused types and materials removed").replace("{n}", &n.to_string()),
+        });
+    }
+
     fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
         match message {
             LibrariesMessage::Source(source) => {
@@ -246,6 +268,7 @@ pub impl App {
             LibrariesMessage::Page(page) => self.libraries.page = page,
             LibrariesMessage::Apart(apart) => self.libraries.apart = apart,
             LibrariesMessage::Beside(other) => self.libraries.beside = other,
+            LibrariesMessage::Purge => self.purge_library(),
             LibrariesMessage::Copy(text) => return iced::clipboard::write(text),
             LibrariesMessage::Look(item) => {
                 let place = |shelf: Shelf| match shelf {

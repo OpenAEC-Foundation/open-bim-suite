@@ -3718,6 +3718,11 @@
     "Battens": "Çıtalar",
     "Brickwork": "Tuğla duvar",
     "Insulation": "Yalıtım",
-    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Noktaları tıklayın; detay çizginin solunda durur. Enter veya son noktaya tıklama çizgiyi bitirir."
+    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Noktaları tıklayın; detay çizginin solunda durur. Enter veya son noktaya tıklama çizgiyi bitirir.",
+    "There are no unused types or materials": "Kullanılmayan tür veya malzeme yok",
+    "{n} unused types and materials removed": "{n} kullanılmayan tür ve malzeme kaldırıldı",
+    "Purge unused": "Kullanılmayanı temizle",
+    "Clean up": "Temizle",
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Projede hiçbir şeyin kullanmadığı tür ve malzemeleri proje kitaplığından çıkarır. Her yeni projede olanlar kalır."
   }
 }

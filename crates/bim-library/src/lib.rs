@@ -53,6 +53,7 @@ pub mod object;
 pub mod ocondat;
 pub mod physics;
 pub mod profile;
+pub mod purge;
 pub mod remote;
 pub mod schema;
 pub mod service;

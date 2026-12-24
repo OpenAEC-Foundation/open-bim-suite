@@ -3718,6 +3718,11 @@
     "Battens": "Läkt",
     "Brickwork": "Tegelmur",
     "Insulation": "Isolering",
-    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Klicka punkterna; detaljen ligger till vänster om linjen. Enter eller ett klick på sista punkten avslutar den."
+    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Klicka punkterna; detaljen ligger till vänster om linjen. Enter eller ett klick på sista punkten avslutar den.",
+    "There are no unused types or materials": "Det finns inga oanvända typer eller material",
+    "{n} unused types and materials removed": "{n} oanvända typer och material borttagna",
+    "Purge unused": "Rensa oanvänt",
+    "Clean up": "Städa",
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Tar bort typer och material ur projektets bibliotek som inget använder. Det varje nytt projekt har blir kvar."
   }
 }

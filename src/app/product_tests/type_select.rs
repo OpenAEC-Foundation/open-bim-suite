@@ -1100,6 +1100,26 @@ fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view
 }
 
 #[test]
+fn purging_takes_out_the_types_no_element_has_in_one_step() {
+    use crate::app::LibrariesMessage;
+    use bim_library::{BuildUp, Layer};
+    let mut app = model();
+    for id in ["own.wall.1", "own.wall.2"] {
+        app.library.add_buildup(BuildUp::new(id, Role::Wall, vec![Layer::new("concrete", 0.2)])).unwrap();
+    }
+    let build = BuildUpDef::from_library(&app.library, "own.wall.1").unwrap();
+    let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4.0, base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+    app.add_element("Wall", None, Shape::Planar(wall.with_build_up(Some(build)))).unwrap();
+    app.keep_model_history();
+    let before = app.library.clone();
+    let _ = app.update(Message::Libraries(LibrariesMessage::Purge));
+    assert!(app.library.buildup("own.wall.1").is_some() && app.library.buildup("own.wall.2").is_none());
+    assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.contains('1')));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.library, before);
+}
+
+#[test]
 fn ma_gives_the_type_of_one_element_to_those_picked_after_it() {
     use crate::app::ext::*;
     use suite_app::app::element_tree::TreeMessage;
