@@ -1208,7 +1208,9 @@ pub impl App {
                 }
                 self.collab.running = true;
                 let (server, mut issues, removed, mut seen) = (self.collab.server.clone(), self.collab.issues.clone(), std::mem::take(&mut self.collab.server_removed), self.collab.server_seen.clone());
-                return job(move || Event::ServerSynced(Box::new(crate::collab::bcf_api::sync(&server, &mut issues, &removed, &mut seen).map(|done| (issues, done, seen)))));
+                // with issues ticked, those are the ones that go; the rest waits
+                let ticked = self.collab.issues_ticked();
+                return job(move || Event::ServerSynced(Box::new(crate::collab::bcf_api::sync(&server, &mut issues, &removed, &mut seen, &ticked).map(|done| (issues, done, seen)))));
             }
             Event::ServerSynced(done) => {
                 self.collab.running = false;
@@ -1231,7 +1233,7 @@ pub impl App {
                             self.collab.topic = None;
                         }
                         self.collab.issues_changed |= done.pulled > 0;
-                        self.collab_note(Tone::Success, format!("{}: {} {} · {} {}", l.text("BCF-server", "BCF server"), done.pulled, l.text("opgehaald", "taken over"), done.pushed, l.text("weggeschreven", "written")));
+                        self.collab_note(Tone::Success, format!("{}: {} {} · {} {}", l.text("BCF-server", "BCF server"), done.pulled, l.text("opgehaald", "taken over"), done.pushed, if self.collab.issues_ticked().is_empty() { l.text("weggeschreven", "written") } else { l.text("weggeschreven (alleen wat is aangevinkt)", "written (only what is ticked)") }));
                     }
                     Err(e) => self.collab_note(Tone::Error, format!("{}: {e}", l.text("BCF-server", "BCF server"))),
                 }

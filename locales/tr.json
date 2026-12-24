@@ -3880,6 +3880,11 @@
     "A new building asks more. Headroom and handrail are not checked.": "Yeni bina daha fazlasını ister. Baş yüksekliği ve korkuluk kontrol edilmez.",
     "Multiple models": "Birden çok model",
     "Kind of pile": "Kazık türü",
-    "By its material and shaft": "Malzemesine ve gövdesine göre"
+    "By its material and shaft": "Malzemesine ve gövdesine göre",
+    "written (only what is ticked)": "yazıldı (yalnızca işaretlenenler)",
+    "Chart": "Grafik",
+    "Chart of": "Grafik konusu",
+    "rows in the table": "satır tabloda",
+    "IFCX schema": "IFCX şeması"
   }
 }

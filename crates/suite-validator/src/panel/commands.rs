@@ -207,7 +207,8 @@ pub impl App {
             if self.collab.server.ready() {
                 let removed = std::mem::take(&mut self.collab.server_removed);
                 let mut seen = std::mem::take(&mut self.collab.server_seen);
-                let done = crate::collab::bcf_api::sync(&self.collab.server, &mut self.collab.issues, &removed, &mut seen);
+                let ticked = self.collab.issues_ticked();
+                let done = crate::collab::bcf_api::sync(&self.collab.server, &mut self.collab.issues, &removed, &mut seen, &ticked);
                 self.collab.server_seen = seen;
                 synced = Some(done?);
             }

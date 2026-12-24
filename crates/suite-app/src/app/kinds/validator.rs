@@ -1440,6 +1440,8 @@ pub struct State {
     pub set_name: String,
     /// The takeoff being set up.
     pub draft: Takeoff,
+    /// The amount the bars beside its settings are of.
+    pub bars_of: crate::app::kinds::validator::rules::Amount,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1472,6 +1474,8 @@ pub enum Event {
     /// The property whose values become columns, and what is summed under them.
     TakeoffAcross(Key),
     TakeoffShows(crate::app::kinds::validator::rules::Amount),
+    /// The amount the bars of the takeoff are of.
+    TakeoffBars(crate::app::kinds::validator::rules::Amount),
     MakeTakeoff,
     KeepTakeoff,
     RunTakeoff(usize),

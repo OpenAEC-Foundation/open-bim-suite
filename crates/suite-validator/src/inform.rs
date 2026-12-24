@@ -26,6 +26,22 @@ use std::sync::Arc;
 /// fewest elements then share one.
 const MOST_ACROSS: usize = 30;
 
+/// The most bars under a takeoff; the longest go first.
+const MOST_BARS: usize = 20;
+
+/// The rows of a takeoff as bars, the longest first: which row, what it is of, the text of the
+/// amount in `column` and the amount itself.
+pub fn takeoff_bars(schedule: &Schedule, leading: usize, column: usize) -> Vec<(usize, String, String, f32)> {
+    let mut bars: Vec<(usize, String, String, f32)> = schedule.rows.iter().enumerate().filter(|(_, r)| !r.total).filter_map(|(k, r)| {
+        let said = r.cells.get(column)?.clone()?;
+        // (a star says that not every element was closed)
+        let amount = said.trim_end_matches([' ', '*']).parse::<f32>().ok().filter(|v| *v > 0.0)?;
+        Some((k, r.cells.iter().take(leading).flatten().map(String::as_str).collect::<Vec<_>>().join(" · "), said, amount))
+    }).collect();
+    bars.sort_by(|a, b| b.3.total_cmp(&a.3));
+    bars
+}
+
 /// What the cells of a takeoff may say, to choose from.
 fn amount_choices(l: Language) -> &'static [AmountChoice] {
     const NL: [AmountChoice; 4] = [AmountChoice(Amount::Count, "Aantal"), AmountChoice(Amount::Length, "Lengte (m)"), AmountChoice(Amount::Area, "Oppervlak (m²)"), AmountChoice(Amount::Volume, "Volume (m³)")];
@@ -628,6 +644,7 @@ pub impl App {
             }
             Event::TakeoffAcross(key) => self.collab.inform.draft.across = key.key,
             Event::TakeoffShows(amount) => self.collab.inform.draft.shows = amount,
+            Event::TakeoffBars(amount) => self.collab.inform.bars_of = amount,
             Event::MakeTakeoff => {
                 let draft = self.collab.inform.draft.clone();
                 return self.show_takeoff(&draft);
@@ -892,6 +909,7 @@ pub impl App {
             "Lengte is de langste zijde, oppervlak het grootste vlak naar één kant (zijkant van een wand, bovenkant van een vloer), volume alleen van gesloten elementen (* waar niet alle elementen gesloten zijn).",
             "Length is the longest side, area the largest face turned one way (a wall's side, a slab's top), volume only of closed elements (* where not all elements are closed).",
         )));
+        out = out.push(self.takeoff_chart(look, l));
         let kept = self.collab.rules().map(|r| r.takeoffs.as_slice()).unwrap_or(&[]);
         if !kept.is_empty() {
             out = out.push(w::divider(look)).push(w::heading(look, l.text("In de regelset", "In the rule set"), 13.0));
@@ -911,9 +929,61 @@ pub impl App {
     }
 }
 
+impl App {
+    /// The rows of the takeoff made last as bars, the longest first; a click on one selects its
+    /// elements, as a click on its row in the table does.
+    fn takeoff_chart<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        let state = &self.collab.inform;
+        let named_as = if state.draft.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff") } else { state.draft.name.trim() };
+        let Some((index, schedule)) = self.schedules.iter().enumerate().find(|(_, s)| s.computed && s.name == named_as) else { return Space::new().into() };
+        let choices = amount_choices(l);
+        // the headings of the table say what it was made of, whatever is chosen since
+        let of = choices.iter().position(|c| c.0 == state.bars_of).unwrap_or(0);
+        let plain = schedule.columns.len() > 4 && schedule.columns[schedule.columns.len() - 3] == choices[1].1;
+        let (leading, column_of) = if plain { (schedule.columns.len() - 4, schedule.columns.len() - 4 + of) } else { (state.draft.group_by.len().max(1), schedule.columns.len() - 1) };
+        let bars = takeoff_bars(schedule, leading, column_of);
+        let Some(most) = bars.first().map(|b| b.3) else { return Space::new().into() };
+        let mut head = row![w::heading(look, l.text("Grafiek", "Chart"), 13.0), Space::new().width(Length::Fill)].spacing(6).align_y(Alignment::Center);
+        head = if plain {
+            head.push(container(w::select_named(look, l.text("Grafiek van", "Chart of"), choices, choices.get(of).copied(), move |c: AmountChoice| Message::Collab(crate::panel::Event::Inform(Event::TakeoffBars(c.0))), D::Compact)).width(130))
+        } else {
+            head.push(w::secondary(look, schedule.columns[column_of].clone()))
+        };
+        let mut out = column![w::divider(look), head].spacing(4);
+        let accent = look.color.accent;
+        let p = self.theme.palette();
+        for (k, name, said, amount) in bars.iter().take(MOST_BARS).cloned() {
+            let share = ((amount / most) * 1000.0).round().clamp(1.0, 1000.0) as u16;
+            let mut bar = row![container(Space::new()).width(Length::FillPortion(share)).height(10).style(move |_| container::Style { background: Some(accent.into()), border: iced::border::rounded(2), ..Default::default() })];
+            if share < 1000 {
+                bar = bar.push(Space::new().width(Length::FillPortion(1000 - share)));
+            }
+            let line = column![
+                row![w::body(look, name.clone()).width(Length::Fill), w::secondary(look, said.clone())].spacing(6),
+                bar.width(Length::Fill),
+            ]
+            .spacing(2);
+            out = out.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.row_button(s)).on_press(Message::ScheduleRow(index, k)), Node::new(Role::Row, format!("{name}: {said}"))));
+        }
+        if bars.len() > MOST_BARS {
+            out = out.push(w::secondary(look, format!("+ {} {}", bars.len() - MOST_BARS, l.text("rijen in de tabel", "rows in the table"))));
+        }
+        out.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bars_of_a_takeoff_go_from_long_to_short_without_its_total() {
+        let row = |cells: [&str; 3], total: bool| ScheduleRow { cells: cells.iter().map(|c| Some(c.to_string())).collect(), total, ..Default::default() };
+        let table = Schedule { name: "T".into(), title: "T".into(), columns: vec!["Class".into(), "Count".into(), "Volume (m³)".into()], rows: vec![row(["Wall", "2", "2.400"], false), row(["Slab", "1", "7.500 *"], false), row(["Door", "3", ""], false), row(["Total", "6", "9.900 *"], true)], computed: true };
+        let bars = takeoff_bars(&table, 1, 2);
+        assert_eq!(bars.iter().map(|b| (b.0, b.1.as_str(), b.3)).collect::<Vec<_>>(), [(1, "Slab", 7.5), (0, "Wall", 2.4)], "what has no amount has no bar");
+        assert_eq!(takeoff_bars(&table, 1, 1)[0].1, "Door");
+    }
 
     #[test]
     fn neighbouring_values_get_colours_apart() {

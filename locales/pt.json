@@ -3880,6 +3880,11 @@
     "A new building asks more. Headroom and handrail are not checked.": "Um edifício novo exige mais. A altura livre e o corrimão não são verificados.",
     "Multiple models": "Vários modelos",
     "Kind of pile": "Tipo de estaca",
-    "By its material and shaft": "Conforme o material e o fuste"
+    "By its material and shaft": "Conforme o material e o fuste",
+    "written (only what is ticked)": "escritas (só o que está marcado)",
+    "Chart": "Gráfico",
+    "Chart of": "Gráfico de",
+    "rows in the table": "linhas na tabela",
+    "IFCX schema": "Esquema IFCX"
   }
 }
