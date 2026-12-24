@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { withPlatform } from "./project.js";
 import { FIELDS, OPS, TEMPLATES, build, fieldOf, found, fromTemplate, propertyField, recordOf, shown, toCsv, withDefaults } from "./schedules.js";
 
-const kept = (project) => (project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.schedules ?? []).map(withDefaults);
+const kept = (project) => (project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.schedules ?? []).map(withDefaults);
 const STEPS = [["elements", "Elements"], ["filters", "Filters"], ["sorting", "Sorting and grouping"], ["columns", "Columns"]];
 
 async function elementsShown(run) {

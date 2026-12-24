@@ -549,7 +549,7 @@ pub fn node(style: &HouseStyle) -> Value {
 pub fn file(style: &HouseStyle, id: &str, author: &str, timestamp: &str) -> Value {
     json!({
         "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
-        "imports": [],
+        "imports": [crate::schema::import()],
         "schemas": {},
         "data": [node(style)],
     })

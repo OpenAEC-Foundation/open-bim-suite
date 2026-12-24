@@ -1581,7 +1581,7 @@ pub mod classify {
         app.collab.rules_mut().unwrap().classifications[0].classes[0].code = "99".into();
         app.classes_changed();
         assert_eq!(list(&mut app, "99"), all);
-        app.classify_handle(Event::Filter("9*".into()));
+        let _ = app.classify_handle(Event::Filter("9*".into()));
         assert_eq!(app.class_filter().map(|ids| ids.len()), Some(1));
     }
 

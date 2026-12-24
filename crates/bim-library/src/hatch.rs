@@ -99,6 +99,7 @@ pub struct Hatch {
     /// How much the tile is scaled before it is turned, along x and y.
     pub scale: [f64; 2],
     /// The colour under the marks; none: the paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<[u8; 3]>,
     pub marks: Vec<Mark>,
 }

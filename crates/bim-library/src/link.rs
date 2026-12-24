@@ -347,9 +347,14 @@ mod tests {
         let file = crate::ifcx::file(&project, "test", "test", "2026-12-03T00:00:00Z");
         let read = crate::ifcx::read(&file).unwrap();
         assert_eq!(read.links, project.links);
+        // so are those of a file from before the shared schema had its name for them
+        let text = file.to_string();
+        assert!(!text.contains("openaec::links"));
+        let old: serde_json::Value = serde_json::from_str(&text.replace("o3v::libraryLinks", "openaec::links")).unwrap();
+        assert_eq!(crate::ifcx::read(&old).unwrap().links, project.links);
         // a file without them reads with none
         let bare = crate::ifcx::file(&Library::starter(), "test", "test", "2026-12-03T00:00:00Z");
         assert!(crate::ifcx::read(&bare).unwrap().links.is_empty());
-        assert!(!bare.to_string().contains("openaec::links"));
+        assert!(!bare.to_string().contains("o3v::libraryLinks"));
     }
 }

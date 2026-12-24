@@ -77,7 +77,7 @@ fn lighten(path: &Path, views: bool) -> Result<(), String> {
     let mut file: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
     let data = file["data"].as_array_mut().ok_or("no data in the file")?;
     if !views {
-        data.retain(|n| !n["attributes"].as_object().is_some_and(|a| a.keys().any(|k| k.starts_with("o3v::"))));
+        data.retain(|n| !n["attributes"].as_object().is_some_and(|a| a.keys().any(|k| k.starts_with("o3v::") && !bim_library::ifcx::owns(k))));
     }
     for node in data {
         let Some(attributes) = node["attributes"].as_object_mut() else { continue };
@@ -87,7 +87,7 @@ fn lighten(path: &Path, views: bool) -> Result<(), String> {
         let category = attributes.get("bsi::ifc::prop::category").and_then(Value::as_str).unwrap_or_default().to_lowercase();
         let plain = attributes.get("bsi::ifc::class").is_some_and(|c| c["code"] == "IfcBuildingElementProxy");
         if let Some(class) = class_of(&category).filter(|_| plain) {
-            attributes.insert("bsi::ifc::class".into(), json!({ "code": class }));
+            attributes.insert("bsi::ifc::class".into(), bim_library::schema::class_value(class));
         }
         // an element named only by its category is named by its family, type and id, as Revit says it
         let word = |key: &str| attributes.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
@@ -97,7 +97,7 @@ fn lighten(path: &Path, views: bool) -> Result<(), String> {
             }
         }
     }
-    std::fs::write(path, serde_json::to_vec(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    std::fs::write(path, serde_json::to_vec(&bim_library::schema::Ordered(&file)).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 fn main() {

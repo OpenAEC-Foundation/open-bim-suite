@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut write = |library: &Library, key: &str, names: Names, about: &str, source: &str| -> Result<(), Box<dyn std::error::Error>> {
         let file = format!("ifcx/{key}.ifcx");
         let document = bim_library::ifcx::file(library, &format!("{key}.ifcx"), AUTHOR, timestamp);
-        std::fs::write(out.join(&file), serde_json::to_string(&document)? + "\n")?;
+        std::fs::write(out.join(&file), serde_json::to_string(&bim_library::schema::Ordered(&document))? + "\n")?;
         // what was written reads back as it was
         let back = remote::library(&std::fs::read_to_string(out.join(&file))?)?;
         if back != *library {
@@ -109,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // the starter house style, a file of its own
     let style = bim_library::house::HouseStyle::starter();
-    std::fs::write(out.join("ifcx/house-style-openaec.ifcx"), serde_json::to_string(&bim_library::house::file(&style, "house-style-openaec.ifcx", AUTHOR, timestamp))? + "\n")?;
+    std::fs::write(out.join("ifcx/house-style-openaec.ifcx"), serde_json::to_string(&bim_library::schema::Ordered(&bim_library::house::file(&style, "house-style-openaec.ifcx", AUTHOR, timestamp)))? + "\n")?;
     let index = Index { name: "Open BIM Library".into(), libraries: entries };
     std::fs::write(out.join("index.json"), serde_json::to_string_pretty(&index)? + "\n")?;
     for e in &index.libraries {

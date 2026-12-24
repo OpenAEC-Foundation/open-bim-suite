@@ -325,7 +325,7 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
     }
     for (key, value) in &node.attributes {
         let skip = ["usd::", "points::", "pcd::", "gltf::", "customdata", "__", "bsi::ifc::presentation::"];
-        if value.is_null() || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
+        if value.is_null() || key == crate::export::ifcx::LAYER_SET || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
             continue;
         }
         if key == crate::export::ifcx::SOURCE_WALL {
@@ -358,7 +358,8 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
                 }
             }
             v => {
-                props.insert(key.to_string(), text(v).into());
+                let shown = v.as_f64().and_then(|n| bim_library::schema::shown_property(key, n));
+                props.insert(key.to_string(), shown.unwrap_or_else(|| text(v)).into());
             }
         }
     }
@@ -717,7 +718,13 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     if let Some(author) = header.and_then(|h| given(h.author.as_deref())) {
         info.push(("IFCX author".into(), author));
     }
-    let remote: usize = files.iter().flat_map(|r| &r.file.imports).filter(|i| i.uri.contains("://")).count();
+    // the release of the shared schema a file was written by; what it says is known, not read
+    let imports = || files.iter().flat_map(|r| &r.file.imports);
+    let releases: std::collections::BTreeSet<&str> = imports().filter_map(|i| bim_library::schema::release_of(&i.uri)).collect();
+    if !releases.is_empty() {
+        info.push(("IFCX schema".into(), releases.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    let remote: usize = imports().filter(|i| i.uri.contains("://") && bim_library::schema::release_of(&i.uri).is_none()).count();
     if remote > 0 {
         info.push(("IFCX imports not read (web)".into(), remote.to_string()));
     }
@@ -735,7 +742,7 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     let mut drawings: Vec<(String, Value)> = Vec::new();
     for node in files.iter().flat_map(|r| &r.file.data) {
         let own: serde_json::Map<String, Value> =
-            node.attributes.iter().filter(|(k, _)| k.starts_with("o3v::")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            node.attributes.iter().filter(|(k, _)| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
         if own.is_empty() {
             continue;
         }
@@ -963,6 +970,7 @@ mod tests {
         let mut document = bim_docs::Document::new("0b5c1c0e-7a52-4f6e-9a55-3a1d6a0c9f01", "drawings/A-101.pdf");
         document.title = "Ground floor plan".into();
         document.link(bim_docs::ElementLink { key: "w1".into(), path: "w1".into(), name: "Wall".into(), model: "base.ifcx".into() });
+        assert_eq!(bim_docs::register::SCHEMA, bim_library::schema::import()["uri"], "one release for the whole suite");
         let entry = serde_json::to_string(&document.to_ifcx("test", "2026-11-17T09:00:00Z")).unwrap();
         let alone = crate::loaders::load_stack(&[bytes("base.ifcx", BASE)], &Progress::default()).expect("the model");
         let model = crate::loaders::load_stack(&[bytes("base.ifcx", BASE), bytes("entry.ifcx", &entry)], &Progress::default()).expect("the model with the entry over it");

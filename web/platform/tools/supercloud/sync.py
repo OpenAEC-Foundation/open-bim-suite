@@ -29,7 +29,7 @@ def run(config, home, once=False):
     folder = home / "projects" / slug / "cloud"
     manifest = home / "projects" / (slug + ".project.ifcx")
     root = next(n["attributes"] for n in json.loads(manifest.read_text(encoding="utf-8-sig"))["data"]
-                if "openaec::project" in n.get("attributes", {}))
+                if {"o3v::project", "openaec::project"} & n.get("attributes", {}).keys())
     if root["openaec::platform"]["name"] != config.get("localTitle", config["title"]):
         raise ValueError("Wrong local project")
     status = folder / "status.json"

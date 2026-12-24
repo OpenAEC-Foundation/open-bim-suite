@@ -528,7 +528,7 @@ pub fn node(connection: &ConnectionType) -> Value {
         CONNECTION_TYPE: connection,
     });
     if connection.recipe.has_parts() {
-        attributes["bsi::ifc::class"] = json!({"code": "IfcElementAssemblyType"});
+        attributes["bsi::ifc::class"] = crate::schema::class_value("IfcElementAssemblyType");
         attributes["bsi::ifc::prop::PredefinedType"] = json!("USERDEFINED");
     }
     if let Some(code) = connection.nlsfb() {
