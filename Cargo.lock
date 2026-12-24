@@ -468,6 +468,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bim-projection"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+]
+
+[[package]]
 name = "bim-structural"
 version = "0.1.0"
 dependencies = [
@@ -6742,6 +6749,7 @@ dependencies = [
  "bim-docs",
  "bim-gis",
  "bim-library",
+ "bim-projection",
  "bim-structural",
  "bim-validator-core",
  "bytemuck",

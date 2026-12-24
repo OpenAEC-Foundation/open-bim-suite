@@ -1,9 +1,63 @@
-//! Drawings derived from the model for sheets: the lines where a floor plan's cut meets the
-//! drawn triangles, and the edges seen below the cut, in plan (x, y), metres in the model's
-//! frame. Headless, like the document.
+//! What a drawing shows of a model: the lines where a plane cuts its triangles, the edges seen
+//! beyond the cut, those something nearer covers, and the cut faces. It asks for triangles by
+//! layer and element ([`Scene`]) and knows nothing of an interface, a renderer or a file, so it
+//! builds and is tested alone: `cargo test -p bim-projection`.
+//!
+//! Metres in the model's frame, Z up; a drawing is in its own plane (x, y), metres.
 
-use crate::model::Model;
+pub mod parallel;
+
 use std::collections::HashMap;
+
+/// The triangles of a model, by layer: what a drawing is made from. It borrows them.
+#[derive(Debug, Clone, Default)]
+pub struct Scene<'a> {
+    pub layers: Vec<Layer<'a>>,
+    /// The parts of elements of several materials (the layers of a wall): the layer, the first
+    /// index, how many indices and the material, sorted by layer and first index.
+    pub parts: &'a [(usize, u32, u32, u32)],
+    /// Lower and upper corner of all that is in it.
+    pub bounds: ([f32; 3], [f32; 3]),
+    /// The height of the base of the earth under the ground, where that is known.
+    pub earth: Option<f32>,
+}
+
+/// One layer of a [`Scene`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Layer<'a> {
+    /// x, y, z per vertex.
+    pub positions: &'a [f32],
+    /// Three vertices per triangle.
+    pub indices: &'a [u32],
+    /// The elements: id, first index and how many indices, sorted by first index.
+    pub elements: &'a [(u64, u32, u32)],
+    /// Holds points and no triangles: a drawing leaves it out.
+    pub points: bool,
+    /// The surface of the ground: a section draws the earth under it.
+    pub ground: bool,
+}
+
+impl Layer<'_> {
+    /// The element triangle `tri` is of.
+    pub fn element_at(&self, tri: usize) -> Option<u64> {
+        let at = (3 * tri) as u32;
+        let (id, first, count) = self.elements[self.elements.partition_point(|e| e.1 <= at).checked_sub(1)?];
+        (at < first + count).then_some(id)
+    }
+}
+
+impl Scene<'_> {
+    pub fn triangle_count(&self) -> usize {
+        self.layers.iter().map(|l| l.indices.len() / 3).sum()
+    }
+
+    /// The material of the part triangle `tri` of a layer is of, for an element of several.
+    pub fn part_at(&self, layer: usize, tri: usize) -> Option<u32> {
+        let at = (3 * tri) as u32;
+        let (of, first, count, material) = self.parts[self.parts.partition_point(|p| (p.0, p.1) <= (layer, at)).checked_sub(1)?];
+        (of == layer && at < first + count).then_some(material)
+    }
+}
 
 /// A line on a drawing: from, to (x, y).
 pub type Segment = [[f32; 2]; 2];
@@ -50,8 +104,10 @@ pub struct Signs {
 
 /// The cut of a floor plan: the line segments where the triangles of the shown layers cross the
 /// plane at height `z`, and their extent.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Cut {
+///
+/// `S` is the picture of the faces an application lays under the lines; nothing here makes one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cut<S = ()> {
     pub segments: Vec<Segment>,
     /// The edges seen beyond the cut, between it and the plan's view depth (below it, or above
     /// it in a ceiling plan): outlines and creases of the triangles there, drawn thin.
@@ -75,14 +131,34 @@ pub struct Cut {
     /// The circles drawn with its cut lines: the bars it cuts across.
     pub rounds: Vec<Round>,
     /// The faces it sees, in tone, under its lines (an isometric view that asks for it).
-    pub shade: Option<crate::raster::PlacedImage>,
+    pub shade: Option<S>,
     /// The bars it cuts across are drawn filled.
     pub dots: bool,
     /// Which cut this is (see [`Stamp`]).
     pub stamp: Stamp,
 }
 
-impl Cut {
+impl<S> Default for Cut<S> {
+    fn default() -> Self {
+        Cut {
+            segments: Vec::new(),
+            below: Vec::new(),
+            hidden: Vec::new(),
+            extent: None,
+            fills: Vec::new(),
+            faint_segments: Vec::new(),
+            faint_below: Vec::new(),
+            faint_hidden: Vec::new(),
+            inked: Vec::new(),
+            rounds: Vec::new(),
+            shade: None,
+            dots: false,
+            stamp: Stamp::default(),
+        }
+    }
+}
+
+impl<S> Cut<S> {
     /// Faces that are hatched alike and meet read as one: the lines between them go.
     pub fn join_alike(&mut self) {
         let looks: Vec<_> = self.fills.iter().map(|f| f.look).collect();
@@ -148,15 +224,14 @@ pub struct Inked {
 }
 
 /// A cut face: the outlines one element (or a layer outside its elements) shows where the plane
-/// goes through it, and how it is hatched once [`crate::hatching::hatch`] has looked up what it
-/// is made of.
+/// goes through it, and how it is hatched once the application has looked up what it is made of.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Fill {
-    /// The layer (index in `Model::layers`) and the element cut; no element for what a layer
+    /// The layer (index in [`Scene::layers`]) and the element cut; no element for what a layer
     /// draws outside its elements.
     pub layer: usize,
     pub element: Option<u64>,
-    /// The material (in the model's `part_materials`) of the part of the element this face is
+    /// The material (see [`Scene::parts`]) of the part of the element this face is
     /// of, for an element of several materials: a face per layer of a wall.
     pub part: Option<u32>,
     /// Closed outlines; a point is in the face when an odd number of them goes round it.
@@ -175,7 +250,7 @@ pub struct Fill {
 const CREASE_DEGREES: f32 = 20.0;
 /// A face whose normal points less than this far along the viewing direction (as a share of its
 /// length) is seen edge on, and counts as neither facing the viewer nor facing away.
-const SIDE: f32 = 0.03;
+pub const SIDE: f32 = 0.03;
 
 /// What of the model a drawing takes: the layers that are on (all of them where the list ends)
 /// and, on those, the triangles that are not hidden (by their layer and first vertex: the
@@ -221,17 +296,18 @@ impl<'a> Shown<'a> {
     }
 
     /// Whether layer `i` is on.
-    fn on(&self, i: usize) -> bool {
+    pub fn on(&self, i: usize) -> bool {
         self.layers.get(i).copied().unwrap_or(true)
     }
 
     /// The triangles of layer `i` that can come into the drawing, each with its number.
-    fn faces(self, i: usize, layer: &'a crate::model::Layer) -> impl Iterator<Item = (usize, &'a [u32])> + 'a {
+    pub fn faces(self, i: usize, layer: &Layer<'a>) -> impl Iterator<Item = (usize, &'a [u32])> + use<'a> {
+        let indices = layer.indices;
         let near = self.near.and_then(|n| n.get(i));
-        let all = near.is_none().then_some(0..layer.indices.len());
+        let all = near.is_none().then_some(0..indices.len());
         all.into_iter().chain(near.into_iter().flatten().cloned()).flat_map(move |r| {
             let first = r.start / 3;
-            layer.indices.get(r).unwrap_or_default().chunks_exact(3).enumerate().map(move |(k, t)| (first + k, t))
+            indices.get(r).unwrap_or_default().chunks_exact(3).enumerate().map(move |(k, t)| (first + k, t))
         })
     }
 
@@ -242,23 +318,23 @@ impl<'a> Shown<'a> {
 }
 
 /// The stretches of the triangles of each layer (see [`Shown::near`]) without the elements that
-/// lie wholly under `low` or over `high`, by the bounds `of` gives an element; one without
+/// lie wholly under `low` or over `high`, by the heights `of` gives an element; one without
 /// bounds, and what is of no element, is always among them.
-pub fn between(model: &Model, of: impl Fn(u64) -> Option<crate::model::Bounds>, low: f32, high: f32) -> Vec<Vec<std::ops::Range<usize>>> {
+pub fn between(scene: &Scene, of: impl Fn(u64) -> Option<[f32; 2]>, low: f32, high: f32) -> Vec<Vec<std::ops::Range<usize>>> {
     // (an element that only touches the depth may still give a line on it)
     let (low, high) = (low.min(high) - 0.01, low.max(high) + 0.01);
-    model
+    scene
         .layers
         .iter()
         .map(|layer| {
             let mut near: Vec<std::ops::Range<usize>> = Vec::new();
             let mut at = 0;
-            for &(id, first, count) in &layer.elements {
+            for &(id, first, count) in layer.elements {
                 let (first, end) = (first as usize, (first + count) as usize);
                 if first % 3 != 0 || count % 3 != 0 || first < at {
                     return std::iter::once(0..layer.indices.len()).collect();
                 }
-                let far = of(id).is_some_and(|b| b.max[2] < low || b.min[2] > high);
+                let far = of(id).is_some_and(|[foot, top]| top < low || foot > high);
                 // what lies before it and is of no element, and itself
                 let to = if far { first } else { end };
                 if to > at {
@@ -282,20 +358,17 @@ pub fn between(model: &Model, of: impl Fn(u64) -> Option<crate::model::Bounds>, 
 
 /// A floor plan's drawing: the cut at `high` and the edges seen from above between `low` and
 /// `high`, of what is `shown`, left out where something nearer the cut covers them.
-pub fn plan_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
-    let mut steps = crate::frame_log::steps("a floor plan");
-    let (below, mut cut) = crate::parallel::both(|| seen_between(model, shown, high - low, move |p| [p[0], p[1], high - p[2]]), || cut_at(model, shown, high));
+pub fn plan_at<S>(scene: &Scene, shown: Shown, low: f32, high: f32) -> Cut<S> {
+    let (below, mut cut) = crate::parallel::both(|| seen_between(scene, shown, high - low, move |p| [p[0], p[1], high - p[2]]), || cut_at(scene, shown, high));
     cut.below = below;
-    steps.done("seen and cut");
-    part(&mut cut, model, shown, move |p| [p[0], p[1], high - p[2]], high - low, None);
+    part(&mut cut, scene, shown, move |p| [p[0], p[1], high - p[2]], high - low, None);
     cut.extent = extent(drawn(&cut));
     cut
 }
 
 /// A structural plan's drawing: a floor plan's, with the edges something nearer the cut covers
 /// (the piles and beams under a floor) kept apart, to draw dashed.
-pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
-    let mut steps = crate::frame_log::steps("a structural plan");
+pub fn structural_at<S>(scene: &Scene, shown: Shown, low: f32, high: f32) -> Cut<S> {
     let map = move |p: [f32; 3]| [p[0], p[1], high - p[2]];
     let depth = high - low;
     let floor = |l: usize| shown.floors.get(l).copied().unwrap_or(false);
@@ -304,21 +377,19 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
     let floors = shown.floors.contains(&true);
     let ((edges, joints), (mut cut, faces)) = crate::parallel::both(
         || {
-            let joints = if floors && shown.joints { feature_edges(model, Shown { hidden: &laid, ..shown }, map, 0.0, depth) } else { Vec::new() };
-            (feature_edges(model, if floors { Shown { hidden: &carrying, ..shown } } else { shown }, map, 0.0, depth), joints)
+            let joints = if floors && shown.joints { feature_edges(scene, Shown { hidden: &laid, ..shown }, map, 0.0, depth) } else { Vec::new() };
+            (feature_edges(scene, if floors { Shown { hidden: &carrying, ..shown } } else { shown }, map, 0.0, depth), joints)
         },
         || {
-            let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
+            let faces: Vec<[[f32; 3]; 3]> = triangles(scene, shown)
                 .map(|t| t.map(map))
                 .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
                 .collect();
-            (cut_at(model, shown, high), faces)
+            (cut_at(scene, shown, high), faces)
         },
     );
-    steps.done("edges and faces");
     let (mut seen, covered) = sorted(&faces, &edges);
     seen.extend(sorted(&faces, &joints).0);
-    steps.done("covered");
     cut.below = seen;
     // a covered edge under a line already drawn (a seen one, or another covered one: the top and
     // the foot of a pile) is left out
@@ -332,8 +403,7 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
             cut.hidden.push(s);
         }
     }
-    part(&mut cut, model, shown, map, depth, None);
-    steps.done("pens");
+    part(&mut cut, scene, shown, map, depth, None);
     cut.extent = extent(self::drawn(&cut));
     cut
 }
@@ -343,12 +413,12 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
 /// depth from the cut, down to `depth`) that lie on an edge or a cut of such an element and on
 /// none of another, and the cut faces of the faint elements. A faint element's covered edges are
 /// not drawn dashed. `edges`: the edges of the faint elements and of the others, where known.
-fn part(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
-    part_faint(cut, model, shown, map, depth, edges);
+fn part<S>(cut: &mut Cut<S>, scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
+    part_faint(cut, scene, shown, map, depth, edges);
     let Some((of, inks)) = shown.inks else { return };
     for (k, &(on_cut, beyond)) in inks.iter().enumerate() {
         let mine = move |l: usize, v: u32| of(l, v) == Some(k);
-        let [(my_edges, other_edges), (my_cuts, other_cuts)] = lines_of(model, Shown { faint: Some(&mine), ..shown }, map, depth, None);
+        let [(my_edges, other_edges), (my_cuts, other_cuts)] = lines_of(scene, Shown { faint: Some(&mine), ..shown }, map, depth, None);
         // a pen that changes nothing leaves its lines where they are
         let segments = if on_cut.is_empty() { Vec::new() } else { apart(&mut cut.segments, &my_cuts, &other_cuts) };
         let below = if beyond.is_empty() { Vec::new() } else { apart(&mut cut.below, &my_edges, &other_edges) };
@@ -369,10 +439,10 @@ fn apart(all: &mut Vec<Segment>, on: &Lines, off: &Lines) -> Vec<Segment> {
 
 /// The edges (as given, else found here) and the cuts of the triangles `shown.faint` takes, and
 /// those of the others: [(edges of them, of the others), (cuts of them, of the others)].
-fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) -> [(Lines, Lines); 2] {
+fn lines_of(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) -> [(Lines, Lines); 2] {
     let Some(faint) = shown.faint else { return Default::default() };
     let [of_faint, of_plain] = edges.unwrap_or_else(|| {
-        let [_, of_faint, of_plain] = feature_edges_apart(model, shown, map, 0.0, depth, true);
+        let [_, of_faint, of_plain] = feature_edges_apart(scene, shown, map, 0.0, depth, true);
         [of_faint, of_plain]
     });
     let filed = |edges: Vec<[[f32; 3]; 2]>| {
@@ -382,8 +452,8 @@ fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Co
     };
     let (faint_edges, plain_edges) = (filed(of_faint), filed(of_plain));
     let (mut faint_cuts, mut plain_cuts) = (Lines::default(), Lines::default());
-    for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
-        let p = &layer.positions;
+    for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
+        let p = layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
         for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
             let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
@@ -396,17 +466,17 @@ fn lines_of(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Co
 }
 
 /// Sets apart what the view draws faint (see [`part`]).
-fn part_faint(cut: &mut Cut, model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
+fn part_faint<S>(cut: &mut Cut<S>, scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f32, edges: Option<[Vec<[[f32; 3]; 2]>; 2]>) {
     let Some(faint) = shown.faint else { return };
     // the edges and the cuts of the faint elements alone and of the others alone
-    let [(faint_edges, plain_edges), (faint_cuts, plain_cuts)] = lines_of(model, shown, map, depth, edges);
+    let [(faint_edges, plain_edges), (faint_cuts, plain_cuts)] = lines_of(scene, shown, map, depth, edges);
     cut.faint_segments = apart(&mut cut.segments, &faint_cuts, &plain_cuts);
     cut.faint_below = apart(&mut cut.below, &faint_edges, &plain_edges);
     cut.faint_hidden = apart(&mut cut.hidden, &faint_edges, &plain_edges);
     for fill in &mut cut.fills {
         // by the first vertex of the element
         let first = fill.element.and_then(|id| {
-            let layer = model.layers.get(fill.layer)?;
+            let layer = scene.layers.get(fill.layer)?;
             let &(_, first, _) = layer.elements.iter().find(|e| e.0 == id)?;
             layer.indices.get(first as usize).copied()
         });
@@ -498,37 +568,34 @@ impl Lines {
 /// A reflected ceiling plan's drawing: the cut at `low` and the edges seen from below between
 /// `low` and `high`, of what is `shown`, left out where something nearer the cut covers them,
 /// laid out as a floor plan (x, y as seen from above).
-pub fn ceiling_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
-    let mut cut = cut_at(model, shown, low);
-    cut.below = seen_between(model, shown, high - low, move |p| [p[0], p[1], p[2] - low]);
-    part(&mut cut, model, shown, move |p| [p[0], p[1], p[2] - low], high - low, None);
+pub fn ceiling_at<S>(scene: &Scene, shown: Shown, low: f32, high: f32) -> Cut<S> {
+    let mut cut = cut_at(scene, shown, low);
+    cut.below = seen_between(scene, shown, high - low, move |p| [p[0], p[1], p[2] - low]);
+    part(&mut cut, scene, shown, move |p| [p[0], p[1], p[2] - low], high - low, None);
     cut.extent = extent(drawn(&cut));
     cut
 }
 
 /// The outlines and creases of what is shown, in the frame `map` gives (its third coordinate the
 /// depth from the cut), between the cut and `depth`: the parts no triangle nearer the cut covers.
-fn seen_between(model: &Model, shown: Shown, depth: f32, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send) -> Vec<Segment> {
+fn seen_between(scene: &Scene, shown: Shown, depth: f32, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send) -> Vec<Segment> {
     let (faces, edges) = crate::parallel::both(
         || {
-            let faces: Vec<[[f32; 3]; 3]> = triangles(model, shown)
+            let faces: Vec<[[f32; 3]; 3]> = triangles(scene, shown)
                 .map(|t| t.map(map))
                 .filter(|c| c[0][2].max(c[1][2]).max(c[2][2]) > 0.0 && c[0][2].min(c[1][2]).min(c[2][2]) < depth)
                 .collect();
             faces
         },
-        || feature_edges(model, shown, map, 0.0, depth),
+        || feature_edges(scene, shown, map, 0.0, depth),
     );
-    let mut steps = crate::frame_log::steps("what lies beyond");
-    let seen = visible(&faces, &edges);
-    steps.done("covered");
-    seen
+    visible(&faces, &edges)
 }
 
 /// The outlines and creases of the triangles between `low` and `high`, clipped to that range and
 /// seen from above; an edge seen end on (a vertical one) gives nothing.
-pub fn edges_between(model: &Model, shown: Shown, low: f32, high: f32) -> Vec<Segment> {
-    feature_edges(model, shown, |p| p, low, high).into_iter().filter_map(flat).collect()
+pub fn edges_between(scene: &Scene, shown: Shown, low: f32, high: f32) -> Vec<Segment> {
+    feature_edges(scene, shown, |p| p, low, high).into_iter().filter_map(flat).collect()
 }
 
 /// An edge seen along its third coordinate: nothing when it is seen end on.
@@ -537,9 +604,9 @@ fn flat([a, b]: [[f32; 3]; 2]) -> Option<Segment> {
 }
 
 /// The corners of each triangle that is shown.
-fn triangles<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = [[f32; 3]; 3]> + 'a {
-    model.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
-        let p = &layer.positions;
+fn triangles<'a>(scene: &'a Scene<'a>, shown: Shown<'a>) -> impl Iterator<Item = [[f32; 3]; 3]> + 'a {
+    scene.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
+        let p = layer.positions;
         shown.faces(i, layer).filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(_, t)| {
             let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
             Some([corner(t[0])?, corner(t[1])?, corner(t[2])?])
@@ -549,8 +616,8 @@ fn triangles<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = [[f
 
 /// The outlines and creases of the triangles shown in the frame `map` gives (its third
 /// coordinate the depth), clipped to `low` ≤ depth ≤ `high`.
-fn feature_edges(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32) -> Vec<[[f32; 3]; 2]> {
-    let [all, ..] = feature_edges_apart(model, shown, map, low, high, false);
+fn feature_edges(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32) -> Vec<[[f32; 3]; 2]> {
+    let [all, ..] = feature_edges_apart(scene, shown, map, low, high, false);
     all
 }
 
@@ -588,7 +655,7 @@ impl std::hash::Hasher for Mix {
 /// [`feature_edges`] of all triangles shown and, with `apart` and where the view draws elements
 /// faint, of the faint ones alone and of the others alone (else those two are empty): found in
 /// one walk over the triangles, each edge keeping what it is among each of the three.
-fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32, apart: bool) -> [Vec<[[f32; 3]; 2]>; 3] {
+fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync, low: f32, high: f32, apart: bool) -> [Vec<[[f32; 3]; 2]>; 3] {
     // edges by their ends rounded to 0.1 mm, so faces that do not share vertices still meet
     let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
     let crease = CREASE_DEGREES.to_radians().cos();
@@ -598,7 +665,7 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
     // towards the viewer and one away: the outline of a rounded body that has no crease)
     type Among = ([f32; 3], u32, bool, bool);
     // a large model is walked by several threads, each keeping the edges of its own share
-    let shares: Vec<u64> = (0..if model.triangle_count() > 20_000 { 8 } else { 1 }).collect();
+    let shares: Vec<u64> = (0..if scene.triangle_count() > 20_000 { 8 } else { 1 }).collect();
     let share_of = |(a, b): &([i64; 3], [i64; 3])| {
         let mut mix = Mix::default();
         a.iter().chain(b).for_each(|v| std::hash::Hasher::write_i64(&mut mix, *v));
@@ -606,8 +673,8 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
     };
     let walk = |share: u64| {
     let mut edges: HashMap<([i64; 3], [i64; 3]), ([f32; 3], [f32; 3], [Among; 3]), std::hash::BuildHasherDefault<Mix>> = HashMap::default();
-    for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
-        let p = &layer.positions;
+    for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
+        let p = layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
         for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
             let (Some(c0), Some(c1), Some(c2)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
@@ -683,7 +750,7 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
     out
     };
     let (seams, walked) = crate::parallel::both(
-        || seams(model, shown, &map),
+        || seams(scene, shown, &map),
         || crate::parallel::stretches(&shares, 1, |mine| mine.iter().map(|share| walk(*share)).collect::<Vec<_>>()),
     );
     let mut out: [Vec<[[f32; 3]; 2]>; 3] = Default::default();
@@ -723,16 +790,16 @@ fn line_of(a: [f32; 3], b: [f32; 3]) -> Option<(LineKey, [f32; 3], f32, f32)> {
 /// an edge of another of the same piece and, their faces against each other left aside, the
 /// faces round it lie in one plane: a wall standing flush on a floor, two beams of one height
 /// side by side. Per line, the stretches along it. In the frame `map` gives.
-fn seams(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> HashMap<LineKey, Vec<(f32, f32)>> {
+fn seams(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> HashMap<LineKey, Vec<(f32, f32)>> {
     let Some(pieces) = shown.pieces else { return HashMap::new() };
     let flat = CREASE_DEGREES.to_radians().cos();
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     // per line: the edges on it, each with its piece, its element, its stretch and its faces
     let mut on: HashMap<LineKey, Vec<(u32, u64, f32, f32, Vec<[f32; 3]>)>> = HashMap::new();
     let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
-    for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
-        let p = &layer.positions;
-        for &(id, first, count) in &layer.elements {
+    for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
+        let p = layer.positions;
+        for &(id, first, count) in layer.elements {
             let Some(&piece) = pieces.get(&id).filter(|_| shown.reaches(i, first as usize)) else { continue };
             let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
             if indices.first().is_some_and(|v| (shown.hidden)(i, *v)) {
@@ -850,108 +917,14 @@ fn without_seams(edges: Vec<[[f32; 3]; 2]>, seams: &HashMap<LineKey, Vec<(f32, f
 
 
 
-/// A section's or elevation's drawing, in (u along the line `from` → `to`, v up): the cut where
-/// the upright plane through the line meets what is shown, and the edges seen beyond it up to
-/// `depth`, left out where something nearer covers them.
-pub fn section_at(model: &Model, shown: Shown, from: [f64; 2], to: [f64; 2], depth: f64) -> Cut {
-    cut_along(model, shown, crate::document::CutPlane { from, to, depth, level: None })
-}
-
-/// A section's drawing along `plane`, upright or level (see [`crate::document::CutPlane`]).
-pub fn cut_along(model: &Model, shown: Shown, plane: crate::document::CutPlane) -> Cut {
-    beyond_plane(model, shown, move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32), plane.depth)
-}
-
-/// The most lines the hatches of the faces of one drawing take: a pattern over a whole town would
-/// only turn it grey.
-const MOST_FACE_LINES: usize = 200_000;
-/// The width of those lines on paper (millimetres): the thinnest a drawing has.
-const FACE_LINE: f32 = 0.13;
-/// How far the lines of a face stand before it (metres), so the face does not cover them.
-const BEFORE_FACE: f32 = 0.005;
-
-/// The hatches of the faces an upright section or an elevation along `plane` sees at 1 : `scale`:
-/// the joints of brickwork, the boards of a cladding, on every face beyond the cut whose material
-/// has a hatch for it, left out where something nearer covers them. A drawing of what is only
-/// faintly shown has none on it.
-pub fn face_hatches(model: &Model, shown: Shown, plane: crate::document::CutPlane, scale: f64) -> Vec<Inked> {
-    let materials = &model.project.part_materials;
-    let face = |k: usize| materials.get(k)?.face.as_ref().filter(|f| f.drawn_at(scale)).map(|f| &f.pattern);
-    if plane.level.is_some() || !(0..materials.len()).any(|k| face(k).is_some()) {
-        return Vec::new();
-    }
-    let map = move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32);
-    let depth = plane.depth as f32;
-    let by_name: HashMap<&str, usize> = materials.iter().enumerate().rev().map(|(k, m)| (m.name.as_str(), k)).collect();
-    // an element of one material names it in its properties
-    let mut of_element: HashMap<u64, Option<usize>> = HashMap::new();
-    let mut named = |id: u64| *of_element.entry(id).or_insert_with(|| model.element_props(id).iter().find(|(k, _)| k == "Material").and_then(|(_, v)| by_name.get(v.as_str()).copied()));
-    let mut beyond = Vec::new();
-    // the corners of the faces that take each hatch
-    let mut taken: std::collections::BTreeMap<usize, Vec<f32>> = std::collections::BTreeMap::new();
-    for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
-        let corner = |k: u32| layer.positions.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
-        for (k, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
-            let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
-            let seen = [a, b, c].map(map);
-            let (near, far) = (seen[0][2].min(seen[1][2]).min(seen[2][2]), seen[0][2].max(seen[1][2]).max(seen[2][2]));
-            if far <= 0.0 || near >= depth {
-                continue;
-            }
-            beyond.push(seen);
-            // a face seen edge on would show its hatch as one line
-            let (u, v) = (glam::Vec3::from(sub(seen[1], seen[0])), glam::Vec3::from(sub(seen[2], seen[0])));
-            let n = u.cross(v);
-            if n.z.abs() <= SIDE * n.length() || shown.faint.is_some_and(|faint| faint(i, t[0])) {
-                continue;
-            }
-            let of = model.project.part_at(i, k).map(|part| part as usize).or_else(|| named(layer.element_at(k)?));
-            if let Some(material) = of.filter(|k| face(*k).is_some()) {
-                taken.entry(material).or_default().extend([a, b, c].into_iter().flatten());
-            }
-        }
-    }
-    let mut left = MOST_FACE_LINES;
-    let mut out: Vec<Inked> = Vec::new();
-    for (material, positions) in taken {
-        let Some(pattern) = face(material) else { continue };
-        let corners: Vec<u32> = (0..positions.len() as u32 / 3).collect();
-        let (lines, _) = crate::surface_pattern::lines(&positions, &corners, pattern, left);
-        left -= lines.len().min(left);
-        // what lies before the cut is gone, and what lies too far is not looked at
-        let edges: Vec<[[f32; 3]; 2]> = lines.into_iter().filter_map(|l| between_depths(l.map(map), 0.0, depth)).map(|l| l.map(|p| [p[0], p[1], p[2] - BEFORE_FACE])).collect();
-        let lines = visible(&beyond, &edges);
-        if !lines.is_empty() {
-            out.push(Inked { ink: Ink { color: Some(pattern.line), width: Some(FACE_LINE) }, cut: false, lines });
-        }
-    }
-    out
-}
-
-/// The part of a line (u, v, depth) from depth `low` to `high`.
-fn between_depths([a, b]: [[f32; 3]; 2], low: f32, high: f32) -> Option<[[f32; 3]; 2]> {
-    let run = b[2] - a[2];
-    let (mut from, mut to) = (0.0f32, 1.0f32);
-    if run.abs() < 1e-9 {
-        if a[2] < low || a[2] > high {
-            return None;
-        }
-    } else {
-        let (p, q) = ((low - a[2]) / run, (high - a[2]) / run);
-        (from, to) = (p.min(q).max(0.0), p.max(q).min(1.0));
-    }
-    let at = |t: f32| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
-    (from < to).then(|| [at(from), at(to)])
-}
-
-/// An isometric view's drawing in hidden lines (see [`crate::document::SectionView::frame`] for
-/// its u and v): the outlines and creases of what is shown, seen from a corner and from above
-/// along the way to the left of `from` → `to`, left out where something nearer covers them.
-pub fn isometric_at(model: &Model, shown: Shown, view: &crate::document::SectionView) -> Cut {
+/// An isometric view's drawing in hidden lines, in the frame of its origin, u and v and looking
+/// along `looks`: the outlines and creases of what is shown, left out where something nearer
+/// covers them.
+pub fn isometric_at<S>(scene: &Scene, shown: Shown, frame: [[f64; 3]; 3], looks: [f64; 3]) -> Cut<S> {
     use glam::DVec3;
-    let ([origin, u, v], f) = (view.frame().map(DVec3::from), DVec3::from(view.looks()));
+    let ([origin, u, v], f) = (frame.map(DVec3::from), DVec3::from(looks));
     // depths count from a plane in front of everything, so it cuts nothing
-    let (lo, hi) = (model.bounds.min.map(f64::from), model.bounds.max.map(f64::from));
+    let (lo, hi) = (scene.bounds.0.map(f64::from), scene.bounds.1.map(f64::from));
     let deep = (0..8).map(|k| (DVec3::from(std::array::from_fn(|i| if k >> i & 1 == 0 { lo[i] } else { hi[i] })) - origin).dot(f));
     let (near, far) = deep.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
     if near > far {
@@ -961,19 +934,20 @@ pub fn isometric_at(model: &Model, shown: Shown, view: &crate::document::Section
         let p = DVec3::from(p.map(f64::from)) - origin;
         [p.dot(u) as f32, p.dot(v) as f32, (p.dot(f) - near + 1.0) as f32]
     };
-    beyond_plane(model, shown, map, far - near + 2.0)
+    beyond_plane(scene, shown, map, far - near + 2.0)
 }
 
 /// The drawing of what is shown in the frame `map` gives (its third coordinate the depth): cut
-/// at depth 0, and seen beyond it up to `depth`.
-fn beyond_plane(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f64) -> Cut {
+/// at depth 0, and seen beyond it up to `depth`. A section and an elevation are this, with u
+/// along their line, v up and the depth square to it.
+pub fn beyond_plane<S>(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] + Copy + Sync + Send, depth: f64) -> Cut<S> {
     let mut segments = Vec::new();
     let mut beyond = Vec::new();
     let mut faces = Faces::default();
     // where the cut meets the terrain: a surface, that closes no face of its own
-    let terrain: Vec<bool> = model.layers.iter().map(|l| l.name.contains("Topograph")).collect();
+    let terrain: Vec<bool> = scene.layers.iter().map(|l| l.ground).collect();
     let mut ground: HashMap<(usize, Option<u64>), Vec<Segment>> = HashMap::new();
-    for (key, part, t) in keyed(model, shown) {
+    for (key, part, t) in keyed(scene, shown) {
         let c = t.map(map);
         if let Some(segment) = cross(c, 0.0) {
             segments.push(segment);
@@ -988,20 +962,20 @@ fn beyond_plane(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3] 
         }
     }
     // the edges of all that is shown, and of what is drawn faint and what is not apart
-    let [edges, of_faint, of_plain] = feature_edges_apart(model, shown, map, 0.0, depth as f32, true);
+    let [edges, of_faint, of_plain] = feature_edges_apart(scene, shown, map, 0.0, depth as f32, true);
     let below = visible(&beyond, &edges);
     let extent = extent(segments.iter().chain(&below));
     let mut cut = Cut { segments, below, extent, fills: faces.fills(), ..Cut::default() };
-    cut.fills.extend(earth(ground, &cut.fills, model.project.earth.as_ref().map(|e| e.0)));
+    cut.fills.extend(earth(ground, &cut.fills, scene.earth));
     // the faces are drawn in this order: the earth first, behind all that stands in it
     cut.fills.sort_by_key(|f| (!terrain.get(f.layer).copied().unwrap_or(false), f.layer, f.element));
-    part(&mut cut, model, shown, map, depth as f32, Some([of_faint, of_plain]));
+    part(&mut cut, scene, shown, map, depth as f32, Some([of_faint, of_plain]));
     cut
 }
 
 /// How far under its lowest cut point the earth of a cut terrain is drawn (metres), where the
 /// file does not say down to what height.
-const EARTH: f32 = 3.0;
+pub const EARTH: f32 = 3.0;
 
 /// The earth under the terrain a section cuts: per piece of terrain the face between its cut line
 /// and its base (`base`: the height the file gives; else `EARTH` under the lowest point of that
@@ -1066,17 +1040,25 @@ pub fn view_axes(forward: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     (right.to_array(), right.cross(f).to_array(), f.to_array())
 }
 
+/// The box a 3D view is cut back to: its limits in a frame of its own, and the ways to and from it.
+pub struct Clip<'a> {
+    pub min: glam::Vec3,
+    pub max: glam::Vec3,
+    pub to_local: &'a dyn Fn(glam::Vec3) -> glam::Vec3,
+    pub to_world: &'a dyn Fn(glam::Vec3) -> glam::Vec3,
+}
+
 /// A 3D view's drawing in hidden lines, in (u to the right, v up) of the view, metres: the
 /// outlines and creases of what is shown, looked at along `forward` from far away (no
 /// perspective), left out where something nearer covers them. With a section box, only what
 /// lies in it, with the outlines of where it cuts.
-pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&crate::section::SectionBox>) -> Cut {
+pub fn view_at<S>(scene: &Scene, shown: Shown, forward: [f32; 3], clip: Option<&Clip>) -> Cut<S> {
     use glam::Vec3;
     let (right, up, f) = view_axes(forward);
     let (right, up, f) = (Vec3::from(right), Vec3::from(up), Vec3::from(f));
     // depths count from a plane in front of everything
-    let b = &model.bounds;
-    let corners = (0..8).map(|k| Vec3::new(if k & 1 == 0 { b.min[0] } else { b.max[0] }, if k & 2 == 0 { b.min[1] } else { b.max[1] }, if k & 4 == 0 { b.min[2] } else { b.max[2] }));
+    let (lo, hi) = scene.bounds;
+    let corners = (0..8).map(|k| Vec3::new(if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }));
     let base = corners.map(|c| c.dot(f)).fold(f32::INFINITY, f32::min) - 1.0;
     let map = move |p: [f32; 3]| {
         let p = Vec3::from(p);
@@ -1084,9 +1066,9 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
     };
     let unmap = move |q: [f32; 3]| right * q[0] + up * q[1] + f * (q[2] + base);
     let mut faces: Vec<[[f32; 3]; 3]> = Vec::new();
-    let mut edges = feature_edges(model, shown, map, f32::NEG_INFINITY, f32::INFINITY);
+    let mut edges = feature_edges(scene, shown, map, f32::NEG_INFINITY, f32::INFINITY);
     match clip {
-        None => faces.extend(keyed(model, shown).map(|(_, _, t)| t.map(map))),
+        None => faces.extend(keyed(scene, shown).map(|(_, _, t)| t.map(map))),
         Some(clip) => {
             let (lo, hi) = (clip.min, clip.max);
             // a line's part in the box (the box's own coordinates)
@@ -1106,10 +1088,10 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
                 }
                 (to - from > 1e-6).then(|| (a + (z - a) * from, a + (z - a) * to))
             };
-            let seen = |a: Vec3, z: Vec3| [map(clip.to_world(a).to_array()), map(clip.to_world(z).to_array())];
-            edges = edges.into_iter().filter_map(|[a, z]| within(clip.to_local(unmap(a)), clip.to_local(unmap(z))).map(|(a, z)| seen(a, z))).collect();
-            for (_, _, t) in keyed(model, shown) {
-                let local = t.map(|p| clip.to_local(Vec3::from(p)));
+            let seen = |a: Vec3, z: Vec3| [map((clip.to_world)(a).to_array()), map((clip.to_world)(z).to_array())];
+            edges = edges.into_iter().filter_map(|[a, z]| within((clip.to_local)(unmap(a)), (clip.to_local)(unmap(z))).map(|(a, z)| seen(a, z))).collect();
+            for (_, _, t) in keyed(scene, shown) {
+                let local = t.map(|p| (clip.to_local)(Vec3::from(p)));
                 // the triangle's part in the box: cut back side by side
                 let mut polygon: Vec<Vec3> = local.to_vec();
                 for i in 0..3 {
@@ -1129,7 +1111,7 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
                     }
                 }
                 for k in 1..polygon.len().saturating_sub(1) {
-                    faces.push([polygon[0], polygon[k], polygon[k + 1]].map(|p| map(clip.to_world(p).to_array())));
+                    faces.push([polygon[0], polygon[k], polygon[k + 1]].map(|p| map((clip.to_world)(p).to_array())));
                 }
                 // where a side of the box goes through it: the outline of the cut
                 for i in 0..3 {
@@ -1156,7 +1138,7 @@ pub fn view_at(model: &Model, shown: Shown, forward: [f32; 3], clip: Option<&cra
 const DEPTH_PIXELS: f32 = 2048.0;
 
 /// The parts of `edges` (u, v, depth) that no triangle of `faces` covers.
-pub(crate) fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
+pub fn visible(faces: &[[[f32; 3]; 3]], edges: &[[[f32; 3]; 2]]) -> Vec<Segment> {
     sorted(faces, edges).0
 }
 
@@ -1370,7 +1352,7 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 /// All the lines a cut draws solid: its cut lines and the edges beyond it, plain, faint and inked.
-pub fn drawn(cut: &Cut) -> impl Iterator<Item = &Segment> {
+pub fn drawn<S>(cut: &Cut<S>) -> impl Iterator<Item = &Segment> {
     cut.segments.iter().chain(&cut.below).chain(&cut.faint_segments).chain(&cut.faint_below).chain(cut.inked.iter().flat_map(|i| &i.lines))
 }
 
@@ -1385,10 +1367,10 @@ pub fn extent<'a>(segments: impl Iterator<Item = &'a Segment>) -> Option<([f32; 
 }
 
 /// Cuts what is `shown` at height `z`. Point layers are left out.
-pub fn cut_at(model: &Model, shown: Shown, z: f32) -> Cut {
+pub fn cut_at<S>(scene: &Scene, shown: Shown, z: f32) -> Cut<S> {
     let mut segments = Vec::new();
     let mut faces = Faces::default();
-    for (key, part, corners) in keyed(model, shown) {
+    for (key, part, corners) in keyed(scene, shown) {
         if let Some(segment) = cross(corners, z) {
             segments.push(segment);
             faces.add(key, part, segment);
@@ -1471,7 +1453,7 @@ impl Near {
 /// Joins the cut faces `same` says are of one piece (two walls of one material that meet): the
 /// lines of the cut where two such faces lie against each other are left out, so they read as one
 /// face. The faces themselves stay apart, each with its hatch.
-pub fn join(cut: &mut Cut, same: &dyn Fn(usize, usize) -> bool) {
+pub fn join<S>(cut: &mut Cut<S>, same: &dyn Fn(usize, usize) -> bool) {
     // the sides of the faces, each with its face
     let sides: Vec<(usize, Segment)> = cut
         .fills
@@ -1527,9 +1509,9 @@ pub fn join(cut: &mut Cut, same: &dyn Fn(usize, usize) -> bool) {
 
 /// The cut faces of what is `shown` on the plane where the third coordinate `map` gives is 0, in
 /// its first two: what each element shows there, not hatched yet.
-pub fn faces_at(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<Fill> {
+pub fn faces_at(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<Fill> {
     let mut faces = Faces::default();
-    for (key, part, corners) in keyed(model, shown) {
+    for (key, part, corners) in keyed(scene, shown) {
         if let Some(segment) = cross(corners.map(&map), 0.0) {
             faces.add(key, part, segment);
         }
@@ -1539,12 +1521,12 @@ pub fn faces_at(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f32; 3])
 
 /// The corners of each triangle that is shown, with its layer and the element it draws, and the
 /// material of the part of that element it is of (an element of several materials).
-pub(super) fn keyed<'a>(model: &'a Model, shown: Shown<'a>) -> impl Iterator<Item = ((usize, Option<u64>), Option<u32>, [[f32; 3]; 3])> + 'a {
-    model.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
-        let p = &layer.positions;
+pub fn keyed<'a>(scene: &'a Scene<'a>, shown: Shown<'a>) -> impl Iterator<Item = ((usize, Option<u64>), Option<u32>, [[f32; 3]; 3])> + 'a {
+    scene.layers.iter().enumerate().filter(move |(i, l)| !l.points && shown.on(*i)).flat_map(move |(i, layer)| {
+        let p = layer.positions;
         shown.faces(i, layer).filter(move |(_, t)| !(shown.hidden)(i, t[0])).filter_map(move |(k, t)| {
             let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
-            Some(((i, layer.element_at(k)), model.project.part_at(i, k), [corner(t[0])?, corner(t[1])?, corner(t[2])?]))
+            Some(((i, layer.element_at(k)), scene.part_at(i, k), [corner(t[0])?, corner(t[1])?, corner(t[2])?]))
         })
     })
 }
@@ -1639,22 +1621,105 @@ fn cross(corners: [[f32; 3]; 3], z: f32) -> Option<Segment> {
     (a != b).then_some([a, b])
 }
 
+/// A polygon cut back to the rectangle `lo`–`hi`, side by side.
+fn within(mut polygon: Vec<[f64; 2]>, lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
+    for (axis, at, above) in [(0, lo[0], true), (0, hi[0], false), (1, lo[1], true), (1, hi[1], false)] {
+        let inside = |p: &[f64; 2]| if above { p[axis] >= at } else { p[axis] <= at };
+        let mut out = Vec::with_capacity(polygon.len() + 4);
+        for k in 0..polygon.len() {
+            let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+            if inside(&a) {
+                out.push(a);
+            }
+            if inside(&a) != inside(&b) {
+                let t = (at - a[axis]) / (b[axis] - a[axis]);
+                out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+        polygon = out;
+    }
+    polygon
+}
+
+impl Fill {
+    /// Its outlines within `crop` (all of them without one), each cut back on its own, which
+    /// keeps what the even-odd rule fills.
+    pub fn cropped(&self, crop: Option<([f64; 2], [f64; 2])>) -> Vec<Vec<[f64; 2]>> {
+        let wide = self.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>());
+        match crop {
+            None => wide.collect(),
+            Some((lo, hi)) => wide.map(|l| within(l, lo, hi)).filter(|l| l.len() >= 3).collect(),
+        }
+    }
+
+    /// The hatch lines to draw when a row is `apart` on the medium (pixels, or what `least` is
+    /// in): every row, or every n-th when they would stand closer than `least`.
+    pub fn lines(&self, apart: f32, least: f32) -> impl Iterator<Item = &Segment> {
+        let every = if apart > 0.0 && apart < least { (least / apart).ceil() as i32 } else { 1 };
+        self.rows.iter().filter(move |(row, _)| row.rem_euclid(every) == 0).map(|(_, s)| s)
+    }
+
+    /// How far apart its rows are (metres of the drawing); 0 without lines.
+    pub fn spacing(&self) -> f32 {
+        self.apart
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::model::Layer;
-    use std::path::PathBuf;
+    use super::{Cut as Plain, Layer as Of, *};
+
+    type Cut = Plain<()>;
+
+    /// A layer that holds its own geometry.
+    #[derive(Debug, Clone, Default)]
+    struct Layer {
+        name: &'static str,
+        positions: Vec<f32>,
+        indices: Vec<u32>,
+        elements: Vec<(u64, u32, u32)>,
+        points: bool,
+    }
+
+    struct Model(Vec<Layer>);
+
+    impl Model {
+        fn scene(&self) -> Scene<'_> {
+            let layers = self.0.iter().map(|l| Of { positions: &l.positions, indices: &l.indices, elements: &l.elements, points: l.points, ground: l.name == "Topography" }).collect();
+            let corners = || self.0.iter().flat_map(|l| l.positions.chunks_exact(3));
+            let end = |start: f32, pick: fn(f32, f32) -> f32| std::array::from_fn(|k| corners().map(|p| p[k]).fold(start, pick));
+            Scene { layers, bounds: (end(f32::INFINITY, f32::min), end(f32::NEG_INFINITY, f32::max)), ..Scene::default() }
+        }
+    }
+
+    fn cut_at(model: &Model, shown: Shown, z: f32) -> Cut {
+        super::cut_at(&model.scene(), shown, z)
+    }
+
+    fn plan_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
+        super::plan_at(&model.scene(), shown, low, high)
+    }
+
+    fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
+        super::structural_at(&model.scene(), shown, low, high)
+    }
+
+    /// A section along a line in the direction of x, looking along y.
+    fn section_at(model: &Model, shown: Shown, from: [f32; 2], to: [f32; 2], depth: f64) -> Cut {
+        assert!(from[1] == to[1] && to[0] > from[0]);
+        super::beyond_plane(&model.scene(), shown, move |p| [p[0] - from[0], p[2], p[1] - from[1]], depth)
+    }
 
     /// A closed box from (0, 0, 0) to (4, 2, 3).
-    fn box_layer(name: &str) -> Layer {
+    fn box_layer(name: &'static str) -> Layer {
         let positions = vec![0.,0.,0., 4.,0.,0., 4.,2.,0., 0.,2.,0., 0.,0.,3., 4.,0.,3., 4.,2.,3., 0.,2.,3.];
         let indices = vec![0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
-        Layer { name: name.into(), positions, indices, ..Layer::default() }
+        Layer { name, positions, indices, ..Layer::default() }
     }
 
     #[test]
     fn a_box_cut_through_its_middle_is_its_outline() {
-        let model = Model::new(PathBuf::from("box.obj"), "OBJ", vec![box_layer("Box")]);
+        let model = Model(vec![box_layer("Box")]);
         let cut = cut_at(&model, Shown::all(), 1.2);
         // the four sides, two triangles each
         assert_eq!(cut.segments.len(), 8);
@@ -1686,7 +1751,7 @@ mod tests {
 
     #[test]
     fn a_plan_shows_the_edges_below_its_cut() {
-        let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![box_layer("Wall"), table()]);
+        let model = Model(vec![box_layer("Wall"), table()]);
         let plan = plan_at(&model, Shown::all(), -0.3, 1.2);
         // the wall is cut; the table under the cut shows its outline (top and bottom edges seen
         // from above), not the diagonals of its faces, not its vertical edges
@@ -1697,7 +1762,7 @@ mod tests {
         assert!((4.0 - 0.05..=8.0 + 1e-3).contains(&length), "{length}: {table:?}");
         assert_eq!(plan.extent, Some(([0.0, 0.0], [6.0, 2.0])));
         // above the table's top, the range shows nothing of it
-        assert!(edges_between(&model, Shown::all(), 1.0, 1.2).iter().all(|[a, b]| a[0] < 5.0 && b[0] < 5.0));
+        assert!(edges_between(&model.scene(), Shown::all(), 1.0, 1.2).iter().all(|[a, b]| a[0] < 5.0 && b[0] < 5.0));
     }
 
     /// A ceiling plan cuts the wall at its cut and sees what hangs above it, not what stands under
@@ -1705,8 +1770,8 @@ mod tests {
     #[test]
     fn a_ceiling_plan_shows_the_edges_above_its_cut() {
         let lamp = block("Lamp", [1.0, 0.5, 2.6], [1.5, 1.0, 2.9]);
-        let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![box_layer("Wall"), table(), lamp]);
-        let ceiling = ceiling_at(&model, Shown::all(), 2.3, 3.0);
+        let model = Model(vec![box_layer("Wall"), table(), lamp]);
+        let ceiling = super::ceiling_at::<()>(&model.scene(), Shown::all(), 2.3, 3.0);
         assert_eq!(ceiling.segments.len(), 8, "the wall cut at 2.3 m");
         assert!(ceiling.below.iter().all(|[a, b]| a[0] < 5.0 && b[0] < 5.0), "no table: it stands under the cut");
         let lamp: Vec<&Segment> = ceiling.below.iter().filter(|[a, b]| (1.0..=1.5).contains(&a[0]) && (1.0..=1.5).contains(&b[0]) && a[1] >= 0.5 && b[1] <= 1.0).collect();
@@ -1716,7 +1781,7 @@ mod tests {
     }
 
     /// A box from `lo` to `hi`, its own vertices per face.
-    fn block(name: &str, lo: [f32; 3], hi: [f32; 3]) -> Layer {
+    fn block(name: &'static str, lo: [f32; 3], hi: [f32; 3]) -> Layer {
         let ([x0, y0, z0], [x1, y1, z1]) = (lo, hi);
         let quads = [
             [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
@@ -1733,14 +1798,14 @@ mod tests {
             positions.extend(q.iter().flatten().copied());
             indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
-        Layer { name: name.into(), positions, indices, ..Layer::default() }
+        Layer { name, positions, indices, ..Layer::default() }
     }
 
     #[test]
     fn a_plan_hides_what_lies_under_a_floor() {
         // a floor over a table, both under the cut
         let layers = vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), block("Under", [1.0, 1.0, 0.0], [2.0, 2.0, 0.8]), block("Beside", [6.0, 0.0, 0.0], [7.0, 1.0, 0.8])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let plan = plan_at(&model, Shown::all(), -0.5, 3.0);
         let inside = |[a, b]: &&Segment| [a, b].iter().all(|p| (0.9..=2.1).contains(&p[0]) && (0.9..=2.1).contains(&p[1]));
         let under: Vec<&Segment> = plan.below.iter().filter(inside).collect();
@@ -1748,8 +1813,8 @@ mod tests {
         assert!(plan.below.iter().any(|[a, b]| a[0] >= 6.0 && b[0] >= 6.0), "the table beside the floor shows");
         // a ceiling plan under the floor sees the floor, not what stands on it
         let on = block("On", [1.0, 1.0, 2.2], [2.0, 2.0, 2.9]);
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), on]);
-        let ceiling = ceiling_at(&model, Shown::all(), 1.5, 3.0);
+        let model = Model(vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), on]);
+        let ceiling = super::ceiling_at::<()>(&model.scene(), Shown::all(), 1.5, 3.0);
         assert!(ceiling.below.iter().filter(inside).count() == 0, "{:?}", ceiling.below);
         assert!(!ceiling.below.is_empty());
     }
@@ -1759,7 +1824,7 @@ mod tests {
         // a duct cast in a floor 200 thick, 60 mm under its top, in a building 150 m long; and a kerb
         // on the floor, whose foot shows
         let layers = vec![block("Floor", [0.0, 0.0, 2.0], [150.0, 14.0, 2.2]), block("Duct", [10.0, 4.0, 2.04], [140.0, 4.1, 2.14]), block("Kerb", [10.0, 8.0, 2.2], [140.0, 8.4, 2.35])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let plan = plan_at(&model, Shown::all(), -0.5, 3.0);
         let between = |lo: f32, hi: f32| plan.below.iter().filter(|[a, b]| (lo..=hi).contains(&a[1]) && (lo..=hi).contains(&b[1])).map(|[a, b]| (a[0] - b[0]).abs()).sum::<f32>();
         assert!(between(3.9, 4.2) < 1.0, "the duct is seen through the floor: {}", between(3.9, 4.2));
@@ -1782,7 +1847,7 @@ mod tests {
             let (a2, t2, b2) = (j, 4 + j, 8 + j);
             indices.extend([a, a2, t2, a, t2, t, a2, a, b, a2, b, b2, t, t2, 12, b2, b, 13]);
         }
-        Layer { name: "Pillow".into(), positions, indices, ..Layer::default() }
+        Layer { name: "Pillow", positions, indices, ..Layer::default() }
     }
 
     /// The lines on the widest ring of a pillow at `(x, y)`: the long and the short sides.
@@ -1793,7 +1858,7 @@ mod tests {
 
     #[test]
     fn a_plan_draws_the_outline_of_a_rounded_body() {
-        let model = Model::new(PathBuf::from("bed.obj"), "OBJ", vec![pillow(1.0, 1.0, 0.5)]);
+        let model = Model(vec![pillow(1.0, 1.0, 0.5)]);
         let plan = plan_at(&model, Shown::all(), 0.0, 1.0);
         // the four sides of its widest ring, where its faces turn from up to down
         assert_eq!(ring_of(&plan.below, 1.0, 1.0), 4, "{:?}", plan.below);
@@ -1805,7 +1870,7 @@ mod tests {
     fn the_outline_of_a_rounded_body_is_hidden_where_something_nearer_covers_it() {
         // one pillow beside a table top (0.75 m), one under it
         let top = block("Top", [3.0, 0.0, 0.7], [5.0, 2.0, 0.75]);
-        let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![top, pillow(1.0, 1.0, 0.3), pillow(4.0, 1.0, 0.3)]);
+        let model = Model(vec![top, pillow(1.0, 1.0, 0.3), pillow(4.0, 1.0, 0.3)]);
         let plan = plan_at(&model, Shown::all(), 0.0, 1.0);
         assert_eq!(ring_of(&plan.below, 1.0, 1.0), 4, "the one beside the table shows its ring");
         assert_eq!(ring_of(&plan.below, 4.0, 1.0), 0, "the one under the table top stays hidden");
@@ -1814,13 +1879,13 @@ mod tests {
     #[test]
     fn the_seam_between_joined_elements_is_not_drawn() {
         // a floor and a beam beside it, their tops level, seen from above
-        let part = |name: &str, id: u64, lo: [f32; 3], hi: [f32; 3]| {
+        let part = |name: &'static str, id: u64, lo: [f32; 3], hi: [f32; 3]| {
             let mut layer = block(name, lo, hi);
             layer.elements = vec![(id, 0, layer.indices.len() as u32)];
             layer
         };
         let between = |cut: &Cut| cut.below.iter().filter(|[a, b]| (a[0] - 4.0).abs() < 1e-3 && (b[0] - 4.0).abs() < 1e-3).map(|[a, b]| (b[1] - a[1]).abs()).sum::<f32>();
-        let level = Model::new(PathBuf::from("house.obj"), "OBJ", vec![part("Floor", 1, [0.0, 0.0, 0.0], [4.0, 3.0, 0.3]), part("Beam", 2, [4.0, 0.0, -0.2], [4.5, 3.0, 0.3])]);
+        let level = Model(vec![part("Floor", 1, [0.0, 0.0, 0.0], [4.0, 3.0, 0.3]), part("Beam", 2, [4.0, 0.0, -0.2], [4.5, 3.0, 0.3])]);
         let pieces: HashMap<u64, u32> = HashMap::from([(1, 1), (2, 1)]);
         let joined = Shown { pieces: Some(&pieces), ..Shown::all() };
         assert!(between(&plan_at(&level, Shown::all(), -1.0, 1.2)) > 2.9, "not joined: the line between them is drawn");
@@ -1828,7 +1893,7 @@ mod tests {
         assert!(between(&plan) < 1e-3, "joined, their tops in one plane: {:?}", plan.below);
         assert!(plan.below.iter().any(|[a, b]| a[0] < 1e-3 && b[0] < 1e-3) && plan.below.iter().any(|[a, b]| a[0] > 4.49 && b[0] > 4.49), "their outline stays");
         // the beam higher than the floor: a real step, drawn though they are joined
-        let step = Model::new(PathBuf::from("house.obj"), "OBJ", vec![part("Floor", 1, [0.0, 0.0, 0.0], [4.0, 3.0, 0.3]), part("Beam", 2, [4.0, 0.0, -0.2], [4.5, 3.0, 0.6])]);
+        let step = Model(vec![part("Floor", 1, [0.0, 0.0, 0.0], [4.0, 3.0, 0.3]), part("Beam", 2, [4.0, 0.0, -0.2], [4.5, 3.0, 0.6])]);
         assert!(between(&plan_at(&step, joined, -1.0, 1.2)) > 2.9, "a step between them stays");
         // of two pieces nothing is left out
         let apart: HashMap<u64, u32> = HashMap::from([(1, 1), (2, 2)]);
@@ -1839,7 +1904,7 @@ mod tests {
     fn a_corner_of_two_walls_is_no_seam_where_one_has_its_side_in_pieces() {
         // two walls that meet at a corner cut on the bevel, standing on their outline; the
         // sides of one that `pieces` names are in two pieces, one over the other
-        let wall = |name: &str, id: u64, foot: &[[f32; 2]; 4], pieces: &[usize]| {
+        let wall = |name: &'static str, id: u64, foot: &[[f32; 2]; 4], pieces: &[usize]| {
             let mut layer = block(name, [0.0; 3], [1.0; 3]);
             layer.positions.clear();
             for (k, (a, b)) in foot.iter().zip(foot.iter().cycle().skip(1)).enumerate() {
@@ -1861,19 +1926,19 @@ mod tests {
         let pieces: HashMap<u64, u32> = HashMap::from([(1, 1), (2, 1)]);
         // the plumb ones: these walls have no top and no foot
         let plumb = |model: &Model| {
-            let mut found = seams(model, Shown { pieces: Some(&pieces), ..Shown::all() }, |p| p);
+            let mut found = seams(&model.scene(), Shown { pieces: Some(&pieces), ..Shown::all() }, |p| p);
             found.retain(|line, _| line.0[2].abs() == 1000);
             found
         };
         for split in [&[][..], &[3], &[0]] {
-            let model = Model::new(PathBuf::from("house.obj"), "OBJ", vec![wall("A", 1, &along, &[]), wall("B", 2, &up, split)]);
+            let model = Model(vec![wall("A", 1, &along, &[]), wall("B", 2, &up, split)]);
             let found = plumb(&model);
             assert!(found.is_empty(), "{split:?}: {found:?}");
         }
         // two in one line do have a seam, in pieces or not
         let on = [[4.0, 0.0], [8.0, 0.0], [8.0, 0.1], [3.9, 0.1]];
         for split in [&[][..], &[3], &[0]] {
-            let model = Model::new(PathBuf::from("house.obj"), "OBJ", vec![wall("A", 1, &along, &[]), wall("B", 2, &on, split)]);
+            let model = Model(vec![wall("A", 1, &along, &[]), wall("B", 2, &on, split)]);
             let found = plumb(&model);
             let long: f32 = found.values().flatten().map(|(a, b)| b - a).sum();
             assert!((long - 4.0).abs() < 0.01, "both sides, 2 high: {split:?}: {long}");
@@ -1884,7 +1949,7 @@ mod tests {
     fn what_a_view_draws_faint_is_set_apart() {
         // an existing wall cut by the plan, an existing block and a new one under the cut
         let layers = vec![block("Old wall", [0.0, 0.0, 0.0], [4.0, 0.3, 3.0]), block("Old", [0.0, 2.0, 0.0], [1.0, 3.0, 0.5]), block("New", [2.0, 2.0, 0.0], [3.0, 3.0, 0.5])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let old = |layer: usize, _: u32| layer < 2;
         let shown = Shown { faint: Some(&old), ..Shown::all() };
         let plan = plan_at(&model, shown, -0.5, 1.2);
@@ -1906,7 +1971,7 @@ mod tests {
     fn what_a_view_draws_in_a_pen_of_its_own_is_set_apart() {
         // a wall cut by the plan in a red pen, a block under the cut in a thick one, another plain
         let layers = vec![block("Wall", [0.0, 0.0, 0.0], [4.0, 0.3, 3.0]), block("Thick", [0.0, 2.0, 0.0], [1.0, 3.0, 0.5]), block("Plain", [2.0, 2.0, 0.0], [3.0, 3.0, 0.5])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let red = Ink { color: Some([255, 0, 0]), width: None };
         let thick = Ink { color: None, width: Some(0.5) };
         let inks = [(red, Ink::default()), (Ink::default(), thick)];
@@ -1933,7 +1998,7 @@ mod tests {
         // one layer: a block of each of three storeys, a loose triangle between them, and one
         // whose top just touches what the plan looks at
         let mut layer = block("Walls", [0.0, 0.0, 0.0], [4.0, 0.3, 3.0]);
-        let mut bounds: HashMap<u64, crate::model::Bounds> = HashMap::new();
+        let mut bounds: HashMap<u64, [f32; 2]> = HashMap::new();
         layer.elements.clear();
         let mut boxes = vec![(10u64, [0.0, 0.0, 0.0], [4.0, 0.3, 3.0])];
         for (id, x, lo, hi) in [(11, 0.0, 3.0, 6.0), (12, 6.0, 6.0, 9.0), (13, 12.0, 2.0, 3.5)] {
@@ -1942,30 +2007,28 @@ mod tests {
         for (k, &(id, lo, hi)) in boxes.iter().enumerate() {
             if k > 0 {
                 let other = block("", lo, hi);
-                let base = layer.vertex_count() as u32;
+                let base = (layer.positions.len() / 3) as u32;
                 layer.positions.extend(&other.positions);
-                layer.normals.extend(&other.normals);
                 layer.indices.extend(other.indices.iter().map(|i| i + base));
             }
             let first = layer.elements.last().map_or(0, |e| e.1 + e.2);
             layer.elements.push((id, first, layer.indices.len() as u32 - first));
-            bounds.insert(id, crate::model::Bounds { min: lo, max: hi });
+            bounds.insert(id, [lo[2], hi[2]]);
         }
         // of no element: always looked at
-        let base = layer.vertex_count() as u32;
+        let base = (layer.positions.len() / 3) as u32;
         layer.positions.extend([20.0, 0.0, 3.6, 21.0, 0.0, 3.6, 20.0, 1.0, 3.6]);
-        layer.normals.extend([0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
         layer.indices.extend([base, base + 1, base + 2]);
         let ends: Vec<usize> = layer.elements.iter().map(|e| (e.1 + e.2) as usize).collect();
         let all = layer.indices.len();
-        let model = Model::new(PathBuf::from("house.ifc"), "IFC", vec![layer]);
-        let near = between(&model, |id| bounds.get(&id).copied(), 3.5, 4.5);
+        let model = Model(vec![layer]);
+        let near = between(&model.scene(), |id| bounds.get(&id).copied(), 3.5, 4.5);
         assert_eq!(near, [vec![ends[0]..ends[1], ends[2]..all]], "the storey itself, what touches it and the loose triangle");
         let whole = plan_at(&model, Shown::all(), 3.5, 4.5);
         assert_eq!(plan_at(&model, Shown { near: Some(&near), ..Shown::all() }, 3.5, 4.5), whole);
         assert!(!whole.segments.is_empty() && !whole.below.is_empty() && whole.fills.iter().all(|f| f.element == Some(11)));
         // an element whose bounds are not known is not passed over
-        assert_eq!(between(&model, |_| None, 3.5, 4.5), [vec![0..all]]);
+        assert_eq!(between(&model.scene(), |_| None, 3.5, 4.5), [vec![0..all]]);
     }
 
     #[test]
@@ -1985,7 +2048,7 @@ mod tests {
     #[test]
     fn a_structural_plan_keeps_what_lies_under_a_floor_to_draw_dashed() {
         let layers = vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), block("Pile", [1.0, 1.0, 0.0], [2.0, 2.0, 2.0]), block("Beside", [6.0, 0.0, 0.0], [7.0, 1.0, 0.8])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let plan = structural_at(&model, Shown::all(), -0.5, 3.0);
         let inside = |[a, b]: &&Segment| [a, b].iter().all(|p| (0.9..=2.1).contains(&p[0]) && (0.9..=2.1).contains(&p[1]));
         assert_eq!(plan.below.iter().filter(inside).count(), 0, "the pile is not seen");
@@ -1998,7 +2061,7 @@ mod tests {
     #[test]
     fn a_structural_plan_dashes_what_carries_a_floor_of_planks_and_not_what_is_in_it() {
         let layers = vec![block("Floor", [0.0, 0.0, 2.0], [4.0, 4.0, 2.2]), block("Core", [0.5, 0.2, 2.05], [0.6, 3.8, 2.15]), block("Beam", [1.0, 1.0, 1.5], [3.0, 1.3, 2.0])];
-        let model = Model::new(PathBuf::from("house.obj"), "OBJ", layers);
+        let model = Model(layers);
         let long = |lines: &[Segment]| lines.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
         let all = structural_at(&model, Shown::all(), 1.0, 3.0);
         assert!((long(&all.hidden) - 4.6 - 7.4).abs() < 0.05, "the beam and the core: {}", long(&all.hidden));
@@ -2013,8 +2076,8 @@ mod tests {
     #[test]
     fn the_terrain_a_section_cuts_has_earth_under_it() {
         // a terrain of two triangles at height 0.5, and a wall standing on it
-        let terrain = Layer { name: "Topography".into(), positions: vec![0., 0., 0.5, 10., 0., 0.5, 10., 4., 0.5, 0., 4., 0.5], indices: vec![0, 1, 2, 0, 2, 3], ..Layer::default() };
-        let model = Model::new(PathBuf::from("site.obj"), "OBJ", vec![terrain, block("Wall", [2.0, 1.0, 0.5], [3.0, 3.0, 3.0])]);
+        let terrain = Layer { name: "Topography", positions: vec![0., 0., 0.5, 10., 0., 0.5, 10., 4., 0.5, 0., 4., 0.5], indices: vec![0, 1, 2, 0, 2, 3], ..Layer::default() };
+        let model = Model(vec![terrain, block("Wall", [2.0, 1.0, 0.5], [3.0, 3.0, 3.0])]);
         let section = section_at(&model, Shown::all(), [0.0, 2.0], [10.0, 2.0], 20.0);
         let earth: Vec<&Fill> = section.fills.iter().filter(|f| f.layer == 0).collect();
         assert_eq!(earth.len(), 1, "the terrain is a surface: its cut closes no face, the earth under it is one");
@@ -2029,29 +2092,6 @@ mod tests {
         assert!(section_at(&model, Shown::all(), [0.0, -1.0], [10.0, -1.0], 20.0).fills.is_empty());
     }
 
-    #[test]
-    fn an_elevation_draws_the_hatch_of_the_faces_it_sees_from_its_scale_on() {
-        use crate::hatching::{FacePattern, PartMaterial};
-        use crate::surface_pattern::{PatternGrid, SurfacePattern};
-        // a wall 4 m wide and 3 m high of a material with courses of 0.5 m, and a box of another
-        // material before its left half
-        let mut wall = block("IfcWall", [0.0, 2.0, 0.0], [4.0, 2.3, 3.0]);
-        (wall.elements, wall.props) = (vec![(1, 0, 36)], vec![(1, r#"{"Name":"W","Material":"brickwork"}"#.into())]);
-        let mut model = Model::new(PathBuf::from("house.ifcx"), "IFCX", vec![wall, block("Box", [0.0, 0.0, 0.0], [2.0, 1.0, 3.0])]);
-        let courses = SurfacePattern { line: [10, 20, 30], grids: vec![PatternGrid { offset: 0.5, ..PatternGrid::default() }] };
-        model.project.part_materials = vec![PartMaterial { name: "brickwork".into(), kind: bim_library::HatchKind::Brick, pattern: None, face: Some(FacePattern { pattern: courses, from: 50.0 }) }];
-        let plane = |y: f64| crate::document::CutPlane { from: [-1.0, y], to: [9.0, y], depth: 20.0, level: None };
-        let seen = |layers: &[bool], scale: f64, y: f64| face_hatches(&model, Shown::layers(layers), plane(y), scale);
-        let length = |all: &[Inked]| all.iter().flat_map(|i| &i.lines).map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
-        // five courses over the wall alone; half of each where the box stands before it
-        let alone = seen(&[true, false], 50.0, -1.0);
-        assert!((length(&alone) - 20.0).abs() < 0.3, "{}", length(&alone));
-        assert_eq!((alone.len(), alone[0].cut, alone[0].ink.color), (1, false, Some([10, 20, 30])));
-        let behind = seen(&[true, true], 50.0, -1.0);
-        assert!((length(&behind) - 10.0).abs() < 0.3 && behind[0].lines.iter().flatten().all(|p| p[0] >= 2.9), "{}", length(&behind));
-        // a smaller drawing has none, and one that looks the other way sees no wall
-        assert!(seen(&[true, false], 100.0, -1.0).is_empty() && seen(&[true, false], 50.0, 5.0).is_empty());
-    }
 
     #[test]
     fn a_section_cuts_along_its_line_and_hides_what_is_behind() {
@@ -2060,7 +2100,7 @@ mod tests {
             block("Behind", [1.0, 3.0, 1.0], [2.0, 3.5, 2.0]),
             block("Beside", [6.0, 0.0, 0.0], [7.0, 1.0, 1.0]),
         ];
-        let model = Model::new(PathBuf::from("site.obj"), "OBJ", layers);
+        let model = Model(layers);
         // through the wall, looking north (+y): cut along y = 1, u = x + 1
         let section = section_at(&model, Shown::all(), [-1.0, 1.0], [9.0, 1.0], 20.0);
         let (lo, hi) = section.extent.unwrap();
@@ -2083,7 +2123,7 @@ mod tests {
     fn nothing_is_cut_above_below_or_on_hidden_layers() {
         let mut points = box_layer("Cloud");
         points.points = true;
-        let model = Model::new(PathBuf::from("box.obj"), "OBJ", vec![box_layer("Box"), points]);
+        let model = Model(vec![box_layer("Box"), points]);
         assert_eq!(cut_at(&model, Shown::all(), 5.0), Cut::default());
         assert_eq!(cut_at(&model, Shown::all(), -1.0), Cut::default());
         assert_eq!(cut_at(&model, Shown::layers(&[false, true]), 1.0), Cut::default(), "hidden, and a point layer");
@@ -2098,7 +2138,7 @@ mod tests {
         let mut room = wall.clone();
         room.indices.extend(table.indices.iter().map(|i| i + 24));
         room.positions.extend(&table.positions);
-        let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![room]);
+        let model = Model(vec![room]);
         let table_hidden = |_: usize, v: u32| v >= 24;
         let shown = Shown { layers: &[], hidden: &table_hidden, ..Shown::all() };
         let all = plan_at(&model, Shown::all(), 0.0, 0.5);
@@ -2124,32 +2164,34 @@ mod tests {
         assert_eq!((upright_at(0.0), upright_at(1.0), upright_at(2.0), upright_at(3.0)), (1, 0, 2, 1));
         assert_eq!(cut.segments.len(), 10);
     }
+
+    /// A view along the ground sees the box beside, and not the one behind; a box round part of the
+    /// model cuts it back.
     #[test]
-    fn a_3d_view_draws_what_is_seen_and_a_section_box_cuts_it() {
-        let model = Model::new(std::path::PathBuf::from("block.obj"), "OBJ", vec![block("Beton", [0.0, 0.0, 0.0], [4.0, 2.0, 3.0])]);
-        let layers = [true];
-        // from above the corner at (4, 2, 3), looking down at the block
-        let forward = [-1.0, -2.0, -0.5];
-        let (right, up, _) = view_axes(forward);
-        let on = |p: [f32; 3]| [p[0] * right[0] + p[1] * right[1] + p[2] * right[2], p[0] * up[0] + p[1] * up[1] + p[2] * up[2]];
-        let near = |q: [f32; 2], p: [f32; 3]| (q[0] - on(p)[0]).hypot(q[1] - on(p)[1]) < 1e-3;
-        let whole = view_at(&model, Shown::layers(&layers), forward, None);
-        // the three edges that meet at the far corner are hidden: nothing ends there
-        assert!(!whole.below.is_empty());
-        assert!(whole.below.iter().flatten().all(|q| !near(*q, [0.0, 0.0, 0.0])), "{:?}", whole.below);
-        // the nearest corner shows, with its three edges
-        assert!(whole.below.iter().flatten().filter(|q| near(**q, [4.0, 2.0, 3.0])).count() >= 3);
-        // the drawing is as large as the block is seen: its outline's corners lie on its edge
-        let (lo, hi) = whole.extent.unwrap();
-        let corners: Vec<[f32; 2]> = (0..8).map(|k| on([if k & 1 == 0 { 0.0 } else { 4.0 }, if k & 2 == 0 { 0.0 } else { 2.0 }, if k & 4 == 0 { 0.0 } else { 3.0 }])).collect();
-        let most = |axis: usize| corners.iter().map(|c| c[axis]).fold(f32::NEG_INFINITY, f32::max);
-        assert!((hi[0] - most(0)).abs() < 1e-3 && (hi[1] - most(1)).abs() < 1e-3, "{lo:?} {hi:?}");
-        // a section box that keeps the lower half: less high, and the cut's outline at 1.5 m
-        let lower = crate::section::SectionBox { min: glam::Vec3::new(-1.0, -1.0, -1.0), max: glam::Vec3::new(5.0, 3.0, 1.5), turn: 0.0, pivot: glam::Vec3::ZERO };
-        let half = view_at(&model, Shown::layers(&layers), forward, Some(&lower));
-        assert!(half.extent.unwrap().1[1] < hi[1] - 0.5);
-        assert!(half.below.iter().flatten().any(|q| near(*q, [4.0, 2.0, 1.5])), "{:?}", half.below);
-        assert!(half.below.iter().flatten().all(|q| !near(*q, [4.0, 2.0, 3.0])));
+    fn a_view_hides_what_is_behind_and_is_cut_back_to_its_box() {
+        let model = Model(vec![block("Wall", [0.0, 0.0, 0.0], [4.0, 2.0, 3.0]), block("Behind", [1.0, 3.0, 1.0], [2.0, 3.5, 2.0]), block("Beside", [6.0, 0.0, 0.0], [7.0, 1.0, 1.0])]);
+        let north = [0.0, 1.0, 0.0];
+        assert_eq!(view_axes(north), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], north));
+        let length = |cut: &Cut| cut.below.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
+        let whole: Cut = view_at(&model.scene(), Shown::all(), north, None);
+        assert_eq!(whole.extent, Some(([0.0, 0.0], [7.0, 3.0])));
+        assert!(!whole.below.iter().any(|[a, b]| a[0] > 0.9 && b[0] < 2.1 && a[1] > 0.9 && b[1] < 2.1 && a[1] < 2.1), "{:?}", whole.below);
+        let half = Clip { min: glam::Vec3::new(-1.0, -1.0, -1.0), max: glam::Vec3::new(5.0, 5.0, 1.5), to_local: &|p| p, to_world: &|p| p };
+        let half: Cut = view_at(&model.scene(), Shown::all(), north, Some(&half));
+        let (lo, hi) = half.extent.expect("the lower half of the wall");
+        assert!(lo[0].abs() < 0.01 && lo[1].abs() < 0.01 && (hi[0] - 4.0).abs() < 0.01 && (hi[1] - 1.5).abs() < 0.01, "{lo:?} {hi:?}");
+        assert!(length(&half) < length(&whole));
+    }
+
+    /// Triangles without a place, a layer without any and a scene without layers draw nothing.
+    #[test]
+    fn an_empty_or_broken_scene_draws_nothing() {
+        let broken = Layer { positions: vec![0.0, 0.0, 0.0], indices: vec![0, 1, 2, 7], ..Layer::default() };
+        for model in [Model(Vec::new()), Model(vec![Layer::default()]), Model(vec![broken])] {
+            assert_eq!(plan_at(&model, Shown::all(), 0.0, 1.0), Cut::default());
+            assert_eq!(structural_at(&model, Shown::all(), 0.0, 1.0), Cut::default());
+            assert_eq!(section_at(&model, Shown::all(), [0.0, 0.0], [1.0, 0.0], 5.0), Cut::default());
+        }
     }
 }
 
@@ -2163,8 +2205,8 @@ mod stamp_tests {
     fn every_cut_has_a_stamp_of_its_own_and_equal_lines_stay_equal() {
         let (a, b) = (Stamp::new(), Stamp::new());
         assert_ne!(a.0, b.0);
-        let one = Cut { stamp: a, ..Cut::default() };
-        let other = Cut { stamp: b, ..Cut::default() };
+        let one = Cut { stamp: a, ..Cut::<()>::default() };
+        let other = Cut { stamp: b, ..Cut::<()>::default() };
         assert_eq!(one, other);
     }
 }

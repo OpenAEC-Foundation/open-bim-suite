@@ -95,7 +95,7 @@ impl App {
         let hidden = |l: usize, v: u32| index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
         let shown = crate::drawing::Shown { layers: &layers, hidden: &hidden, ..crate::drawing::Shown::all() };
         let mut cut = crate::drawing::view_at(&model, shown, camera.forward, saved.clip.as_ref());
-        cut.stamp = crate::drawing::cut::Stamp::new();
+        cut.stamp = crate::drawing::Stamp::new();
         self.cuts.insert(key, Arc::new(cut));
     }
 

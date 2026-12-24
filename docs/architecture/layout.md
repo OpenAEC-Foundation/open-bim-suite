@@ -30,7 +30,7 @@ Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_con
 - `scene/`: model, selection, history, units, element class, phasing, fields, cloud colour,
   align, drawn elements, pick, pattern.
 - `document.rs` and `document/`: levels, plans, sections, sheets, dimensions, texts.
-- `drawing/`: `cut.rs` (the section cut), `primitives.rs` (2D primitives), hatching, sheet
+- `drawing/`: `projection.rs` (plans, sections and views of the model, made by `bim-projection`), `primitives.rs` (2D primitives), hatching, sheet
   layout, title block, element drawing, underlay, raster, typeface.
 - `export/`: IFC, IFCX (and `ifcx_structure.rs`), CAD, PDF, SVG, XLSX, report.
 - `loaders/`: one adapter per file format.

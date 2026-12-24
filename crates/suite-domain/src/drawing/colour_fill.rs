@@ -3,7 +3,7 @@
 //! room is where the plan's cut goes through its body; the colours come in the order of the
 //! values, so a drawing keeps them whatever else it shows.
 
-use super::cut::{cut_at, Shown};
+use super::{cut_at, Shown};
 use crate::document::{Align, Fill, Note, NOTE_HEIGHT};
 use crate::model::Model;
 use serde_json::{json, Value};

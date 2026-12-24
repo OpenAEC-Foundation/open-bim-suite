@@ -561,50 +561,6 @@ fn grid_lines(loops: &[Vec<[f32; 2]>], grid: &Grid, unit: f64) -> Vec<(i32, Segm
     out
 }
 
-/// A polygon cut back to the rectangle `lo`–`hi`, side by side.
-fn within(mut polygon: Vec<[f64; 2]>, lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
-    for (axis, at, above) in [(0, lo[0], true), (0, hi[0], false), (1, lo[1], true), (1, hi[1], false)] {
-        let inside = |p: &[f64; 2]| if above { p[axis] >= at } else { p[axis] <= at };
-        let mut out = Vec::with_capacity(polygon.len() + 4);
-        for k in 0..polygon.len() {
-            let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-            if inside(&a) {
-                out.push(a);
-            }
-            if inside(&a) != inside(&b) {
-                let t = (at - a[axis]) / (b[axis] - a[axis]);
-                out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-            }
-        }
-        polygon = out;
-    }
-    polygon
-}
-
-impl Fill {
-    /// Its outlines within `crop` (all of them without one), each cut back on its own, which
-    /// keeps what the even-odd rule fills.
-    pub fn cropped(&self, crop: Option<([f64; 2], [f64; 2])>) -> Vec<Vec<[f64; 2]>> {
-        let wide = self.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>());
-        match crop {
-            None => wide.collect(),
-            Some((lo, hi)) => wide.map(|l| within(l, lo, hi)).filter(|l| l.len() >= 3).collect(),
-        }
-    }
-
-    /// The hatch lines to draw when a row is `apart` on the medium (pixels, or what `least` is
-    /// in): every row, or every n-th when they would stand closer than `least`.
-    pub fn lines(&self, apart: f32, least: f32) -> impl Iterator<Item = &Segment> {
-        let every = if apart > 0.0 && apart < least { (least / apart).ceil() as i32 } else { 1 };
-        self.rows.iter().filter(move |(row, _)| row.rem_euclid(every) == 0).map(|(_, s)| s)
-    }
-
-    /// How far apart its rows are (metres of the drawing); 0 without lines.
-    pub fn spacing(&self) -> f32 {
-        self.apart
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

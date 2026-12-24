@@ -749,7 +749,7 @@ fn space(f: &Framed, k: usize) -> Option<Sketch> {
     let least = faces.iter().flatten().map(|q: &[f32; 3]| q[2]).fold(f32::INFINITY, f32::min) - 1.0;
     faces.iter_mut().flatten().for_each(|q| q[2] -= least);
     edges.iter_mut().flatten().for_each(|q: &mut [f32; 3]| q[2] -= least);
-    let seen = super::cut::visible(&faces, &edges);
+    let seen = super::visible(&faces, &edges);
     for [a, b] in &seen {
         d.line(a.map(f64::from), b.map(f64::from), BLACK, 0.18);
     }

@@ -36,6 +36,8 @@ glam = { version = "0.30", features = ["bytemuck"] }
 bim-structural = { path = "../bim-structural" }
 # The BIM kernel: f64 geometry in tile frames and the five base elements; headless, in this workspace
 bim-core = { path = "../bim-core" }
+# What a drawing shows of a model: cuts, seen and covered edges, cut faces; headless, in this workspace
+bim-projection = { path = "../bim-projection" }
 # The modeller's libraries: materials, layered build-ups, profiles and linear types; headless, in this workspace
 bim-library = { path = "../bim-library" }
 # Docs: the documents of a project in a folder a sync tool keeps the same for everyone; headless, in this workspace

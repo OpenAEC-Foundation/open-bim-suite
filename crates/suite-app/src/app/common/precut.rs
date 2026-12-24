@@ -68,7 +68,7 @@ impl CutJob {
     /// The cut, with its cut faces hatched.
     pub fn run(self) -> Cut {
         let mut cut = self.cut();
-        cut.stamp = crate::drawing::cut::Stamp::new();
+        cut.stamp = crate::drawing::Stamp::new();
         cut
     }
 
@@ -137,10 +137,10 @@ impl CutJob {
         } else if signs.thick.len() == signs.lines.len() {
             // a bar no thicker than it is, or bars side by side would run into one
             for (line, thick) in signs.lines.into_iter().zip(signs.thick) {
-                let ink = crate::drawing::cut::Ink { color: None, width: Some((thick * 1000.0 / scale as f32).clamp(0.13, 0.35)) };
+                let ink = crate::drawing::Ink { color: None, width: Some((thick * 1000.0 / scale as f32).clamp(0.13, 0.35)) };
                 match cut.inked.iter_mut().find(|i| i.cut && i.ink == ink) {
                     Some(same) => same.lines.push(line),
-                    None => cut.inked.push(crate::drawing::cut::Inked { ink, cut: true, lines: vec![line] }),
+                    None => cut.inked.push(crate::drawing::Inked { ink, cut: true, lines: vec![line] }),
                 }
             }
         } else {
