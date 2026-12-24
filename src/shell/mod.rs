@@ -207,6 +207,8 @@ pub enum Msg {
     Product(Product),
     RibbonTab(usize),
     Backstage(bool),
+    /// The release of the shared schema each of the recent files says it is written by.
+    RecentSchemas(Vec<(PathBuf, String)>),
     OpenRecent(PathBuf),
     Dialog(Option<Dialog>),
     Feedback(FeedbackMsg),
@@ -334,6 +336,8 @@ pub struct Studio {
     key_cache: std::sync::OnceLock<KeyCache>,
     shortcuts: keymap::Editor,
     backstage: bool,
+    /// What the file page says of the recent files: the release of the shared schema of each.
+    recent_schemas: std::collections::HashMap<PathBuf, String>,
     dialog: Option<Dialog>,
     /// What the feedback form holds while it is open.
     feedback: Feedback,
@@ -470,6 +474,7 @@ impl Studio {
             key_cache: Default::default(),
             shortcuts: Default::default(),
             backstage: false,
+            recent_schemas: Default::default(),
             dialog: None,
             feedback: Feedback::default(),
             settings_page: SettingsPage::General,

@@ -304,7 +304,22 @@ impl Studio {
                     self.app.collab.tab = crate::app::kinds::validator::state::Tab::Issues;
                 }
             }
-            Msg::Backstage(open) => self.backstage = open,
+            Msg::Backstage(open) => {
+                self.backstage = open;
+                // (beside the interface: a file may lie on a slow drive)
+                #[cfg(not(target_arch = "wasm32"))]
+                if open && !self.prefs.recent.is_empty() {
+                    let (files, (tx, rx)) = (self.prefs.recent.clone(), iced::futures::channel::oneshot::channel());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(files.into_iter().filter_map(|file| bim_library::schema::release_of_file(&file).map(|release| (file, release))).collect());
+                    });
+                    return Task::perform(async move { rx.await.unwrap_or_default() }, Msg::RecentSchemas);
+                }
+            }
+            Msg::RecentSchemas(found) => {
+                let word = self.l().text("IFCX-schema", "IFCX schema");
+                self.recent_schemas = found.into_iter().map(|(file, release)| (file, format!("{word} {release}"))).collect();
+            }
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),
             Msg::Dialog(dialog) => {
                 let opening = dialog.is_some() && self.dialog.is_none();

@@ -699,6 +699,18 @@ fn closing_with_work_not_saved_asks_first_and_saving_it_lets_it_close() {
 }
 
 #[test]
+fn the_file_page_says_by_which_release_of_the_schema_a_recent_file_is_written() {
+    let mut studio = Studio::new(App::default());
+    let path = std::path::PathBuf::from("house.ifcx");
+    studio.prefs.recent = vec![path.clone(), "house.ifc".into()];
+    let _ = studio.update(Msg::Backstage(true));
+    let _ = studio.update(Msg::RecentSchemas(vec![(path, "2026.51.0".into())]));
+    let said: Vec<String> = accessibility(&studio).nodes.into_iter().map(|found| found.node).filter(|n| n.name.starts_with("house.")).filter_map(|n| n.description).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].ends_with("2026.51.0") && !said[1].contains("2026"), "{said:?}");
+}
+
+#[test]
 fn new_from_the_file_page_closes_it_on_the_new_model() {
     let mut studio = Studio::new(App::default());
     studio.set_product(Product::Modeller);

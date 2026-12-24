@@ -20,6 +20,29 @@ pub fn release_of(uri: &str) -> Option<&str> {
     uri.trim().strip_prefix(ADDRESS)?.strip_suffix("/openaec.ifcx").filter(|v| !v.is_empty() && !v.contains('/'))
 }
 
+/// The release of the schema that file `path` says it is written by, from its beginning alone: a
+/// file of the suite names it before its nodes. None for a file of another kind, and for one that
+/// says it nowhere or only at its end.
+pub fn release_of_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    if !path.extension()?.eq_ignore_ascii_case("ifcx") {
+        return None;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(64 * 1024).read_to_end(&mut head).ok()?;
+    release_in(&String::from_utf8_lossy(&head)).map(str::to_string)
+}
+
+/// The release named in `head`, the first part of a file: by an import, else in its header.
+fn release_in(head: &str) -> Option<&str> {
+    let quoted = |rest: &str| rest.find('"').map(|end| rest[..end].len());
+    let by_import = head.match_indices(ADDRESS).find_map(|(at, _)| release_of(&head[at..at + quoted(&head[at..])?]));
+    by_import.or_else(|| {
+        let rest = head.split_once("\"openaecSchema\"")?.1.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+        Some(rest[..quoted(rest)?].trim().trim_start_matches('v')).filter(|v| !v.is_empty())
+    })
+}
+
 /// The value of `bsi::ifc::class` for IFC class `code`: the code and its address at
 /// buildingSMART.
 pub fn class_value(code: &str) -> Value {
@@ -103,6 +126,22 @@ mod tests {
     fn an_import_says_which_release_it_is() {
         assert_eq!(release_of(import()["uri"].as_str().unwrap()), Some(RELEASE));
         assert_eq!(release_of("https://ifcx.dev/@openusd.org/usd@v1.ifcx"), None);
+    }
+
+    #[test]
+    fn the_release_of_a_file_is_read_from_its_beginning() {
+        let file = json!({"header": {}, "imports": [{"uri": "https://ifcx.dev/@openusd.org/usd@v1.ifcx"}, import()], "schemas": {}, "data": [1]});
+        for text in [serde_json::to_string(&Ordered(&file)).unwrap(), serde_json::to_string_pretty(&Ordered(&file)).unwrap()] {
+            assert_eq!(release_in(&text), Some(RELEASE));
+        }
+        // in the header alone, as some tools say it
+        assert_eq!(release_in(r#"{"header": {"openaecSchema" : "v2026.51.0"}, "data": []}"#), Some("2026.51.0"));
+        // said nowhere, cut off within it, or no text of ours
+        for text in [r#"{"header": {}, "data": []}"#, r#"{"header": {"openaecSchema": "2026."#, "", &format!("\"{ADDRESS}2026.5")] {
+            assert_eq!(release_in(text), None, "{text}");
+        }
+        assert_eq!(release_of_file(std::path::Path::new("model.ifc")), None);
+        assert_eq!(release_of_file(std::path::Path::new("no such file.ifcx")), None);
     }
 
     #[test]

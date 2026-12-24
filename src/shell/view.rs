@@ -348,7 +348,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"]), smalls(&["view.looks"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
@@ -761,7 +761,7 @@ impl Studio {
                 icon: small("file.open"),
                 name: path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
                 path: path.parent().and_then(|p| p.to_str()).unwrap_or(""),
-                date: "",
+                date: self.recent_schemas.get(path).map_or("", String::as_str),
                 on_press: Some(Msg::OpenRecent(path.clone())),
             })
             .collect();
