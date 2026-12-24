@@ -12,6 +12,9 @@ for _ in $(seq 1 100); do [[ -s "$work/started" ]] && break; sleep 0.2; done
 url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$work/started")
 [[ -n "$url" ]] || { echo "it did not start"; cat "$work/log"; exit 1; }
 curl -sf "$url/health"; echo
+[[ "$(curl -sf "$url/v1/health")" == *'"status":"ok"'* ]]
+[[ "$(curl -sf "$url/v1/openapi.json")" == *'/v1/tools/model.add'* ]]
+[[ "$(curl -s "$url/v1/tools")" == *'"error_code":"unauthorized"'* ]]
 api() {
   local out status
   out=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/api/$1" -d "$2")

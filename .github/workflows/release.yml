@@ -203,7 +203,7 @@ jobs:
           # the suite without a window (docs/headless.md), a download of its own
           dir="$stage/open-bim-headless_${NUMBER}_linux-${ARCH}"
           mkdir -p "$dir"
-          cp target/release/open-bim-headless "${vertex[@]}" LICENSE docs/headless.md "$dir/"
+          cp target/release/open-bim-headless "${vertex[@]}" LICENSE docs/headless.md docs/api.md "$dir/"
           tar -C "$stage" -czf "$out/open-bim-headless_${NUMBER}_linux-${ARCH}.tar.gz" "open-bim-headless_${NUMBER}_linux-${ARCH}"
           # the BIM platform in the browser, a download of its own
           dir="$stage/open-bim-platform_${NUMBER}_linux-${ARCH}"
@@ -443,7 +443,7 @@ jobs:
           # the suite without a window (docs/headless.md), a download of its own
           $headless = "$env:RUNNER_TEMP\open-bim-headless_$($env:NUMBER)_windows-x64"
           New-Item -ItemType Directory -Force $headless | Out-Null
-          Copy-Item sign\open-bim-headless.exe, sign\vertex.dll, LICENSE, docs\headless.md $headless
+          Copy-Item sign\open-bim-headless.exe, sign\vertex.dll, LICENSE, docs\headless.md, docs\api.md $headless
           Compress-Archive -Path $headless -DestinationPath "dist\open-bim-headless_$($env:NUMBER)_windows-x64.zip"
           # the BIM platform in the browser, without the suite around it (docs/platform.md)
           $platform = "$env:RUNNER_TEMP\open-bim-platform_$($env:NUMBER)_windows-x64"

@@ -12,6 +12,10 @@ Its first line on the standard output says where it listens:
 `{"url":"http://127.0.0.1:8765","folder":"..."}`. Without `OPEN_BIM_TOKEN` it makes a token and puts
 that in the same line.
 
+Your own key can also be given by its SHA-256, in `API_KEY_SHA256`; the program then never knows the
+key itself. [api.md](api.md) describes that, and the addresses under `/v1` that every OpenAEC service
+has. The ones below are this program's own, and stay.
+
 | Option | What |
 | --- | --- |
 | `FILE` | A model to open at the start. |
@@ -25,10 +29,11 @@ connection is not encrypted: outside your own computer, put it behind a server t
 
 ## Requests
 
-Every request but `/health` carries `Authorization: Bearer <token>`.
+Every request but `/health`, `/v1/health` and `/v1/openapi.json` carries `Authorization: Bearer <token>`.
 
 | Request | What |
 | --- | --- |
+| `GET /v1/health`, `GET /v1/openapi.json`, `GET /v1/tools`, `POST /v1/tools/<command>` | See [api.md](api.md). |
 | `GET /health` | Whether it runs, and its version. |
 | `GET /api`, `GET /openapi.json` | Every command with what it takes. |
 | `POST /api/<command>` | Runs one command; the body holds its parameters as JSON. |
@@ -36,7 +41,7 @@ Every request but `/health` carries `Authorization: Bearer <token>`.
 | `GET /files/<path>`, `PUT /files/<path>` | A file out of the work folder or into it (`?overwrite=true` replaces one). |
 | `POST /mcp` | The same commands for an AI agent, over MCP. |
 
-A command that is refused answers with status 422 and `{"error": "..."}`. `model.*` commands that
+A command that is refused answers with status 422 and `{"error": "...", "error_code": "...", "melding": "...", "remedie": "..."}`. `model.*` commands that
 follow one another in one list go into the model together: when one is refused, none is kept.
 
 ## A model with a drawing
