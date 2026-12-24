@@ -822,6 +822,30 @@ fn a_key_another_function_has_is_asked_about_before_it_moves() {
 }
 
 #[test]
+fn a_key_set_gives_every_function_its_keys_and_no_key_to_two() {
+    use super::keymap::{KeySet, ShortcutsMsg};
+    let mut studio = modeller();
+    let keys = |studio: &Studio, id: &str| {
+        let entries = studio.key_entries();
+        studio.keymap.of(entries.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id}"))).iter().map(|k| k.label()).collect::<Vec<_>>()
+    };
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Pairs)));
+    assert_eq!([keys(&studio, "model.split"), keys(&studio, "model.wall"), keys(&studio, "object.hide"), keys(&studio, "view.hidden")], [vec!["SL", "SP"], vec!["WA"], vec!["HH"], vec!["HL"]]);
+    assert_eq!(keys(&studio, "model.slab"), ["SB", "FL"], "it gave SL away");
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Single)));
+    assert_eq!([keys(&studio, "model.rotate"), keys(&studio, "model.scale"), keys(&studio, "model.copy"), keys(&studio, "camera.top")], [vec!["R"], vec!["S"], vec!["Shift+D", "CO"], vec!["7"]]);
+    assert!(keys(&studio, "object.hide") == ["H"] && keys(&studio, "model.select").iter().all(|k| k != "S"));
+    // no key goes to two functions, and what is written to a file comes back the same
+    for set in KeySet::ALL {
+        let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(set)));
+        let entries = studio.key_entries();
+        let (back, told) = Keymap::import(&studio.keymap.export(&entries), &entries, Language::English).unwrap();
+        assert_eq!((told.double, told.unread, back == studio.keymap), (0, 0, true), "{set:?}");
+    }
+    assert!(!studio.keymap.is_changed("model.split"), "mixed is as they come");
+}
+
+#[test]
 fn a_set_of_keys_goes_to_a_file_and_comes_back_on_another_computer() {
     let mut studio = modeller();
     let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.wall", false)));

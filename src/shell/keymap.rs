@@ -26,6 +26,78 @@ const SKETCH: [&str; 11] = [
     "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.spline", "sketch.trace", "sketch.trim", "sketch.copy", "sketch.path", "sketch.close",
 ];
 
+/// A set of keys to start from: as they come, with both the two letters and the letters alone; two
+/// letters for everything; or one key for what is done most, without a wait for a second one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySet {
+    Mixed,
+    Pairs,
+    Single,
+}
+
+impl KeySet {
+    pub(super) const ALL: [KeySet; 3] = [KeySet::Mixed, KeySet::Pairs, KeySet::Single];
+
+    fn label(self, l: Language) -> &'static str {
+        match self {
+            KeySet::Mixed => l.text("Gemengd", "Mixed"),
+            KeySet::Pairs => l.text("Twee letters", "Two letters"),
+            KeySet::Single => l.text("Losse toetsen", "Single keys"),
+        }
+    }
+
+    fn told(self, l: Language) -> &'static str {
+        match self {
+            KeySet::Mixed => l.text("Twee letters en losse letters door elkaar, zoals de app ze meebrengt.", "Two letters and single letters mixed, as the app brings them."),
+            KeySet::Pairs => l.text("Elke functie met twee letters: SL splitst, HH verbergt, HI isoleert, HR toont alles, HL toont verborgen lijnen.", "Two letters for every function: SL splits, HH hides, HI isolates, HR shows all, HL shows hidden lines."),
+            KeySet::Single => l.text("G verplaatst, R draait, S schaalt, X verwijdert en Shift + D kopieert, meteen. 1, 3 en 7 zijn de aanzichten voor, rechts en boven.", "G moves, R rotates, S scales, X deletes and Shift + D copies, at once. 1, 3 and 7 are the front, right and top views."),
+        }
+    }
+
+    /// The keys of the set.
+    pub(super) fn keymap(self, entries: &[Entry]) -> Keymap {
+        let mut map = Keymap::default();
+        let letters = |l: &str| Keys::Letters(l.to_string());
+        let own = |map: &mut Keymap, stays: &dyn Fn(&str) -> bool| {
+            for e in entries.iter().filter(|e| e.place == Place::Modeller) {
+                map.set(e, e.keys.iter().filter(|k| !matches!(k, Keys::Letters(l) if !stays(l))).cloned().collect());
+            }
+        };
+        // a function gets these keys alone, and who had them loses them
+        let give = |map: &mut Keymap, id: &str, keys: Vec<Keys>| {
+            let Some(entry) = entries.iter().find(|e| e.id == id) else { return };
+            for k in &keys {
+                while let Some(other) = map.taken(entries, entry, k) {
+                    let left = map.of(other).iter().filter(|o| *o != k).cloned().collect();
+                    map.set(other, left);
+                }
+            }
+            map.set(entry, keys);
+        };
+        match self {
+            KeySet::Mixed => {}
+            KeySet::Pairs => {
+                own(&mut map, &|l| l.len() == 2);
+                for (id, keys) in [("model.split", ["sl", "sp"].as_slice()), ("object.hide", &["hh"]), ("object.isolate", &["hi"]), ("object.show-all", &["hr"]), ("view.hidden", &["hl"])] {
+                    give(&mut map, id, keys.iter().map(|k| letters(k)).collect());
+                }
+            }
+            KeySet::Single => {
+                // no pair starts with a letter that has to work at once
+                own(&mut map, &|l| l.len() == 1 && l != "s" || l.len() == 2 && !l.starts_with(['g', 'r', 's', 'x']));
+                give(&mut map, "model.rotate", vec![letters("r")]);
+                give(&mut map, "model.scale", vec![letters("s")]);
+                give(&mut map, "model.delete", vec![letters("x"), letters("de")]);
+                give(&mut map, "model.copy", vec![Keys::Chord(Shortcut { key: ShortcutKey::Char('d'), ctrl: false, shift: true, alt: false }), letters("co")]);
+                for (id, digit) in [("camera.front", '1'), ("camera.right", '3'), ("camera.top", '7')] {
+                    give(&mut map, id, vec![Keys::Chord(Shortcut { key: ShortcutKey::Char(digit), ctrl: false, shift: false, alt: false })]);
+                }
+            }
+        }
+        map
+    }
+}
+
 /// Key presses the interface or a tool under way needs, which no function can have.
 const RESERVED: [NamedKey; 10] =
     [NamedKey::Tab, NamedKey::Enter, NamedKey::Escape, NamedKey::Space, NamedKey::ArrowUp, NamedKey::ArrowDown, NamedKey::ArrowLeft, NamedKey::ArrowRight, NamedKey::Home, NamedKey::End];
@@ -337,6 +409,8 @@ pub enum ShortcutsMsg {
     Remove(&'static str, usize),
     Reset(&'static str),
     ResetAll,
+    /// Another set of keys, in place of all there are.
+    Set(KeySet),
     Export,
     Import,
     Exported(Option<Result<String, String>>),
@@ -627,6 +701,10 @@ impl Studio {
                 self.keymap = Keymap::default();
                 self.shortcuts = Editor { notice: Some(l.text("Alle sneltoetsen staan weer op de standaard.", "All shortcuts are as they came.").into()), ..Editor::default() };
             }
+            ShortcutsMsg::Set(set) => {
+                self.keymap = set.keymap(&self.key_entries());
+                self.shortcuts = Editor { notice: Some(set.told(l).into()), ..Editor::default() };
+            }
             ShortcutsMsg::Export => return self.export_keys(),
             ShortcutsMsg::Import => return import_task(),
             ShortcutsMsg::Exported(None) | ShortcutsMsg::Imported(None) => {}
@@ -749,7 +827,12 @@ impl Studio {
         };
         let filter = |k: u8, this: Filter, label: &'static str| w::button(look, label, if editor.filter == this { K::Secondary } else { K::Quiet }, D::Compact, None, Some(send(ShortcutsMsg::Show(k))));
         let changed = self.keymap.changed.len();
+        let sets = KeySet::ALL.into_iter().fold(row![w::body(look, l.text("Toetsenset", "Key set"))].spacing(6).align_y(iced::Alignment::Center), |row, set| {
+            let on = self.keymap == set.keymap(&entries);
+            row.push(w::button(look, set.label(l), if on { K::Secondary } else { K::Quiet }, D::Compact, None, Some(send(ShortcutsMsg::Set(set)))))
+        });
         let mut page = column![
+            sets,
             row![
                 filter(0, Filter::All, l.text("Alle functies", "All functions")),
                 filter(1, Filter::Changed, l.text("Aangepast", "Changed")),
