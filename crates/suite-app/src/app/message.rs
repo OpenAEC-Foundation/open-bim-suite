@@ -817,7 +817,7 @@ pub enum Message {
     /// their element again.
     CoverOwn(bool),
     /// The properties the user gave the selected element.
-    Facts(crate::app::kinds::modeller::FactChange),
+    Facts(crate::app::kinds::modeller::element_props::FactChange),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),

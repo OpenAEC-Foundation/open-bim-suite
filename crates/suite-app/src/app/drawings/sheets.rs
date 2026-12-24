@@ -569,7 +569,7 @@ impl SheetDrawing {
                     let Some(whole) = laid(v, cut.as_deref(), *crop, fit) else { continue };
                     for (crop, shift, split) in pieces(v, *crop) {
                         let on = |q: [f64; 2]| whole([q[0] + shift[0], q[1] + shift[1]]);
-                        let mut draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
+                        let draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
                             let mut lines = segments.iter().filter_map(|[a, z]| {
                                 let (a, z) = (a.map(f64::from), z.map(f64::from));
                                 let (a, z) = match crop {

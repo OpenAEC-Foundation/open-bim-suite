@@ -11,7 +11,7 @@ use iced::widget::scrollable::{Direction, RelativeOffset, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
 use iced::widget::{column, container, operation, row, rule, scrollable, text, Column, Space};
-use iced::{Center, Element, Fill, FillPortion, Padding, Task};
+use iced::{Center, Element, Fill, Padding, Task};
 use openaec_ui::Language;
 use serde_json::{json, Value};
 use std::collections::HashSet;
