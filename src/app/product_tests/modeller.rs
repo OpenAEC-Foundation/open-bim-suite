@@ -13541,6 +13541,22 @@ pub mod labels {
     }
 
     #[test]
+    fn a_label_says_the_top_of_steel_of_a_beam() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let beam = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 6.0, 3.0), end: DVec3::new(5.0, 6.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], prefix: "b.k.st. ".into(), suffix: String::new(), frame: false, leader: false, ..height_type() });
+        assert!(app.label_element(&plan, id, "Top"));
+        // no steel: it has nothing to say
+        assert!(said(&app, &plan).iter().all(|(t, _)| !t.contains("b.k.st.")));
+        e.grade = Some("S235".into());
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert!(said(&app, &plan).iter().any(|(t, _)| t == "b.k.st. +3.100"), "{:?}", said(&app, &plan));
+    }
+
+    #[test]
     fn a_picked_label_is_changed_in_the_panel_and_a_value_typed_in_it_changes_its_element() {
         use crate::app::marks::MarkPick;
         use crate::app::LabelChange as C;

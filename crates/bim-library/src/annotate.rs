@@ -48,6 +48,8 @@ pub enum LabelField {
     Length,
     Area,
     Level,
+    /// The top of steel of a steel member, against the project zero ("+3.200").
+    TopOfSteel,
     /// Its grade or strength class ("S355", "C20/25"): the element's own, else its material's.
     Grade,
     /// A property of the element, by its name.
@@ -70,6 +72,7 @@ impl LabelField {
             LabelField::Length => "length".into(),
             LabelField::Area => "area".into(),
             LabelField::Level => "level".into(),
+            LabelField::TopOfSteel => "top-of-steel".into(),
             LabelField::Grade => "grade".into(),
             LabelField::Property(key) => format!("prop:{key}"),
             LabelField::Text(text) => format!("\"{text}\""),
@@ -95,6 +98,7 @@ impl LabelField {
             "length" => LabelField::Length,
             "area" => LabelField::Area,
             "level" => LabelField::Level,
+            "top-of-steel" => LabelField::TopOfSteel,
             "grade" => LabelField::Grade,
             _ => return None,
         })
@@ -309,6 +313,7 @@ impl LabelType {
                 LabelField::Length => element.prop("Length").map(millimetres),
                 LabelField::Area => element.prop("Area").map(str::to_string),
                 LabelField::Level => element.prop("Level").map(str::to_string),
+                LabelField::TopOfSteel => element.prop("TopOfSteel").map(str::to_string),
                 LabelField::Grade => element.prop("Grade").map(str::to_string),
                 LabelField::Property(key) => element.prop(key).map(str::to_string),
                 LabelField::Text(text) => Some(text.clone()),

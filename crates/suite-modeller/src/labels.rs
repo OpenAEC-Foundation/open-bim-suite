@@ -56,6 +56,7 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
             Shape::Planar(p) => face_area(p).map(|a| format!("{a:.2} m²")),
             _ => None,
         },
+        LabelField::TopOfSteel => crate::structure::top_of_steel(element).map(crate::document::level_text),
         // (of its properties, which take the library: see `said_of`)
         LabelField::Code | LabelField::Material | LabelField::Property(_) => None,
         LabelField::Text(text) => Some(text),
@@ -159,6 +160,7 @@ pub fn read_field_value(props: &[(String, String)], size: [f64; 3], field: Label
         LabelField::Code => prop(&[crate::export::ifc::NLSFB, "Assembly Code", "AssemblyCode"]),
         LabelField::Material => prop(&["Material", "Materials"]),
         LabelField::Area => prop(&["Area", "NetArea", "GrossArea", "NetSideArea", "GrossSideArea"]),
+        LabelField::TopOfSteel => prop(&["TopOfSteel", "Top of steel"]),
         LabelField::Property(name) => prop(&[&name]),
         LabelField::Text(text) => Some(text),
     }
@@ -243,6 +245,7 @@ pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) ->
         Lib::Code => LabelField::Code,
         Lib::Material => LabelField::Material,
         Lib::Area => LabelField::Area,
+        Lib::TopOfSteel => LabelField::TopOfSteel,
         Lib::Property(name) => LabelField::Property(name.clone()),
     });
     // the text style of the standard names the letter height in millimetres on paper ("2.5")
@@ -320,6 +323,9 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
             props.push(("Length".into(), format!("{:.3} m", (l.end - l.start).length())));
+            if let Some(top) = crate::structure::top_of_steel(element) {
+                props.push(("TopOfSteel".into(), crate::document::level_text(top)));
+            }
         }
         Shape::Planar(p) => {
             if let Some(b) = p.build_up.as_ref().and_then(|b| library.buildup(&b.id)) {

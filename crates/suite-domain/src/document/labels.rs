@@ -32,6 +32,8 @@ pub enum LabelField {
     Material,
     /// The area of a wall, a floor or a roof, in square metres.
     Area,
+    /// The top of steel of a steel member, against the project zero.
+    TopOfSteel,
     /// A property of it, by its name.
     Property(String),
     /// A fixed text ("d=").
@@ -40,8 +42,8 @@ pub enum LabelField {
 
 impl LabelField {
     /// The fields that read the element (a fixed text reads nothing).
-    pub const ALL: [LabelField; 14] = [
-        Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness, Self::Reinforcement, Self::Designation, Self::Code, Self::Material, Self::Area,
+    pub const ALL: [LabelField; 15] = [
+        Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness, Self::Reinforcement, Self::Designation, Self::Code, Self::Material, Self::Area, Self::TopOfSteel,
     ];
 
     /// How the file names it: its word, a fixed text as `text:` and the text, a property as
@@ -62,6 +64,7 @@ impl LabelField {
             Self::Code => "code".into(),
             Self::Material => "material".into(),
             Self::Area => "area".into(),
+            Self::TopOfSteel => "top-of-steel".into(),
             Self::Property(name) => format!("property:{name}"),
             Self::Text(text) => format!("text:{text}"),
         }
