@@ -18,6 +18,8 @@ pub enum ExplorerTab {
     /// Models, views, schedules, sheets, rooms and layers.
     #[default]
     Model,
+    /// The elements of every open model in one tree.
+    Elements,
     Levels,
     /// Floor plans (and further views) of the document.
     Views,

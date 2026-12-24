@@ -23,6 +23,7 @@ pub(crate) mod later;
 pub(crate) mod precut;
 pub mod project_file;
 pub mod schedules;
+pub mod element_tree;
 pub mod facts;
 pub mod ifc;
 pub(crate) mod ifc_graph;

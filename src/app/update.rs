@@ -893,6 +893,7 @@ pub impl App {
                 }
             }
             Message::ExplorerTab(tab) => self.explorer_tab = tab,
+            Message::ElementTree(message) => self.element_tree_update(message),
             Message::Library(message) => return self.library_update(message),
             Message::Docs(message) => return self.docs_update(message),
             Message::Fm(event) => return self.fm_update(event),

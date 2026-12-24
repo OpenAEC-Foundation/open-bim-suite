@@ -1588,6 +1588,45 @@ pub mod classify {
     }
 
     #[test]
+    fn one_tree_holds_the_elements_of_every_open_model() {
+        use crate::app::Message;
+        use openaec_ui::Language;
+        use suite_app::app::common::element_tree::{TreeBy, TreeMessage};
+        let step = "ISO-10303-21;\nDATA;\n#1=IFCWALL('0123456789012345678901',$,'Wall',$,$,$,$,$);\n#3=IFCBUILDINGSTOREY('0123456789012345678902',$,'Ground',$,$,$,$,$,$,0.);\n#5=IFCSYSTEM('0123456789012345678904',$,'Supply',$,$);\n#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('0123456789012345678905',$,$,$,(#1),#3);\n#8=IFCRELASSIGNSTOGROUP('0123456789012345678907',$,$,$,(#1),$,#5);\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut model = super::panel::two_blocks();
+        model.project.facts = Some(Arc::new(crate::loaders::ifc_facts::IfcFacts::read(step.as_bytes(), 1.0)));
+        model.path = "first.ifc".into();
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let mut other = super::panel::two_blocks();
+        other.path = "second.ifc".into();
+        app.add_model(Arc::new(other));
+        let names = |app: &App| app.element_tree().iter().map(|b| (b.name.clone(), b.count())).collect::<Vec<_>>();
+        let by = |app: &mut App, by| drop(app.update(Message::ElementTree(TreeMessage::By(by))));
+        by(&mut app, TreeBy::Model);
+        assert_eq!(names(&app), [("first.ifc".to_string(), 2), ("second.ifc".to_string(), 2)]);
+        // the wall of the first by its storey and its system, what has none last
+        by(&mut app, TreeBy::Level);
+        assert_eq!(names(&app), [("Ground".to_string(), 1), (String::new(), 3)]);
+        by(&mut app, TreeBy::Group);
+        assert_eq!(names(&app), [("Supply".to_string(), 1), (String::new(), 3)]);
+        // a branch is selected with a click, in both models at once
+        let _ = app.update(Message::ElementTree(TreeMessage::Select(1, None)));
+        assert_eq!(app.sel.items().len(), 3);
+        let id = app.element_tree()[0].under[0].1[0].id;
+        let _ = app.update(Message::ElementTree(TreeMessage::Element(id)));
+        assert_eq!(app.sel.items(), [Pickable::Element(id)]);
+        // and found by typing
+        let _ = app.update(Message::ElementTree(TreeMessage::Find("supply".into())));
+        assert_eq!(names(&app), [("Supply".to_string(), 1)]);
+        app.explorer_tab = crate::app::ExplorerTab::Elements;
+        let mut pane = crate::app::test_ui_of(iced::Size::new(300.0, 600.0), app.elements_body(app.theme.palette(), Language::English));
+        assert!(pane.find("Supply").is_ok());
+        let _ = app.update(Message::ElementTree(TreeMessage::Find("nothing like it".into())));
+        assert!(app.element_tree().is_empty());
+    }
+
+    #[test]
     fn a_zone_or_system_of_the_ifc_file_is_a_property_to_colour_and_select_by() {
         use suite_validator::inform::GROUPS;
         // the wall in a system itself and in a zone by the space that holds it

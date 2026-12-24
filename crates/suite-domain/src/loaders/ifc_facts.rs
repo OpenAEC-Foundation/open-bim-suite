@@ -367,6 +367,24 @@ impl IfcFacts {
         out
     }
 
+    /// The name of the building storey the record `id` is on, itself or by what holds it.
+    pub fn storey_of(&self, id: u32) -> Option<String> {
+        let (mut at, mut seen) = (vec![id], vec![id]);
+        while let Some(part) = at.pop() {
+            for (_, whole) in self.part_of.get(&part).into_iter().flatten() {
+                if seen.contains(whole) {
+                    continue;
+                }
+                seen.push(*whole);
+                at.push(*whole);
+                if self.attribute(*whole, "Class").is_some_and(|class| class.eq_ignore_ascii_case("IfcBuildingStorey")) {
+                    return Some(self.attribute(*whole, "Name").or_else(|| self.attribute(*whole, "LongName")).unwrap_or_else(|| format!("#{whole}")));
+                }
+            }
+        }
+        None
+    }
+
     /// The names of the groups, systems and zones the record `id` is in, itself or by what holds
     /// it (the zone of the space it stands in).
     pub fn groups_of(&self, id: u32) -> Vec<String> {
@@ -490,6 +508,7 @@ END-ISO-10303-21;
         assert_eq!(parts, [("IfcBuilding", "House"), ("IfcBuildingStorey", "Ground"), ("IfcZone", "Zone A")]);
         assert!(facts.of(99).is_empty(), "no such record");
         assert_eq!((facts.groups_of(1), facts.groups_of(3).len()), (vec!["Zone A".to_string()], 0), "the group alone, not the storey");
+        assert_eq!((facts.storey_of(1).as_deref(), facts.storey_of(99)), (Some("Ground"), None));
     }
 
     #[test]

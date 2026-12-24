@@ -37,7 +37,7 @@ pub impl Message {
             Mode(_) | ToggleGrid | ToggleFlipUp | Theme(_) | Tab(_) | Preset(_) | Ortho(_) | Fit | NavigateSheet { .. } |
             ToggleLayersPanel | TogglePropertiesPanel | Layer(..) | AllLayers(_) | ToggleLayerGroup(_) | LayerGroup(..) |
             LayerFilter(_) | SideTab(_) | LayersQuery(_) | Navigate(_) | Cube(_) | ApplyView(_) | ToggleGrids |
-            ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
+            ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | ElementTree(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
             Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickMark(_) | PickUnder { .. } | DragDone |
             ToggleViewsIn3d | ToggleAmbient | ToggleSun | SunDay(_) | SunTime(_) | CloudColor(_) | Field(_) | ToggleCloudDepth | Analysis(_) | AnalysisScale(_) |
             AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleThinLines | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |

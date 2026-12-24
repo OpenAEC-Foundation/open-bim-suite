@@ -137,6 +137,8 @@ pub enum Message {
     ToggleViewGroup(&'static str),
     /// Show a tab of the explorer.
     ExplorerTab(ExplorerTab),
+    /// The tree of the elements of every open model.
+    ElementTree(crate::app::common::element_tree::TreeMessage),
     /// The Library tab.
     Library(crate::app::kinds::library::explorer_tab::LibraryMessage),
     /// Docs: the documents of the project folder.

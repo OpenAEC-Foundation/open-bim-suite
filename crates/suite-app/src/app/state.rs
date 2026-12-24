@@ -191,6 +191,7 @@ pub struct App {
     pub explorer_open: [bool; 7],
     /// The explorer's tab shown.
     pub explorer_tab: ExplorerTab,
+    pub element_tree: crate::app::common::element_tree::TreeState,
     /// The project's library: materials, layered build-ups and linear types.
     pub library: bim_library::Library,
     /// The Library tab's open groups and pick.
@@ -618,6 +619,7 @@ impl Default for App {
             more_grids: Vec::new(),
             explorer_open: [false, false, true, false, false, false, false],
             explorer_tab: ExplorerTab::Model,
+            element_tree: Default::default(),
             library: bim_library::Library::starter(),
             library_view: crate::app::kinds::library::explorer_tab::LibraryView::default(),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

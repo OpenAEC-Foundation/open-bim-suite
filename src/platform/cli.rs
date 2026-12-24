@@ -351,7 +351,7 @@ mod tests {
         let (first, second) = (dir.join("a.ifcx"), dir.join("b.ifcx"));
         let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
         let line = server::started_here();
-        let mut done = |args: &[&str]| {
+        let done = |args: &[&str]| {
             let mut out = Vec::new();
             finish(&work(args).unwrap(), &mut |cmd, args, wait| line.call(cmd, args, wait), &mut out).map(|_| String::from_utf8(out).unwrap())
         };

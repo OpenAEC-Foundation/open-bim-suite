@@ -339,7 +339,7 @@ pub mod connections {
 
     #[test]
     fn the_picker_shows_the_types_that_fit_in_pictures_and_jt_gives_the_last_used() {
-        use suite_app::app::kinds::modeller::ModelKey;
+        use suite_modeller::keys::ModelKey;
         let mut app = App::default();
         let steel = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel("HEA 300").expect("a profile of the library"), roll: 0.0 });
         let column = app.add_element("Column", None, steel(DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0))).unwrap();
