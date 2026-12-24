@@ -126,7 +126,13 @@ pub impl App {
             [p[0], p[1]]
         };
         let Some(lines) = brought_together(kind, ends(&shapes[0]), at_a, ends(&shapes[1]), at_b) else {
-            self.modeller.refusal = Some(Refusal::Parallel);
+            // two runs the same way beside each other: one fitting goes from the one to the other
+            if [&first, &second].iter().all(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service)) {
+                self.select_modelled_group(&[a, b]);
+                self.offset_runs();
+            } else {
+                self.modeller.refusal = Some(Refusal::Parallel);
+            }
             return;
         };
         let changed = [&first, &second].into_iter().zip(&shapes).zip(lines).map(|((e, s), line)| {

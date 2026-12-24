@@ -731,6 +731,8 @@ impl Studio {
                 .icon(small("draw.line"),large("draw.line")).enabled(loaded));
             list.push(Command::new("mep.beside",l.text("Evenwijdig","Parallel run"),go(Message::RunBeside))
                 .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_runs().is_empty()));
+            list.push(Command::new("mep.offset",l.text("Sprong","Offset"),go(Message::OffsetRuns))
+                .icon(small("draw.line"),large("draw.line")).enabled(app.selected_beside().is_some()));
             list.push(Command::new("mep.cap",l.text("Eindkap","Cap ends"),go(Message::CapOpenEnds))
                 .icon(small("draw.line"),large("draw.line")).enabled(app.selected_open_runs()));
         }

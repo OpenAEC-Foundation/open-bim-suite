@@ -195,7 +195,8 @@ impl Model {
         let Shape::Connection(c) = &self.get(id)?.shape else {
             return None;
         };
-        if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) {
+        // (an offset follows the two runs it joins, which each lie where they are put)
+        if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut | ConnectionKind::Transition(join::Transition { offset: Some(_), .. })) {
             return None;
         }
         // a connector of one member, or one that joins a member beside its end (a beam that runs

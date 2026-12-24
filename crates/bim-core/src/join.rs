@@ -193,19 +193,74 @@ impl Default for BasePlate {
     }
 }
 
-/// A transition between two runs of a building service in one line (metres).
+/// A transition between two runs of a building service in one line, or between two that lie beside
+/// each other and run the same way (metres).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Transition {
-    /// The fitting's length, half of it taken from each run.
+    /// The fitting's length, half of it taken from each run. Between two runs beside each other it
+    /// is at least that: longer where the runs lie farther apart, either way.
     pub length: f64,
     pub role: crate::element::LinearRole,
+    /// How it goes from the one line to the other; none for two runs in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Offset>,
 }
 
 impl Transition {
     /// A transition 300 mm long.
     pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { length: 0.3, role }
+        Self { length: 0.3, role, offset: None }
     }
+
+    /// One between two runs beside each other.
+    pub fn beside(role: crate::element::LinearRole, offset: Offset) -> Self {
+        Self { offset: Some(offset), ..Self::of(role) }
+    }
+}
+
+/// How a fitting goes from one run to another that lies beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Offset {
+    /// Straight, its sides slanted: also an eccentric reducer, one side of which runs on.
+    Straight,
+    /// Bent out and back again, leaving each run along its line.
+    Round,
+}
+
+impl Offset {
+    pub const ALL: [Offset; 2] = [Offset::Straight, Offset::Round];
+
+    /// The sections of its body: how far along each lies, and how far aside (both 0 to 1).
+    fn sections(offset: Option<Offset>) -> Vec<(f64, f64)> {
+        match offset {
+            Some(Offset::Round) => (0..=ROUND).map(|k| k as f64 / ROUND as f64).map(|s| (s, s * s * (3.0 - 2.0 * s))).collect(),
+            Some(Offset::Straight) | None => vec![(0.0, 0.0), (1.0, 1.0)],
+        }
+    }
+}
+
+/// How many pieces a bent offset is made of.
+const ROUND: usize = 12;
+/// How far apart the ends of two runs may lie that one offset joins (metres).
+const OFFSET_REACH: f64 = 3.0;
+
+/// The ends of `first` and `second` (each a start and an end) that an offset joins: those nearest
+/// each other of two that run the same way, the one on beyond the other. None when they do not,
+/// or lie too far apart.
+pub(crate) fn offset_ends(first: (DVec3, DVec3), second: (DVec3, DVec3)) -> Option<(MemberEnd, MemberEnd)> {
+    let of = |line: (DVec3, DVec3), end| if end == MemberEnd::Start { (line.0, (line.1 - line.0).normalize_or_zero()) } else { (line.1, (line.0 - line.1).normalize_or_zero()) };
+    let ends = [MemberEnd::Start, MemberEnd::End];
+    ends.iter()
+        .flat_map(|&p| ends.iter().map(move |&s| (p, s)))
+        .filter(|&(p, s)| {
+            let (into0, into1) = (of(first, p).1, of(second, s).1);
+            into0.cross(into1).length() < 1e-6 && into0.dot(into1) < 0.0
+        })
+        .map(|(p, s)| ((p, s), of(first, p).0.distance(of(second, s).0)))
+        .filter(|(_, apart)| *apart <= OFFSET_REACH)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(ends, _)| ends)
 }
 
 /// How many sides a transition has around.
@@ -995,7 +1050,7 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
         outlet += to * length;
         let x = glam::DQuat::from_axis_angle(axis, turn) * first.axes.x;
         let inlet = Member { axes: Axes::new(t1, x, to)?, length, profile: first.profile.clone() };
-        transition_body(&inlet, second, t1, outlet, b.role, result)?;
+        transition_body(&inlet, second, (t1, outlet, to), &Offset::sections(None), b.role, result)?;
     }
     result.trims.push((0, e0, Plane { point: t0, normal: from }));
     result.trims.push((1, e1, Plane { point: outlet, normal: -to }));
@@ -1120,6 +1175,9 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     if !(t.length.is_finite() && t.length > crate::LINEAR_TOLERANCE) {
         return Err(Refusal::NotPositive);
     }
+    if let Some(offset) = t.offset {
+        return offset_piece(first, second, t, offset, result);
+    }
     let ends = [MemberEnd::Start, MemberEnd::End];
     let (e0, e1) = ends
         .iter()
@@ -1145,44 +1203,98 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     let (t0, t1) = (q0 + into0 * half, q1 + into1 * half);
     result.trims.push((0, e0, Plane { point: t0, normal: along }));
     result.trims.push((1, e1, Plane { point: t1, normal: -along }));
-    transition_body(first, second, t0, t1, t.role, result)
+    transition_body(first, second, (t0, t1, along), &Offset::sections(None), t.role, result)
 }
 
-/// Also used by a reducing elbow. The axes of both profiles are taken at
+/// A transition between two runs beside each other: it bridges what lies between their ends, and
+/// takes a piece of each where that is less than its length. Its length is never less than how
+/// far aside it goes, so it slants 45° at most.
+fn offset_piece(first: &Member, second: &Member, t: &Transition, offset: Offset, result: &mut JoinResult) -> Result<(), Refusal> {
+    let line = |m: &Member| (m.end_of(MemberEnd::Start).0, m.end_of(MemberEnd::End).0);
+    let (a, b) = (line(first), line(second));
+    if (a.1 - a.0).cross(b.1 - b.0).length() > 1e-6 * first.length * second.length {
+        return Err(Refusal::NotInLine);
+    }
+    let (e0, e1) = offset_ends(a, b).ok_or(Refusal::NotTouching)?;
+    let ((q0, into0), (q1, into1)) = (first.end_of(e0), second.end_of(e1));
+    let along = -into0;
+    let between = (q1 - q0).dot(along);
+    let aside = (q1 - q0 - along * between).length();
+    let length = t.length.max(aside).max(between);
+    let taken = (length - between) / 2.0;
+    if taken >= first.length - crate::LINEAR_TOLERANCE || taken >= second.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let (t0, t1) = (q0 + into0 * taken, q1 + into1 * taken);
+    result.trims.push((0, e0, Plane { point: t0, normal: along }));
+    result.trims.push((1, e1, Plane { point: t1, normal: -along }));
+    transition_body(first, second, (t0, t1, along), &Offset::sections(Some(offset)), t.role, result)
+}
+
+/// Also used by a reducing elbow. From the face at `t0` to the one at `t1`, both square to
+/// `along`, over `sections` (see [`Offset::sections`]). The axes of both profiles are taken at
 /// the actual mating faces, independent of which way each run was drawn.
-fn transition_body(first: &Member, second: &Member, t0: DVec3, t1: DVec3, role: crate::LinearRole, result: &mut JoinResult) -> Result<(), Refusal> {
-    let along = (t1 - t0).try_normalize().ok_or(Refusal::TooShortForFitting)?;
+fn transition_body(first: &Member, second: &Member, (t0, t1, along): (DVec3, DVec3, DVec3), sections: &[(f64, f64)], role: crate::LinearRole, result: &mut JoinResult) -> Result<(), Refusal> {
     let frame = Axes::new(t0, first.axes.x, along)?;
-    // a ring of a member's profile at `at`, where the frame's directions meet it
-    let ring = |m: &Member, at: DVec3, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
-        (0..TRANSITION_SIDES)
-            .map(|k| {
-                let d = DVec2::from_angle(std::f64::consts::TAU * k as f64 / TRANSITION_SIDES as f64);
+    let far = (t1 - t0).dot(along);
+    if far < crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let aside = t1 - t0 - along * far;
+    // the directions its sides go by: all round, and the corners of both profiles
+    let step = std::f64::consts::TAU / TRANSITION_SIDES as f64;
+    let mut round: Vec<f64> = (0..TRANSITION_SIDES).map(|k| step * k as f64).collect();
+    for m in [first, second] {
+        for ring in std::iter::once(m.profile.outer()).chain(m.profile.holes().iter().map(|h| &h[..])).filter(|ring| ring.len() < TRANSITION_SIDES / 2) {
+            for q in ring {
+                let dir = m.axes.x * q.x + m.axes.y * q.y;
+                round.push(dir.dot(frame.y).atan2(dir.dot(frame.x)).rem_euclid(std::f64::consts::TAU));
+            }
+        }
+    }
+    round.sort_by(f64::total_cmp);
+    round.dedup_by(|a, b| *a - *b < 1e-6);
+    // how far a ring of a member's profile reaches each way
+    let ring = |m: &Member, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
+        round
+            .iter()
+            .map(|angle| {
+                let d = DVec2::from_angle(*angle);
                 let dir = frame.x * d.x + frame.y * d.y;
                 let own = DVec2::new(dir.dot(m.axes.x), dir.dot(m.axes.y));
-                Ok(at + dir * reach(outline, own).ok_or(Refusal::Degenerate)?)
+                Ok(dir * reach(outline, own).ok_or(Refusal::Degenerate)?)
             })
             .collect()
     };
-    let mut positions = ring(first, t0, first.profile.outer())?;
-    positions.extend(ring(second, t1, second.profile.outer())?);
-    let n = TRANSITION_SIDES as u32;
-    let mut rings: Vec<Vec<u32>> = vec![(0..n).collect()];
+    let mut outlines = vec![(ring(first, first.profile.outer())?, ring(second, second.profile.outer())?)];
     if let ([h0], [h1]) = (first.profile.holes(), second.profile.holes()) {
-        positions.extend(ring(first, t0, h0)?);
-        positions.extend(ring(second, t1, h1)?);
-        rings.push((0..n).rev().map(|i| 2 * n + i).collect());
+        outlines.push((ring(first, h0)?, ring(second, h1)?));
     }
-    // ring i lies at the first's end, i + n at the second's
+    let n = round.len() as u32;
+    let last = sections.len() as u32 - 1;
+    let mut positions = Vec::with_capacity(outlines.len() * sections.len() * round.len());
+    let mut rings: Vec<Vec<u32>> = Vec::new();
+    for (from, to) in &outlines {
+        // (a hole runs round the other way)
+        let start = positions.len() as u32;
+        rings.push(if rings.is_empty() { (start..start + n).collect() } else { (start..start + n).rev().collect() });
+        for (s, out) in sections {
+            let at = t0 + along * (far * s) + aside * *out;
+            positions.extend(from.iter().zip(to).map(|(a, b)| at + a.lerp(*b, *s)));
+        }
+    }
+    // point i of a ring lies at the first's end, i + n * last at the second's
     let mut faces = vec![
         Face { rings: rings.iter().map(|r| r.iter().rev().copied().collect()).collect() },
-        Face { rings: rings.iter().map(|r| r.iter().map(|i| i + n).collect()).collect() },
+        Face { rings: rings.iter().map(|r| r.iter().map(|i| i + n * last).collect()).collect() },
     ];
     for r in &rings {
-        for k in 0..r.len() {
-            let (a, b) = (r[k], r[(k + 1) % r.len()]);
-            faces.push(Face { rings: vec![vec![a, b, b + n]] });
-            faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+        for section in 0..last {
+            for k in 0..r.len() {
+                let (a, b) = (r[k] + n * section, r[(k + 1) % r.len()] + n * section);
+                faces.push(Face { rings: vec![vec![a, b, b + n]] });
+                faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+            }
         }
     }
     let solid = Solid { positions, faces };

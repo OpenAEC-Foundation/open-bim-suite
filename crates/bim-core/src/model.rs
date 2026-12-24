@@ -484,6 +484,14 @@ impl Model {
         let Some(kind) = run.linear_kind().filter(|k| k.is_service()) else { return Vec::new() };
         let Ok(line) = self.member(id) else { return Vec::new() };
         let mut ends = vec![line.start, line.end];
+        // an offset closes the end it leaves from, though the next run begins elsewhere
+        for joint in self.connections_of(id) {
+            let Shape::Connection(c @ ConnectionDef { kind: ConnectionKind::Transition(join::Transition { offset: Some(_), .. }), .. }) = &joint.shape else { continue };
+            let next = if c.primary == id { c.secondary } else { c.primary };
+            let Some((mine, _)) = self.member(next).ok().and_then(|next| join::offset_ends((line.start, line.end), (next.start, next.end))) else { continue };
+            let at = if mine == MemberEnd::Start { line.start } else { line.end };
+            ends.retain(|pt| *pt != at);
+        }
         for other in self.iter() {
             if other.id == id { continue; }
             if ends.is_empty() { break; }
@@ -580,7 +588,9 @@ impl Model {
                     (!free).then_some(e.id)
                 }
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut && touched(c) => {
-                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
+                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))
+                        // (a transition of runs that turned from each other is none any more)
+                        || matches!(c.kind, ConnectionKind::Transition(_)) && matches!(self.join(c), Err(Refusal::NotInLine))).then_some(e.id)
                 }
                 _ => None,
             })
@@ -627,7 +637,23 @@ impl Model {
                 if taken.contains(&(*id, end)) {
                     continue;
                 }
-                let Some((other, other_end, def)) = self.partner(*id, at, &linear, &radii, &paired) else { continue };
+                let Some((other, other_end, def)) = self.partner(*id, at, &linear, &radii, &paired) else {
+                    // a smaller or larger run that goes on from here with one side flush
+                    let next = self.flush_partner(*id, end, me, &linear, &paired).filter(|(other, other_end)| !taken.contains(&(*other, *other_end)) && changed.is_none_or(|c| c.contains(id) || c.contains(other)));
+                    let Some(((other, other_end), role)) = next.zip(self.kind_of(*id).map(LinearKind::service_role)) else { continue };
+                    let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                    let kind = ConnectionKind::Transition(join::Transition::beside(role, join::Offset::Straight));
+                    let of = |id: ElementId| self.get(id);
+                    let (level, service) = (of(*id).and_then(|e| e.level.clone()), of(*id).and_then(|e| e.service).or_else(|| of(other).and_then(|e| e.service)));
+                    let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(kind, other, *id)));
+                    joint.service = service;
+                    if let Ok(joint) = self.add(joint) {
+                        added.push(joint);
+                        paired.insert((other.min(*id), other.max(*id)));
+                        taken.extend([(*id, end), (other, other_end)]);
+                    }
+                    continue;
+                };
                 if changed.is_some_and(|c| !c.contains(id) && !c.contains(&other)) {
                     continue;
                 }
@@ -663,6 +689,34 @@ impl Model {
             }
         }
         (added, broken)
+    }
+
+    /// The run of a building service that goes on where `id` ends, beside its line and of another
+    /// size, so that one side of the two is flush: what an eccentric reducer joins.
+    fn flush_partner(&self, id: ElementId, end: MemberEnd, me: &LinearDef, linear: &[(ElementId, LinearDef)], paired: &std::collections::HashSet<(ElementId, ElementId)>) -> Option<(ElementId, MemberEnd)> {
+        let kind = self.kind_of(id).filter(|k| k.is_service())?;
+        let service = self.get(id)?.service;
+        let at = if end == MemberEnd::Start { me.start } else { me.end };
+        let way = (me.end - me.start).try_normalize()?;
+        // how far a run reaches to a side of its line
+        let reach = |def: &LinearDef, side: DVec3| -> Option<f64> {
+            let (axes, _) = crate::element::linear_axes(def).ok()?;
+            Some(def.profile.profile().ok()?.support(DVec2::new(side.dot(axes.x), side.dot(axes.y))))
+        };
+        linear.iter().filter(|(o, def)| *o != id && def.profile != me.profile && !paired.contains(&(id.min(*o), id.max(*o)))).find_map(|(o, def)| {
+            if self.kind_of(*o) != Some(kind) || !serves(service, self.get(*o)?.service) {
+                return None;
+            }
+            let (mine, theirs) = join::offset_ends((me.start, me.end), (def.start, def.end))?;
+            let by = if theirs == MemberEnd::Start { def.start } else { def.end } - at;
+            let aside = by.length();
+            if mine != end || by.dot(way).abs() > JOIN_TOLERANCE || aside <= JOIN_TOLERANCE {
+                return None;
+            }
+            let side = by / aside;
+            let flush = |side: DVec3, off: f64| Some((reach(def, side)? + off - reach(me, side)?).abs() <= JOIN_TOLERANCE);
+            (flush(side, aside)? || flush(-side, -aside)?).then_some((*o, theirs))
+        })
     }
 
     /// The linear element that element `id` meets with its end at `at`, not joined to it
@@ -2435,6 +2489,50 @@ mod tests {
         let beam = add(&mut m, beam(DVec3::new(0.0, 9.0, 0.0), DVec3::new(4.0, 9.0, 0.0)));
         let on_beam = Element::in_project(&m.grid, "Cap", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap::of(crate::LinearRole::Pipe)), beam, beam)));
         assert_eq!(m.add(on_beam), Err(Refusal::NotLinear));
+    }
+
+    #[test]
+    fn runs_beside_each_other_get_one_fitting_flush_or_bent() {
+        let small = |y: f64| Shape::Linear(LinearDef {
+            start: DVec3::new(4.0, y, 2.6),
+            end: DVec3::new(8.0, y, 2.6),
+            profile: ProfileDef::Catalogue { designation: "ø200".into(), shape: bim_library::ProfileShape::Chs { d: 0.2, t: 0.001 } },
+            roll: 0.0,
+            role: crate::element::LinearRole::Duct,
+        });
+        // the duct is 400 wide: a round one of 200 that lies 100 aside has a side in line with it
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let b = add(&mut m, small(0.1));
+        let (added, _) = m.update_joins("Fitting", None);
+        assert_eq!(added.len(), 1);
+        let Shape::Connection(c) = &m.get(added[0]).unwrap().shape else { panic!() };
+        assert!(matches!(c.kind, ConnectionKind::Transition(join::Transition { offset: Some(join::Offset::Straight), .. })));
+        let (lo, hi) = m.evaluate(added[0]).unwrap()[0].solid.bounds();
+        assert!((lo.x - 3.85).abs() < 1e-9 && (hi.x - 4.15).abs() < 1e-9 && (lo.y + 0.2).abs() < 1e-6 && (hi.y - 0.2).abs() < 1e-6, "{lo} {hi}");
+        assert!(m.open_service_ends(a).len() == 1 && m.open_service_ends(b).len() == 1, "the ends it joins are closed");
+        // not flush, two lines stay apart by themselves
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let b = add(&mut m, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(8.0, 0.7, 2.6)));
+        assert!(m.update_joins("Fitting", None).0.is_empty());
+        // joined by hand: 700 aside takes 700 along, of which 500 lies between them
+        let kind = |offset| ConnectionKind::Transition(join::Transition::beside(crate::LinearRole::Duct, offset));
+        let made = Element::in_project(&m.grid, "Offset", None, Shape::Connection(ConnectionDef::new(kind(join::Offset::Round), a, b)));
+        let joint = m.add(made).unwrap();
+        let end = m.evaluate(a).unwrap()[0].solid.bounds().1.x;
+        assert!((end - 3.9).abs() < 1e-9, "{end}");
+        let round = m.evaluate(joint).unwrap()[0].solid.clone();
+        let (lo, hi) = round.bounds();
+        assert!((lo.x - 3.9).abs() < 1e-9 && (hi.x - 4.6).abs() < 1e-9 && (lo.y + 0.2).abs() < 1e-6 && (hi.y - 0.9).abs() < 1e-6, "{lo} {hi}");
+        round.check().unwrap();
+        // it stays when a run is moved a little, and goes when that is turned
+        assert!(m.update_joins("Fitting", Some(&[a])).1.is_empty());
+        let mut turned = m.get(b).unwrap().clone();
+        turned.shape = Element::in_project(&m.grid, "", None, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(4.5, 5.0, 2.6))).shape;
+        turned.tile = Element::in_project(&m.grid, "", None, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(4.5, 5.0, 2.6))).tile;
+        m.replace(turned).unwrap();
+        assert_eq!(m.update_joins("Fitting", Some(&[b])).1, [joint]);
     }
 
     #[test]

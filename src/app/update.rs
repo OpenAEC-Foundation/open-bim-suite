@@ -305,6 +305,7 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::CapOpenEnds => self.cap_open_ends(),
             Message::RunBeside => self.run_beside(),
+            Message::OffsetRuns => self.offset_runs(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::SystemTool(group, name) => self.start_system_tool(group, name),

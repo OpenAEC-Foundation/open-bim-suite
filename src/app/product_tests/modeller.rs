@@ -10526,6 +10526,34 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn two_runs_beside_each_other_are_joined_by_one_fitting() {
+        use bim_core::join::{Offset, Transition};
+        let mut app = modelling();
+        let pipe = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
+        let a = app.add_element("Pipe", None, pipe(DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0))).unwrap();
+        let b = app.add_element("Pipe", None, pipe(DVec3::new(3.4, 0.5, 0.0), DVec3::new(6.0, 0.5, 0.0))).unwrap();
+        let _ = app.update(Message::Escape);
+        app.select_modelled_group(&[a, b]);
+        let _ = app.update(Message::OffsetRuns);
+        assert_eq!(app.modeller.refusal, None);
+        let made = |app: &App| app.modeller.model.iter().find_map(|e| match &e.shape { Shape::Connection(c) => match c.kind { ConnectionKind::Transition(t) => Some((e.id, t)), _ => None }, _ => None });
+        let (joint, round) = made(&app).expect("one fitting");
+        assert_eq!((round.offset, app.selected_modelled()), (Some(Offset::Round), vec![joint]));
+        // straight instead, in the pane, in one step
+        let _ = app.update(Message::JoinKind(ConnectionKind::Transition(Transition { offset: Some(Offset::Straight), ..round })));
+        assert_eq!(made(&app).unwrap().1.offset, Some(Offset::Straight));
+        let _ = app.update(Message::Undo);
+        assert_eq!(made(&app).unwrap().1.offset, Some(Offset::Round));
+        let _ = app.update(Message::Undo);
+        assert!(made(&app).is_none(), "the fitting is one step");
+        // two that cross have no such fitting
+        let c = app.add_element("Pipe", None, pipe(DVec3::new(0.0, 5.0, 0.0), DVec3::new(0.0, 9.0, 0.0))).unwrap();
+        app.select_modelled_group(&[a, c]);
+        let _ = app.update(Message::OffsetRuns);
+        assert_eq!(app.modeller.refusal, Some(bim_core::Refusal::NotInLine));
+    }
+
+    #[test]
     fn the_inside_bottom_of_a_pipe_is_typed_and_takes_the_run_along() {
         use suite_modeller::element_props::ElementField as F;
         let mut app = modelling();

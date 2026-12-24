@@ -430,7 +430,7 @@ impl Studio {
                 (l.text("Verwarming","Heating"), vec![smalls(&["mep.heat","mep.heat-return"])]),
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
-                (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open","mep.beside","mep.cap"])]),
+                (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open","mep.beside","mep.offset","mep.cap"])]),
                 connection(),
                 modify(true),
             ],

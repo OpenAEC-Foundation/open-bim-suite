@@ -95,6 +95,26 @@ pub impl App {
         }
     }
 
+    /// Whether the two elements selected are runs of one kind that an offset can join.
+    fn selected_beside(&self) -> Option<bim_core::LinearRole> {
+        let [a, b] = self.selected_modelled()[..] else { return None };
+        let kind = |id| self.modeller.model.get(id)?.linear_kind().filter(|k: &bim_core::LinearKind| k.is_service());
+        kind(a).filter(|k| kind(b) == Some(*k)).map(bim_core::LinearKind::service_role)
+    }
+
+    /// Joins the two runs selected, which run the same way beside each other, by one fitting that
+    /// goes from the one line to the other.
+    fn offset_runs(&mut self) {
+        self.modeller.refusal = None;
+        let (Some(role), [a, b]) = (self.selected_beside(), self.selected_modelled()[..]) else {
+            self.modeller.refusal = Some(bim_core::Refusal::NotLinear);
+            return;
+        };
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let kind = bim_core::ConnectionKind::Transition(bim_core::join::Transition::beside(role, bim_core::join::Offset::Round));
+        self.put_join(word, bim_core::ConnectionDef::new(kind, a, b));
+    }
+
     /// The fitting connection `c` is made with by the type of its runs: a bend of the make and the
     /// radius that type has, or the sharpest the kernel makes where the type has a sharper one. None
     /// when its runs are of no type of the library, or the fitting is that already.

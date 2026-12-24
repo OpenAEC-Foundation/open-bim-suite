@@ -1281,7 +1281,11 @@ pub impl App {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         // (a bend of another make is the same kind of join, made otherwise)
-        let other_make = matches!((&c.kind, &kind), (ConnectionKind::Bend(now), ConnectionKind::Bend(to)) if now.make != to.make && now.radius == to.radius);
+        let other_make = match (&c.kind, &kind) {
+            (ConnectionKind::Bend(now), ConnectionKind::Bend(to)) => now.make != to.make && now.radius == to.radius,
+            (ConnectionKind::Transition(now), ConnectionKind::Transition(to)) => now.offset.is_some() && to.offset.is_some() && now.offset != to.offset,
+            _ => false,
+        };
         if c.kind == ConnectionKind::Cut || !other_make && std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind) {
             return;
         }
@@ -1309,6 +1313,8 @@ pub impl App {
             (ConnectionKind::Cap(_), _) | (_, ConnectionKind::Cap(_)) => return,
             // (nor does one of a bend say how it is made)
             (ConnectionKind::Bend(bend), ConnectionKind::Bend(now)) => ConnectionKind::Bend(bim_core::join::Bend { make: now.make, ..bend }),
+            // (nor one of a transition that it lies between two lines)
+            (ConnectionKind::Transition(made), ConnectionKind::Transition(now)) => ConnectionKind::Transition(bim_core::join::Transition { offset: now.offset, ..made }),
             (kind, _) => kind,
         };
         let made = ConnectionDef { kind, line, stiffness, ..c.clone() };
@@ -2123,6 +2129,20 @@ pub impl App {
                                     .on_press(Message::JoinKind(ConnectionKind::Bend(bim_core::join::Bend{make:*make,..bend}))),a11y::Role::Button,label))
                             });
                             rows.push(makes).push(field(l.text("Radiusfactor","Radius factor"),F::BendFactor))
+                        }
+                        ConnectionKind::Transition(made) if made.offset.is_some()=>{
+                            use bim_core::join::{Offset,Transition};
+                            let makes=Offset::ALL.iter().fold(row![].spacing(4),|makes,make|{
+                                let label=match make {
+                                    Offset::Straight=>l.text("Recht","Straight"),
+                                    Offset::Round=>l.text("Vloeiend","Smooth"),
+                                };
+                                let on=made.offset==Some(*make);
+                                makes.push(a11y::named(button(text(label).size(12)).padding([3,10])
+                                    .style(move |_,s| if on {p.primary_button(s)} else {p.row_button(s)})
+                                    .on_press(Message::JoinKind(ConnectionKind::Transition(Transition{offset:Some(*make),..made}))),a11y::Role::Button,label))
+                            });
+                            rows.push(makes).push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength))
                         }
                         ConnectionKind::Tee(_)|ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
                         _=>rows
