@@ -9,7 +9,7 @@ use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCA
 use crate::drawing::Cut;
 use crate::drawing2d::clip;
 use crate::pen::{Line, Pen};
-use crate::sheet_layout::{self, Item};
+use crate::sheet_layout::{self, Item, Reach};
 use crate::theme::Palette;
 use iced::alignment;
 use iced::keyboard;
@@ -31,6 +31,22 @@ pub(crate) const DIMENSION_OFFSET: f64 = 0.006;
 pub(crate) const SNAP: f32 = 8.0;
 /// How close a click must come to a dimension line to pick it (logical pixels).
 pub const PICK: f32 = 5.0;
+
+/// The text field over the field of a title block that is typed into.
+const TITLE_FIELD: &str = "sheet-title-field";
+/// The blue of a field being typed into, and of what is selected in it.
+const TYPED: Color = Color::from_rgb(0.0, 0.47, 0.84);
+
+/// Puts the keys in that text field, with all it says selected: what is typed replaces it.
+pub fn select_title_field() -> iced::Task<Message> {
+    iced::widget::operation::focus(TITLE_FIELD).chain(iced::widget::operation::select_all(TITLE_FIELD))
+}
+
+/// A word as a label starts: with a capital.
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+}
 
 /// What can be picked on a sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,9 +479,53 @@ impl App {
                         hi = [hi[0].max(p[0]), hi[1].max(p[1])];
                     }
                 }
-                Item { lo: [lo[0] - middle[0], lo[1] - middle[1]], hi: [hi[0] - middle[0], hi[1] - middle[1]] }
+                let from_middle = |p: [f64; 2]| [p[0] - middle[0], p[1] - middle[1]];
+                let foot = match (marks.and_then(|(_, crop)| crop), extent) {
+                    (Some((low, _)), _) | (None, Some((low, _))) => low[1],
+                    (None, None) => lo[1],
+                };
+                let mut item = Item { foot: foot - middle[1], ..Item::new(from_middle(lo), from_middle(hi)) };
+                item.reaches = self.view_reaches(view).into_iter().map(|r| Reach { at: from_middle(r.at), ..r }).collect();
+                item
             })
             .collect()
+    }
+
+    /// What stands around a view at a size of its own on paper, in the view's own coordinates: its
+    /// grid bubbles and the names of its levels, its dimension lines with their figures, and the
+    /// ends of the section lines on it.
+    fn view_reaches(&self, view: &str) -> Vec<Reach> {
+        // the figure on a dimension line, and the letter at the end of a section line
+        const FIGURE: f64 = 0.005;
+        const LETTER: f64 = 0.012;
+        let mut reaches: Vec<Reach> = self.view_datums(view).iter().flat_map(|d| d.reaches(&|z| self.document.level_label(z))).collect();
+        for d in self.document.view_marks(view).map_or(&[][..], |(d, _)| d) {
+            for (_, [a, b]) in d.intervals() {
+                let run = (b[0] - a[0]).hypot(b[1] - a[1]);
+                if run <= 0.0 {
+                    continue;
+                }
+                // its line lies to the left of the way it runs
+                let off = [-(b[1] - a[1]) / run * d.paper_offset(), (b[0] - a[0]) / run * d.paper_offset()];
+                let paper = [FIGURE - off[0], FIGURE - off[1], FIGURE + off[0], FIGURE + off[1]];
+                reaches.extend([a, b].map(|at| Reach { at, paper }));
+            }
+        }
+        for (_, a, b) in crate::drawing2d::plan_sections(&self.document, view) {
+            reaches.extend([a, b].map(|at| Reach { at, paper: [LETTER; 4] }));
+        }
+        reaches
+    }
+
+    /// Puts view `index` of a sheet where the layout has it, its name under all that stands
+    /// around it. A caption with a place of its own stays there.
+    fn put_item(&mut self, sheet: &str, index: usize, scale: f64, at: [f64; 2], item: &Item) {
+        self.document.set_scale(sheet, index, scale);
+        self.document.put_placed(sheet, index, at);
+        let own = self.document.sheet(sheet).and_then(|s| s.views.get(index)).is_some_and(|v| self.document.placed_title_words(v).1.is_some());
+        if !own {
+            self.document.move_placed_title(sheet, index, [0.0, -item.name_drop(scale)]);
+        }
     }
 
     pub(crate) fn placement_area(&self, paper: [f64; 2]) -> ([f64; 2], [f64; 2]) {
@@ -486,8 +546,7 @@ impl App {
         let items = self.layout_items(&views);
         let (scale, places) = sheet_layout::arrange(&items, self.placement_area(paper), &SCALES);
         for (i, at) in places.into_iter().enumerate() {
-            self.document.set_scale(path, i, scale);
-            self.document.put_placed(path, i, at);
+            self.put_item(path, i, scale, at, &items[i]);
         }
     }
 
@@ -520,8 +579,7 @@ impl App {
                 first.get_or_insert_with(|| sheet.clone());
                 for (k, at) in group {
                     if let Some(i) = self.document.place_plan(&sheet, &views[k]) {
-                        self.document.set_scale(&sheet, i, scale);
-                        self.document.put_placed(&sheet, i, at);
+                        self.put_item(&sheet, i, scale, at, &items[k]);
                     }
                 }
             }
@@ -615,6 +673,7 @@ impl App {
             zoom: self.sheet_zoom,
             pan: self.sheet_pan,
             block: crate::title_block::title_block(&self.document, sheet, &self.house),
+            typing: self.title_typing.as_ref().filter(|(at, ..)| **at == *path).map(|(_, field, _)| *field),
             sheet: sheet.clone(),
             styles: self.document.dimension_styles().to_vec(),
             placed,
@@ -712,11 +771,12 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
         };
         let paper = drawing.sheet.paper;
         let (zoom, pan) = (drawing.zoom, drawing.pan);
+        let typed = title_field(&drawing);
         let drawing = std::rc::Rc::new(drawing);
         let under = crate::kept_canvas::moved(PaperUnder(drawing.clone()), None);
         let drawing = PaperTop(drawing);
         if images.is_empty() {
-            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), fit_button()]);
+            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), typed, fit_button()]);
         }
         let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
             let fit = Fit::of(paper, bounds.size()).navigated(bounds.size(), zoom, pan);
@@ -727,8 +787,46 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
             frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
             for image in &images { image.draw(frame, |q| Some(fit.point(q))); }
         });
-        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), fit_button()])
+        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), typed, fit_button()])
     }
+}
+
+/// The text field over the field of the title block that is typed into, where the sheet has it;
+/// nothing while none is.
+fn title_field<'a>(drawing: &PaperDrawing) -> Element<'a, Message> {
+    let Some((field, [lo, hi], value)) = drawing.typing.and_then(|field| drawing.block.fields.iter().find(|(f, _, _)| *f == field)).cloned() else {
+        return iced::widget::Space::new().into();
+    };
+    let (key, paper, zoom, pan) = (drawing.key.clone(), drawing.sheet.paper, drawing.zoom, drawing.pan);
+    let name = field.label().map_or("", |(nl, _)| nl);
+    iced::widget::responsive(move |size| {
+        let fit = Fit::of(paper, size).navigated(size, zoom, pan);
+        let (at, end) = (fit.point([lo[0], hi[1]]), fit.point([hi[0], lo[1]]));
+        // large enough to read, also when the whole sheet is in sight
+        let letters = ((end.y - at.y) * 0.7).clamp(11.0, 28.0);
+        let (wide, high) = ((end.x - at.x).max(150.0), letters * 1.3 + 6.0);
+        let sheet = key.clone();
+        let input = iced::widget::text_input(&capital(name), &value)
+            .id(TITLE_FIELD)
+            .on_input(move |typed| Message::SheetField(sheet.clone(), field, typed))
+            .on_submit(Message::TitleTyped(true))
+            .size(letters)
+            .line_height(1.3)
+            .padding([3, 4])
+            .width(wide)
+            .style(|_, _| iced::widget::text_input::Style {
+                background: Color::WHITE.into(),
+                border: iced::Border { color: TYPED, width: 1.5, radius: 0.0.into() },
+                icon: Color::BLACK,
+                placeholder: Color { a: 0.45, ..Color::BLACK },
+                value: Color::BLACK,
+                selection: Color { a: 0.45, ..TYPED },
+            });
+        let x = at.x.min(size.width - wide).max(0.0);
+        let y = ((at.y + end.y - high) / 2.0).clamp(0.0, (size.height - high).max(0.0));
+        iced::widget::pin(crate::app::view_props::said_field(input, name, &value)).x(x).y(y).into()
+    })
+    .into()
 }
 
 impl App {
@@ -892,7 +990,7 @@ impl App {
                     let now = self.document.title_value(sheet, field);
                     let input = crate::app::view_props::said_field(iced::widget::text_input("", now)
                         .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]), l.text(nl, en), now);
-                    rows = rows.push(row![container(label(l.text(nl, en))).width(92), input].align_y(Center).spacing(4));
+                    rows = rows.push(row![container(text(capital(l.text(nl, en))).size(12).color(p.text_secondary)).width(92), input].align_y(Center).spacing(4));
                 }
             }
             rows = rows.push(row![container(label(l.text("Projectadres", "Project address"))).width(92),
@@ -1017,6 +1115,8 @@ pub struct PaperDrawing {
     pub zoom: f64,
     pub pan: [f64; 2],
     pub block: crate::title_block::TitleBlock,
+    /// The field of its title block being typed into.
+    pub typing: Option<bim_library::house::Field>,
     pub styles: Vec<crate::document::DimensionStyle>,
     pub sheet: Sheet,
     /// Per placed view, in the order of the sheet's views.
@@ -1275,8 +1375,6 @@ pub struct PaperState {
     pub crop: Option<(usize, Side)>,
     /// Where the view carried from the Views list is over the paper (canvas pixels).
     pub carry: Option<Point>,
-    /// The field of the title block being typed into, and what it says so far.
-    pub typing: Option<(bim_library::house::Field, String)>,
     /// The field of the title block under the pointer.
     pub over_field: Option<bim_library::house::Field>,
 }
@@ -1406,44 +1504,12 @@ impl canvas::Program<Message> for PaperDrawing {
         if self.carrying.is_none() {
             state.carry = None;
         }
-        // a field of the title block being typed into takes the keys: Enter keeps what was typed,
-        // Escape leaves the field as it was; a press elsewhere keeps it too
-        if let Some((field, typed)) = state.typing.as_mut() {
-            match event {
-                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, text, .. }) => {
-                    use keyboard::key::Named;
-                    match key {
-                        keyboard::Key::Named(Named::Enter) => {
-                            let (field, value) = (*field, std::mem::take(typed));
-                            state.typing = None;
-                            return Some(canvas::Action::publish(Message::SheetField(self.key.clone(), field, value)).and_capture());
-                        }
-                        keyboard::Key::Named(Named::Escape) => {
-                            state.typing = None;
-                        }
-                        keyboard::Key::Named(Named::Backspace) => {
-                            typed.pop();
-                        }
-                        _ => {
-                            if let Some(t) = text.as_deref().filter(|t| t.chars().all(|c| !c.is_control())) {
-                                typed.push_str(t);
-                            }
-                        }
-                    }
-                    return Some(canvas::Action::request_redraw().and_capture());
+        // a press beside the field of the title block being typed into leaves it, with what was typed
+        if self.typing.is_some() && matches!(event, iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
+            if let Some(at) = cursor.position_in(bounds) {
+                if self.field_at(fit.paper(at)).is_none() {
+                    return Some(canvas::Action::publish(Message::TitleTyped(true)).and_capture());
                 }
-                iced::Event::Keyboard(_) => return Some(canvas::Action::capture()),
-                iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => {
-                    let at = cursor.position_in(bounds).map(|p| fit.paper(p));
-                    let same = at.and_then(|a| self.field_at(a)).is_some_and(|(f, _)| f == *field);
-                    if !same {
-                        let (field, value) = (*field, std::mem::take(typed));
-                        state.typing = None;
-                        return Some(canvas::Action::publish(Message::SheetField(self.key.clone(), field, value)).and_capture());
-                    }
-                    return Some(canvas::Action::capture());
-                }
-                _ => {}
             }
         }
         let target = self.pick.filter(|_| !self.booklet && !self.busy() && self.reference_pick.is_none()).and_then(|pick| {
@@ -1579,9 +1645,8 @@ impl canvas::Program<Message> for PaperDrawing {
                     };
                 }
                 // a field of the title block: typed into from what it says
-                if let Some((field, value)) = self.field_at(at) {
-                    state.typing = Some((field, value.to_owned()));
-                    return Some(canvas::Action::request_redraw().and_capture());
+                if let Some((field, _)) = self.field_at(at) {
+                    return Some(canvas::Action::publish(Message::TypeTitle(self.key.clone(), field)).and_capture());
                 }
                 // a page of the booklet: a double click opens the sheet in its tab
                 if self.booklet {
@@ -1872,30 +1937,12 @@ impl canvas::Program<Message> for PaperDrawing {
                 frame.fill(&Path::circle(fit.point(self.to_paper(i, from)), 3.0), p.accent);
             }
         }
-        // the field of the title block under the pointer, and the one being typed into: what is
-        // typed so far, with a caret
+        // the field of the title block under the pointer
         let shown = |field| self.block.fields.iter().find(|(f, _, _)| *f == field);
-        if let Some((_, [lo, hi], _)) = state.over_field.filter(|f| state.typing.as_ref().is_none_or(|(t, _)| t != f)).and_then(shown) {
+        if let Some((_, [lo, hi], _)) = state.over_field.filter(|f| self.typing != Some(*f)).and_then(shown) {
             let (at, size) = rect(*lo, *hi);
-            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(Color { a: 0.6, ..p.accent }).with_width(1.0));
-        }
-        if let Some((field, typed)) = &state.typing {
-            if let Some((_, [lo, hi], _)) = shown(*field) {
-                let (at, size) = rect(*lo, *hi);
-                frame.fill_rectangle(at, size, paper);
-                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.5));
-                let height = (size.height * 0.7).clamp(6.0, 28.0);
-                let left = Point::new(at.x + 3.0, at.y + size.height / 2.0 + height / 2.0);
-                frame.fill_text(canvas::Text {
-                    content: format!("{typed}|"),
-                    position: left,
-                    align_y: alignment::Vertical::Bottom,
-                    size: crate::kept_canvas::text_size(height),
-                    color: ink,
-                    font: openaec_ui::fonts::BODY,
-                    ..canvas::Text::default()
-                });
-            }
+            frame.fill_rectangle(at, size, Color { a: 0.12, ..TYPED });
+            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(TYPED).with_width(1.0));
         }
         state.movement.draw(&mut frame,p.accent);
         vec![frame.into_geometry()]

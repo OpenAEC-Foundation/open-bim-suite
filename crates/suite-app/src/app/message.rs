@@ -417,6 +417,10 @@ pub enum Message {
     /// Give a sheet another paper (width, height in metres).
     SetPaper(Arc<str>, [f64; 2]),
     SheetField(Arc<str>, bim_library::house::Field, String),
+    /// Type into a field of a sheet's title block, on the sheet itself: all it says is selected.
+    TypeTitle(Arc<str>, bim_library::house::Field),
+    /// Done typing there: what was typed stays, or (false) the field says again what it did.
+    TitleTyped(bool),
     ProjectAddress(String),
     SheetRevision(Arc<str>, usize, bool, String),
     /// The cut height being typed, and its use.

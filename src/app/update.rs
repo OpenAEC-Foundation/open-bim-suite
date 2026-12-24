@@ -979,7 +979,10 @@ pub impl App {
             Message::NewSheet(name) => self.new_sheet(name),
             Message::ArrangeSheet(sheet) => self.arrange_sheet(&sheet),
             Message::FillSheets(names) => self.fill_sheets(names),
-            Message::OpenDocSheet(sheet) => self.open_doc_sheet(&sheet),
+            Message::OpenDocSheet(sheet) => {
+                self.title_typing = None;
+                self.open_doc_sheet(&sheet);
+            }
             Message::ShowBooklet => self.show_booklet(),
             Message::ExportBooklet => return self.export_booklet(None),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1342,6 +1345,17 @@ pub impl App {
             }
             Message::ProjectAddress(value) => self.document.set_project_address(value),
             Message::SheetRevision(sheet, row, date, value) => self.document.set_revision(&sheet, row, date, value),
+            Message::TypeTitle(sheet, field) => {
+                let now = self.document.sheet(&sheet).map(|s| self.document.title_value(s, field).to_owned()).unwrap_or_default();
+                self.end_typing();
+                self.title_typing = Some((sheet, field, now));
+                return suite_app::app::drawings::paper::select_title_field();
+            }
+            Message::TitleTyped(kept) => {
+                if let Some((sheet, field, before)) = self.title_typing.take().filter(|_| !kept) {
+                    return self.update(Message::SheetField(sheet, field, before));
+                }
+            }
             Message::SheetField(sheet, field, value) => {
                 self.document.set_title_value(&sheet, field, value);
                 // (what the cover and the codes on the element drawings say)
@@ -1790,6 +1804,10 @@ pub impl App {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Modifiers(m)),
             iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed(true)),
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(Message::Pressed(false)),
+            // (a text field takes the Escape that leaves it: one in a title block then says again
+            // what it did)
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. })
+                if status == event::Status::Captured => Some(Message::TitleTyped(false)),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
                 if status == event::Status::Ignored =>
             {

@@ -251,16 +251,20 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
     );
     shape(&round(vec![[-17.71, 16.38], [-17.71, 33.44], [-33.99, 17.16], [-33.99, 14.54], [-27.02, 7.57]], 2, 180.), accent);
     shape(&[[0., 0.], [0., 15.45], [-0.57, 16.02], [-16.59, 0.]], accent);
+    // how wide a text is, in its own height
+    let wide = |s: &str, family: &str, bold: bool| {
+        (family == "Segoe UI").then(|| crate::typeface::segoe_ui(bold)).flatten()
+            .and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok())
+            .map(|font| s.chars().filter_map(|c| font.glyph_hor_advance(font.glyph_index(c)?)).map(f64::from).sum::<f64>() / f64::from(font.units_per_em()))
+            .unwrap_or_else(|| s.chars().count() as f64 * 0.55)
+            .max(0.01)
+    };
     let mut text = |s: &str, x, y, em: f64, width: f64, color, align, bold: bool| {
         if s.trim().is_empty() {
             return;
         }
         let family = if em >= 5.0 { &style.fonts.heading } else { &style.fonts.text };
-        let advance = (family == "Segoe UI").then(|| crate::typeface::segoe_ui(bold)).flatten()
-            .and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok())
-            .map(|font| s.chars().filter_map(|c| font.glyph_hor_advance(font.glyph_index(c)?)).map(f64::from).sum::<f64>() / f64::from(font.units_per_em()))
-            .unwrap_or_else(|| s.chars().count() as f64 * 0.55);
-        let size = em.min(width / advance.max(0.01));
+        let size = em.min(width / wide(s, family, bold));
         out.texts.push(Text2d {
             family: Some(family.as_str().into()),
             bold,
@@ -290,16 +294,21 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         out.fields.push((field, [at(x - 0.4, y - height * 0.25), at(x + width, y + height * 0.87)], doc.title_value(sheet, field).to_owned()));
     }
     let l = Align::Left;
+    // what has yet to be filled in says so, where it goes
+    let or = |value: &str, empty: &str| if value.trim().is_empty() { empty.to_owned() } else { value.to_owned() };
     text(&sheet.name, -190.65, 87.52, 5.95, 125., [255; 3], l, true);
-    text(doc.title_value(sheet, Field::Project), -190.65, 72.97, 4.59, 127., purple, l, true);
+    text(&or(doc.title_value(sheet, Field::Project), "PROJECT"), -190.65, 72.97, 4.59, 127., purple, l, true);
     text(&doc.project_address, -190.65, 66.26, 4.59, 127., purple, l, false);
     text("Opdrachtgever:", -190.65, 54.57, 3.17, 24., purple, l, true);
-    text(doc.title_value(sheet, Field::Client), -166.46, 54.57, 3.17, 102., purple, l, false);
+    text(&or(doc.title_value(sheet, Field::Client), "OPDRACHTGEVER"), -166.46, 54.57, 3.17, 102., purple, l, false);
     let office = &style.company;
     let address = format!("{} {}", office.postcode, office.city);
     let phone = if office.phone.is_empty() { String::new() } else { format!("T. {}", office.phone) };
     // (the name alone is in the logo already)
     let alone = [&office.address, &office.city, &office.phone, &office.email, &office.website].iter().all(|v| v.is_empty());
+    // one size for the whole address, the longest line staying clear of the paper's edge
+    let lines = [(&office.name, true), (&office.address, false), (&address, false), (&phone, false), (&office.email, false), (&office.website, false)];
+    let em = lines.iter().map(|(line, bold)| 33. / wide(line, &style.fonts.text, *bold)).fold(2.65, f64::min);
     for (value, y) in [
         (if alone && style.logo.is_some() { &office.phone } else { &office.name }, 90.51),
         (&office.address, 86.84),
@@ -308,7 +317,7 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         (&office.email, 72.16),
         (&office.website, 68.49),
     ] {
-        text(value, -40.16, y, 2.65, 39., purple, l, y > 90.);
+        text(value, -40.16, y, em, 39., purple, l, y > 90.);
     }
     text(&office.slogan, -175.2, 11.1, 3.0, 38.3, purple, l, false);
     if !for_construction(doc.title_value(sheet, Field::Status)) {

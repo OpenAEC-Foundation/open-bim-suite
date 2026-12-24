@@ -218,6 +218,20 @@ pub mod tests {
             let p = text_at(value);
             assert!((p[0]-sheet.paper[0]-dx).abs()<1e-8 && (p[1]-y).abs()<1e-8, "{value}: {p:?}");
         }
+        // a long street makes the whole address smaller, so it stays clear of the paper's edge
+        let mut long = style.clone();
+        long.company = bim_library::house::Company { name: "Bureau".into(), address: "Burgemeester van der Langestraatnaamsingel 131".into(), postcode: "1234 AB".into(), city: "Plaats".into(), ..Default::default() };
+        let addressed = crate::title_block::title_block(&doc, sheet, &long);
+        let height = |value: &str| addressed.texts.iter().find(|t| t.text == value).unwrap().height;
+        assert!(height("Bureau") < 0.0025);
+        assert!(["Burgemeester van der Langestraatnaamsingel 131", "1234 AB Plaats"].iter().all(|v| (height(v) - height("Bureau")).abs() < 1e-12));
+        // the client yet to be filled in says so in capitals; a client given stands there instead
+        assert!(block.texts.iter().any(|t| t.text == "OPDRACHTGEVER"));
+        assert_eq!(block.fields.iter().find(|(f, _, _)| *f == bim_library::house::Field::Client).map(|(_, _, v)| v.as_str()), Some(""));
+        let mut given = doc.clone();
+        given.set_title_value(&path, bim_library::house::Field::Client, "Gemeente".into());
+        let filled = crate::title_block::title_block(&given, given.sheet(&path).unwrap(), &style);
+        assert!(filled.texts.iter().any(|t| t.text == "Gemeente") && !filled.texts.iter().any(|t| t.text == "OPDRACHTGEVER"));
         // no letters for the revisions that are not there
         assert!(!block.texts.iter().any(|t| t.text == "B." || t.text == "F."));
         // the office with where it is, and that this is no sheet to build from
@@ -570,8 +584,8 @@ pub mod tests {
         // the title block of the second sheet is typed into there
         let ([lo, hi], _) = title(&pages[1]);
         let mut state = PaperState::default();
-        let _ = press_at(&pages[1], &mut state, fit.point([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]));
-        assert_eq!(state.typing.as_ref().map(|(f, _)| *f), Some(Field::Title));
+        let second = app.document.sheets()[1].path.clone();
+        assert!(matches!(press_at(&pages[1], &mut state, fit.point([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0])), Some(Message::TypeTitle(sheet, Field::Title)) if *sheet == *second));
         // a double click elsewhere on the page opens that sheet in its tab
         let mut state = PaperState::default();
         assert!(press_at(&pages[1], &mut state, middle).is_none());
@@ -598,35 +612,46 @@ pub mod tests {
         assert_eq!(value, "Sheet");
         let fit = Fit::of(drawing.sheet.paper, bounds().size());
         let mut state = PaperState::default();
-        // a click in the field starts typing there, from what it says
+        // a click in the field starts typing there, all it says being selected
         let middle = fit.point([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
-        assert!(press_at(&drawing, &mut state, middle).is_none());
-        assert_eq!(state.typing, Some((Field::Title, "Sheet".to_string())));
-        let key = |key: keyboard::Key, text: Option<&str>| iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key: key.clone(), modified_key: key, physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
-            location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(), text: text.map(Into::into), repeat: false,
-        });
-        let send = |state: &mut PaperState, event: iced::Event| canvas::Program::update(&drawing, state, &event, bounds(), mouse::Cursor::Unavailable).and_then(|a| a.into_inner().0);
-        for _ in 0.."Sheet".len() {
-            assert!(send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Backspace), None)).is_none());
-        }
-        for c in ["P", "l", "a", "n"] {
-            assert!(send(&mut state, key(keyboard::Key::Character(c.into()), Some(c))).is_none(), "a letter goes into the field, not to a shortcut");
-        }
-        // Enter keeps it: the sheet is called that now
-        let message = send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Enter), None)).expect("the field is set");
+        let message = press_at(&drawing, &mut state, middle).expect("the field is typed into");
+        let sheet = app.document.sheets()[0].path.clone();
+        assert!(matches!(&message, Message::TypeTitle(at, Field::Title) if **at == *sheet));
         let _ = app.update(message);
-        assert_eq!(app.document.sheets()[0].name, "Plan");
-        assert!(state.typing.is_none());
-        // Escape leaves a field as it was
         let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
-        let mut state = PaperState::default();
-        let _ = press_at(&drawing, &mut state, middle);
-        let send = |state: &mut PaperState, event: iced::Event| canvas::Program::update(&drawing, state, &event, bounds(), mouse::Cursor::Unavailable).and_then(|a| a.into_inner().0);
-        let _ = send(&mut state, key(keyboard::Key::Character("x".into()), Some("x")));
-        assert!(send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Escape), None)).is_none());
-        assert!(state.typing.is_none());
+        assert_eq!(drawing.typing, Some(Field::Title));
+        // what is typed is on the sheet at once, and a press beside the field leaves it there
+        let _ = app.update(Message::SheetField(sheet.as_str().into(), Field::Title, "Plan".into()));
+        let beside = fit.point([0.1, 0.2]);
+        let message = press_at(&drawing, &mut state, beside).expect("done typing");
+        assert!(matches!(message, Message::TitleTyped(true)));
+        let _ = app.update(message);
+        assert!(app.title_typing.is_none());
         assert_eq!(app.document.sheets()[0].name, "Plan");
+        // Escape: the field says again what it did
+        let _ = app.update(Message::TypeTitle(sheet.as_str().into(), Field::Title));
+        let _ = app.update(Message::SheetField(sheet.as_str().into(), Field::Title, "Other".into()));
+        let _ = app.update(Message::TitleTyped(false));
+        assert!(app.title_typing.is_none());
+        assert_eq!(app.document.sheets()[0].name, "Plan");
+        // what was typed is one step back
+        let _ = app.update(Message::TypeTitle(sheet.as_str().into(), Field::Client));
+        for typed in ["V", "Vd", "Vdh"] {
+            let _ = app.update(Message::SheetField(sheet.as_str().into(), Field::Client, typed.into()));
+        }
+        let _ = app.update(Message::TitleTyped(true));
+        let client = |app: &App| app.document.title_value(&app.document.sheets()[0], Field::Client).to_owned();
+        assert_eq!(client(&app), "Vdh");
+        let _ = app.update(Message::Undo);
+        assert_eq!(client(&app), "");
+        let _ = app.update(Message::Redo);
+        assert_eq!(client(&app), "Vdh");
+        // the project's address is taken back as its client is
+        for typed in ["D", "Dordrecht"] {
+            let _ = app.update(Message::ProjectAddress(typed.into()));
+        }
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.document.project_address.as_str(), client(&app).as_str()), ("", "Vdh"));
     }
 
     fn press_at(drawing: &PaperDrawing, state: &mut PaperState, at: Point) -> Option<Message> {
