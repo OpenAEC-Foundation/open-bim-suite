@@ -1130,6 +1130,20 @@ impl Studio {
                         w::property_row(look, l.text("Tekstgrootte", "Text size"), w::select(look, text_sizes.0, text_sizes.1, |n| Msg::TextSize(n.value), D::Regular)),
                         w::property_row(look, l.text("Interfacegrootte", "Interface size"), w::select(look, &Scale::ALL, scale, |s: Scale| Msg::Scale(s.0), D::Regular)),
                         w::mono_label(look, l.text("3D-weergave", "3D view")),
+                        {
+                            // which graphics card draws: the first thing to know when it is slow
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let draws = crate::platform::gpu::drawing();
+                            #[cfg(target_arch = "wasm32")]
+                            let draws: Option<(String, Option<String>)> = None;
+                            draws.map_or(column![], |(name, faster)| {
+                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), iced::widget::text(name).size(12).into())].spacing(6);
+                                match faster {
+                                    Some(faster) => row.push(w::secondary(look, l.text("Deze computer heeft een snellere: {name}. Die wordt nu niet gebruikt.", "This computer has a faster one: {name}. It is not used now.").replace("{name}", &faster))),
+                                    None => row,
+                                }
+                            })
+                        },
                         w::checkbox(look, l.text("Omgevingsschaduw tonen", "Show ambient shadows"), self.app.ambient, Some(|_| Msg::App(Message::ToggleAmbient))),
                         w::checkbox(look, l.text("Zon met slagschaduw tonen", "Show the sun with its shadows"), self.app.sun.on, Some(|_| Msg::App(Message::ToggleSun))),
                         {

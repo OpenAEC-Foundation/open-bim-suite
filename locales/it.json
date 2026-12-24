@@ -3792,6 +3792,8 @@
     "Drain": "Scarico",
     "Click where the drain goes": "Fai clic dove va lo scarico",
     "Fall (%)": "Pendenza (%)",
-    "Level underside": "Intradosso piano"
+    "Level underside": "Intradosso piano",
+    "Graphics card": "Scheda grafica",
+    "This computer has a faster one: {name}. It is not used now.": "Questo computer ne ha una più veloce: {name}. Ora non è usata."
   }
 }

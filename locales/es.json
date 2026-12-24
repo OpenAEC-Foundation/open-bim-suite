@@ -3792,6 +3792,8 @@
     "Drain": "Desagüe",
     "Click where the drain goes": "Haga clic donde va el desagüe",
     "Fall (%)": "Pendiente (%)",
-    "Level underside": "Cara inferior plana"
+    "Level underside": "Cara inferior plana",
+    "Graphics card": "Tarjeta gráfica",
+    "This computer has a faster one: {name}. It is not used now.": "Este equipo tiene una más rápida: {name}. Ahora no se usa."
   }
 }

@@ -3792,6 +3792,8 @@
     "Drain": "Ralo",
     "Click where the drain goes": "Clique onde fica o ralo",
     "Fall (%)": "Pendente (%)",
-    "Level underside": "Face inferior plana"
+    "Level underside": "Face inferior plana",
+    "Graphics card": "Placa gráfica",
+    "This computer has a faster one: {name}. It is not used now.": "Este computador tem uma mais rápida: {name}. Não está em uso."
   }
 }

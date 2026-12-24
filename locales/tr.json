@@ -3792,6 +3792,8 @@
     "Drain": "Gider",
     "Click where the drain goes": "Giderin yerine tıklayın",
     "Fall (%)": "Eğim (%)",
-    "Level underside": "Düz alt yüz"
+    "Level underside": "Düz alt yüz",
+    "Graphics card": "Ekran kartı",
+    "This computer has a faster one: {name}. It is not used now.": "Bu bilgisayarda daha hızlısı var: {name}. Şu an kullanılmıyor."
   }
 }

@@ -3792,6 +3792,8 @@
     "Drain": "Brunn",
     "Click where the drain goes": "Klicka där brunnen ska vara",
     "Fall (%)": "Fall (%)",
-    "Level underside": "Plan undersida"
+    "Level underside": "Plan undersida",
+    "Graphics card": "Grafikkort",
+    "This computer has a faster one: {name}. It is not used now.": "Datorn har ett snabbare: {name}. Det används inte nu."
   }
 }

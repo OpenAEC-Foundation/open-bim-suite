@@ -98,8 +98,7 @@ for some years. That is the reason to begin with the depth image, which both hav
 
 - **Two GPUs.** On Windows the app asks for the fast one. With an Intel GPU it takes DirectX 12 before OpenGL, because
   of flicker with Vulkan there. `WGPU_POWER_PREF`, `WGPU_BACKEND` and `--gpu-backend` overrule it; `gpu.log` tells what was chosen.
-- **What it does not do yet:** tell in the app which GPU draws, and that a faster one is there but not used. A line in the
-  settings would answer most questions about slowness.
+- **In the settings** (General, 3D view) stands which GPU draws, and whether a faster one is there that is not used.
 - **No usable GPU.** The interface then draws on the processor; the 3D view needs an adapter. A software adapter
   (Mesa's lavapipe on Linux, WARP on Windows) counts as one, so pictures can be made on a server. It is not
   meant to work with. Files, checks and drawings need none.
@@ -145,7 +144,7 @@ only an integrated GPU, and the browser version on two of these.
 
 ## Order
 
-1. The measurements above, and the line in the settings that names the GPU.
+1. The measurements above.
 2. The depth image of drawings from the GPU, with the present one behind it.
 3. The same mesh once, and smaller vertices: they help the integrated GPU, the browser and memory at the same time.
 4. A tree for point clouds.

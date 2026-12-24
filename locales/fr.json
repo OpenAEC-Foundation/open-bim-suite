@@ -3792,6 +3792,8 @@
     "Drain": "Évacuation",
     "Click where the drain goes": "Cliquez à l'endroit de l'évacuation",
     "Fall (%)": "Pente (%)",
-    "Level underside": "Sous-face plane"
+    "Level underside": "Sous-face plane",
+    "Graphics card": "Carte graphique",
+    "This computer has a faster one: {name}. It is not used now.": "Cet ordinateur en a une plus rapide : {name}. Elle n'est pas utilisée."
   }
 }

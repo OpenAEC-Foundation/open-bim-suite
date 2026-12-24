@@ -3792,6 +3792,8 @@
     "Drain": "Wpust",
     "Click where the drain goes": "Kliknij miejsce wpustu",
     "Fall (%)": "Spadek (%)",
-    "Level underside": "Płaski spód"
+    "Level underside": "Płaski spód",
+    "Graphics card": "Karta graficzna",
+    "This computer has a faster one: {name}. It is not used now.": "Ten komputer ma szybszą: {name}. Nie jest teraz używana."
   }
 }

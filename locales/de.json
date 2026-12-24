@@ -3792,6 +3792,8 @@
     "Drain": "Ablauf",
     "Click where the drain goes": "Klicken, wo der Ablauf hinkommt",
     "Fall (%)": "Gefälle (%)",
-    "Level underside": "Ebene Unterseite"
+    "Level underside": "Ebene Unterseite",
+    "Graphics card": "Grafikkarte",
+    "This computer has a faster one: {name}. It is not used now.": "Dieser Computer hat eine schnellere: {name}. Sie wird jetzt nicht benutzt."
   }
 }
