@@ -94,6 +94,18 @@ fn a_project_file_is_kept_and_read_again() {
 }
 
 #[test]
+fn whoever_sends_a_large_file_that_is_refused_hears_why() {
+    let place = Place::new();
+    place.project();
+    place.ask("GET", "/projects/index.json", "");
+    let large = "x".repeat(8 * 1024 * 1024);
+    for _ in 0..5 {
+        assert_eq!(place.ask("PUT", "/projects/2044%20School/run.exe", &large).0, 400);
+        assert_eq!(place.ask("PUT", "/index.html", &large).0, 405);
+    }
+}
+
+#[test]
 fn files_put_in_the_folder_later_are_added_once() {
     let place = Place::new();
     place.project();
