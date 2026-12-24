@@ -22,9 +22,37 @@ pub fn hatch(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64
 /// [`hatch`], with the looks a view gives its elements otherwise (`looks`, by element: the
 /// filters of a Revit view) over what they are made of.
 pub fn hatch_with(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>) {
+    hatch_as(cut, model, standard, scale, looks, false);
+}
+
+/// The face each cut face of an element of several parts is hatched as: the one of its largest
+/// part, that reads as its main material. (Position in the cut's fills, for each of them.)
+fn main_parts(cut: &Cut) -> Vec<usize> {
+    use std::collections::HashMap;
+    let area = |fill: &Fill| {
+        let of = |l: &Vec<[f32; 2]>| (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>().abs() / 2.0;
+        fill.loops.iter().map(of).sum::<f32>()
+    };
+    let mut sizes: HashMap<(usize, u64), Vec<(Option<u32>, f32, usize)>> = HashMap::new();
+    for (k, fill) in cut.fills.iter().enumerate() {
+        let Some(element) = fill.element else { continue };
+        let parts = sizes.entry((fill.layer, element)).or_default();
+        match parts.iter_mut().find(|p| p.0 == fill.part) {
+            Some(part) => part.1 += area(fill),
+            None => parts.push((fill.part, area(fill), k)),
+        }
+    }
+    let main: HashMap<(usize, u64), usize> = sizes.into_iter().filter_map(|(of, parts)| Some((of, parts.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?.2))).collect();
+    cut.fills.iter().enumerate().map(|(k, fill)| fill.element.and_then(|e| main.get(&(fill.layer, e)).copied()).unwrap_or(k)).collect()
+}
+
+/// [`hatch_with`]; `coarse`: an element of several materials has one hatch, that of its main one,
+/// without the lines between its layers.
+pub fn hatch_as(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>, coarse: bool) {
     let mut patterns = Vec::with_capacity(cut.fills.len());
-    for fill in &mut cut.fills {
-        let pattern = fill_pattern(model, fill, standard).at(scale);
+    let as_main: Option<Vec<Pattern>> = coarse.then(|| main_parts(cut).into_iter().map(|k| fill_pattern(model, &cut.fills[k], standard)).collect());
+    for (k, fill) in cut.fills.iter_mut().enumerate() {
+        let pattern = as_main.as_ref().map_or_else(|| fill_pattern(model, fill, standard), |all| all[k].clone()).at(scale);
         let pattern = match fill.element.and_then(|e| looks?.get(&e)) {
             Some(look) => look.apply(pattern),
             None => pattern,
@@ -630,6 +658,15 @@ mod tests {
         assert!(between(&mixed) > 1.9, "cast in one only what is hatched alike");
         let pieces = pieces_alike(&model, DrawingStandard::Nen47);
         assert_ne!(pieces[&1], pieces[&2]);
+    }
+
+    #[test]
+    fn drawn_coarse_a_face_of_several_materials_has_the_hatch_of_the_largest() {
+        let square = |x: f32, wide: f32, part: u32| Fill { layer: 0, element: Some(7), part: Some(part), loops: vec![vec![[x, 0.0], [x + wide, 0.0], [x + wide, 4.0], [x, 4.0]]], ..Fill::default() };
+        // three layers, and an element of its own beside them
+        let other = Fill { element: Some(8), part: None, ..square(1.0, 0.1, 0) };
+        let cut = Cut { fills: vec![square(0.0, 0.1, 0), square(0.1, 0.214, 1), square(0.314, 0.012, 2), other], ..Cut::default() };
+        assert_eq!(main_parts(&cut), [1, 1, 1, 3]);
     }
 
     #[test]

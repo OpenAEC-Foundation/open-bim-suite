@@ -10,7 +10,8 @@
 //! - **How**: the pens of what is cut and seen, a colour, hatched or not, or faint, each where
 //!   the template says it; the view's own line weights stand over the template's.
 //! - **How much**: a template of outlines alone draws what is cut in one tone, without a line
-//!   between what touches. Whether dimensions and levels are written is said by the uppermost
+//!   between what touches; one of one hatch gives an element of several materials that of its
+//!   main one. Whether dimensions and levels are written is said by the uppermost
 //!   template for one kind of drawing; the view's own switches stand over it.
 //! - A template for one kind of drawing gives the view that kind and its scale when it is picked.
 //!
