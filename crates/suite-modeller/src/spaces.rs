@@ -622,8 +622,13 @@ pub impl App {
                     |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 let mut span_lines = Vec::new();
+                let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
+                if plan.kind == crate::document::PlanKind::Structural && plan.presentation["wall_names"] == "size" {
+                    let before = tags.len();
+                    tags.extend(super::structure::wall_names(model, &plan.level, elevation + plan.cut, plan.scale, if lang == bim_library::Lang::Nl { "Wand" } else { "Wall" },
+                        |id| library.name(id, lang), visible, |k, id| bindings.push((before + k, format!("wall.{}", id.0)))));
+                }
                 if spans {
-                    let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
                     let before = tags.len();
                     let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale, top_word,
                         |id| library.system_name(id, lang).unwrap_or_else(|| id.to_string()), visible,
@@ -632,13 +637,13 @@ pub impl App {
                     span_lines = lines;
                 }
                 // what is written the same said once to an area, when the plan says so (metres on
-                // paper: a floor's name serves further round than a column's or a beam's size)
+                // paper: the name of a floor or a wall serves further round than the size of a column or a beam)
                 let mut leaders = leaders;
                 if plan.kind == crate::document::PlanKind::Structural && plan.presentation["label_repeat"] == "once" {
                     let mut room = vec![None; tags.len()];
                     for (k, key) in &bindings {
                         let column = leaders.iter().any(|(at, _)| at == k);
-                        room[*k] = Some(plan.scale * if key.starts_with("floor.") { 0.25 } else if column { 0.15 } else { 0.1 });
+                        room[*k] = Some(plan.scale * if key.starts_with("floor.") || key.starts_with("wall.") { 0.25 } else if column { 0.15 } else { 0.1 });
                     }
                     let stays = super::structure::said_once(&tags, &room);
                     // (each of those that stay has another place among them)

@@ -401,6 +401,16 @@ pub impl App {
                 let label = l.text("Balken en kolommen", "Beams and columns");
                 let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::MemberNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, label, picked.into()));
+                // its walls: what they are and how thick, or nothing
+                let choices = vec![
+                    Choice { key: String::new(), label: l.text("Geen tekst", "No text").to_string() },
+                    Choice { key: "size".into(), label: l.text("Soort en dikte", "Kind and thickness").to_string() },
+                ];
+                let now = self.view_field_text(&path, ViewField::WallNames);
+                let now = choices.iter().find(|c| c.key == now).cloned();
+                let label = l.text("Wanden", "Walls");
+                let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::WallNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, label, picked.into()));
                 // and what is written the same: at each of them, or once to an area
                 let choices = vec![
                     Choice { key: String::new(), label: l.text("Overal", "Everywhere").to_string() },

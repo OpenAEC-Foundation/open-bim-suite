@@ -84,6 +84,30 @@ fn a_plan_measures_a_fan_of_grid_lines_and_the_rings_across_it() {
 }
 
 #[test]
+fn the_distances_between_grid_lines_run_inside_their_bubbles() {
+    let mut app = fan();
+    let level = app.work_plane().2.unwrap();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    app.dimension_grids(&plan);
+    let centre = DVec2::new(0.0, -20.0);
+    let lines = |app: &App| -> Vec<f64> {
+        let scale = app.document.view_scale(&plan).unwrap();
+        app.document.view_marks(&plan).unwrap().0.iter().take(4).map(|d| {
+            let ([x, y], [nx, ny]) = (d.from, [-d.axis()[1], d.axis()[0]]);
+            DVec2::new(x + nx * d.paper_offset() * scale, y + ny * d.paper_offset() * scale).distance(centre)
+        }).collect()
+    };
+    // the bubbles stand from the ends of the lines on, 27 m from the centre
+    let scale = app.document.view_scale(&plan).unwrap();
+    assert!(lines(&app).iter().all(|far| (far - (27.0 - 0.005 * scale)).abs() < 0.03), "{:?}", lines(&app));
+    // one from before that rule goes there too; one that was moved stays
+    app.document.dimension_mut(&plan, 0).unwrap().set_paper_offset(crate::document::DIMENSION_OFFSET);
+    app.document.dimension_mut(&plan, 1).unwrap().set_paper_offset(0.02);
+    assert_eq!(app.dimension_grids(&plan), 0);
+    assert!(lines(&app)[0] < 27.0 && lines(&app)[1] > 27.0, "{:?}", lines(&app));
+}
+
+#[test]
 fn rings_that_start_apart_are_measured_where_all_of_them_run() {
     let mut app = fan();
     let centre = DVec2::new(0.0, -20.0);
@@ -188,6 +212,32 @@ fn a_structural_plan_may_say_the_same_once_to_an_area() {
     assert_eq!(lines, 3);
     let _ = app.update(Message::Undo);
     assert_eq!(said(&app).0.len(), 7, "one step back");
+}
+
+#[test]
+fn a_structural_plan_may_say_what_its_walls_are_and_how_thick() {
+    use bim_core::element::{BuildUpDef, PlanarDef, PlanarForm};
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let concrete = BuildUpDef::from_library(&app.library, "wall.concrete-200").unwrap();
+    // one up the plan, drawn from its top down; one too short for its text; one the cut goes over
+    for (start, end, height) in [((2.0, 9.0), (2.0, 1.0), 3.0), ((4.0, 0.0), (4.4, 0.0), 3.0), ((6.0, 0.0), (14.0, 0.0), 0.4)] {
+        let wall = PlanarDef { form: PlanarForm::Wall { start: start.into(), end: end.into(), base: 0.0, height }, thickness: 0.2, openings: Vec::new(), build_up: Some(concrete.clone()) };
+        app.add_element("Wall", level.clone(), Shape::Planar(wall)).unwrap();
+    }
+    let _ = app.update(Message::NewPlanOf(level.unwrap().as_str().into(), crate::document::PlanKind::Structural, "structure"));
+    let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let _ = app.update(Message::ViewField(ViewField::Scale, "100".into()));
+    assert!(app.document.view_tags(&plan).is_empty());
+    let _ = app.update(Message::ViewField(ViewField::WallNames, "size".into()));
+    let [said] = app.document.view_tags(&plan) else { panic!("{:?}", app.document.view_tags(&plan)) };
+    assert!(["Betonwand d=200", "Concrete wall d=200"].contains(&said.text.as_str()), "{}", said.text);
+    // read from the right of the sheet, on its left
+    assert!((said.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9 && said.at[0] < 1.9 && (said.at[1] - 5.0).abs() < 1e-9, "{said:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.document.view_tags(&plan).is_empty(), "one step back");
 }
 
 #[test]

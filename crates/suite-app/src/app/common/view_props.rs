@@ -34,6 +34,8 @@ pub enum ViewField {
     MemberNames,
     /// What a structural plan says of its floors: the marks of their planks, or how they span.
     FloorNames,
+    /// Whether a structural plan says of its walls what they are and how thick (`size`), or nothing.
+    WallNames,
     /// Whether a structural plan writes the same label everywhere (nothing), or `once` to an area.
     LabelRepeat,
     /// How high a table may be (millimetres on paper); its other rows stand beside it (empty: all
@@ -71,6 +73,7 @@ impl App {
             ViewField::BarColours => self.document.view_presentation(path)["bar_colours"].as_str().unwrap_or_default().to_string(),
             ViewField::MemberNames => self.document.view_presentation(path)["member_names"].as_str().unwrap_or_default().to_string(),
             ViewField::FloorNames => self.document.view_presentation(path)["floor_names"].as_str().unwrap_or_default().to_string(),
+            ViewField::WallNames => self.document.view_presentation(path)["wall_names"].as_str().unwrap_or_default().to_string(),
             ViewField::LabelRepeat => self.document.view_presentation(path)["label_repeat"].as_str().unwrap_or_default().to_string(),
             ViewField::TableHigh => self.document.view_presentation(path)["table_high"].as_str().unwrap_or_default().to_string(),
             ViewField::Depth => {
@@ -99,6 +102,13 @@ impl App {
             ViewField::FloorNames => {
                 if self.document.plan(&path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) {
                     self.present(&path, "floor_names", typed.into());
+                    self.view_changed(&path);
+                }
+                return;
+            }
+            ViewField::WallNames => {
+                if self.document.plan(&path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) {
+                    self.present(&path, "wall_names", typed.into());
                     self.view_changed(&path);
                 }
                 return;
@@ -135,7 +145,7 @@ impl App {
                 }
                 false
             }
-            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames | ViewField::LabelRepeat | ViewField::TableHigh => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames | ViewField::WallNames | ViewField::LabelRepeat | ViewField::TableHigh => false,
         };
         if drawn_again {
             self.view_changed(&path);

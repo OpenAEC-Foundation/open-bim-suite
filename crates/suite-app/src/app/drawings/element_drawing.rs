@@ -559,7 +559,10 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         (Slice::level('A', frame, at, LOOK)?, DVec2::new(lo.x - min.x, OUT - min.y))
     } else {
         let along = (l.end - l.start).truncate().normalize();
-        let half = (l.start.truncate() + l.end.truncate()) / 2.0 - along * (OFF_MIDDLE * scale).min(length / 4.0);
+        // (halfway what is left of it: the size of its length stands there)
+        let left = ends(shape, frame, tongues);
+        let middle = (left.from + left.to) / 2.0 - lo.x;
+        let half = l.start.truncate() + along * (middle - (OFF_MIDDLE * scale).min(length / 4.0));
         let into = along.perp();
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };

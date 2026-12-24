@@ -1,5 +1,8 @@
 use super::*;
 
+/// How far a new dimension's line runs off what it measures (metres on paper).
+pub const DIMENSION_OFFSET: f64 = 0.006;
+
 /// How the ends of a dimension line are marked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tick {
@@ -347,20 +350,32 @@ impl Dimension {
         let figures = self.references().count() - 1;
         if index >= figures || !shift.is_finite() || self.from == self.to { return false; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new() });
         chain.shifts.resize(figures, 0.0);
         chain.shifts[index] = shift;
         if chain.shifts.iter().all(|s| *s == 0.0) { chain.shifts.clear(); }
         true
     }
 
-    pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
+    /// How far on paper (metres) its line runs off its first point, to the left of the way it runs.
+    pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(DIMENSION_OFFSET, |c| c.offset) }
+
+    /// Whether its line still runs where a new one's does: nobody moved it.
+    pub fn stands_as_made(&self) -> bool {
+        self.paper_offset() == DIMENSION_OFFSET && self.chain.as_ref().and_then(|c| c.baseline).is_none_or(|b| self.references().any(|(q, _)| q == b))
+    }
+
+    /// Lets its line run `offset` off its points on paper.
+    pub fn set_paper_offset(&mut self, offset: f64) {
+        let axis = self.axis();
+        self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new() }).offset = offset;
+    }
 
     /// Shift the line normal to its axis while retaining its witnesses and anchors.
     pub fn shift_baseline(&mut self, delta: [f64; 2]) {
         if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new() });
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
     }
@@ -469,7 +484,7 @@ impl Dimension {
         let shifts = self.chain.as_mut().map(|c| std::mem::take(&mut c.shifts)).filter(|s| s.len() < refs.len()).unwrap_or_default();
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
-        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts });
+        self.chain = (refs.len() > 2 || offset != DIMENSION_OFFSET || off_axis || baseline.is_some() || !shifts.is_empty()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts });
     }
 
     /// The dimension of a section as it is when the section looks the other way: its points
@@ -632,7 +647,7 @@ impl Document {
         let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
         // points that lie level or plumb already measure the same along their own line: such a
         // dimension is the plain one, as a file gives it back
-        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new() });
         let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };
         dimensions.push(dimension);

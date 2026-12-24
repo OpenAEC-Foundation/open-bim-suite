@@ -284,12 +284,56 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
     (notes, leaders)
 }
 
+/// The name of a type up to the first size in it: "Kanaalplaat" of "Kanaalplaat 200 + 70".
+fn without_sizes(name: &str) -> String {
+    let word = name.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
+    if word.is_empty() { name.to_string() } else { word }
+}
+
+/// What a structural plan of `level`, cut at `cut` (metres, as the walls stand), says of the walls
+/// it cuts: what each is (`name` of its type without the sizes in it, `wall` where it has none) and
+/// how thick, along it and beside it. A wall shorter than its text says nothing. `bind` gets the
+/// place of each text with its wall.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn wall_names(model: &Model, level: &str, cut: f64, scale: f64, wall: &str, name: impl Fn(&str) -> Option<String>, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+    // the width of a letter as a share of its height, about
+    const LETTER: f64 = 0.55;
+    let mut notes = Vec::new();
+    for e in model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level) && visible(e)) {
+        let Shape::Planar(p) = e.shape_in_project(&model.grid) else { continue };
+        let bim_core::element::PlanarForm::Wall { start, end, base, height } = p.form else { continue };
+        if !(base < cut && cut < base + height) {
+            continue;
+        }
+        // (one of a single material is called by it: "Betonwand", "Concrete wall")
+        let word = p.build_up.as_ref().and_then(|b| Some((without_sizes(&name(&b.id)?), b.layers.len()))).map_or_else(|| wall.to_string(), |(word, layers)| {
+            let own = wall.to_lowercase();
+            match layers {
+                1 if !word.to_lowercase().contains(&own) => format!("{word}{}{own}", if own == "wand" { "" } else { " " }),
+                _ => word,
+            }
+        });
+        let text = format!("{word} d={}", (p.total_thickness() * 1000.0).round() as i64);
+        if (text.chars().count() as f64) * NOTE_HEIGHT * LETTER * scale > start.distance(end) {
+            continue;
+        }
+        // read from the foot or from the right of the sheet
+        let mut along = (end - start).normalize_or_zero();
+        if along.x < -1e-9 || (along.x.abs() <= 1e-9 && along.y < 0.0) {
+            along = -along;
+        }
+        let at = (start + end) / 2.0 + along.perp() * (p.total_thickness() / 2.0 + scale * 0.001);
+        bind(notes.len(), e.id);
+        notes.push(Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle: along.y.atan2(along.x), level: false, face: crate::typeface::Face::default(), ty: None });
+    }
+    notes
+}
+
 /// What a floor is called on a structural plan: the name of its type without the sizes in it, how
 /// thick it is and, under that, the height of its top: "Kanaalplaat d=200" over "b.k. +3940".
 /// Under those its loads, one to a line.
 fn floor_name(e: &bim_core::Element, s: &bim_core::SystemDef, name: &str, top_word: &str) -> String {
-    let word = name.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
-    let word = if word.is_empty() { name } else { &word };
+    let word = without_sizes(name);
     let thick = s.lying_thickness().map_or(String::new(), |t| format!(" d={}", (t * 1000.0).round() as i64));
     let mut said = vec![format!("{word}{thick}"), format!("{top_word} {}", to_level(s.base))];
     said.extend(crate::floor_loads::lines(e, top_word == "b.k."));

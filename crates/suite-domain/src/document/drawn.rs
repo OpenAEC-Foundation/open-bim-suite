@@ -24,8 +24,8 @@ pub type BarChoices = [Option<String>; BAR_CHOICES.len()];
 
 /// The keys of a view's presentation that say how it shows bars: as lines or as thick as they
 /// are, and what they are coloured by; which members a plan seen from below names; what a
-/// structural plan says of its floors, and whether it says the same once; and how high a table is before it goes on beside itself.
-pub const BAR_CHOICES: [&str; 6] = ["bar_look", "bar_colours", "member_names", "floor_names", "label_repeat", "table_high"];
+/// structural plan says of its floors and its walls, and whether it says the same once; and how high a table is before it goes on beside itself.
+pub const BAR_CHOICES: [&str; 7] = ["bar_look", "bar_colours", "member_names", "floor_names", "wall_names", "label_repeat", "table_high"];
 
 fn bar_choices(presentation: &Value) -> [Option<&str>; BAR_CHOICES.len()] {
     BAR_CHOICES.map(|key| presentation[key].as_str())

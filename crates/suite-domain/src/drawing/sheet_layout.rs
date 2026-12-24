@@ -29,6 +29,8 @@ pub struct Item {
     pub foot: f64,
     /// What stands around it at a size of its own on paper.
     pub reaches: Vec<Reach>,
+    /// Set on a table, which is as large on paper at every scale: the scale its box is given at.
+    pub sized_at: Option<f64>,
 }
 
 /// Something on a view whose size is that on paper at every scale: a point of the view (model
@@ -42,11 +44,12 @@ pub struct Reach {
 
 impl Item {
     pub fn new(lo: [f64; 2], hi: [f64; 2]) -> Self {
-        Self { lo, hi, foot: lo[1], reaches: Vec::new() }
+        Self { lo, hi, foot: lo[1], reaches: Vec::new(), sized_at: None }
     }
 
     /// Its box around its place on the paper at 1 : `scale`, without its name.
     fn bounds(&self, scale: f64) -> ([f64; 2], [f64; 2]) {
+        let scale = self.sized_at.unwrap_or(scale);
         let mut lo = self.lo.map(|x| x / scale - PAD);
         let mut hi = self.hi.map(|x| x / scale + PAD);
         for r in &self.reaches {
@@ -73,7 +76,7 @@ impl Item {
     /// How far its name goes down from its place under the frame, to stand clear of what reaches
     /// under the view (paper metres).
     pub fn name_drop(&self, scale: f64) -> f64 {
-        (self.foot / scale - PAD - self.bounds(scale).0[1]).max(0.0)
+        (self.foot / self.sized_at.unwrap_or(scale) - PAD - self.bounds(scale).0[1]).max(0.0)
     }
 }
 
@@ -126,8 +129,12 @@ pub fn fit(items: &[Item], scale: f64, (lo, hi): ([f64; 2], [f64; 2])) -> Option
 }
 
 /// One scale for all the items (the first of `scales`, largest drawing first, at which they
-/// fit) and their places; when none fits, the last scale, its places as far as they go.
+/// fit) and their places; when none fits, the last scale, its places as far as they go. Tables
+/// alone keep the scale they have: no other makes them fit better.
 pub fn arrange(items: &[Item], area: ([f64; 2], [f64; 2]), scales: &[f64]) -> (f64, Vec<[f64; 2]>) {
+    let kept: Option<Vec<f64>> = items.iter().map(|i| i.sized_at).collect();
+    let kept = kept.and_then(|s| s.first().copied()).map(|s| [s]);
+    let scales = kept.as_ref().map_or(scales, |s| &s[..]);
     for &scale in scales {
         if let Some(places) = fit(items, scale, area) {
             return (scale, places);
@@ -209,6 +216,22 @@ mod tests {
 
     fn inside((lo, hi): ([f64; 2], [f64; 2]), (alo, ahi): ([f64; 2], [f64; 2])) -> bool {
         lo[0] >= alo[0] - 1e-9 && lo[1] >= alo[1] - 1e-9 && hi[0] <= ahi[0] + 1e-9 && hi[1] <= ahi[1] + 1e-9
+    }
+
+    #[test]
+    fn a_table_is_as_large_on_paper_at_every_scale() {
+        // 200 x 150 mm on paper, given at 1:200, beside a room and alone
+        let table = Item { sized_at: Some(200.0), ..Item::new([0.0, -30.0], [40.0, 0.0]) };
+        let a3 = area(A3_LANDSCAPE);
+        let (scale, at) = arrange(&[room(), table.clone()], a3, &SCALES);
+        assert_eq!(scale, 100.0, "beside a table that wide the room fits at 1:100");
+        assert!(at[1][0] + 0.2 <= a3.1[0] && at[1][1] - 0.15 >= a3.0[1], "inside the paper: {at:?}");
+        assert_eq!(arrange(std::slice::from_ref(&table), a3, &SCALES).0, 200.0);
+        assert_eq!(table.name_drop(50.0), 0.0);
+        // one too high for any sheet begins at the top of it
+        let long = Item { sized_at: Some(200.0), ..Item::new([0.0, -200.0], [40.0, 0.0]) };
+        let (scale, at) = arrange(&[long], a3, &SCALES);
+        assert!(scale == 200.0 && (at[0][1] - (a3.1[1] - PAD)).abs() < 1e-9, "{at:?}");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! Delete removes what is picked. They belong to the view, so every sheet it is placed on shows
 //! them too.
 
+use crate::app::common::grids::{GridRow, INSIDE_BUBBLES};
 use crate::app::{App, Message};
 use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
 use crate::drawing::Cut;
@@ -1444,6 +1445,7 @@ impl App {
         }
         let x = side - if left.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[x,lo[1]], [x,hi[1]]]);
+        let mut rows: Vec<GridRow> = rows.into_iter().map(|r| (r, crate::document::DIMENSION_OFFSET)).collect();
         // the distances between grid lines that fan out or run about one centre
         if self.document.plan(view).is_some() {
             rows.extend(crate::app::common::grids::fanned_dimensions(grids));
@@ -1471,7 +1473,7 @@ impl App {
             }
             us.sort_by(f64::total_cmp);
             us.dedup_by(|a, b| (*a - *b).abs() < 0.001);
-            if us.len() > 1 { vec![us.iter().map(|u| [*u, top]).collect()] } else { Vec::new() }
+            if us.len() > 1 { vec![(us.iter().map(|u| [*u, top]).collect(), INSIDE_BUBBLES)] } else { Vec::new() }
         } else {
             Vec::new()
         };
@@ -1479,8 +1481,9 @@ impl App {
     }
 
     /// Adds the dimension chains `rows` to `view`, each to what lies under its points; one the view
-    /// has already is not made twice. Gives how many were added.
-    fn add_dimension_rows(&mut self, view: &str, rows: Vec<Vec<[f64; 2]>>) -> usize {
+    /// has already is not made twice, and goes to its place while nobody moved it. Gives how many
+    /// were added.
+    fn add_dimension_rows(&mut self, view: &str, rows: Vec<GridRow>) -> usize {
         // how near on paper (metres) one is beside another
         const BESIDE: f64 = 0.03;
         let mut added = 0;
@@ -1495,22 +1498,31 @@ impl App {
                 let by = of(0);
                 ((1..points.len()).all(|i| of(i).distance(by) < 0.001) && by.dot(along).abs() < 0.001).then(|| by.length())
             };
-            let offs: Vec<f64> = rows.iter().filter(|r| r.len() > 1 && r.len() == refs.len()).flat_map(|r| [off(r, false), off(r, true)]).flatten().collect();
+            let offs: Vec<f64> = rows.iter().map(|(r, _)| r).filter(|r| r.len() > 1 && r.len() == refs.len()).flat_map(|r| [off(r, false), off(r, true)]).flatten().collect();
             offs.iter().all(|o| *o >= 0.001) && offs.iter().any(|o| *o < near)
         };
         let old: Vec<usize> = self.document.view_marks(view).map_or(Vec::new(), |(dims, _)| (0..dims.len()).filter(|&k| beside(&dims[k])).collect());
         for k in old.into_iter().rev() {
             self.document.remove_dimension(view, k);
         }
-        for points in rows {
+        for (points, offset) in rows {
             let close = |p: [f64; 2], q: [f64; 2]| (p[0]-q[0]).hypot(p[1]-q[1]) < 0.001;
-            let exists = self.document.view_marks(view).is_some_and(|(dims,_)| dims.iter().any(|d| {
+            let exists = self.document.view_marks(view).and_then(|(dims,_)| dims.iter().position(|d| {
                 let refs: Vec<_> = d.references().map(|(q,_)| q).collect();
                 refs.len() == points.len() && (refs.iter().zip(&points).all(|(&p,&q)| close(p,q))
                     || refs.iter().rev().zip(&points).all(|(&p,&q)| close(p,q)))
             }));
-            if !exists && self.document.add_dimension_chain(view, &points) {
+            if let Some(k) = exists {
+                // (one turned round was put on its other side by hand)
+                if let Some(d) = self.document.dimension_mut(view, k).filter(|d| d.stands_as_made() && close(d.from, points[0]) && d.paper_offset() != offset) {
+                    d.set_paper_offset(offset);
+                }
+            } else if self.document.add_dimension_chain(view, &points) {
                 self.anchor_last_dimension(view);
+                let last = self.document.view_marks(view).map_or(0, |(dims, _)| dims.len() - 1);
+                if let Some(d) = self.document.dimension_mut(view, last).filter(|d| d.paper_offset() != offset) {
+                    d.set_paper_offset(offset);
+                }
                 added += 1;
             }
         }

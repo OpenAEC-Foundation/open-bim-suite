@@ -647,6 +647,21 @@ pub mod tests {
     }
 
     #[test]
+    fn the_section_of_a_shortened_beam_stands_clear_of_the_size_of_its_length() {
+        use bim_core::reinforcement::Tongue;
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(7.2, 0.0, 0.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 });
+        let mut e = Element::in_project(&bim_core::TileGrid::default(), "Beam", None, beam.clone());
+        e.reinforcement = Some(Default::default());
+        let frame = frame(&beam).unwrap();
+        // 300 is cut off its start, nothing off its end: its size stands at 3750
+        let cut = [Tongue { from: 0.0, to: 0.3, lo: 0.0, hi: 0.0, cut: 0.3 }];
+        for (tongues, middle) in [(&cut[..], 3.75), (&[][..], 3.6)] {
+            let d = bar_drawing(&e, &beam, &frame, 20.0, 1, tongues).unwrap();
+            assert!((d.slices[0].from[0] - (middle - 0.12)).abs() < 1e-9, "{middle}: {:?}", d.slices[0].from);
+        }
+    }
+
+    #[test]
     fn a_pile_cap_is_drawn_with_the_marks_of_its_basket() {
         use bim_core::reinforcement::{Bars, Reinforcement};
         let mut app = App::default();

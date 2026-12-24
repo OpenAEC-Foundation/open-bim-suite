@@ -108,9 +108,17 @@ pub fn grid_crossings(s: &SectionView, along: [f64; 2], g: &GridLine) -> Vec<f64
     if (-1e-3..=1.0 + 1e-3).contains(&t) { vec![w.perp_dot(d) / det] } else { Vec::new() }
 }
 
+/// How far off the ends of the grid lines their distances are written (metres on paper): inside,
+/// as the bubbles stand outside, with the figures between the two.
+pub const INSIDE_BUBBLES: f64 = -0.005;
+
+/// A chain of distances between grid lines: its points, and how far off them its line runs
+/// (metres on paper, to the left of the way it runs).
+pub type GridRow = (Vec<[f64; 2]>, f64);
+
 /// The distances between the parallel grid lines of a plan: a chain for each way they run, at the
-/// ends they all reach, with room outside for the figures.
-pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
+/// ends they all reach, clear of the bubbles.
+pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<GridRow> {
     let mut groups: Vec<(glam::DVec2, Vec<&GridLine>)> = Vec::new();
     for g in grids.iter().filter(|g| !g.is_curved()) {
         let way = g.course().way(0.0);
@@ -133,7 +141,7 @@ pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
         across.sort_by(f64::total_cmp);
         across.dedup_by(|a, b| (*a - *b).abs() < 0.001);
         if across.len() > 1 {
-            rows.push(across.iter().map(|d| (out * at + along * *d).to_array()).collect());
+            rows.push((across.iter().map(|d| (out * at + along * *d).to_array()).collect(), INSIDE_BUBBLES));
         }
     }
     rows
@@ -146,7 +154,7 @@ const CONCENTRIC: f64 = 0.02;
 /// The distances between grid lines that are not parallel: of straight ones that fan out, from
 /// each to the next at their wider ends; of curved ones about one centre, across them where
 /// [`across_rings`] says. Each row runs so that its left side is outward.
-pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
+pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<GridRow> {
     use glam::DVec2;
     let mut rows = Vec::new();
     // the straight ones no other runs parallel to, turned to run one way and in order of their turn
@@ -176,7 +184,7 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
                 points.reverse();
             }
             // each distance is measured straight from line to line
-            rows.extend(points.windows(2).map(|w| vec![w[0].to_array(), w[1].to_array()]));
+            rows.extend(points.windows(2).map(|w| (vec![w[0].to_array(), w[1].to_array()], INSIDE_BUBBLES)));
         }
     }
     // the curved ones, by their centre: that of the one that turns furthest, as a flat arc drawn
@@ -200,12 +208,12 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
     for (centre, mut ring) in rings.into_iter().filter(|(_, ring)| ring.len() > 1) {
         ring.sort_by(|a, b| a.0.total_cmp(&b.0));
         let widest = ring[ring.len() - 1].1;
-        let ray = across_rings(centre, &ring, &straight);
+        let (ray, at_ends) = across_rings(centre, &ring, &straight);
         let mut points: Vec<[f64; 2]> = ring.iter().map(|(r, _)| (centre + ray * *r).to_array()).collect();
         if ray.perp().dot(-widest.way(0.0)) < 0.0 {
             points.reverse();
         }
-        rows.push(points);
+        rows.push((points, if at_ends { INSIDE_BUBBLES } else { crate::document::DIMENSION_OFFSET }));
     }
     rows
 }
@@ -213,8 +221,9 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
 /// The way from `centre` along which the distances between the curved grid lines about it are
 /// measured: along the line their first ends lie on, when that is one line; else through a part
 /// all of them run through, between the first two straight ones that cross it there, clear of what
-/// stands on those. When no way crosses all, along the first end of the widest.
-fn across_rings(centre: glam::DVec2, ring: &[(f64, bim_core::Course)], straight: &[bim_core::Course]) -> glam::DVec2 {
+/// stands on those. When no way crosses all, along the first end of the widest. And whether it runs
+/// along their ends, where the bubbles stand.
+fn across_rings(centre: glam::DVec2, ring: &[(f64, bim_core::Course)], straight: &[bim_core::Course]) -> (glam::DVec2, bool) {
     let way = |p: glam::DVec2| (p - centre).normalize_or_zero();
     let first = way(ring[ring.len() - 1].1.start);
     // each from its first end on, as turns from the widest's, all the same way round
@@ -223,7 +232,7 @@ fn across_rings(centre: glam::DVec2, ring: &[(f64, bim_core::Course)], straight:
     let ends: Vec<(f64, f64)> = ring.iter().map(|(_, c)| (turn(c.start), turn(c.end))).map(|(a, b)| (a.min(b), a.max(b))).collect();
     let (from, to) = ends.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(from, to), (a, b)| (from.max(*a), to.min(*b)));
     if ends.iter().all(|(a, _)| a.abs() < 0.5f64.to_radians()) || from >= to {
-        return first;
+        return (first, true);
     }
     let mut crossing: Vec<f64> = straight.iter().filter(|c| c.way(0.0).perp_dot(centre - c.start).abs() < 0.5).map(|c| turn(c.at(0.5))).filter(|t| (from..=to).contains(t)).collect();
     crossing.sort_by(f64::total_cmp);
@@ -232,7 +241,7 @@ fn across_rings(centre: glam::DVec2, ring: &[(f64, bim_core::Course)], straight:
         [a, b, ..] => (a + b) / 2.0,
         _ => (from + to) / 2.0,
     };
-    glam::DVec2::from_angle(at * on).rotate(first)
+    (glam::DVec2::from_angle(at * on).rotate(first), false)
 }
 
 fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measurement>{
@@ -256,7 +265,7 @@ fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measureme
     let mut out = Vec::new();
     let metres = |p: [f64; 2], z: f32| Vec3::new(p[0] as f32, p[1] as f32, z);
     let low = grids.iter().map(|g| g.a[2].min(g.b[2])).fold(f32::MAX, f32::min);
-    for row in fanned_dimensions(grids) {
+    for (row, _) in fanned_dimensions(grids) {
         for w in row.windows(2) {
             let apart = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
             out.push(crate::annotations::Measurement { points: vec![metres(w[0], low), metres(w[1], low)], label: format!("{:.0}", apart * 1000.0) });

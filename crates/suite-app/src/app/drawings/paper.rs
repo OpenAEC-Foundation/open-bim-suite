@@ -561,11 +561,17 @@ impl App {
                     (Some((low, _)), _) | (None, Some((low, _))) => low[1],
                     (None, None) => lo[1],
                 };
-                let mut item = Item { foot: foot - middle[1], ..Item::new(from_middle(lo), from_middle(hi)) };
+                let sized_at = self.keeps_its_size(view).then(|| self.document.view_scale(view)).flatten();
+                let mut item = Item { foot: foot - middle[1], sized_at, ..Item::new(from_middle(lo), from_middle(hi)) };
                 item.reaches = self.view_reaches(view).into_iter().map(|r| Reach { at: from_middle(r.at), ..r }).collect();
                 item
             })
             .collect()
+    }
+
+    /// Whether a view is a table, which is as large on paper at every scale.
+    fn keeps_its_size(&self, view: &str) -> bool {
+        self.document.view_is_schedule(view) || (self.document.view_presentation(view)["schedule"]["of"].is_string() && !self.is_workshop_view(view))
     }
 
     /// What stands around a view at a size of its own on paper, in the view's own coordinates: its

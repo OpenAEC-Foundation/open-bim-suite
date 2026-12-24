@@ -255,7 +255,7 @@ impl Document {
                     if !length.is_finite() || length < 1e-12 { return None; }
                     let mut dimension = Dimension { from: refs[0].0, to: refs.last()?.0, style: style(d.get("style")), anchors: [None, None], chain: None };
                     let axis = axis.map(|x| x / length);
-                    let offset = d.get("offset").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.006);
+                    let offset = d.get("offset").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(super::DIMENSION_OFFSET);
                     dimension.chain = Some(DimensionChain { axis, baseline: d.get("baseline").and_then(pair), offset, inner: Vec::new(), shifts: d.get("shifts").and_then(|s| serde_json::from_value::<Vec<f64>>(s.clone()).ok()).unwrap_or_default() });
                     dimension.set_references(&refs, axis);
                     Some(dimension)
