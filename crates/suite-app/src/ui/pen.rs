@@ -66,6 +66,9 @@ pub trait Pen {
     fn dots(&mut self, at: &mut dyn Iterator<Item = Point>, radius: f32, color: Color);
     /// Draws a circle at each of `at`.
     fn rings(&mut self, at: &mut dyn Iterator<Item = Point>, radius: f32, color: Color, width: f32);
+    /// Fills an outline as a letter is filled: what it goes round, holes that run the other way
+    /// left open.
+    fn shape(&mut self, outline: &Path, color: Color);
     /// Fills the box between two corners.
     fn plane(&mut self, a: Point, b: Point, color: Color) {
         self.area(&[vec![a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)]], color);
@@ -76,6 +79,10 @@ pub trait Pen {
 const TOUCH: f32 = 0.01;
 
 impl Pen for Frame {
+    fn shape(&mut self, outline: &Path, color: Color) {
+        self.fill(outline, color);
+    }
+
     fn area(&mut self, loops: &[Vec<Point>], color: Color) {
         let path = Path::new(|path| {
             for points in loops.iter().filter(|l| l.len() >= 3) {
@@ -122,6 +129,11 @@ pub struct Triangles {
 impl Triangles {
     pub fn within(sight: Rectangle) -> Self {
         Self { sight, vertices: Vec::new(), indices: Vec::new() }
+    }
+
+    /// How many triangles were drawn.
+    pub fn count(&self) -> usize {
+        self.indices.len() / 3
     }
 
     /// What was drawn, as the graphics card takes it: moved by `shift`, showing within a box of
@@ -214,6 +226,22 @@ fn convex(points: &[Point]) -> bool {
 }
 
 impl Pen for Triangles {
+    fn shape(&mut self, outline: &Path, color: Color) {
+        use lyon_tessellation as lyon;
+        let color = pack(color);
+        let mut buffers: lyon::VertexBuffers<SolidVertex2D, u32> = lyon::VertexBuffers::new();
+        let filled = lyon::FillTessellator::new().tessellate_path(
+            outline.raw(),
+            &lyon::FillOptions::default().with_fill_rule(lyon::FillRule::NonZero),
+            &mut lyon::BuffersBuilder::new(&mut buffers, |v: lyon::FillVertex| SolidVertex2D { position: v.position().to_array(), color }),
+        );
+        if filled.is_ok() {
+            let first = self.vertices.len() as u32;
+            self.vertices.append(&mut buffers.vertices);
+            self.indices.extend(buffers.indices.iter().map(|k| k + first));
+        }
+    }
+
     fn area(&mut self, loops: &[Vec<Point>], color: Color) {
         let inside = |l: &&Vec<Point>| l.len() >= 3 && l.iter().all(|p| p.x.is_finite() && p.y.is_finite());
         let (mut lo, mut hi) = (Point::new(f32::MAX, f32::MAX), Point::new(f32::MIN, f32::MIN));

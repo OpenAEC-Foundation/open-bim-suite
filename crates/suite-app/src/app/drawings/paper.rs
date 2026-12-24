@@ -1006,9 +1006,10 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
         let typed = title_field(&drawing);
         let drawing = std::rc::Rc::new(drawing);
         let under = crate::kept_canvas::moved(PaperUnder(drawing.clone()), None);
+        let letters = crate::kept_canvas::moved(PaperLetters(drawing.clone()), None);
         let drawing = PaperTop(drawing);
         if images.is_empty() {
-            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), typed, fit_button()]);
+            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed, fit_button()]);
         }
         let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
             let fit = Fit::of(paper, bounds.size()).navigated(bounds.size(), zoom, pan);
@@ -1019,7 +1020,7 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
             frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
             for image in &images { image.draw(frame, |q| Some(fit.point(q))); }
         });
-        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), typed, fit_button()])
+        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed, fit_button()])
     }
 }
 
@@ -1707,7 +1708,64 @@ impl crate::kept_canvas::Drawing for PaperUnder {
     }
 }
 
+/// The turned texts of a sheet's views ([`crate::app::marks::is_turned`]), over its canvas. Their
+/// letters are drawn as shapes, which takes long: they are kept while the sheet is only moved or
+/// zoomed, or the pointer goes over it.
+pub(crate) struct PaperLetters(pub std::rc::Rc<PaperDrawing>);
+
+impl crate::kept_canvas::Drawing for PaperLetters {
+    fn name(&self) -> &'static str {
+        "PaperLetters"
+    }
+
+    fn key(&self, _size: Size) -> u64 {
+        use std::fmt::Write as _;
+        use std::hash::{Hash, Hasher};
+        let d = &self.0;
+        let mut said = std::collections::hash_map::DefaultHasher::new();
+        let mut rest = format!("{}{:?}", d.palette.dark, d.sheet.paper);
+        let bits = |v: [f64; 2]| v.map(f64::to_bits);
+        for (i, placed) in d.placed.iter().enumerate().take(d.sheet.views.len()) {
+            let _ = write!(rest, "{i}{}{}{:?}", d.is_picked(SheetPick::View(i)), placed.clears_texts, placed.marks_crop);
+            (bits(d.to_paper(i, [0.0; 2])), bits(d.to_paper(i, [1.0; 2]))).hash(&mut said);
+            for (k, note) in placed.notes.iter().enumerate().filter(|(_, note)| crate::app::marks::is_turned(note)) {
+                (&note.text, bits(note.at), bits([note.size, note.angle]), std::mem::discriminant(&note.align)).hash(&mut said);
+                (&note.face.family, note.face.bold, note.face.italic, note.face.color, d.is_picked(SheetPick::Note(i, k))).hash(&mut said);
+            }
+        }
+        said.finish() ^ crate::kept_canvas::key(&[], &rest)
+    }
+
+    fn lie(&self, size: Size) -> Option<[f32; 3]> {
+        PaperUnder(self.0.clone()).lie(size)
+    }
+
+    fn draw(&self, pen: &mut dyn Pen, size: Size) {
+        let d = &self.0;
+        let fit = Fit::of(d.sheet.paper, size).navigated(size, d.zoom, d.pan);
+        let (paper, ink) = d.colours();
+        for (i, placed) in d.placed.iter().enumerate().take(d.sheet.views.len()) {
+            let whole = d.is_picked(SheetPick::View(i));
+            for (k, note) in placed.notes.iter().enumerate().filter(|(_, note)| crate::app::marks::is_turned(note)) {
+                if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() {
+                    continue;
+                }
+                let (at, high) = (fit.point(d.to_paper(i, note.at)), PaperDrawing::note_size(&fit, note));
+                if placed.clears_texts {
+                    crate::app::marks::clear_behind(pen, at, note, high, paper);
+                }
+                crate::app::marks::draw_turned_note(pen, size, at, note, high, if whole || d.is_picked(SheetPick::Note(i, k)) { PICKED } else { ink });
+            }
+        }
+    }
+}
+
 impl PaperDrawing {
+    /// The colour of its paper, and that of what is drawn on it.
+    fn colours(&self) -> (Color, Color) {
+        if self.palette.dark { (Color::from_rgb(0.16, 0.16, 0.18), Color::from_rgb(0.9, 0.9, 0.92)) } else { (Color::WHITE, Color::from_rgb(0.08, 0.08, 0.1)) }
+    }
+
     /// The sheet shows its own paper: no picture lies under it that a canvas below draws on its.
     pub(crate) fn paper_shows(&self) -> bool {
         self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none() && v.images.is_empty())
@@ -2060,8 +2118,7 @@ impl canvas::Program<Message> for PaperDrawing {
             let b = fit.point([hi[0], lo[1]]);
             (a, Size::new(b.x - a.x, b.y - a.y))
         };
-        let paper = if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
-        let ink = if p.dark { Color::from_rgb(0.9, 0.9, 0.92) } else { Color::from_rgb(0.08, 0.08, 0.1) };
+        let (paper, ink) = self.colours();
         let faint = Color { a: 0.35, ..p.text_secondary };
 
         // the paper and its frame (10 mm, 20 mm on the binding side), the title at the lower right
@@ -2133,8 +2190,9 @@ impl canvas::Program<Message> for PaperDrawing {
             // a picked view is blue in all it shows
             let plain = ink;
             let ink = if picked { PICKED } else { plain };
-            let placed = self.placed.get(i).cloned().unwrap_or_default();
-            match placed.cut.filter(|c| crate::drawing::drawn(c).next().is_some()) {
+            let none = Placed::default();
+            let placed = self.placed.get(i).unwrap_or(&none);
+            match placed.cut.as_ref().filter(|c| crate::drawing::drawn(c).next().is_some()) {
                 Some(_) => {
                     let crop = placed.crop;
                     if placed.frame && crop.is_some() {
@@ -2174,12 +2232,15 @@ impl canvas::Program<Message> for PaperDrawing {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }
                 let picked = self.is_picked(SheetPick::Note(i, k));
                 let at = fit.point(self.to_paper(i, note.at));
-                if placed.clears_texts {
-                    crate::app::marks::clear_behind(&mut frame, at, note, Self::note_size(&fit, note), paper);
+                // (a turned one is in the layer over this canvas: [`PaperLetters`])
+                if !crate::app::marks::is_turned(note) {
+                    if placed.clears_texts {
+                        crate::app::marks::clear_behind(&mut frame, at, note, Self::note_size(&fit, note), paper);
+                    }
+                    let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { PICKED } else { ink }) } else { at };
+                    crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { PICKED } else { ink }, note.angle as f32);
                 }
-                let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { PICKED } else { ink }) } else { at };
-                crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { PICKED } else { ink }, note.angle as f32);
-                if let Some(b) = self.note_box(&fit, i, k).filter(|_| picked) {
+                if let Some(b) = picked.then(|| self.note_box(&fit, i, k)).flatten() {
                     frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(PICKED).with_width(1.0));
                 }
             }

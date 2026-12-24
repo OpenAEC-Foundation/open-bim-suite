@@ -280,6 +280,16 @@ impl PaperDrawing {
         super::paper::PaperUnder(std::rc::Rc::new(self)).key(Size::new(800.0, 600.0))
     }
 
+    /// What the layer of turned texts is drawn for, and how many triangles they are.
+    #[doc(hidden)]
+    pub fn letters_for_tests(self) -> (u64, usize) {
+        use crate::kept_canvas::Drawing;
+        let (letters, size) = (super::paper::PaperLetters(std::rc::Rc::new(self)), Size::new(800.0, 600.0));
+        let mut pen = crate::pen::Triangles::within(Rectangle::new(Point::new(-800.0, -600.0), Size::new(2400.0, 1800.0)));
+        letters.draw(&mut pen, size);
+        (letters.key(size), pen.count())
+    }
+
     /// The message that moves all that is picked at once.
     pub(crate) fn shift_all(key: &Arc<str>, d: [f64; 2]) -> Message {
         Message::ShiftPicked(key.clone(), d, false)

@@ -184,6 +184,12 @@ impl Face {
         lines.join("\n")
     }
 
+    /// Whether `text` in this face is its letters and nothing else: no rule under it, no tabs, and
+    /// its letters as wide as the font has them.
+    pub fn plain(&self, text: &str) -> bool {
+        !self.underline && (self.width - 1.0).abs() <= 1e-3 && !text.contains('\t')
+    }
+
     /// Draws a text of a canvas in this face: `text` as it would be drawn, its font replaced.
     pub fn fill(&self, frame: &mut Frame, text: canvas::Text) {
         // in its own colour, as dark or light as the drawing's ink is meant to be seen
@@ -305,6 +311,11 @@ pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
 /// texts do, and each would be filled as shapes for nothing.
 pub fn may_show(frame: &Frame, at: Point, wording: &str, size: f32) -> bool {
     size <= LETTERS || comes_near(frame.size(), at, reach(wording, size))
+}
+
+/// Whether a text at `at` comes within a layer's `size` of the layer, whichever way it is turned.
+pub fn in_reach(layer: iced::Size, at: Point, wording: &str, size: f32) -> bool {
+    comes_near(layer, at, reach(wording, size))
 }
 
 /// How far a text reaches from the point it is written at, at most, whichever way it is turned.

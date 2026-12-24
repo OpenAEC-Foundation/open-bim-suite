@@ -3925,19 +3925,13 @@ pub(crate) fn note_bounds(note: &Note, at: Point, size: f32) -> Rectangle {
 
 /// Leaves out what is drawn behind the lines of a text that stands at `at`, in the colour of the
 /// paper.
-pub(crate) fn clear_behind(frame: &mut Frame, at: Point, note: &Note, size: f32, paper: Color) {
+pub(crate) fn clear_behind(pen: &mut dyn crate::pen::Pen, at: Point, note: &Note, size: f32, paper: Color) {
     // too small to read: nothing to make room for
     if note.level || size < 3.0 {
         return;
     }
     for corners in note.rooms(f64::from(size)) {
-        let [first, rest @ ..] = corners.map(|[x, y]| Point::new(at.x + x as f32, at.y - y as f32));
-        let room = Path::new(|path| {
-            path.move_to(first);
-            rest.into_iter().for_each(|q| path.line_to(q));
-            path.close();
-        });
-        frame.fill(&room, paper);
+        pen.area(&[corners.map(|[x, y]| Point::new(at.x + x as f32, at.y - y as f32)).to_vec()], paper);
     }
 }
 
@@ -3949,6 +3943,52 @@ pub(crate) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::docume
     let (sin, cos) = angle.sin_cos();
     let bottom = Point::new(at.x + sin * descent, at.y + cos * descent);
     draw_note_in(frame, bottom, &note.text, size, color, note.align, angle, &face);
+}
+
+/// Smaller than this (pixels) a text is no text on screen but a grey stroke, and is drawn as one.
+const LEGIBLE: f32 = 2.0;
+
+/// Whether a text is drawn letter by letter as shapes: one that is turned. The screen's own
+/// letters stand upright, so each letter of it is worked out from its outline; a drawing of a
+/// curved building has hundreds of such texts, and they are kept in a layer of their own
+/// ([`super::paper::PaperLetters`]).
+pub(crate) fn is_turned(note: &Note) -> bool {
+    note.angle != 0.0 && !note.level && note.face.plain(&note.text)
+}
+
+/// Draws a turned text ([`is_turned`]) as [`draw_paper_note`] does, with the pen of a kept layer
+/// of `layer` large: nothing when it lies beyond what that layer keeps.
+pub(crate) fn draw_turned_note(pen: &mut dyn crate::pen::Pen, layer: Size, at: Point, note: &Note, size: f32, color: Color) {
+    if !crate::typeface::in_reach(layer, at, &note.text, size) {
+        return;
+    }
+    if size < LEGIBLE {
+        let faint = Color { a: color.a * 0.35, ..color };
+        for corners in note.rooms(f64::from(size)) {
+            pen.area(&[corners.map(|[x, y]| Point::new(at.x + x as f32, at.y - y as f32)).to_vec()], faint);
+        }
+        return;
+    }
+    let face = note.paper_face();
+    let (sin, cos) = (note.angle as f32).sin_cos();
+    let foot = face.baseline_to_bottom(&note.text, size);
+    // the screen's y runs down
+    let turned = lyon_tessellation::math::Transform::new(cos, -sin, sin, cos, at.x + sin * foot, at.y + cos * foot);
+    let text = canvas::Text {
+        content: note.text.clone(),
+        position: Point::ORIGIN,
+        align_x: match note.align {
+            Align::Left => alignment::Horizontal::Left,
+            Align::Center => alignment::Horizontal::Center,
+            Align::Right => alignment::Horizontal::Right,
+        }.into(),
+        align_y: alignment::Vertical::Bottom,
+        size: crate::kept_canvas::text_size(size),
+        color: face.color.map_or(color, |c| Color { a: color.a, ..Color::from_rgb8(c[0], c[1], c[2]) }),
+        font: face.font(),
+        ..canvas::Text::default()
+    };
+    text.draw_with(|letter, color| pen.shape(&letter.transform(&turned), color));
 }
 
 pub(crate) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {

@@ -1074,6 +1074,30 @@ pub mod tests {
     }
 
     #[test]
+    fn turned_texts_are_kept_while_a_sheet_is_zoomed() {
+        let (mut app, _, plan) = sheet_with_two();
+        let letters = |app: &App, zoom: f64, pan: [f64; 2]| {
+            let mut drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            (drawing.zoom, drawing.pan) = (zoom, pan);
+            drawing.letters_for_tests()
+        };
+        let _ = app.update(Message::AddNote(plan.clone(), [5.0, 3.0], "Kitchen".into()));
+        let (upright, none) = letters(&app, 8.0, [0.0; 2]);
+        assert_eq!(none, 0, "upright texts are written on the canvas");
+        let k = app.document.view_notes(&plan).unwrap().iter().position(|n| n.text == "Kitchen").unwrap();
+        assert!(app.document.turn_note(&plan, k, 0.7, &|q| q));
+        let (turned, large) = letters(&app, 8.0, [0.0; 2]);
+        assert!(turned != upright && large > 7 * 4, "its letters are shapes: {large}");
+        // zoomed or moved it is the same drawing; far out each text is one stroke, a box
+        assert_eq!(letters(&app, 9.0, [30.0, 5.0]).0, turned);
+        assert_eq!(letters(&app, 0.2, [0.0; 2]), (turned, 2 * 2));
+        assert_eq!(letters(&app, 8.0, [50_000.0, 0.0]).1, 0, "nothing of it is in sight");
+        // picked it is drawn again
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::Note(0, k))));
+        assert_ne!(letters(&app, 8.0, [0.0; 2]).0, turned);
+    }
+
+    #[test]
     fn a_picked_view_is_drawn_again_in_the_layer_under_the_sheet() {
         let (mut app, _, _) = sheet_with_two();
         let key = |app: &App| app.paper_drawing(app.theme.palette(), Language::English).unwrap().under_key_for_tests();
