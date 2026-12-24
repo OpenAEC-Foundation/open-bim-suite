@@ -228,6 +228,8 @@ pub struct Modeller {
     /// what the tool starts with.
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
+    /// The names of the project's phases as they are being typed.
+    pub phases_typed: Option<String>,
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
     /// Whether the right pane shows what can be changed of a label type, and what is being typed
     /// there: the name of the type, in which field.

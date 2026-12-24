@@ -3744,6 +3744,18 @@
     "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Una perspectiva a la altura de los ojos: haga clic en la planta donde está y hacia dónde mira.",
     "Dependent view": "Vista dependiente",
     "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "Una parte de esta vista con su propio recorte; cotas, textos y aspecto son iguales en todas.",
-    "Make independent": "Hacer independiente"
+    "Make independent": "Hacer independiente",
+    "All: existing faint, demolition marked": "Todo: existente tenue, demolición marcada",
+    "State before": "Estado previo",
+    "State after": "Estado posterior",
+    "Demolition": "Demolición",
+    "New work": "Obra nueva",
+    "Existing": "Existente",
+    "Made in": "Construido en",
+    "Demolished in": "Demolido en",
+    "Everything, without a phase": "Todo, sin fase",
+    "Shows": "Muestra",
+    "Phases of the project": "Fases del proyecto",
+    "Building phase": "Fase de construcción"
   }
 }

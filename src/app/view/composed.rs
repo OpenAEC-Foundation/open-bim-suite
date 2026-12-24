@@ -483,6 +483,10 @@ pub impl App {
                 .push(row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into()))
                 .push(row(l.text("Projectie", "Projection"), if perspective { l.text("Perspectief", "Perspective") } else { l.text("Parallel", "Parallel") }.into()));
         }
+        // the phase it stands in
+        if self.annotates && self.modeller.in_modeller && self.document.view_3d(&path).is_none() {
+            rows = rows.push(self.view_phase_rows(&path, p, l));
+        }
         // a part of another view: which one, and the way to let it go on by itself
         if let Some(main) = self.document.main_view(&path).and_then(|main| self.document.view_name(main)) {
             rows = rows.push(row(l.text("Hoort bij", "Belongs to"), main.to_string()));

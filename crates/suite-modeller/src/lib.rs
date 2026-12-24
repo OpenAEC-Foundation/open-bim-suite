@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -67,6 +67,8 @@ pub mod dutch_cover;
 pub mod element_props;
 pub use dutch_cover::DutchCoverExt;
 pub use element_props::ElementPropsExt;
+pub mod phases;
+pub use phases::PhasesExt;
 pub(crate) mod pile_props;
 pub use pile_props::{PilePropsExt, ZonePropsExt};
 pub(crate) mod join_marks;
@@ -1161,6 +1163,7 @@ pub impl App {
         let mut element = Element::in_project(&grid, name, level, shape);
         element.source = source;
         element.surface = surface;
+        element.phase.made = self.phase_drawn_in();
         use bim_core::studio::StudioDesign;
         if matches!((&element.shape,self.modeller.placement.studio.as_deref()),
             (Shape::Point(bim_core::PointDef{opening:Some(_),..}),Some(StudioDesign::Frame{..} | StudioDesign::Assembly{frame_id:Some(_),..})) |
@@ -1513,6 +1516,11 @@ pub impl App {
         // the spaces its walls close in stand beside its elements, on a layer of their own
         layers.extend(spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut props)));
         let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
+        // the phases, for a film of the building
+        if !self.document.phases().is_empty() {
+            built.project.phases = self.document.phases().to_vec();
+            built.project.phasing.elements = self.modeller.model.iter().map(|e| (e.id.0, self.document.phase_of(&e.phase))).collect();
+        }
         for &id in built.props.keys().filter(|&&id| self.modeller.model.get(ElementId(id)).is_some()) {
             let path = self.modeller.authored_paths.entry(id).or_insert_with(|| {
                 use std::hash::{BuildHasher, RandomState};
@@ -2434,6 +2442,8 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
+    if let Some(phase) = &e.phase.made { put("PhaseMade", phase.clone()); }
+    if let Some(phase) = &e.phase.gone { put("PhaseDemolished", phase.clone()); }
     // (first: what the element says by itself goes over a property of that name)
     for (key, value) in e.facts.iter().filter(|(key, value)| !key.trim().is_empty() && !value.trim().is_empty()) { put(key.trim(), value.clone()); }
     if !bolts.is_empty() {

@@ -576,6 +576,11 @@ pub impl App {
                 Some((p.path.clone(), table.title.clone(), std::iter::once(table.columns.clone()).chain(table.rows.iter().map(said)).collect(), figures.collect()))
             })
             .collect();
+        // what a view leaves out by the phase it stands in has no label on it either
+        let out: std::collections::HashMap<String, std::collections::HashSet<bim_core::ElementId>> = (self.document.plans().iter())
+            .map(|p| (p.path.clone(), self.phased_elements(&p.path).into_iter().filter(|(_, look)| *look == crate::document::phases::PhaseLook::Hidden).map(|(id, _)| id).collect::<std::collections::HashSet<_>>()))
+            .filter(|(_, ids)| !ids.is_empty())
+            .collect();
         let top_word = if self.modeller.top_word.is_empty() { "top" } else { self.modeller.top_word };
         let model = &self.modeller.model;
         let source = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown && m.visible).map(|i| i as u32);
@@ -686,8 +691,9 @@ pub impl App {
             }
             if plan.kind.structural() {
                 let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);
+                let out = out.get(&plan.path);
                 let visible = |e: &bim_core::Element| {
-                    plan.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                    !out.is_some_and(|out| out.contains(&e.id)) && plan.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
                         plan.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
                     })
                 };

@@ -3744,6 +3744,18 @@
     "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Perspektywa na wysokości oczu: kliknij na rzucie, gdzie stoisz i na co patrzysz.",
     "Dependent view": "Widok zależny",
     "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "Część tego widoku z własnym kadrem; wymiary, teksty i wygląd pozostają wszędzie takie same.",
-    "Make independent": "Uniezależnij"
+    "Make independent": "Uniezależnij",
+    "All: existing faint, demolition marked": "Wszystko: istniejące blade, rozbiórka oznaczona",
+    "State before": "Stan przed",
+    "State after": "Stan po",
+    "Demolition": "Rozbiórka",
+    "New work": "Nowe prace",
+    "Existing": "Istniejące",
+    "Made in": "Wykonane w",
+    "Demolished in": "Rozebrane w",
+    "Everything, without a phase": "Wszystko, bez fazy",
+    "Shows": "Pokazuje",
+    "Phases of the project": "Fazy projektu",
+    "Building phase": "Faza budowy"
   }
 }

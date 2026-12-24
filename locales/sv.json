@@ -3744,6 +3744,18 @@
     "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Ett perspektiv i ögonhöjd: klicka på planen där du står och vad du ser mot.",
     "Dependent view": "Beroende vy",
     "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "En del av denna vy med egen beskärning; mått, texter och utseende är lika överallt.",
-    "Make independent": "Gör fristående"
+    "Make independent": "Gör fristående",
+    "All: existing faint, demolition marked": "Allt: befintligt svagt, rivning markerad",
+    "State before": "Läget före",
+    "State after": "Läget efter",
+    "Demolition": "Rivning",
+    "New work": "Nytt arbete",
+    "Existing": "Befintligt",
+    "Made in": "Byggs i",
+    "Demolished in": "Rivs i",
+    "Everything, without a phase": "Allt, utan skede",
+    "Shows": "Visar",
+    "Phases of the project": "Projektets skeden",
+    "Building phase": "Byggskede"
   }
 }

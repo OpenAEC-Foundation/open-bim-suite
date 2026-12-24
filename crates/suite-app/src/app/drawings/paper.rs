@@ -369,7 +369,7 @@ impl App {
         // what the view's filters draw in halftone
         let mut looks = model.project.looks.get(path).cloned();
         // its drawing template: under what the file's own filters say
-        let (mut templated, left_out) = self.template_looks(path, self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE));
+        let (mut templated, mut left_out) = self.template_looks(path, self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE));
         if !templated.is_empty() {
             for (id, look) in looks.iter().flat_map(|l| l.iter()) {
                 let under = templated.remove(id).unwrap_or_default();
@@ -391,6 +391,24 @@ impl App {
                             own.put(all.entry(id).or_default());
                         }
                     }
+                }
+            }
+            looks = Some(Arc::new(all));
+        }
+        // the phase it stands in: what is not there, what stays and what goes
+        let phased = self.phase_looks(path);
+        if !phased.is_empty() {
+            use crate::document::phases::{PhaseLook, DEMOLISHED};
+            let mut all = looks.as_deref().cloned().unwrap_or_default();
+            for (id, how) in phased {
+                match how {
+                    PhaseLook::Hidden => left_out.push(id),
+                    PhaseLook::Faint => all.entry(id).or_default().halftone = true,
+                    PhaseLook::Goes => {
+                        let look = all.entry(id).or_default();
+                        (look.color, look.cut_line.color, look.seen_line.color) = (Some(DEMOLISHED), Some(DEMOLISHED), Some(DEMOLISHED));
+                    }
+                    PhaseLook::Plain => {}
                 }
             }
             looks = Some(Arc::new(all));

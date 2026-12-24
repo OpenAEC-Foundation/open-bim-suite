@@ -441,6 +441,10 @@ pub impl App {
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
         }
+        // the phase they are made in and the one they go in
+        if let Some(rows) = self.phase_rows(p, l) {
+            content = content.push(section(l.text("Bouwfase", "Building phase"))).push(rows).push(rule::horizontal(1));
+        }
         // several connectors: their sizes together
         if let Some(rows) = self.connectors_together(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));

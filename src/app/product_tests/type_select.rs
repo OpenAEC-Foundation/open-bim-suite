@@ -1167,6 +1167,53 @@ fn a_dependent_view_shares_its_marks_and_a_camera_looks_from_eye_height() {
 }
 
 #[test]
+fn a_view_shows_the_phase_it_stands_in() {
+    use crate::app::common::phases::PhaseMessage as M;
+    use crate::document::phases::{PhaseLook, PhaseShow};
+    let mut app = model();
+    for x in [0.0, 5.0] {
+        app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    }
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let view = app.shown_view().unwrap().to_string();
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::Phase(M::Gone(Some("New".into()))));
+    let phase = |app: &App, id| app.modeller.model.get(ElementId(id)).unwrap().phase.clone();
+    let (existing, new) = (Some("Existing".to_string()), Some("New".to_string()));
+    assert_eq!((phase(&app, 1).made, phase(&app, 1).gone), (existing.clone(), new.clone()), "what goes was there");
+    assert!(app.phase_rows(app.theme.palette(), Language::English).is_some());
+    // the view stands in no phase: all as it is
+    assert!(app.phased_elements(&view).is_empty());
+    let _ = app.update(Message::Phase(M::View(new.clone())));
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Goes)]);
+    let _ = app.update(Message::Phase(M::Show(PhaseShow::After)));
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Hidden)]);
+    // cut, the wall that goes is not there
+    let faces = |app: &mut App| {
+        app.cuts.clear();
+        app.cut_view(&view);
+        let mut of: Vec<u64> = app.cuts[&view].fills.iter().filter_map(|f| f.element).collect();
+        of.sort();
+        of.dedup();
+        of
+    };
+    assert_eq!(faces(&mut app), [2]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Goes)]);
+    assert_eq!(faces(&mut app), [1, 2]);
+    // a phase called otherwise is so for its elements and views
+    let _ = app.update(Message::Phase(M::Names("Existing, Extension".into())));
+    let _ = app.update(Message::Phase(M::Apply));
+    assert_eq!((phase(&app, 1).gone.as_deref(), app.document.view_phase(&view).unwrap().phase.as_str()), (Some("Extension"), "Extension"));
+    // drawn in a view of an earlier phase it is made in that
+    let _ = app.update(Message::Phase(M::View(existing.clone())));
+    let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(9.0, 0.0), end: DVec2::new(9.0, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    assert_eq!(phase(&app, id.0).made, existing);
+}
+
+#[test]
 fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
     use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
     let mut app = model();

@@ -24,6 +24,7 @@ pub(crate) mod precut;
 pub mod project_file;
 pub mod schedules;
 pub mod own_schedules;
+pub mod phases;
 pub mod element_tree;
 pub mod facts;
 pub mod ifc;
