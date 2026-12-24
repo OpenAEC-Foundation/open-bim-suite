@@ -628,7 +628,7 @@ pub impl App {
             took.iter().for_each(|&(c, _)| *per_model[c].entry(which(id)).or_default() += 1);
         }
         let counts: Vec<usize> = per_model.iter().map(|m| m.values().sum()).collect();
-        let (mut total, mut none_per_model) = (0, BTreeMap::<u32, usize>::new());
+        let (mut total, mut none_per_model) = (0usize, BTreeMap::<u32, usize>::new());
         for (id, _) in self.model.as_ref().map(|m| App::inform_elements(m)).unwrap_or_default() {
             total += 1;
             if !sorted.contains_key(&id) {
