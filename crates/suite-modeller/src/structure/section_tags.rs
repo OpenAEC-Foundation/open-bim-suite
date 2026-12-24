@@ -28,8 +28,9 @@ fn inside(ring: &[DVec2]) -> Vec<[f64; 2]> {
 /// What section `s` of `model` says: each floor it cuts its thickness, over the middle of the
 /// stretch cut; each column and beam its size, beside it. Of members behind one another only the
 /// nearest is named. In a detail a member has its mark and its grade with it, and a floor what
-/// system it is laid of (`named` gives the name of a system type).
-pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::Element) -> bool, named: impl Fn(&str) -> Option<String>) -> Vec<Note> {
+/// system it is laid of (`named` gives the name of a system type). No line of the `levels` (their
+/// heights) runs through what a floor says.
+pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: impl Fn(&bim_core::Element) -> bool, named: impl Fn(&str) -> Option<String>) -> Vec<Note> {
     let detail = s.drawing.as_deref() == Some(DETAIL);
     // a floor cut over less than this, and a beam seen shorter than this, says nothing (metres)
     let short = if detail { 0.25 } else { 1.0 };
@@ -43,6 +44,8 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
     let (left, right) = s.crop.map_or((0.0, length), |(lo, hi)| (lo[0].max(0.0), hi[0].min(length)));
     let (foot, head) = s.crop.map_or((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi)| (lo[1], hi[1]));
     let note = |at: DVec2, text: String, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle, level: false, face: Default::default(), ty: None };
+    // over a floor, or over the line of a level just above it
+    let over = |top: f64| levels.iter().copied().filter(|l| *l > top && *l < top + gap + 1.2 * NOTE_HEIGHT * s.scale).fold(top, f64::max) + gap;
     let mut notes: Vec<Note> = Vec::new();
     // (how far away, where, what it says, upright)
     let mut members: Vec<(f64, DVec2, String, bool)> = Vec::new();
@@ -53,13 +56,13 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
                 let up = (f.end - f.start).normalize_or_zero().perp() * f.height;
                 let ring = if f.outline.len() > 2 { f.outline.clone() } else { vec![f.start, f.end, f.end + up, f.start + up] };
                 let system = f.system_type.as_ref().filter(|_| detail).and_then(|t| named(&t.id));
-                floor(&mut notes, &note, &ring, f.base, system.unwrap_or_else(|| thickness(thick)), [left, right], [foot, head], gap, short, &place);
+                floor(&mut notes, &note, &ring, f.base, system.unwrap_or_else(|| thickness(thick)), [left, right], [foot, head], &over, short, &place);
             }
             Shape::Planar(p) => {
                 let thick = p.total_thickness();
                 let PlanarForm::Slab { outline, top, role: bim_core::SlabRole::Floor, slope: None, .. } = &p.form else { continue };
                 if e.zone.is_none() {
-                    floor(&mut notes, &note, outline, *top, thickness(thick), [left, right], [foot, head], gap, short, &place);
+                    floor(&mut notes, &note, outline, *top, thickness(thick), [left, right], [foot, head], &over, short, &place);
                 }
             }
             Shape::Linear(l) => {
@@ -162,12 +165,12 @@ fn thickness(thick: f64) -> String {
 
 /// Says over each stretch of a floor that is cut what it is.
 #[allow(clippy::too_many_arguments)]
-fn floor(notes: &mut Vec<Note>, note: &impl Fn(DVec2, String, f64) -> Note, ring: &[DVec2], top: f64, text: String, [left, right]: [f64; 2], [foot, head]: [f64; 2], gap: f64, short: f64, place: &impl Fn(DVec2) -> DVec2) {
+fn floor(notes: &mut Vec<Note>, note: &impl Fn(DVec2, String, f64) -> Note, ring: &[DVec2], top: f64, text: String, [left, right]: [f64; 2], [foot, head]: [f64; 2], over: &impl Fn(f64) -> f64, short: f64, place: &impl Fn(DVec2) -> DVec2) {
     let ring: Vec<DVec2> = ring.iter().map(|p| place(*p)).collect();
     for [a, b] in inside(&ring) {
         let (a, b) = (a.max(left), b.min(right));
         if b - a > short && (foot..=head).contains(&top) {
-            notes.push(note(DVec2::new((a + b) / 2.0, top + gap), text.clone(), 0.0));
+            notes.push(note(DVec2::new((a + b) / 2.0, over(top)), text.clone(), 0.0));
         }
     }
 }
@@ -195,7 +198,7 @@ mod tests {
         let mut document = Document::default();
         let path = document.add_section_of(SectionKind::Section, "A", [0.0, 0.0], [12.0, 0.0], 5.0).unwrap();
         document.set_view_scale(&path, 100.0);
-        let notes = section_tags(&model, document.section(&path).unwrap(), |_| true, |_| None);
+        let notes = section_tags(&model, document.section(&path).unwrap(), &[], |_| true, |_| None);
         let count = |t: &str| notes.iter().filter(|n| n.text == t).count();
         assert!(count("300×500") == 3 && count("200×500") == 1, "{notes:?}");
         for (i, a) in notes.iter().enumerate() {
@@ -225,15 +228,18 @@ mod tests {
         let mut document = Document::default();
         let path = document.add_section_of(SectionKind::Section, "A", [0.0, 0.0], [12.0, 0.0], 5.0).unwrap();
         document.set_view_scale(&path, 100.0);
-        let notes = section_tags(&model, document.section(&path).unwrap(), |_| true, |_| None);
+        let notes = section_tags(&model, document.section(&path).unwrap(), &[], |_| true, |_| None);
         let mut said: Vec<(&str, [i64; 2])> = notes.iter().map(|n| (n.text.as_str(), n.at.map(|v| (v * 1000.0).round() as i64))).collect();
         said.sort();
         // 1 mm on paper off what they name; under a beam its text hangs from its foot
         assert_eq!(said, [("200×600", [8000, 2150]), ("300×500", [5000, 2200]), ("400×400", [1700, 1500]), ("d=250", [4000, 3300])], "{notes:?}");
         assert_eq!(notes.iter().filter(|n| n.angle > 1.0).count(), 1, "the column's reads upwards");
+        // a level 60 over the floor: what the floor says stands over its line
+        let notes = section_tags(&model, document.section(&path).unwrap(), &[0.0, 3.26, 6.0], |_| true, |_| None);
+        assert!(notes.iter().any(|n| n.text == "d=250" && (n.at[1] - 3.36).abs() < 1e-9), "{notes:?}");
         // cropped to its right half
         document.set_crop(&path, Some(([4.5, 0.0], [12.0, 4.0])));
-        let notes = section_tags(&model, document.section(&path).unwrap(), |_| true, |_| None);
+        let notes = section_tags(&model, document.section(&path).unwrap(), &[], |_| true, |_| None);
         assert!(notes.iter().all(|n| n.at[0] > 4.5) && notes.len() == 3, "{notes:?}");
         // a detail of the beam it goes through says more of it, and names the short stretch of floor
         let mut beam = model.iter().find(|e| e.name == "Beam").unwrap().clone();
@@ -242,7 +248,7 @@ mod tests {
         document.set_crop(&path, Some(([4.6, 1.9], [5.4, 3.6])));
         document.set_view_drawing(&path, Some(DETAIL.into()));
         document.set_view_scale(&path, 10.0);
-        let notes = section_tags(&model, document.section(&path).unwrap(), |_| true, |_| None);
+        let notes = section_tags(&model, document.section(&path).unwrap(), &[], |_| true, |_| None);
         let mut said: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
         said.sort();
         assert_eq!(said, ["B12 300×500 C45/55", "d=250"], "{notes:?}");

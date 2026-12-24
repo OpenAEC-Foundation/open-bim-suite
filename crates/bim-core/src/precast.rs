@@ -40,6 +40,9 @@ const PAST: f64 = 0.004;
 
 /// How far past a hammerhead the plugs in its core stand.
 const PLUG: f64 = 0.045;
+/// How far askew to a side (the cosine of the angle, some 8°) a core may run for a hammerhead
+/// along that side to open it.
+const ASKEW: f64 = 0.99;
 /// How far past a slot the plug in its core stands: there the bar bends down into the core.
 const SLOT_PLUG: f64 = 0.21;
 /// The core ends without a slot over the support are opened this far, and filled up to a plug.
@@ -548,7 +551,7 @@ impl Make<'_> {
         let opened = |place: f64| {
             [0, 1].map(|k| {
                 let from = seam.point(place, mid);
-                let near = blocks[k].cores.iter().filter(|c| c.along.dot(seam.t).abs() > 0.999).map(|c| {
+                let near = blocks[k].cores.iter().filter(|c| c.along.dot(seam.t).abs() > ASKEW).map(|c| {
                     let there = c.at + c.along * ((from - c.at).dot(seam.t) / c.along.dot(seam.t));
                     ((there - from).dot(seam.n) * side(k), Core { at: there, along: c.along * c.along.dot(seam.t).signum(), size: c.size })
                 });

@@ -522,6 +522,40 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
 
 #[easy_ext::ext(ElementPropsExt)]
 pub impl App {
+    /// The members selected, two or more, where all that is selected has a strength class.
+    fn selected_graded(&self) -> Vec<bim_core::ElementId> {
+        let ids = self.selected_modelled();
+        let graded = |id: &bim_core::ElementId| self.modeller.model.get(*id).and_then(Element::linear_kind).is_some_and(bim_core::LinearKind::takes_grade);
+        if ids.len() > 1 && ids.iter().all(graded) { ids } else { Vec::new() }
+    }
+
+    /// For several members at once: their strength class, open where they do not share it. It is
+    /// given to all of them on Enter, as one step to take back.
+    fn grades_row(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let ids = self.selected_graded();
+        let first = *ids.first()?;
+        let grade = |id: &bim_core::ElementId| self.modeller.model.get(*id).and_then(|e| e.grade.clone()).unwrap_or_default();
+        let typed = self.modeller.typing.as_ref().filter(|(id, f, _)| *id == first && *f == ElementField::Grade).map(|(_, _, typed)| typed.clone());
+        let shown = typed.unwrap_or_else(|| Some(grade(&first)).filter(|own| ids.iter().all(|id| grade(id) == *own)).unwrap_or_default());
+        Some(field_row(p, l.text("Sterkteklasse", "Grade"), shown, ElementField::Grade))
+    }
+
+    /// Gives every member of `ids` the strength class typed; an empty one takes it away.
+    fn give_grade(&mut self, ids: &[bim_core::ElementId], typed: &str) {
+        let grade = Some(typed.trim().to_string()).filter(|g| !g.is_empty());
+        let changed: Vec<Element> = ids.iter().filter_map(|id| self.modeller.model.get(*id)).filter(|e| e.grade != grade).map(|e| Element { grade: grade.clone(), ..e.clone() }).collect();
+        if changed.is_empty() {
+            return;
+        }
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_modelled_all(ids);
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
     /// For several elements at once: their drawings, one sheet for every mark among them.
     fn mark_sheets_row(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let sheets = self.pieces_to_draw().len();
@@ -588,6 +622,10 @@ pub impl App {
     /// Commit the new axis once. Intermediate keystrokes must not break existing joints.
     fn finish_element_field(&mut self) {
         if let Some((id, field, typed)) = self.modeller.typing.take() {
+            let several = if field == ElementField::Grade { self.selected_graded() } else { Vec::new() };
+            if several.first() == Some(&id) {
+                return self.give_grade(&several, &typed);
+            }
             if let Some(e) = self.defined().filter(|e| e.id == id).cloned() {
                 let shape = e.shape_in_project(&self.modeller.model.grid);
                 use ElementField as F;
@@ -630,6 +668,11 @@ pub impl App {
         }
         if let ElementField::Load(of) = field {
             return self.type_floor_load(of, typed);
+        }
+        if let (ElementField::Grade, Some(first)) = (field, self.selected_graded().first().copied()) {
+            self.modeller.refusal = None;
+            self.modeller.typing = Some((first, field, typed));
+            return;
         }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
@@ -1612,6 +1655,7 @@ pub impl App {
             if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
             if self.selected_modelled().len() > 1 {
                 let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
+                rows.extend(self.grades_row(p, l));
                 rows.extend(self.pile_switches(&self.selected_modelled(), l));
                 rows.extend(self.mark_sheets_row(p, l));
                 return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());

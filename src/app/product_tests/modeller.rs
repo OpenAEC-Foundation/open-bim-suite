@@ -8492,6 +8492,25 @@ pub mod transform {
         assert_eq!(given(&app, cap), Some(laid));
         let _ = app.update(Message::Undo);
         assert_eq!(given(&app, cap), None);
+        // the caps have a schedule of their own: equal ones under one mark, what has none last
+        app.select_modelled(cap);
+        let _ = app.update(Message::Reinforce(true));
+        {
+            let more = [("PO10", 4.0, 2.2), ("PO2", 30.0, 1.0), ("PO2", 34.0, 1.0)].map(|(mark, x, wide)| {
+                let id = block(&mut app, x, wide, 2.2, 1.2);
+                let mut e = app.modeller.model.get(id).unwrap().clone();
+                (e.mark, e.reinforcement) = (Some(mark.into()), Some(laid));
+                app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+                id
+            });
+            app.show_modelled();
+            let listed = app.schedules.iter().find(|s| ["Poerenstaat", "Pile cap schedule"].contains(&s.name.as_str())).expect("a schedule");
+            let said: Vec<String> = listed.rows.iter().map(|r| r.cells.iter().enumerate().filter(|(k, _)| *k != 5 && *k != 6 && *k != 7).map(|(_, c)| c.clone().unwrap_or_default()).collect::<Vec<_>>().join(" ")).collect();
+            assert_eq!((listed.columns.len(), said.len()), (9, 4), "{said:?}");
+            assert_eq!(said[..3], ["PO2 2 2200 1000 1200 5.3", "PO10 1 2200 2200 1200 5.8", " 1 3100 2200 1200 8.2"]);
+            assert!(said[3].contains(" 4 ") && said[3].ends_with(" 19.3"), "{said:?}");
+            assert_eq!(listed.rows[0].elements, [more[1].0, more[2].0]);
+        }
     }
 
     #[test]

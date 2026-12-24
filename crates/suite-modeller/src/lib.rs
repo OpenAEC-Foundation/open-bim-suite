@@ -1404,6 +1404,7 @@ pub impl App {
         self.tag_plans();
         steps.done("tags");
         self.list_piles();
+        self.list_caps();
         steps.done("piles");
         self.list_bars();
         steps.done("bars");

@@ -78,8 +78,17 @@ impl Model {
         }
         let ends = made.trims.iter().filter(|(k, end, plane)| ids.get(*k) == Some(&id) && of(*end) && plane.normal.dot(axes.z).abs() > 1e-3);
         ends.map(|(_, end, plane)| {
+            let whole = |from: f64, to: f64, cut: f64| crate::reinforcement::Tongue { from, to, lo: lo.y, hi: hi.y, cut };
             let along = |x: f64, y: f64| (plane.point - axes.origin - axes.x * x - axes.y * y).dot(plane.normal) / plane.normal.dot(axes.z);
             let corners = [along(lo.x, lo.y), along(hi.x, lo.y), along(hi.x, hi.y), along(lo.x, hi.y)].into_iter();
+            // made longer than its line is, as a column that comes up to the pad under a beam
+            let least = match end {
+                MemberEnd::Start => -corners.clone().fold(f64::NEG_INFINITY, f64::max),
+                MemberEnd::End => corners.clone().fold(f64::INFINITY, f64::min) - length,
+            };
+            if least > 1e-3 {
+                return if *end == MemberEnd::Start { whole(-least, 0.0, 0.0) } else { whole(length, length + least, length) };
+            }
             let (from, to) = match end {
                 MemberEnd::Start => (0.0, corners.fold(0.0, f64::max)),
                 MemberEnd::End => (corners.fold(length, f64::min), length),
@@ -112,7 +121,7 @@ impl Model {
 
     /// What the connectors of concrete member `id` leave of its ends where they halve it: its
     /// reinforcement stays in that. An end cut off by a connection of any kind is a tongue with
-    /// nothing left. Empty for a member that is not cut over its whole width.
+    /// nothing left, one that reaches on past its line a tongue of the whole section. Empty for a member that is not cut over its whole width.
     pub fn tongues(&self, id: ElementId) -> Vec<crate::reinforcement::Tongue> {
         let mut found = Vec::new();
         let halving = |e: &&Element| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.of == bim_library::joint::Material::Precast && !precast::joins_blocks(j.form));
@@ -736,16 +745,18 @@ mod tests {
         let sides = entry("precast.hammer.sides").unwrap().joint;
         let (mut m, ids) = model_of(&sides);
         let (joint, _) = m.connect_with(&ids, &sides, "Sides").unwrap();
-        let mut floor = m.get(ids[0]).unwrap().clone();
-        let Shape::System(s) = &mut floor.shape else { panic!() };
-        // 180 out of true over the six metres of the slabs
-        s.outline = [(0.0, 0.0), (3.6, 0.0), (3.6, 6.0), (0.18, 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
-        let cores: Vec<f64> = crate::system::planks(s).iter().flat_map(|p| p.cores.clone()).collect();
-        m.edit_connected(vec![floor], &[]).unwrap();
-        let fills: Vec<_> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.bounds()).filter(|(lo, _)| lo.x < 1.0).collect();
-        assert_eq!(fills.len(), 2, "{fills:?}");
-        for (_, hi) in &fills {
-            assert!(cores.iter().any(|c| (c + 0.055 - hi.x).abs() < 0.012), "{hi}: {cores:?}");
+        // 180 and 400 out of true over the six metres of the slabs
+        for (out, off) in [(0.18, 0.012), (0.4, 0.025)] {
+            let mut floor = m.get(ids[0]).unwrap().clone();
+            let Shape::System(s) = &mut floor.shape else { panic!() };
+            s.outline = [(0.0, 0.0), (3.6, 0.0), (3.6, 6.0), (out, 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+            let cores: Vec<f64> = crate::system::planks(s).iter().flat_map(|p| p.cores.clone()).collect();
+            m.edit_connected(vec![floor], &[]).unwrap();
+            let fills: Vec<_> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.bounds()).filter(|(lo, _)| lo.x < 1.0).collect();
+            assert_eq!(fills.len(), 2, "{fills:?}");
+            for (_, hi) in &fills {
+                assert!(cores.iter().any(|c| (c + 0.055 - hi.x).abs() < off), "{out}: {hi}: {cores:?}");
+            }
         }
     }
 
@@ -921,6 +932,18 @@ mod tests {
         l.end.z -= 0.15;
         m.edit_connected(vec![short], &[]).unwrap();
         assert!((tops(&m) - whole).abs() < 1e-6, "{} {whole}", tops(&m));
+        // and its bars go up with it, in the model and in the list of them
+        let mut caged = m.get(columns[1]).unwrap().clone();
+        caged.reinforcement = Some(crate::reinforcement::Reinforcement::default());
+        m.edit_connected(vec![caged.clone()], &[]).unwrap();
+        let Shape::Linear(l) = &caged.shape else { panic!() };
+        let (cover, long) = (caged.reinforcement.as_ref().unwrap().cover, l.end.z - l.start.z);
+        let bars = m.evaluate(columns[1]).unwrap().iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds().1.z).fold(0.0, f64::max);
+        assert!((bars - (whole - cover)).abs() < 1e-3, "{bars} {whole}");
+        let tongues = m.tongues(columns[1]);
+        assert!(tongues.len() == 1 && tongues[0].is_left() && (tongues[0].to - long - (whole - l.end.z)).abs() < 1e-6, "{tongues:?}");
+        let rows = caged.reinforcement.as_ref().unwrap().rows_cut(&l.profile.profile().unwrap(), long, &[], &tongues).unwrap();
+        assert!((rows[0].length - (whole - l.start.z - 2.0 * cover)).abs() < 1e-3, "{} {whole}", rows[0].length);
         // a beam over a column has one of its own: at the ends of the row
         let over = m.connector_groups(&ids, &entry("steel.head.one").unwrap().joint);
         assert_eq!(over, [vec![columns[0], beams[0]], vec![columns[3], beams[2]]]);

@@ -84,6 +84,59 @@ pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Ite
     rows
 }
 
+/// What the columns of the pile cap schedule are called.
+pub fn cap_columns(l: Language) -> [&'static str; 9] {
+    [
+        l.text("Merk", "Mark"),
+        l.text("Aantal", "Number"),
+        l.text("Lengte (mm)", "Length (mm)"),
+        l.text("Breedte (mm)", "Width (mm)"),
+        l.text("Hoogte (mm)", "Height (mm)"),
+        l.text("Onderkant", "Underside"),
+        l.text("Sterkteklasse", "Grade"),
+        l.text("Wapening", "Reinforcement"),
+        l.text("Beton (m³)", "Concrete (m³)"),
+    ]
+}
+
+/// The rows of the pile cap schedule: the equal caps together (the standing blocks with a basket
+/// for reinforcement) under their mark, those without one last, the smallest first; and their
+/// total. `level` says a height as the project does.
+pub fn cap_rows(model: &Model, level: impl Fn(f64) -> String, l: Language) -> Vec<([String; 9], Vec<u64>)> {
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    // (a mark by its letters and then its number: PO2 before PO10)
+    let order = |mark: &str| {
+        let letters = mark.trim_end_matches(|c: char| c.is_ascii_digit());
+        (mark.is_empty(), letters.to_string(), mark[letters.len()..].parse::<u64>().unwrap_or(0))
+    };
+    let mut kinds: BTreeMap<_, (f64, Vec<u64>)> = BTreeMap::new();
+    for e in model.iter() {
+        let Some(bars) = e.reinforcement.filter(|r| r.basket && !e.is_pile()) else { continue };
+        let Shape::Linear(line) = e.shape_in_project(&model.grid) else { continue };
+        let Ok(profile) = line.profile.profile() else { continue };
+        let (lo, hi) = profile.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (size, high) = (hi - lo, line.start.distance(line.end));
+        let mark = e.mark.clone().unwrap_or_default();
+        let key = (order(&mark), mm(size.max_element()), mm(size.min_element()), mm(high), mm(line.start.z.min(line.end.z)), mark, e.grade.clone().unwrap_or_default(), crate::app::common::bars::bars_text(&bars));
+        let (volume, of) = kinds.entry(key).or_default();
+        *volume += profile.area() * high;
+        of.push(e.id.0);
+    }
+    let all: (usize, f64) = kinds.values().fold((0, 0.0), |(n, v), (volume, of)| (n + of.len(), v + volume));
+    let mut rows: Vec<([String; 9], Vec<u64>)> = kinds
+        .into_iter()
+        .map(|((_, long, wide, high, foot, mark, grade, bars), (volume, of))| {
+            ([mark, of.len().to_string(), long.to_string(), wide.to_string(), high.to_string(), level(foot as f64 / 1000.0), grade, bars, format!("{volume:.1}")], of)
+        })
+        .collect();
+    if rows.len() > 1 {
+        let mut last: [String; 9] = Default::default();
+        (last[0], last[1], last[8]) = (l.text("totaal", "total").to_string(), all.0.to_string(), format!("{:.1}", all.1));
+        rows.push((last, Vec::new()));
+    }
+    rows
+}
+
 /// What the columns of the bolt schedule are called.
 pub fn bolt_columns(l: Language) -> [&'static str; 9] {
     [

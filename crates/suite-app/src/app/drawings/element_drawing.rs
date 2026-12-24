@@ -348,10 +348,15 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     if (l.end.z - l.start.z).abs() > 1e-6 {
         return found;
     }
-    let low = profile.outer().iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+    let (low, high) = profile.outer().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
     let length = (l.end - l.start).length();
     for t in tongues {
         let at_start = t.from + t.to < length;
+        if t.lo <= low + 1e-6 && t.hi >= high - 1e-6 && t.is_left() {
+            // it reaches on, as high as it is
+            if at_start { found.from = found.from.min(frame.lo.x + t.from) } else { found.to = found.to.max(frame.lo.x + t.to) }
+            continue;
+        }
         if !t.is_left() {
             // cut off: it is that much shorter
             if at_start { found.from = found.from.max(frame.lo.x + t.to) } else { found.to = found.to.min(frame.lo.x + t.from) }
@@ -372,6 +377,32 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
 }
 
 /// The dashes of a line at 1 : `scale`.
+/// `frame` of a standing member as high as its connections make it.
+pub fn standing_as_made(shape: &Shape, mut frame: Frame, tongues: &[bim_core::reinforcement::Tongue]) -> Frame {
+    let Shape::Linear(l) = shape else { return frame };
+    let length = (l.end - l.start).length();
+    if length < 1e-6 || (l.end - l.start).truncate().length() > 1e-6 {
+        return frame;
+    }
+    let (mut from, mut to) = (0.0, length);
+    for t in tongues {
+        // (cut off it stops before the tongue, else it takes the tongue with it)
+        match (t.from + t.to < length, t.is_left()) {
+            (true, left) => from = if left { t.from.min(from) } else { t.to.max(from) },
+            (false, left) => to = if left { t.to.max(to) } else { t.from.min(to) },
+        }
+    }
+    if to - from != length {
+        let up = l.end.z > l.start.z;
+        let (below, above) = if up { (from, length - to) } else { (length - to, from) };
+        frame.lo.y += below;
+        frame.hi.y -= above;
+        frame.volume *= (to - from) / length;
+        frame.sizes[1] = to - from;
+    }
+    frame
+}
+
 fn dashes([a, b]: Segment, scale: f64) -> Vec<Segment> {
     // on paper (metres): a dash and the gap after it
     const DASH: (f64, f64) = (0.003, 0.0015);
@@ -932,7 +963,7 @@ impl App {
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return Vec::new() };
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Vec::new() };
         let mut rows: Vec<[String; 2]> = self.element_data(e, &shape, &self.as_made(e, &shape, &frame), l).into_iter().map(|(what, is, _)| [what.to_string(), is]).collect();
         rows.extend(coupling(model, e.id, &frame).text(l).into_iter().map(|text| [l.text("Aansluiting", "Coupling").to_string(), text]));
         rows
@@ -988,7 +1019,7 @@ impl App {
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return Default::default() };
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Default::default() };
         // the element's own drawing in the view, wherever that looks from
         let plane = self.document.section(path).map(|s| s.plane());
         let place = |p: DVec3| match (&plane, frame.side) {
@@ -1174,7 +1205,7 @@ impl App {
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = self.modeller.model.openings_of(e.id);
         }
-        let frame = frame(&shape)?;
+        let frame = standing_as_made(&shape, frame(&shape)?, &self.modeller.model.tongues(e.id));
         let called = e.mark.as_ref().unwrap_or(&e.name).clone();
         let reinforced = e.reinforcement.is_some() || e.plate_bars().is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };

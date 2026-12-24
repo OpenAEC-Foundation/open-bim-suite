@@ -134,6 +134,8 @@ pub struct Modeller {
     pub bar_schedule: String,
     /// The name the bolt schedule has now; empty while there is none.
     pub bolt_schedule: String,
+    /// The name the pile cap schedule has now; empty while there is none.
+    pub cap_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
     pub plank_schedule: String,

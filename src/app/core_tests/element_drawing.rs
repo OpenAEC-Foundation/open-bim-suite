@@ -103,6 +103,30 @@ pub mod tests {
     }
 
     #[test]
+    fn several_members_get_one_strength_class_on_enter_as_one_step() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let ids = [0.0, 4.0, 8.0].map(|y| {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(5.0, y, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0 });
+            app.add_element("Beam", None, shape).unwrap()
+        });
+        app.show_modelled();
+        app.select_modelled_all(&ids);
+        app.keep_model_history();
+        let grades = |app: &App| ids.map(|id| app.modeller.model.get(id).unwrap().grade.clone());
+        let before = grades(&app);
+        for typed in ["C4", "C45/5", "C45/55"] {
+            let _ = app.update(Message::ElementField(ElementField::Grade, typed.into()));
+            assert_eq!(grades(&app), before, "not before Enter");
+        }
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!((grades(&app), app.selected_modelled().len()), ([(); 3].map(|_| Some("C45/55".to_string())), 3));
+        let _ = app.update(Message::Undo);
+        assert_eq!(grades(&app), before, "one step");
+    }
+
+    #[test]
     fn the_sheet_of_a_reinforced_mark_counts_its_bars_from_one_in_a_table() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -370,6 +394,22 @@ pub mod tests {
         // the elevation has its bars within its width, less the cover on both sides
         let bars: Vec<[f32; 2]> = bars_in(&app, &elevation).into_iter().flatten().collect();
         assert!(size(&bars, 0) > 0.42 && size(&bars, 0) < 0.45, "{:?}", span(&bars, 0));
+    }
+
+    #[test]
+    fn a_column_is_as_long_on_its_drawing_as_its_connections_make_it() {
+        use crate::app::drawings::element_drawing::{frame, standing_as_made};
+        let shape = |from: f64, to: f64| Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(4.0, 4.0, from), end: DVec3::new(4.0, 4.0, to), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 });
+        let tongue = |from: f64, to: f64, half: f64| bim_core::reinforcement::Tongue { from, to, lo: -half, hi: half, cut: from };
+        let made = |shape: &Shape, tongues: &[bim_core::reinforcement::Tongue]| {
+            let f = standing_as_made(shape, frame(shape).unwrap(), tongues);
+            [f.lo.y, f.hi.y, f.sizes[1], f.volume / 0.16].map(|v| (v * 1000.0).round() as i64)
+        };
+        let up = shape(1.0, 4.0);
+        assert_eq!(made(&up, &[]), [1000, 4000, 3000, 3000]);
+        assert_eq!(made(&up, &[tongue(3.0, 3.04, 0.2)]), [1000, 4040, 3040, 3040], "up to what it carries");
+        assert_eq!(made(&up, &[tongue(2.9, 3.0, 0.0), tongue(0.0, 0.05, 0.0)]), [1050, 3900, 2850, 2850], "cut off at both ends");
+        assert_eq!(made(&shape(4.0, 1.0), &[tongue(-0.04, 0.0, 0.2)]), [1000, 4040, 3040, 3040], "drawn from the top down");
     }
 
     #[test]

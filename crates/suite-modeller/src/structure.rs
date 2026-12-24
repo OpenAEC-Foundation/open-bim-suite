@@ -656,6 +656,27 @@ pub impl crate::app::App {
         if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words }
     }
 
+    /// The pile cap schedule, made again from the model: a row for the equal caps under their mark.
+    /// A click on a row selects them. It comes with the first cap that has its basket and stays,
+    /// empty, when the last one goes.
+    fn list_caps(&mut self) {
+        let l = crate::app::widgets::standalone_language();
+        let alone = self.models.len() <= 1;
+        let (zero, basis) = (self.document.reference_height(), self.document.level_basis());
+        let rows: Vec<_> = tables::cap_rows(&self.modeller.model, |v| bim_core::nap::level_label(v, zero, basis), l)
+            .into_iter()
+            .map(|(cells, elements)| crate::model::ScheduleRow { cells: cells.into_iter().map(Some).collect(), elements: if alone { elements } else { Vec::new() }, ..Default::default() })
+            .collect();
+        let name = l.text("Poerenstaat", "Pile cap schedule").to_string();
+        let named = std::mem::replace(&mut self.modeller.cap_schedule, name.clone());
+        let schedule = crate::model::Schedule { name: name.clone(), title: name, columns: tables::cap_columns(l).map(str::to_string).to_vec(), rows, computed: true };
+        match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {
+            Some(listed) => *listed = schedule,
+            None if !schedule.rows.is_empty() => self.schedules.push(schedule),
+            None => self.modeller.cap_schedule = named,
+        }
+    }
+
     /// The bolt schedule, made again from the model: a row for the equal bolts of all its
     /// connections, with their nuts, washers and weight. A click on a row selects the connections
     /// they are in. It comes with the first bolt and stays, empty, when the last one goes.

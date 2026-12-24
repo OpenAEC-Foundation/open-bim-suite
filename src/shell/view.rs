@@ -25,7 +25,7 @@ impl Studio {
         let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
-        let selected = self.app.selection.len() + self.app.structural.selected.len();
+        let selected = self.app.sel.len() + self.app.structural.selected.len();
         if selected > 0 {
             left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
         }

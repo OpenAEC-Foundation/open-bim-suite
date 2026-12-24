@@ -1448,6 +1448,12 @@ impl App {
             at.dedup_by(|a, b| (*a - *b).abs() < 0.001);
             if at.len() <= 2 { Vec::new() } else { at }
         };
+        // the grid of a building in an arc: the sides of a box about it say nothing
+        let fan = if self.document.plan(view).is_some() { crate::app::common::grids::fanned_dimensions(grids) } else { Vec::new() };
+        if !fan.is_empty() && along_u.len() < 2 && along_v.len() < 2 {
+            let piles = self.pile_rows(view, grids);
+            return self.add_dimension_rows(view, fan.into_iter().chain(piles).collect());
+        }
         let (below, left) = (chain(along_u, lo[0], hi[0]), chain(along_v, lo[1], hi[1]));
         let mut rows = Vec::new();
         if !below.is_empty() {
@@ -1463,7 +1469,7 @@ impl App {
         let mut rows: Vec<GridRow> = rows.into_iter().map(|r| (r, crate::document::DIMENSION_OFFSET)).collect();
         // the distances between grid lines that fan out or run about one centre
         if self.document.plan(view).is_some() {
-            rows.extend(crate::app::common::grids::fanned_dimensions(grids));
+            rows.extend(fan);
             rows.extend(self.pile_rows(view, grids));
         }
         self.add_dimension_rows(view, rows)
@@ -1482,8 +1488,8 @@ impl App {
         crate::app::drawings::pile_dimensions::pile_dimensions(&piles, grids, plan.scale)
     }
 
-    /// The dimensions of a detail, a section cropped so far that no two grid lines and no two
-    /// levels stand in it: below the sides of the elements cut whole in it and the grid line; on
+    /// The dimensions of a detail, a section made one or cropped so far that no two grid lines and
+    /// no two levels stand in it: below the sides of the elements cut whole in it and the grid line; on
     /// the left the undersides and tops of those and of the ones that run on to the left, with
     /// the level; on the right those of the ones that run on to the right. None for another view.
     fn detail_dimensions(&self, view: &str) -> Option<Vec<GridRow>> {
@@ -1498,7 +1504,7 @@ impl App {
         let (along, _) = s.axes();
         let mut us: Vec<f64> = model.project.grids.iter().flat_map(|g| crate::app::common::grids::grid_crossings(s, along, g)).filter(|u| (lo[0]..=hi[0]).contains(u)).collect();
         let mut vs: Vec<f64> = self.document.levels().iter().map(|l| l.elevation).filter(|v| (lo[1]..=hi[1]).contains(v)).collect();
-        if us.len() > 1 || vs.len() > 1 {
+        if (us.len() > 1 || vs.len() > 1) && s.drawing.as_deref() != Some("structural-detail") {
             return None;
         }
         // how far each element cut reaches
@@ -1610,8 +1616,16 @@ impl App {
             } else if self.document.add_dimension_chain(view, &points) {
                 self.anchor_last_dimension(view);
                 let last = self.document.view_marks(view).map_or(0, |(dims, _)| dims.len() - 1);
-                if let Some(d) = self.document.dimension_mut(view, last).filter(|d| d.paper_offset() != offset) {
-                    d.set_paper_offset(offset);
+                let scale = self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+                let style = self.document.view_marks(view).and_then(|(dims, _)| dims.get(last)).map(|d| self.document.dimension_style(d.style).clone());
+                if let Some(d) = self.document.dimension_mut(view, last) {
+                    if d.paper_offset() != offset {
+                        d.set_paper_offset(offset);
+                    }
+                    // figures that do not fit between their marks stand beside them
+                    if let Some(style) = style {
+                        d.spread_figures(&style, scale);
+                    }
                 }
                 added += 1;
             }

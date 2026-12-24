@@ -535,9 +535,10 @@ pub impl App {
             let left = self.view_datums(&s.path).into_iter().filter_map(|d| Some((if d.a[0] <= d.b[0] { d.a } else { d.b }, bim_core::nap::level_label(d.level?, heights.0, heights.1)))).collect();
             (s.path.clone(), left)
         }).collect();
+        let elevations: Vec<f64> = self.document.levels().iter().map(|l| l.elevation).collect();
         self.document.set_section_marks(|s| {
             if structural(s) {
-                let mut tags = super::structure::section_tags::section_tags(model, s, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                let mut tags = super::structure::section_tags::section_tags(model, s, &elevations, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
                     s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
                 }), |id| library.system_name(id, lang));
                 let paper = s.scale * NOTE_HEIGHT;
