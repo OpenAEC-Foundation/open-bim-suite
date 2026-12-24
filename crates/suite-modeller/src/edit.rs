@@ -126,6 +126,9 @@ pub fn with_points(shape: &Shape, points: &[DVec3]) -> Shape {
 
 /// Clicks within this of a point (logical pixels) take it.
 const HANDLE_PIXELS: f32 = 9.0;
+/// A pressed grip stays where it is until the cursor has gone this far (pixels): a click is
+/// rarely free of a pixel of movement, and that is a decimetre of a whole plan.
+const DRAG_PIXELS: f32 = 4.0;
 /// Moves off every snap are rounded to this (metres).
 const ROUND: f64 = 0.01;
 
@@ -714,6 +717,8 @@ pub struct EditOverlay {
 pub struct EditState {
     dragging: bool,
     drag_offset: iced::Vector,
+    /// Where a grip was pressed, until the cursor has gone [`DRAG_PIXELS`] from there.
+    pressed: Option<Point>,
     /// An empty-space drag stays local to the canvas until the mouse is released.
     mesh_box: Option<(Point, Point, bool)>,
     hover: Option<usize>,
@@ -785,6 +790,12 @@ impl canvas::Program<Message> for EditOverlay {
                         }
                         state.mesh_box = None;
                     }
+                    if let Some(from) = state.pressed {
+                        if from.distance(at?) < DRAG_PIXELS {
+                            return Some(canvas::Action::capture());
+                        }
+                        state.pressed = None;
+                    }
                     let at = at? + state.drag_offset;
                     return Some(canvas::Action::publish(Message::from(EditEvent::Drag { x: at.x, y: at.y, width: bounds.width, height: bounds.height })).and_capture());
                 }
@@ -797,6 +808,7 @@ impl canvas::Program<Message> for EditOverlay {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
                 state.drag_offset = iced::Vector::ZERO;
+                state.pressed = None;
                 state.mesh_box = None;
                 let Some(index) = self.handle_at(bounds.size(), at) else {
                     if let Some((_, _, moving)) = &self.mesh {
@@ -819,6 +831,7 @@ impl canvas::Program<Message> for EditOverlay {
                     state.drag_offset = centre - at;
                 }
                 state.dragging = true;
+                state.pressed = Some(at);
                 Some(canvas::Action::publish(Message::from(EditEvent::Press { index, add: state.ctrl })).and_capture())
             }
             iced::Event::Window(iced::window::Event::Unfocused) => {
@@ -1019,6 +1032,33 @@ mod tests {
     use bim_core::{LinearDef, PointDef, ProfileDef, SystemDef};
     use glam::DVec2;
 
+
+    /// A click is rarely free of a pixel of movement, and a pixel of a whole plan is a decimetre.
+    #[test]
+    fn a_click_on_a_grip_moves_nothing_until_the_mouse_is_really_dragged() {
+        use canvas::Program;
+        let overlay = EditOverlay {
+            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(), mesh: None, selected_sketch_line: None,
+            picked: vec![false], points: vec![Vec3::new(0.0, 0.0, 0.5)], closed: false, lines: None,
+            view_proj: Mat4::IDENTITY, ink: Color::BLACK, fill: Color::WHITE,
+        };
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(200.0, 200.0));
+        let mut state = EditState::default();
+        // the grip stands in the middle; the events come at (x, y)
+        let mut send = |event: mouse::Event, x: f32, y: f32| {
+            let action = overlay.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(Point::new(x, y)))?;
+            action.into_inner().0
+        };
+        let moved = |x, y| mouse::Event::CursorMoved { position: Point::new(x, y) };
+        let left = mouse::Button::Left;
+        assert!(send(mouse::Event::ButtonPressed(left), 105.0, 100.0).is_some(), "the grip is taken");
+        assert!(send(moved(106.0, 101.0), 106.0, 101.0).is_none(), "the shake of a click is no drag");
+        assert!(send(mouse::Event::ButtonReleased(left), 106.0, 101.0).is_some(), "and is let go");
+        // a real drag follows the cursor, also when it comes back near where it began
+        assert!(send(mouse::Event::ButtonPressed(left), 105.0, 100.0).is_some());
+        assert!(send(moved(120.0, 100.0), 120.0, 100.0).is_some(), "a drag moves it");
+        assert!(send(moved(106.0, 100.0), 106.0, 100.0).is_some(), "a small one too, once it is under way");
+    }
 
     #[test]
     fn a_system_whose_start_moves_keeps_its_openings_where_they_stand() {
