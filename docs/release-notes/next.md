@@ -17,6 +17,8 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
   repeats along a line; splines and filled areas; dependent views and a camera on a plan; labels on
   sections with a frame of their own; looks and level of detail per class and per view; surface
   hatches in elevations; drawing sets for sections.
+- **Sheets**: a selection box, and Ctrl or Shift, pick several views, titles, texts and dimensions, which
+  move and go as one. What is picked is blue.
 - **Schedules** of one's own, with conditions, on a sheet and in Excel. Adding and removing views and
   schedules can be undone.
 - **Building services**: bends, tees, reducers and offsets as the type of the run says, sizes from
@@ -29,7 +31,7 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
   and floors are worked out.
 - Turning, moving and zooming in 3D draw only what shows: bars in closed concrete and what lies
   behind something else are left out. A building with all its reinforcement turns some six times as
-  fast.
+  fast. A model that is cut draws only what the cut leaves.
 
 ## Library
 
