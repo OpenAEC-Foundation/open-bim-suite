@@ -1,6 +1,7 @@
 //! The dimensions the rules of a drawing set give a floor plan: across a wall, along it, over its
 //! openings, and from an element to the nearest grids. And what they give a section: how thick
-//! its floors are, how high its walls stand, and level marks beside it.
+//! its floors are, how high its walls stand and the openings in them, how far an element is from the
+//! grid lines, and level marks beside it.
 //!
 //! Every point holds on to its element or its grid line, as a point clicked by hand does, so the
 //! dimension follows them. Applied again, a dimension is made anew where its element changed, one
@@ -142,6 +143,25 @@ fn to_grids(id: u64, shape: &Shape, grids: &[GridDef], chain: bool) -> Vec<Vec<H
     out
 }
 
+/// Where the openings of a wall are seen in the upright section `plane` that looks `ahead`, each
+/// height once: (how far along the section, the sill, the head). A wall that runs across the
+/// section shows the opening the section goes through.
+fn openings_seen(shape: &Shape, plane: crate::dim_refs::Plane, from: DVec2, ahead: DVec2) -> Vec<(f64, f64, f64)> {
+    let (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, openings, .. }), Some((a, _, u))) = (shape, run(shape)) else { return Vec::new() };
+    let station = |t: f64| plane.project((a + u * t).extend(0.0)).x;
+    let into = u.dot(ahead);
+    let mut seen: Vec<(f64, f64, f64)> = Vec::new();
+    for o in openings {
+        let middle = o.along + o.width / 2.0;
+        let t = if into.abs() < 0.5 { middle } else { (from - a).dot(ahead) / into };
+        let (sill, head) = (base + o.sill, base + o.sill + o.height);
+        if (o.along..=o.along + o.width).contains(&t) && !seen.iter().any(|(_, s, h)| (s - sill).abs() < SAME && (h - head).abs() < SAME) {
+            seen.push((station(t), sill, head));
+        }
+    }
+    seen
+}
+
 #[easy_ext::ext(RuleDimensionsExt)]
 pub impl App {
     /// Gives floor plan `view` the dimensions the rules of `set` ask for: (how many were added,
@@ -261,6 +281,9 @@ pub impl App {
         let edges = shown.iter().fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s.3), b.max(s.4)));
         let (mut marks, mut dims): (Vec<(String, u64, usize)>, Vec<(String, u64, usize)>) = (Vec::new(), Vec::new());
         let (mut added, mut columns) = (0, 0);
+        // the grid lines that stand in it: which, and where
+        let mut lines: Vec<(usize, f64)> = self.modeller.model.grids().iter().enumerate().filter_map(|(k, g)| Some((k, self.grid_across(plane, g)?))).collect();
+        lines.sort_by(|a, b| a.1.total_cmp(&b.1));
         let hold = |shape: &Shape, id: u64, u: f64, z: f64| crate::dim_refs::hold_height(plane, id, shape, u, z);
         for rule in set.rules.iter().filter(|r| !r.off) {
             let taken: Vec<_> = shown.iter().filter(|s| rule.filter.takes(&s.1)).collect();
@@ -319,7 +342,54 @@ pub impl App {
                         columns += 1;
                     }
                 }
-                Gives::Dimension { .. } | Gives::Label { .. } => {}
+                Gives::Dimension { measure: Measure::Openings, chain } => {
+                    // from sill to head, over the whole wall with a chain
+                    for (id, _, shape, left, right, ..) in taken {
+                        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, .. }) = shape else { continue };
+                        let seen = openings_seen(shape, plane, from, ahead).into_iter().filter(|(u, ..)| (*left..=*right).contains(u));
+                        for (place, (u, sill, head)) in seen.enumerate() {
+                            let mut heights = if chain { vec![*base, sill, head, base + height] } else { vec![sill, head] };
+                            heights.sort_by(f64::total_cmp);
+                            heights.dedup_by(|a, b| (*a - *b).abs() < SAME);
+                            let points: Vec<Held> = heights.into_iter().map(|z| hold(shape, *id, u, z)).collect();
+                            added += usize::from(self.document.place_rule_dimension(view, (&rule.key, *id, place), &points, 0.0));
+                            dims.push((rule.key.clone(), *id, place));
+                        }
+                    }
+                }
+                Gives::Dimension { measure: Measure::Grids, chain } => {
+                    // under the element, to the grid lines beside it; elements over each other give one
+                    let mut done: Vec<f64> = Vec::new();
+                    for (id, _, shape, ..) in taken {
+                        let flat = matches!(shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }));
+                        // (what runs along the section has no place of its own between the lines)
+                        if flat || run(shape).is_some_and(|(_, _, way)| way.dot(along).abs() > 0.5) {
+                            continue;
+                        }
+                        let Some((lo, hi)) = crate::dim_refs::box_in(shape, plane) else { continue };
+                        let u = (lo.x + hi.x) / 2.0;
+                        if lines.iter().any(|(_, at)| (at - u).abs() < SAME) || done.iter().any(|at| (at - u).abs() < SAME) {
+                            continue;
+                        }
+                        let foot = |(k, at): (usize, f64)| -> Held { ([at, lo.y], Some(Anchor { element: k as u64, point: 0, offset: [0.0, lo.y], lost: false, side: 0, grid: true })) };
+                        let before = lines.iter().rev().find(|(_, at)| *at < u).copied();
+                        let after = lines.iter().find(|(_, at)| *at > u).copied();
+                        let own = hold(shape, *id, u, lo.y);
+                        let mut points = match (before, after) {
+                            (Some(b), Some(a)) if chain => vec![foot(b), own, foot(a)],
+                            (Some(b), Some(a)) if u - b.1 <= a.1 - u => vec![foot(b), own],
+                            (_, Some(a)) => vec![own, foot(a)],
+                            (Some(b), None) => vec![foot(b), own],
+                            (None, None) => continue,
+                        };
+                        // (the other way round its line stands under it)
+                        points.reverse();
+                        done.push(u);
+                        added += usize::from(self.document.place_rule_dimension(view, (&rule.key, *id, 0), &points, FIRST));
+                        dims.push((rule.key.clone(), *id, 0));
+                    }
+                }
+                Gives::Label { .. } => {}
             }
         }
         (added, self.document.keep_rule_dimensions(view, &dims) + self.document.keep_rule_levels(view, &marks))

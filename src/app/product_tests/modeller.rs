@@ -13981,6 +13981,41 @@ pub mod labels {
     }
 
     #[test]
+    fn a_drawing_set_gives_a_section_the_heights_of_openings_and_the_places_between_the_grids() {
+        use bim_library::annotate::{Gives, Measure};
+        let mut app = modelling();
+        let mut wall = plain_wall((0.0, 0.0), (6.0, 0.0));
+        if let Shape::Planar(p) = &mut wall {
+            let window = |along: f64, sill: f64| bim_core::Opening { along, sill, width: 1.0, height: 1.5, framing: None };
+            p.openings = vec![window(1.0, 0.9), window(3.0, 0.9)];
+        }
+        let wall = app.add_element("Wall", None, wall).unwrap();
+        for x in [-1.0, 7.0] {
+            app.modeller.model.add_grid(glam::DVec2::new(x, -3.0), glam::DVec2::new(x, 3.0)).unwrap();
+        }
+        // a wall across the section, 2 m from the one line and 6 m from the other
+        let cross = app.add_element("Wall", None, plain_wall((1.0, -1.5), (1.0, -0.5))).unwrap();
+        let set = |chain: bool| {
+            let mut set = app.library.drawing_sets.iter().find(|s| s.key == "architectural-section-50").unwrap().clone();
+            let mut rule = set.rules[0].clone();
+            rule.filter = Default::default();
+            set.rules = [("heights", Measure::Openings), ("grids", Measure::Grids)].map(|(key, measure)| bim_library::annotate::Rule { key: key.into(), gives: Gives::Dimension { measure, chain }, ..rule.clone() }).to_vec();
+            set
+        };
+        let (each, whole) = (set(false), set(true));
+        // it looks at the wall from the south
+        let view = app.document.add_section("Section A", [-2.0, -2.0], [8.0, -2.0], 5.0).unwrap();
+        let made = |app: &App| app.document.section(&view).unwrap().dimensions.iter().map(|d| (d.rule().unwrap().element, d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(app.apply_section_rules(&view, &each).0, 2, "windows alike give one, what runs along the section no place: {:?}", made(&app));
+        assert_eq!(made(&app), [(wall.0, vec![1500.0]), (cross.0, vec![2000.0])]);
+        app.apply_section_rules(&view, &whole);
+        assert_eq!(made(&app), [(wall.0, vec![900.0, 1500.0, 600.0]), (cross.0, vec![6000.0, 2000.0])]);
+        // the line of the one stands under the wall
+        let d = &app.document.section(&view).unwrap().dimensions[1];
+        assert!(d.from[0] > d.to[0] && d.holds_on(), "{d:?}");
+    }
+
+    #[test]
     fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once_is_by_hand_after() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();

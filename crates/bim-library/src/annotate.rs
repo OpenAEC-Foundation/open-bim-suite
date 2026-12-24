@@ -550,6 +550,7 @@ pub fn starter() -> Vec<DrawingSet> {
                 rule("levels", "peilmaten", "level marks", "Höhenkoten", "cotes de niveau", filter(&["IfcSlab", "IfcRoof"], &[]), Gives::Level),
                 rule("slab-thickness", "vloerdikten", "floor thicknesses", "Deckendicken", "épaisseurs des planchers", filter(&["IfcSlab", "IfcRoof"], &[]), measured(Measure::Thickness, true)),
                 rule("storey-heights", "verdiepingshoogten", "storey heights", "Geschosshöhen", "hauteurs d'étage", filter(&["IfcWall"], &["21"]), measured(Measure::Length, true)),
+                rule("opening-heights", "hoogten van openingen", "heights of openings", "Höhen der Öffnungen", "hauteurs des ouvertures", filter(&["IfcWall"], &["21", "22"]), measured(Measure::Openings, true)),
             ],
         },
     ]
