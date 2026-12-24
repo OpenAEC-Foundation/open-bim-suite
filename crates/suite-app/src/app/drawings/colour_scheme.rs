@@ -28,11 +28,9 @@ impl App {
         }
         let legends = self.colour_legends(path);
         let Some(scheme) = Scheme::read(&plan.presentation) else {
-            for legend in legends {
-                self.document.set_scheme_result(&legend, Vec::new(), Vec::new());
-            }
-            if !plan.scheme_fills.is_empty() || !plan.scheme_notes.is_empty() {
-                self.document.set_scheme_result(path, Vec::new(), Vec::new());
+            let filled = !plan.scheme_fills.is_empty() || !plan.scheme_notes.is_empty();
+            for view in legends.iter().map(String::as_str).chain(filled.then_some(path)) {
+                self.document.set_scheme_result(view, Vec::new(), Vec::new());
             }
             return;
         };
