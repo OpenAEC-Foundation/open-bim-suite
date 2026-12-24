@@ -167,6 +167,7 @@ impl App {
                 (Field::Dashes, _) => l.text("Streepjes (mm)", "Dashes (mm)"),
                 (Field::Length, _) => l.text("Lengte (mm)", "Length (mm)"),
                 (Field::Colour, _) => l.text("Kleur", "Colour"),
+                (Field::Hatch, _) => l.text("Arcering", "Hatch"),
                 (Field::View, _) => l.text("Van weergave", "Of view"),
                 (Field::Layers(0), _) => l.text("Lagen horizontaal", "Layers horizontal"),
                 (Field::Layers(_), _) => l.text("Lagen verticaal", "Layers vertical"),
@@ -195,6 +196,14 @@ impl App {
                     let mut all = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
                     all.extend(sections.chain(plans).filter(|(path, _)| path.as_str() != view).map(|(path, name)| Choice { key: path.clone(), label: name.clone() }));
                     let chosen = all.iter().find(|c| c.key == now).or(all.first()).cloned();
+                    let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
+                    rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
+                }
+                Field::Hatch => {
+                    let lang = crate::app::kinds::library::explorer_tab::lang(l);
+                    let mut all = vec![Choice { key: String::new(), label: l.text("Geen: alleen de kleur", "None: the colour alone").to_string() }];
+                    all.extend(bim_library::hatch::catalogue().iter().map(|h| Choice { key: h.key.clone(), label: format!("{} ({})", h.name(lang), h.set.name()) }));
+                    let chosen = all.iter().find(|c| c.key == now).cloned();
                     let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
                     rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
                 }

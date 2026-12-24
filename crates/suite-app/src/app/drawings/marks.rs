@@ -180,6 +180,8 @@ pub enum DrawKind {
     /// About the first click: the second is the end of one axis, the third how far the other
     /// reaches.
     Ellipse,
+    /// A smooth curve through every click, until it is ended or closed.
+    Spline,
     /// A closed outline through every click, filled in.
     Region,
     /// A closed outline through every click that hides what the view draws within it.
@@ -189,7 +191,7 @@ pub enum DrawKind {
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 8] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Region, DrawKind::Mask];
+    pub const ALL: [DrawKind; 9] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
 
     /// The tools of the signs, in the order of their group.
     pub fn signs() -> impl Iterator<Item = DrawKind> {
@@ -212,6 +214,7 @@ impl DrawKind {
             DrawKind::Circle => l.text("Cirkel", "Circle"),
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
+            DrawKind::Spline => l.text("Spline", "Spline"),
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
@@ -227,6 +230,7 @@ impl DrawKind {
             DrawKind::Circle => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
+            DrawKind::Spline => "draw.spline",
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
             DrawKind::Sign(sign) => super::sign_tools::command(sign),
@@ -244,6 +248,7 @@ impl DrawKind {
             DrawKind::Ellipse => "draw.ellipse",
             // an outline, as the polyline and the rectangle are
             DrawKind::Region => "draw.polyline",
+            DrawKind::Spline => "sketch.spline",
             DrawKind::Mask => "draw.rectangle",
             DrawKind::Sign(sign) => super::sign_tools::icon(sign),
         }
@@ -261,6 +266,10 @@ impl DrawKind {
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
             DrawKind::Ellipse => l.text("Klik het middelpunt, het eind van de ene as en hoe ver de andere reikt.", "Click the centre, the end of one axis and how far the other reaches."),
+            DrawKind::Spline => l.text(
+                "Klik de punten waar de kromme door loopt. Enter of een klik op het laatste punt beëindigt hem, een klik op het eerste punt sluit hem.",
+                "Click the points the curve runs through. Enter or a click on the last point ends it, a click on the first point closes it.",
+            ),
             DrawKind::Region => l.text(
                 "Klik de hoeken van het gebied. Enter of een klik op het eerste punt sluit het; het wordt gevuld.",
                 "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.",
@@ -278,7 +287,7 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle => Some(2),
             DrawKind::Arc | DrawKind::Ellipse => Some(3),
-            DrawKind::Polyline | DrawKind::Region | DrawKind::Mask => None,
+            DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
         }
     }
@@ -293,6 +302,7 @@ impl DrawKind {
             DrawKind::Circle => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
+            DrawKind::Spline => Some(ShapeKind::Spline),
             DrawKind::Region => Some(ShapeKind::Region),
             DrawKind::Mask => Some(ShapeKind::Mask),
         }
@@ -305,6 +315,12 @@ impl DrawKind {
         match (self, points) {
             (_, [] | [_]) => Vec::new(),
             (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
+            (DrawKind::Spline, points) => {
+                // (clicked on its first point again: it runs on there as smooth)
+                let closed = points.len() > 3 && points[0] == points[points.len() - 1];
+                let through: Vec<glam::DVec2> = points[..points.len() - usize::from(closed)].iter().map(|q| glam::DVec2::from(*q)).collect();
+                chain(&bim_core::curve::through(&through, closed).into_iter().map(|q| q.to_array()).collect::<Vec<_>>())
+            }
             (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
@@ -361,7 +377,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
                 (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
@@ -852,6 +868,7 @@ impl App {
                             ShapeKind::Circle => DrawKind::Circle,
                             ShapeKind::Arc => DrawKind::Arc,
                             ShapeKind::Ellipse => DrawKind::Ellipse,
+                            ShapeKind::Spline => DrawKind::Spline,
                             ShapeKind::Region => DrawKind::Region,
                             ShapeKind::Mask => DrawKind::Mask,
                         };
@@ -2247,7 +2264,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area)));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area)));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {
@@ -2284,7 +2301,7 @@ impl ViewMarks {
         let reach = 2.0 * PICK;
         let own = self.own_lines.min(self.lines.len());
         // the view's own lines that are a round shape are no straight lines
-        let round = |k: usize| self.shapes.iter().find(|s| s.run().contains(&k)).filter(|s| matches!(s.kind, crate::document::ShapeKind::Circle | crate::document::ShapeKind::Arc | crate::document::ShapeKind::Ellipse));
+        let round = |k: usize| self.shapes.iter().find(|s| s.run().contains(&k)).filter(|s| matches!(s.kind, crate::document::ShapeKind::Circle | crate::document::ShapeKind::Arc | crate::document::ShapeKind::Ellipse | crate::document::ShapeKind::Spline));
         let straight: Vec<[[f64; 2]; 2]> = (0..own).filter(|k| round(*k).is_none()).map(|k| self.lines[k]).collect();
         let away = |q: [f64; 2]| self.px(screen, q).map(|c| c.distance(pointer));
         let on_line = |g: &[[f64; 2]; 2]| self.px(screen, g[0]).zip(self.px(screen, g[1])).map(|(a, b)| near(a, b, pointer));
@@ -2325,6 +2342,9 @@ impl ViewMarks {
         for shape in self.shapes.iter().filter(|s| s.run().end <= own) {
             use crate::document::ShapeKind as K;
             let lines = &self.lines[shape.run()];
+            if shape.kind == K::Spline {
+                points.extend(lines.first().map(|g| (g[0], Osnap::End)).into_iter().chain(lines.last().map(|g| (g[1], Osnap::End))));
+            }
             let Some(centre) = (match shape.kind {
                 K::Circle | K::Ellipse => Some(mean(lines.iter().map(|g| g[0]))),
                 K::Arc => lines.first().zip(lines.get(lines.len() / 2)).zip(lines.last()).and_then(|((a, m), b)| circumcentre(a[0], m[0], b[1])),
@@ -2912,22 +2932,7 @@ impl canvas::Program<Message> for ViewMarks {
         let mut frame = Frame::new(renderer, bounds.size());
         // the regions and masks drawn on the view, under all its marks: a mask in the colour of
         // what the view stands on, so what lies under it no longer shows; a region in its ink
-        for shape in self.shapes.iter().filter(|s| s.kind.fills()) {
-            let Some(lines) = self.lines.get(shape.run()) else { continue };
-            let on: Vec<Point> = lines.iter().filter_map(|line| self.px(&screen, line[0])).collect();
-            if on.len() < 3 || on.len() != lines.len() {
-                continue;
-            }
-            let outline = Path::new(|path| {
-                path.move_to(on[0]);
-                for q in &on[1..] {
-                    path.line_to(*q);
-                }
-                path.close();
-            });
-            let color = if shape.kind == crate::document::ShapeKind::Mask { if self.on_paper { Color::WHITE } else { p.viewport } } else { Color { a: 0.32, ..ink } };
-            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
-        }
+        draw_shape_fills(&mut frame, &self.lines, &self.shapes, ink, if self.on_paper { Color::WHITE } else { p.viewport }, &|q| self.px(&screen, q));
         // the sections drawn on the plan: with the section tool, or over the model (as on a sheet
         // the view shows the marks it has itself)
         for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
@@ -3360,6 +3365,27 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     });
 }
 
+/// The regions and the masks drawn on a view: a region in a shade of the ink, a mask in the
+/// colour `behind`.
+pub(crate) fn draw_shape_fills(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], ink: Color, behind: Color, to: &dyn Fn([f64; 2]) -> Option<Point>) {
+    for shape in shapes.iter().filter(|s| s.kind.fills()) {
+        let Some(lines) = lines.get(shape.run()) else { continue };
+        let on: Vec<Point> = lines.iter().filter_map(|line| to(line[0])).collect();
+        if on.len() < 3 || on.len() != lines.len() {
+            continue;
+        }
+        let outline = Path::new(|path| {
+            path.move_to(on[0]);
+            for q in &on[1..] {
+                path.line_to(*q);
+            }
+            path.close();
+        });
+        let color = if shape.kind == crate::document::ShapeKind::Mask { behind } else { Color { a: 0.32, ..ink } };
+        frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+    }
+}
+
 /// What the signs of a view draw, in their order: nothing of the view shows within a mask of
 /// theirs but the `paper`. Black is the ink of the drawing.
 pub(crate) fn draw_art(frame: &mut Frame, ops: &[crate::signs::Op], ink: Color, paper: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
@@ -3717,6 +3743,14 @@ mod tests {
         let open = DrawKind::Polyline.shape_lines(&[[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]]);
         assert_eq!(open, vec![[[0.0, 0.0], [2.0, 0.0]], [[2.0, 0.0], [2.0, 1.0]]]);
         assert_eq!(DrawKind::Polyline.clicks(), None);
+        // a spline runs through every point clicked, and smoothly on where it is closed
+        let clicked = [[0.0, 0.0], [2.0, 1.0], [4.0, 0.0], [2.0, -3.0]];
+        let open = DrawKind::Spline.shape_lines(&clicked);
+        assert!(clicked.iter().all(|q| open.iter().any(|g| g[0] == *q || g[1] == *q)) && open.len() >= 24, "{}", open.len());
+        assert!(open.windows(2).all(|w| w[0][1] == w[1][0]));
+        let closed = DrawKind::Spline.shape_lines(&[clicked[0], clicked[1], clicked[2], clicked[3], clicked[0]]);
+        assert_eq!((closed[0][0], closed[closed.len() - 1][1]), (clicked[0], clicked[0]));
+        assert!(closed.len() > open.len());
         // an arc from (1, 0) through (0, 1) to (-1, 0): half the unit circle, over the top
         let arc = DrawKind::Arc.shape_lines(&[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]);
         assert!(arc.len() >= 2 && joined(&arc), "{} chords", arc.len());

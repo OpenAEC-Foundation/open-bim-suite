@@ -19,6 +19,8 @@ pub enum Field {
     /// How long its line is, in millimetres of paper.
     Length,
     Colour,
+    /// The hatch of the catalogue an area is drawn with, by its key.
+    Hatch,
     /// The view it is of, by its path.
     View,
     /// How many nets lie one way (0) and the other (1).
@@ -217,7 +219,7 @@ pub fn fields(sign: &Value) -> Vec<Field> {
         Some("line") => vec![Width, Dashes, Colour],
         Some("dots") if placing => vec![Step, Size, Colour, Switch(self::Switch::Hollow)],
         Some("dots") => vec![Size, Colour, Switch(self::Switch::Hollow)],
-        Some("area") => vec![Colour],
+        Some("area") => vec![Hatch, Colour],
         _ => Vec::new(),
     }
 }
@@ -244,6 +246,7 @@ fn key(field: Field) -> &'static str {
         Field::Dashes => "dashes",
         Field::Length => "length",
         Field::Colour => "color",
+        Field::Hatch => "hatch",
         Field::View => "view",
         Field::Layers(_) => "layers",
         Field::Step => "step",
@@ -265,7 +268,7 @@ pub fn typed(sign: &Value, field: Field) -> String {
     match field {
         Field::Text(k) if sign["kind"] == "leader" => v.as_str().and_then(|t| t.lines().nth(k)).unwrap_or_default().to_string(),
         Field::Text(k) => v[k].as_str().or(v.as_str()).unwrap_or_default().to_string(),
-        Field::Name | Field::View => v.as_str().unwrap_or_default().to_string(),
+        Field::Name | Field::View | Field::Hatch => v.as_str().unwrap_or_default().to_string(),
         Field::Layers(k) => v[k].as_u64().unwrap_or(1).to_string(),
         Field::HeadWidth => ((number(v, default_of(sign, field)) * 2000.0).round() / 1000.0).to_string(),
         Field::NameRight | Field::NameUp => number(&v[usize::from(field == Field::NameUp)], 0.0).to_string(),
@@ -318,6 +321,15 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
         // (empty: it says the name of its view, or its height, by itself)
         Field::Text(_) | Field::Name | Field::View if text.trim().is_empty() => Value::Null,
         Field::View => text.into(),
+        Field::Hatch if text.is_empty() => Value::Null,
+        // (it brings the colour behind its lines)
+        Field::Hatch => {
+            let hatch = bim_library::hatch::hatch(text)?;
+            let mut out = sign.clone();
+            out["hatch"] = text.into();
+            out["color"] = serde_json::json!(hatch.fill.unwrap_or([255; 3]));
+            return Some(out);
+        }
         Field::Layers(k) => {
             let mut both = [0, 1].map(|k| sign["layers"][k].as_u64().unwrap_or(1));
             *both.get_mut(k)? = text.trim().parse().ok().filter(|n| (1..=4).contains(n))?;
@@ -432,6 +444,22 @@ mod tests {
         let dashed = retyped(&line, Field::Dashes, "8 4").unwrap();
         assert_eq!((typed(&dashed, Field::Dashes).as_str(), dashed["dashes"].as_array().unwrap().len()), ("8 4", 2));
         assert!(retyped(&dashed, Field::Dashes, " ").unwrap()["dashes"].is_null());
+    }
+
+    #[test]
+    fn an_area_is_drawn_with_a_hatch_of_the_catalogue_within_its_outline() {
+        let doc = Document::default();
+        let area = json!({"kind": "area", "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]], "color": [10, 20, 30]});
+        let lines = |sign: &Value, scale: f64| one(&doc, sign, scale).into_iter().filter_map(|op| if let Op::Line(a, b, ..) = op { Some([a, b]) } else { None }).collect::<Vec<_>>();
+        assert!(lines(&area, 50.0).is_empty());
+        let with_lines = bim_library::hatch::catalogue().iter().find(|h| !h.rows().0.is_empty()).expect("a hatch of lines");
+        let hatched = retyped(&area, Field::Hatch, &with_lines.key).unwrap();
+        assert_eq!((typed(&hatched, Field::Hatch), &hatched["color"]), (with_lines.key.clone(), &json!(with_lines.fill.unwrap_or([255; 3]))));
+        let drawn = lines(&hatched, 50.0);
+        assert!(!drawn.is_empty() && drawn.iter().flatten().all(|p| (-1e-3..=4.001).contains(&p[0]) && (-1e-3..=2.001).contains(&p[1])));
+        // on a small drawing its rows do not run into each other
+        assert!(lines(&hatched, 1000.0).len() < drawn.len());
+        assert!(retyped(&hatched, Field::Hatch, "").unwrap().get("hatch").is_none() && retyped(&area, Field::Hatch, "none such").is_none());
     }
 
     #[test]

@@ -1861,6 +1861,7 @@ impl canvas::Program<Message> for PaperDrawing {
                     }
                 }
             }
+            crate::app::marks::draw_shape_fills(&mut frame, &placed.lines, &placed.shapes, ink, paper, &|q| Some(fit.point(self.to_paper(i, q))));
             crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             crate::app::marks::draw_art(&mut frame, &placed.art, ink, paper, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             for (k, d) in placed.dimensions.iter().enumerate() {

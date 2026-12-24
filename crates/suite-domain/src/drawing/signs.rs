@@ -640,8 +640,26 @@ fn sign_of(d: &mut Draw, s: &Value) {
         Some("leader") => leader(d, s),
         Some("line") => stretch(d, s),
         Some("dots") => dots(d, s),
-        Some("area") => d.area(&points(&s["points"]), colour(&s["color"]).unwrap_or(BLACK)),
+        Some("area") => hatched(d, s),
         _ => {}
+    }
+}
+
+/// The rows of a hatch stand at least this far apart on paper (millimetres): closer ones are left
+/// out.
+const CLOSEST: f64 = 0.5;
+
+/// A filled area, with the lines of the hatch of the catalogue it names over its colour.
+fn hatched(d: &mut Draw, s: &Value) {
+    let round = points(&s["points"]);
+    d.area(&round, colour(&s["color"]).unwrap_or(BLACK));
+    let Some(hatch) = s["hatch"].as_str().and_then(bim_library::hatch::hatch).filter(|_| round.len() > 2) else { return };
+    let pattern = crate::hatching::Pattern::from(hatch);
+    let loops = [round.iter().map(|p| p.to_array().map(|v| v as f32)).collect::<Vec<_>>()];
+    let (rows, apart) = crate::hatching::rows(&loops, &pattern, d.mm * 1000.0);
+    let every = (CLOSEST * d.mm / f64::from(apart).max(1e-9)).ceil().clamp(1.0, 1e6) as i32;
+    for (_, [a, b]) in rows.into_iter().filter(|(row, _)| row % every == 0) {
+        d.line(DVec2::from(a.map(f64::from)), DVec2::from(b.map(f64::from)), 0.13, pattern.line);
     }
 }
 

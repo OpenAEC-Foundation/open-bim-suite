@@ -20,6 +20,7 @@ pub mod boolean;
 pub mod cast_in;
 pub mod recess;
 pub mod void;
+pub mod curve;
 pub mod datum;
 mod delta;
 pub mod element;

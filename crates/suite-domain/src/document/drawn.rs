@@ -228,10 +228,10 @@ impl Document {
     /// Cuts line `index` drawn on a view in two at the point of it nearest `at`: it ends there,
     /// and a new line right after it goes on to its end, of its line type and in its shape (a
     /// rectangle so cut is a polyline). Gives the place of the new line; none when there is no
-    /// such line, the point is at an end of it, or it is a chord of a circle, an arc or an ellipse.
+    /// such line, the point is at an end of it, or it is a chord of a round shape.
     pub fn split_view_line(&mut self, view: &str, index: usize, at: [f64; 2]) -> Option<usize> {
         let (run, kind) = self.shape_of(view, index);
-        if matches!(kind, Some(ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse)) {
+        if matches!(kind, Some(ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse | ShapeKind::Spline)) {
             return None;
         }
         let [a, b] = *self.view_lines(view).get(index)?;
