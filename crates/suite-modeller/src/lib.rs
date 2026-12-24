@@ -1272,12 +1272,15 @@ pub impl App {
         let mut used: std::collections::HashSet<_> = self.modeller.model.iter()
             .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind.is_fitting()))
             .map(|e| e.name.clone()).collect();
-        let mut numbers = [0usize; bim_library::meeting::Meeting::FITTINGS.len()];
+        // (the last is of the crosses: a tee with a branch more)
+        let mut numbers = [0usize; bim_library::meeting::Meeting::FITTINGS.len() + 1];
         for id in added {
             let Some(mut e) = self.modeller.model.get(id).cloned() else { continue };
             let Shape::Connection(c) = &e.shape else { continue };
             let Some((own, meeting)) = c.kind.meeting().and_then(|m| bim_library::meeting::Meeting::FITTINGS.iter().position(|f| *f == m).map(|i| (i, m))) else { continue };
-            let word = Some(self.modeller.fitting_words[own]).filter(|w| !w.is_empty()).unwrap_or(meeting.english());
+            let cross = meeting == bim_library::meeting::Meeting::Tee && !c.others.is_empty();
+            let (own, word, english) = if cross { (numbers.len() - 1, self.modeller.cross_word, "Cross") } else { (own, self.modeller.fitting_words[own], meeting.english()) };
+            let word = Some(word).filter(|w| !w.is_empty()).unwrap_or(english);
             loop {
                 numbers[own] += 1;
                 e.name = format!("{word} {}", numbers[own]);

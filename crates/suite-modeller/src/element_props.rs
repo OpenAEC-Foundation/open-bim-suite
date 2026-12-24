@@ -2323,7 +2323,7 @@ pub impl App {
                     let role=base.service_role();
                     let tee = ConnectionKind::Tee(bim_core::join::Tee::of(role));
                     let tee = self.fitting_of_type(&ConnectionDef { kind: tee, ..c.clone() }).unwrap_or(tee);
-                    let mut options=row![choice(l.text("T-stuk","Tee"), tee)].spacing(4);
+                    let mut options=row![choice(if c.others.is_empty() { l.text("T-stuk","Tee") } else { l.text("Kruisstuk","Cross") }, tee)].spacing(4);
                     if c.others.is_empty() {
                         // a bend as the type of the runs has it
                         let bend = ConnectionKind::Bend(bim_core::join::Bend::of(role));

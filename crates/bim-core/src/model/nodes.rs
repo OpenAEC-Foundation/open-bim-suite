@@ -193,6 +193,48 @@ impl Model {
         Ok(id)
     }
 
+    /// Makes tee `id` one fitting with the tee that stands on the same place of its main run: two
+    /// branches on either side are a cross. The id of what is left, the older of the two; none when
+    /// no other stands there, or the two do not go together.
+    pub(super) fn cross_with(&mut self, id: ElementId) -> Option<ElementId> {
+        let Shape::Connection(c) = &self.get(id)?.shape else { return None };
+        if !matches!(c.kind, ConnectionKind::Tee(_)) {
+            return None;
+        }
+        let (main, branch, at) = (c.primary, c.secondary, self.movable_node(id)?);
+        let (members, kind, name) = self.connections_of(main).find_map(|e| {
+            let Shape::Connection(o) = &e.shape else { return None };
+            let same = e.id != id && o.primary == main && matches!(o.kind, ConnectionKind::Tee(_)) && self.movable_node(e.id)?.distance(at) < TOUCH;
+            same.then(|| (o.members().chain([branch]).collect::<Vec<_>>(), o.kind, e.name.clone()))
+        })?;
+        self.connect_node(&members, kind, &name).ok()
+    }
+
+    /// Fitting `id` of three runs or more without the branch that is gone, or that no longer
+    /// comes to it; none when it is no such fitting, or nothing of it is left.
+    pub(super) fn without_branch(&self, id: ElementId) -> Option<Element> {
+        let element = self.get(id)?;
+        let Shape::Connection(c) = &element.shape else { return None };
+        if c.others.is_empty() || !c.kind.is_fitting() {
+            return None;
+        }
+        let made = |members: &[ElementId]| -> Option<ConnectionDef> {
+            let of = ConnectionDef::of(c.kind, members).filter(|of| of.primary == c.primary)?;
+            let rest = ConnectionDef { secondary: of.secondary, others: of.others, ..c.clone() };
+            self.check_connection(&rest).is_ok().then_some(rest)
+        };
+        let left: Vec<ElementId> = c.members().filter(|m| self.elements.contains_key(m)).collect();
+        let gone = left.len() < 1 + 1 + c.others.len();
+        let rest = made(&left).filter(|_| gone).or_else(|| {
+            (1..left.len()).find_map(|k| {
+                let mut fewer = left.clone();
+                fewer.remove(k);
+                made(&fewer)
+            })
+        })?;
+        Some(Element { shape: Shape::Connection(rest), ..element.clone() })
+    }
+
     /// The handle, G and Move all address the same node in project space.
     pub fn movable_node(&self, id: ElementId) -> Option<DVec3> {
         let Shape::Connection(c) = &self.get(id)?.shape else {

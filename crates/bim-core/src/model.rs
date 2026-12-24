@@ -342,6 +342,16 @@ impl Model {
         Some(old.take())
     }
 
+    /// Takes out `id`, of which what it stood on is gone. A fitting of three runs or more stays
+    /// with those that are left: a cross that loses a branch is a tee.
+    fn loosen(&mut self, id: ElementId) -> Option<Element> {
+        if let Some(rest) = self.without_branch(id) {
+            self.put(rest);
+            return None;
+        }
+        self.take_out(id)
+    }
+
     /// The ids of the cast-in items element `host` holds, in id order.
     pub fn cast_ins_of(&self, host: ElementId) -> Vec<ElementId> {
         self.index().cast_ins.get(&host).cloned().unwrap_or_default()
@@ -423,9 +433,10 @@ impl Model {
     pub fn remove_all(&mut self, ids: &[ElementId]) -> Vec<Element> {
         let mut gone: std::collections::BTreeSet<ElementId> = ids.iter().copied().collect();
         gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
-        let joined: Vec<ElementId> = gone.iter().flat_map(|id| self.connections_of(*id).map(|e| e.id)).collect();
-        gone.extend(joined);
-        let removed: Vec<Element> = gone.iter().filter_map(|id| self.take_out(*id)).collect();
+        let joined: std::collections::BTreeSet<ElementId> = gone.iter().flat_map(|id| self.connections_of(*id).map(|e| e.id)).filter(|id| !gone.contains(id)).collect();
+        let mut removed: Vec<Element> = gone.iter().filter_map(|id| self.take_out(*id)).collect();
+        removed.extend(joined.into_iter().filter_map(|id| self.loosen(id)));
+        removed.sort_by_key(|e| e.id);
         self.ungroup_removed(&removed);
         removed
     }
@@ -507,7 +518,7 @@ impl Model {
             .into_iter()
             .chain(self.connections_of(id).map(|e| e.id).filter(|j| *j != id))
             .collect();
-        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.take_out(j))).collect();
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.loosen(j))).collect();
         self.ungroup_removed(&removed);
         removed
     }
@@ -674,10 +685,11 @@ impl Model {
     ///   A block that is wider than it is high (a pile cap) stays whole: the beams that run into it
     ///   or over it have it cut out of them.
     ///   Two elements of different services are not joined; a fitting takes its runs' service.
+    ///   Two runs that end at one place of a third, on either side of it, get one fitting: a cross.
     ///   Only meetings that involve an element of `changed` are joined (all, when `None`), so a join
     ///   taken away stays away until one of its members changes.
     ///
-    /// Returns the joins added and removed.
+    /// Returns the joins added (or given a member more) and removed.
     pub fn update_joins(&mut self, name: &str, changed: Option<&[ElementId]>) -> (Vec<ElementId>, Vec<ElementId>) {
         // a join between elements that did not change is as it was: only those of a changed
         // element, or of one that is gone, are looked at again
@@ -704,9 +716,7 @@ impl Model {
                 _ => None,
             })
             .collect();
-        for id in &broken {
-            self.take_out(*id);
-        }
+        let broken: Vec<ElementId> = broken.into_iter().filter(|id| self.loosen(*id).is_some()).collect();
         // New automatic joins require a changed linear member. Broken connections were
         // still checked above, including those between systems.
         if changed.is_some_and(|ids| !ids.iter().any(|id| self.member(*id).is_ok())) {
@@ -788,7 +798,11 @@ impl Model {
                         self.remove(joint);
                         continue;
                     }
-                    added.push(joint);
+                    // two branches at one place of a run are one fitting: a cross
+                    let joint = self.cross_with(joint).unwrap_or(joint);
+                    if !added.contains(&joint) {
+                        added.push(joint);
+                    }
                     paired.insert((primary.min(secondary), primary.max(secondary)));
                     taken.insert((*id, end));
                     if let Some(e) = other_end {
@@ -3290,6 +3304,39 @@ mod tests {
         let before=m.clone();
         assert!(m.connect_node(&[runs[0],runs[1],wrong],kind,"Mixed").is_err());
         assert_eq!(m,before);
+    }
+
+    #[test]
+    fn two_branches_on_either_side_of_a_run_get_one_cross_that_is_a_tee_without_one_of_them() {
+        let mut m = Model::new(TileGrid::default());
+        let main = add(&mut m, duct(-DVec3::X * 5.0, DVec3::X * 5.0));
+        let a = add(&mut m, duct(DVec3::ZERO, DVec3::Y * 3.0));
+        let (first, _) = m.update_joins("Fitting", Some(&[a]));
+        let b = add(&mut m, duct(DVec3::ZERO, -DVec3::Y * 3.0));
+        let (second, gone) = m.update_joins("Fitting", Some(&[b]));
+        // the tee that was there takes the second branch too
+        assert_eq!((&first, gone.len()), (&second, 0));
+        let members = |m: &Model, id: ElementId| match &m.get(id).unwrap().shape { Shape::Connection(c) => c.members().collect::<Vec<_>>(), other => panic!("{other:?}") };
+        assert_eq!(members(&m, first[0]), [main, a, b]);
+        assert_eq!(m.connections_of(main).count(), 1);
+        assert_eq!(m.evaluate(first[0]).unwrap().len(), 2, "a collar on each side");
+        // all at once gives the same
+        let mut once = Model::new(TileGrid::default());
+        let runs = [duct(-DVec3::X * 5.0, DVec3::X * 5.0), duct(DVec3::ZERO, DVec3::Y * 3.0), duct(DVec3::ZERO, -DVec3::Y * 3.0)].map(|run| add(&mut once, run));
+        let (added, _) = once.update_joins("Fitting", None);
+        assert_eq!((added.len(), members(&once, added[0]).len()), (1, 3));
+        // one branch deleted: a tee of the two that are left
+        once.remove(runs[1]);
+        assert_eq!(members(&once, added[0]), [runs[0], runs[2]]);
+        // one branch moved along: the two have a tee each
+        let grid = m.grid;
+        m.insert(m.get(b).unwrap().reshaped(&grid, duct(DVec3::X * 2.0, DVec3::new(2.0, -3.0, 0.0))));
+        let (added, gone) = m.update_joins("Fitting", Some(&[b]));
+        assert_eq!((added.len(), gone.len()), (1, 0));
+        assert_eq!((members(&m, first[0]), members(&m, added[0])), (vec![main, a], vec![main, b]));
+        // the run itself deleted: nothing holds the branches together
+        m.remove(main);
+        assert!(m.iter().all(|e| !matches!(e.shape, Shape::Connection(_))));
     }
 
     #[test]
