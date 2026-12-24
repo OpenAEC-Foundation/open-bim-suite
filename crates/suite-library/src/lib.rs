@@ -703,7 +703,8 @@ pub impl App {
         // a pane taller than the window scrolls: a column that is given less room than it needs
         // squeezes what comes last together at the bottom
         fn scrolled(pane: Element<'_, Message>) -> Element<'_, Message> {
-            scrollable(pane).height(Fill).into()
+            // (room on the right for the bar, which lies over what it scrolls)
+            scrollable(container(pane).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Fill)).height(Fill).into()
         }
         if self.category().of_standard() && view.query.trim().chars().count() < 2 {
             return scrolled(self.standard_pane(p, l));

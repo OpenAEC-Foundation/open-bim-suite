@@ -506,7 +506,7 @@ pub impl App {
     /// The right pane of the Project page while a system type is picked: its editor.
     fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         // (a type with many layers is longer than the pane is high)
-        scrollable(self.system_editor(p, l)).height(Fill).into()
+        scrollable(iced::widget::container(self.system_editor(p, l)).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Fill)).height(Fill).into()
     }
 
     /// The editor of the picked system type, as long as it is.
