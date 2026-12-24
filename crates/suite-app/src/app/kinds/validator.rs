@@ -596,6 +596,8 @@ pub enum Event {
     ClashSightNames(usize, String),
     /// The walls a frame test takes, by type or name, as typed.
     ClashFrameWalls(usize, String),
+    /// Whether a test for room to work asks it before and behind the device.
+    ClashBothSides(usize, bool),
     ClashSightShare(usize, String),
     ClashKindOf(usize, ClashKind),
     ClashAmount(usize, String),
@@ -961,6 +963,9 @@ pub enum ClashKind {
     /// hold, of the elements of the second side (a smoke detector), a count or a sum of their
     /// measure within the bounds ("at least one per room").
     Must,
+    /// Room to work at a device (the first side): the space before it or behind it, or both,
+    /// as wide and high as it is and as deep as the clearance, has to be free of the second side.
+    Free,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1022,6 +1027,9 @@ pub struct ClashRule {
     /// the walls whose openings are tested, by their type or name (`*sandwich*`; empty: all).
     pub frame_reach_mm: f32,
     pub frame_walls: String,
+    /// A test for room to work: the space before and the one behind both have to be free,
+    /// not only one of them.
+    pub both_sides: bool,
     /// A measure test: what is measured of each element of the first side, and the bounds it
     /// has to stay within (0: not asked): metres cubed, squared or plain, as the measure says.
     pub measure: Measure,
@@ -1058,7 +1066,7 @@ pub enum Measure {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClashRule {
     fn default() -> Self {
-        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
+        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), both_sides: false, measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
     }
 }
 
@@ -2082,7 +2090,7 @@ impl Reach {
     /// those of the two elements (min, max).
     pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
         match kind {
-            Kind::Near | Kind::Above => Reach::Near,
+            Kind::Near | Kind::Above | Kind::Blocked => Reach::Near,
             Kind::Hidden | Kind::Unframed | Kind::Measured(_) | Kind::Counted(_) => Reach::Partly,
             Kind::Inside => Reach::Through,
             Kind::Crossing => {
@@ -2283,5 +2291,8 @@ pub enum Kind {
     /// An element (a room) that holds too few or too many (a must-rule): it is both `a` and
     /// `b`, and the distance is the count or sum it holds.
     Counted(crate::app::kinds::validator::rules::Measure),
+    /// The second stands in the space to work at the first (a test for room): how far from it is
+    /// the distance.
+    Blocked,
 }
 }

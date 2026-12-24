@@ -161,6 +161,8 @@ pub impl ClashRule {
             ClashKind::Measure => super::clash::Test::Hard { tolerance: 0.0 },
             // a must-rule counts what is inside, it does not look at pairs
             ClashKind::Must => super::clash::Test::Hard { tolerance: 0.0 },
+            // room to work is looked at from the device, see `collab::free`
+            ClashKind::Free => super::clash::Test::Hard { tolerance: 0.0 },
         }
     }
 

@@ -858,6 +858,13 @@ pub impl App {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
+                        // room to work at a device: before or behind it, or both
+                        if rule.kind == ClashKind::Free {
+                            let label = l.text("Vrij aan voor- én achterkant (anders één van beide)", "Free before and behind (else one of the two)");
+                            named(w::checkbox(look, label, rule.both_sides, Some(move |on| go(Event::ClashBothSides(k, on)))), Node::new(Role::CheckBox, format!("{} {label}", rule.name)).checked(rule.both_sides))
+                        } else {
+                            Element::from(Space::new())
+                        },
                         named(
                             w::checkbox(look, l.text("Alleen tussen modellen", "Only between models"), rule.between_models, Some(move |on| go(Event::ClashBetween(k, on)))),
                             Node::new(Role::CheckBox, format!("{} {}", rule.name, l.text("Alleen tussen modellen", "Only between models"))).checked(rule.between_models),
@@ -1117,6 +1124,7 @@ pub impl App {
                 Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
                 Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
                 Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
+                Kind::Blocked => (format!("{mm} mm {}", l.text("vrij", "free")), Tone::Error),
                 Kind::Measured(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Counted(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
@@ -1438,22 +1446,24 @@ impl std::fmt::Display for KindChoice {
     }
 }
 
-const KIND_CHOICES_NL: [KindChoice; 7] = [
+const KIND_CHOICES_NL: [KindChoice; 8] = [
     KindChoice { kind: ClashKind::Hard, label: "Doorsnijding" },
     KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
     KindChoice { kind: ClashKind::Sight, label: "Zichtlijn" },
     KindChoice { kind: ClashKind::Frame, label: "Kozijnstaal" },
     KindChoice { kind: ClashKind::Above, label: "Erboven" },
+    KindChoice { kind: ClashKind::Free, label: "Werkruimte" },
     KindChoice { kind: ClashKind::Measure, label: "Maat" },
     KindChoice { kind: ClashKind::Must, label: "Moet" },
 ];
 
-const KIND_CHOICES_EN: [KindChoice; 7] = [
+const KIND_CHOICES_EN: [KindChoice; 8] = [
     KindChoice { kind: ClashKind::Hard, label: "Crossing" },
     KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
     KindChoice { kind: ClashKind::Sight, label: "Sight line" },
     KindChoice { kind: ClashKind::Frame, label: "Frame steel" },
     KindChoice { kind: ClashKind::Above, label: "Above" },
+    KindChoice { kind: ClashKind::Free, label: "Room to work" },
     KindChoice { kind: ClashKind::Measure, label: "Measure" },
     KindChoice { kind: ClashKind::Must, label: "Must" },
 ];

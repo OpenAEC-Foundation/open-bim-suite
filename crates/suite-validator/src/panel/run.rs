@@ -401,6 +401,50 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
             }
             continue;
         }
+        if rule.kind == ClashKind::Free {
+            // each device of the first side needs its space free of the second; a room or an
+            // opening is no thing that stands there
+            let hollow = |k: usize| ["ifcspace", "ifcopening", "ifcvirtual"].iter().any(|c| items[k].class.to_ascii_lowercase().starts_with(c));
+            let things: Vec<usize> = b.iter().copied().filter(|&k| !hollow(k)).collect();
+            let stand = solids(&things);
+            let index = clash::BoxIndex::new(&stand);
+            let depth = rule.clearance_mm.max(0.0) / 1000.0;
+            for &t in &a {
+                if cancel.load(Ordering::Relaxed) || rows.len() >= most {
+                    break;
+                }
+                let device = &items[t];
+                let near: Vec<usize> = index.near(&stand, &device.solid, depth, 0).into_iter()
+                    .filter(|&k| { let other = &items[things[k]]; other.id != device.id && !(rule.between_models && models.len() > 1 && other.model == device.model) })
+                    .collect();
+                for way in crate::collab::free::in_the_way(&device.solid, near.iter().map(|&k| (k, &stand[k])), depth, rule.both_sides) {
+                    let other = &items[things[way.other]];
+                    if !seen.insert((device.id.min(other.id), device.id.max(other.id))) {
+                        continue;
+                    }
+                    let (from, to) = (way.side.face, way.side.face + way.side.out * way.gap);
+                    rows.push(ClashRow {
+                        rule: rule.name.clone(),
+                        severity: rule.severity,
+                        a: device.id,
+                        b: other.id,
+                        a_name: element_name(model, device.id),
+                        b_name: element_name(model, other.id),
+                        kind: Kind::Blocked,
+                        at: ((from + to) / 2.0).to_array(),
+                        distance: way.gap,
+                        decision: if rule.accept { Decision::Accepted } else { Decision::Open },
+                        group: rows.len(),
+                        copy: false,
+                        key: String::new(), assigned: String::new(), note: String::new(),
+                        fresh: false,
+                        reach: Reach::Near,
+                        nearest: (way.gap > 0.001).then(|| [from.to_array(), to.to_array()]),
+                    });
+                }
+            }
+            continue;
+        }
         // a test between models leaves the pairs of one model out, when there is more than one
         let apart = rule.between_models && models.len() > 1;
         let skip = |i: usize, j: usize| apart && items[a[i]].model == items[b[j]].model;
@@ -592,6 +636,7 @@ pub impl App {
             Kind::Inside => l.text("Het ene element ligt binnen het andere", "One element lies inside the other").to_string(),
             Kind::Near => format!("{} {mm} mm", l.text("De elementen liggen op", "The elements are apart by")),
             Kind::Above => l.text("Het eerste element ligt {mm} mm boven het tweede", "The first element lies {mm} mm above the second").replace("{mm}", &format!("{mm}")),
+            Kind::Blocked => l.text("Aan het eerste element is geen ruimte om te werken: het tweede staat er {mm} mm voor", "There is no room to work at the first element: the second stands {mm} mm before it").replace("{mm}", &format!("{mm}")),
             Kind::Measured(m) => format!("{}: {} {}", l.text("Het element valt buiten de grenzen", "The element is outside the bounds"), crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, row.distance)),
             Kind::Counted(m) => format!("{}: {} {}", l.text("Het element bevat te weinig of te veel", "The element holds too little or too much"), crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, row.distance)),
             Kind::Hidden => format!("{} {:.0}% {}", l.text("Het eerste element is vanaf", "The first element is out of sight from"), row.distance * 100.0, l.text("van de plekken in zijn ruimte niet te zien: het tweede staat ervoor", "of the places in its room: the second stands before it")),

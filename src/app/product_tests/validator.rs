@@ -646,6 +646,42 @@ pub mod panel {
     }
 
     #[test]
+    fn a_test_for_room_to_work_finds_what_stands_before_a_device() {
+        use crate::collab::rules::ClashKind;
+        let mut app = App::default();
+        // a cabinet against a wall, and a pipe 0.5 m before it
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [1.0f32, 0.4, 2.0]), (2, [-2.0, 0.4, 0.0], [3.0, 0.6, 3.0]), (3, [0.5, -0.6, 0.0], [0.6, -0.5, 3.0])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Free));
+        let rules = app.collab.rules_mut().unwrap();
+        rules.clashes.truncate(1);
+        assert_eq!(rules.clashes[0].clearance_mm, 800.0, "a depth to work in");
+        rules.clashes[0].a = Selector { only: vec![1], ..Selector::default() };
+        rules.clashes[0].b = Selector::default();
+        let run = |app: &mut App| {
+            app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+            let mut found: Vec<_> = app.collab.clashes.iter().map(|c| (c.b, c.kind, (c.distance * 1000.0).round() as i32)).collect();
+            found.sort_by_key(|c| c.0);
+            found
+        };
+        // no side is free: the front, with the pipe, has the most room
+        assert_eq!(run(&mut app), [(3, Kind::Blocked, 500)]);
+        let nearest = app.collab.clashes[0].nearest.expect("a line for the length");
+        assert!((nearest[0][1] - 0.0).abs() < 1e-4 && (nearest[1][1] + 0.5).abs() < 1e-4, "{nearest:?}");
+        let _ = app.collab_update(Event::ClashBothSides(0, true));
+        assert_eq!(run(&mut app), [(2, Kind::Blocked, 0), (3, Kind::Blocked, 500)]);
+        // with less asked the front is free, and one side is enough
+        let _ = app.collab_update(Event::ClashBothSides(0, false));
+        let _ = app.collab_update(Event::ClashAmount(0, "400".into()));
+        assert!(run(&mut app).is_empty());
+        // the test stands in its editor with its own option
+        let _ = app.collab_update(Event::ShowTests(true));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.collab_body(look, Language::English));
+        assert!(ui.find("Free before and behind (else one of the two)").is_ok());
+    }
+
+    #[test]
     fn a_run_keeps_as_many_clashes_as_asked_and_a_test_that_asks_the_same_is_not_run_again() {
         let mut app = App::default();
         // a floor with four pipes through it

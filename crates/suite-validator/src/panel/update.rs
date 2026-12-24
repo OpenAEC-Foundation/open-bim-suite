@@ -761,6 +761,11 @@ pub impl App {
                     rule.frame_walls = typed;
                 }
             }
+            Event::ClashBothSides(k, on) => {
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    rule.both_sides = on;
+                }
+            }
             Event::ClashSightShare(k, typed) => {
                 if let (Some(rule), Ok(pct)) = (self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)), typed.trim().trim_end_matches('%').replace(',', ".").parse::<f32>()) {
                     if (0.0..=100.0).contains(&pct) {
@@ -790,6 +795,8 @@ pub impl App {
                             }
                         }
                         ClashKind::Measure if rule.measure == Measure::Count => rule.measure = Measure::Volume,
+                        // a few millimetres is no room to work in
+                        ClashKind::Free if rule.clearance_mm < 300.0 => rule.clearance_mm = 800.0,
                         _ => {}
                     }
                 }
@@ -799,7 +806,7 @@ pub impl App {
                     if mm.is_finite() && (0.0..=10_000.0).contains(&mm) {
                         match rule.kind {
                             ClashKind::Hard => rule.tolerance_mm = mm,
-                            ClashKind::Clearance | ClashKind::Above => rule.clearance_mm = mm,
+                            ClashKind::Clearance | ClashKind::Above | ClashKind::Free => rule.clearance_mm = mm,
                             ClashKind::Sight => rule.sight_m = mm,
                             ClashKind::Frame => rule.frame_reach_mm = mm,
                             ClashKind::Measure | ClashKind::Must => {}

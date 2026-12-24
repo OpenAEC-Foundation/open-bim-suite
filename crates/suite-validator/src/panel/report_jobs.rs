@@ -364,6 +364,7 @@ pub impl App {
                         Kind::Inside => "inside",
                         Kind::Near => "clearance",
                         Kind::Above => "above",
+                        Kind::Blocked => "no room",
                         Kind::Measured(_) => "measure",
                         Kind::Counted(_) => "must",
                         Kind::Hidden => "out of sight",
