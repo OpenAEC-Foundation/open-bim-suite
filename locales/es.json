@@ -2508,7 +2508,6 @@
     "Switch on Drag a box to pick points.": "Active Arrastrar un recuadro para elegir puntos.",
     "Pick by class or scan": "Elegir por clase o escaneo",
     "{n} points picked": "{n} puntos elegidos",
-    "No points picked: moving and scaling cover the whole cloud.": "Ningún punto elegido: mover y escalar afectan a toda la nube.",
     "Delete the picked points": "Eliminar los puntos elegidos",
     "Move along X (m)": "Mover en X (m)",
     "Move along Y (m)": "Mover en Y (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Diseño actualizado",
     "Pick a wall or a point to place the frame": "Elija un muro o un punto para colocar el marco",
     "Pick the foot and then the ascent direction": "Elija el pie y después el sentido de subida",
-    "Cross": "Cruz"
+    "Cross": "Cruz",
+    "{n} points gone in thinning out": "{n} puntos eliminados al reducir la densidad",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Ningún punto elegido: reducir, mover y escalar afectan a toda la nube.",
+    "Distance between points (mm)": "Distancia entre puntos (mm)",
+    "Thin out points": "Reducir puntos",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Último paso: puntos reducidos. Ctrl+Z lo deshace.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Deja uno de los puntos elegidos, o de toda la nube, en cada trozo de espacio. La distancia está en el panel derecho. Ctrl+Z lo deshace; el archivo no cambia."
   }
 }

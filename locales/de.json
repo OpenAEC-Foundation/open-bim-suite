@@ -2507,7 +2507,6 @@
     "Switch on Drag a box to pick points.": "Schalten Sie Rahmen ziehen ein, um Punkte zu wählen.",
     "Pick by class or scan": "Nach Klasse oder Scan wählen",
     "{n} points picked": "{n} Punkte gewählt",
-    "No points picked: moving and scaling cover the whole cloud.": "Keine Punkte gewählt: Verschieben und Skalieren gelten für die ganze Wolke.",
     "Delete the picked points": "Gewählte Punkte löschen",
     "Move along X (m)": "Verschieben in X (m)",
     "Move along Y (m)": "Verschieben in Y (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Entwurf aktualisiert",
     "Pick a wall or a point to place the frame": "Klicken Sie eine Wand oder einen Punkt für den Rahmen an",
     "Pick the foot and then the ascent direction": "Klicken Sie den Fuß und dann die Laufrichtung an",
-    "Cross": "Kreuzstück"
+    "Cross": "Kreuzstück",
+    "{n} points gone in thinning out": "{n} Punkte beim Ausdünnen entfernt",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Keine Punkte gewählt: Ausdünnen, Verschieben und Skalieren gelten für die ganze Wolke.",
+    "Distance between points (mm)": "Abstand zwischen Punkten (mm)",
+    "Thin out points": "Punkte ausdünnen",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Letzter Schritt: Punkte ausgedünnt. Strg+Z macht ihn rückgängig.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lässt von den gewählten Punkten oder von der ganzen Wolke in jedem Stück Raum einen übrig. Der Abstand steht im rechten Bereich. Strg+Z macht es rückgängig; die Datei bleibt unverändert."
   }
 }

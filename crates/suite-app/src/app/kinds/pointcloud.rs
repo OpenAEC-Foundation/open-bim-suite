@@ -110,9 +110,11 @@ pub struct Points {
     pub painted: crate::cloud_edit::Painted,
     /// A drag over the 3D view picks points.
     pub picking: bool,
-    /// What is typed for a move (metres along x, y and z) and for a scale (a factor).
+    /// What is typed for a move (metres along x, y and z), for a scale (a factor) and for thinning
+    /// out (millimetres between the points that stay).
     pub shift: [String; 3],
     pub factor: String,
+    pub spacing: String,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -209,6 +211,8 @@ pub enum Typed {
     /// A move along x, y or z.
     Shift(usize),
     Factor,
+    /// The distance to thin the points out to, in millimetres.
+    Spacing,
     /// The size of a pixel of the picture from above.
     Pixel,
 }
@@ -236,6 +240,9 @@ pub enum Event {
     Pick(Pick),
     /// Take the picked points out.
     Delete,
+    /// Thin out the picked points (all points when none is picked): one stays in each cube as wide
+    /// as is typed.
+    Thin,
     /// Type in a field of a move or a scale.
     Type(Typed, String),
     /// Move the picked points (all points when none is picked) by what is typed.

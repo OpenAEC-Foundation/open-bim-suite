@@ -366,7 +366,7 @@ pub impl App {
                 }
             }
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
-            Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
+            Event::Picking | Event::Pick(_) | Event::Delete | Event::Thin | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
             Event::Index | Event::Detail => return self.index_event(event),
             Event::BuildingsLod(_) | Event::Buildings => return self.buildings_event(event),
             Event::RegisterRole(..) | Event::RegisterPicking | Event::RegisterDelete(_) | Event::RegisterClear | Event::RegisterApply | Event::RegisterRefine => return self.register_event(event),

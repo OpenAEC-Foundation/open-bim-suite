@@ -550,7 +550,7 @@ impl Studio {
                 (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
                 (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
                 (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
-                (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"])]),
+                (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"]), smalls(&["cloud.thin"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
                 (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh"), large("cloud.export-faces")]),
             ],

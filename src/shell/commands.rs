@@ -871,9 +871,10 @@ impl Studio {
                 list.push(Command::new("cloud.pick-all", l.text("Alles kiezen", "Pick all"), go(Message::Pointcloud(Cloud::Pick(Pick::All)))).icon(small("object.show"), large("object.show")).enabled(cloud).detail(l.text("Kiest alle punten van de wolk.", "Picks all the points of the cloud.")));
                 list.push(Command::new("cloud.pick-none", l.text("Niets kiezen", "Pick none"), go(Message::Pointcloud(Cloud::Pick(Pick::None)))).icon(small("edit.clear-all"), large("edit.clear-all")).enabled(picked).detail(l.text("Laat de gekozen punten los.", "Lets go of the picked points.")));
                 list.push(Command::new("cloud.delete", l.text("Punten verwijderen", "Delete points"), go(Message::Pointcloud(Cloud::Delete))).icon(small("edit.delete"), large("edit.delete")).enabled(picked).detail(l.text("Haalt de gekozen punten uit de wolk. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Takes the picked points out of the cloud. Ctrl+Z takes it back; the file is left as it is.")));
+                list.push(Command::new("cloud.thin", l.text("Punten uitdunnen", "Thin out points"), go(Message::Pointcloud(Cloud::Thin))).icon(small("view.zoom-out"), large("view.zoom-out")).enabled(cloud).detail(l.text("Laat van de gekozen punten, of van de hele wolk, er één over per stukje ruimte. De afstand staat in het rechterpaneel. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.")));
             }
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete"] {
+            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete", "cloud.thin"] {
                 list.push(Command::new(id, id, go(Message::ToggleCloudDepth)).enabled(false));
             }
             list.push(

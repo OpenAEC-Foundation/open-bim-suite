@@ -108,6 +108,25 @@ impl Selection {
         self.layers.is_empty()
     }
 
+    /// Those of the points that are one too many when each cube of `cell` wide keeps one: the
+    /// first in it stays. None for a cube of no size.
+    pub fn crowded(&self, layers: &[Layer], cell: f32) -> Self {
+        let mut found = Self::default();
+        if !(cell.is_finite() && cell > 0.0) {
+            return found;
+        }
+        let mut taken: std::collections::HashSet<[i64; 3]> = Default::default();
+        for (l, indices) in &self.layers {
+            let Some(layer) = layers.get(*l) else { continue };
+            let at = |i: u32| layer.positions.get(3 * i as usize..3 * i as usize + 3);
+            let extra: Vec<u32> = indices.iter().copied().filter(|&i| at(i).is_some_and(|p| !taken.insert([p[0], p[1], p[2]].map(|v| (v as f64 / cell as f64).floor() as i64)))).collect();
+            if !extra.is_empty() {
+                found.layers.insert(*l, extra);
+            }
+        }
+        found
+    }
+
     /// The centre of the box around the points.
     pub fn centre(&self, layers: &[Layer]) -> Option<[f32; 3]> {
         let mut low = [f32::INFINITY; 3];
@@ -194,6 +213,8 @@ pub fn classes<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Vec<(String, 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Delete,
+    /// Points taken out where they lay close together.
+    Thin,
     Move,
     Scale,
     /// A turn and a shift that laid the cloud over another.
@@ -333,6 +354,16 @@ impl Edits {
 
     /// Takes the selected points out. Returns how many went.
     pub fn delete(&mut self, layers: &mut [Layer], selection: &Selection) -> usize {
+        self.remove(Kind::Delete, layers, selection)
+    }
+
+    /// Leaves one of the selected points in each cube of `cell` wide. Returns how many went.
+    pub fn thin(&mut self, layers: &mut [Layer], selection: &Selection, cell: f32) -> usize {
+        let extra = selection.crowded(layers, cell);
+        self.remove(Kind::Thin, layers, &extra)
+    }
+
+    fn remove(&mut self, kind: Kind, layers: &mut [Layer], selection: &Selection) -> usize {
         let removed: Vec<Removed> = selection
             .layers
             .iter()
@@ -350,7 +381,7 @@ impl Edits {
             .collect();
         let count = removed.iter().map(|r| r.indices.len()).sum();
         if count > 0 {
-            self.take(Kind::Delete, Step::Delete(removed), layers);
+            self.take(kind, Step::Delete(removed), layers);
         }
         count
     }
@@ -499,6 +530,30 @@ mod tests {
         assert_eq!(layers[1].positions, before[1].positions);
         assert!(edits.redo(&mut layers));
         assert_eq!(xs(&layers[0]), vec![0.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn thinning_keeps_one_point_in_each_cube_and_undo_puts_the_others_back() {
+        // points 1 m apart at 0 .. 5, and a second scan over the first three of them
+        let mut layers = [line("A", 6), line("B", 3)];
+        let before = layers.clone();
+        let all = Selection::of_cloud(&layers);
+        let mut edits = Edits::default();
+        assert_eq!(edits.thin(&mut layers, &all, 2.0), 3 + 3);
+        assert_eq!((xs(&layers[0]), xs(&layers[1])), (vec![0.0, 2.0, 4.0], vec![]));
+        assert_eq!((edits.last(), layers[0].colors.as_ref().unwrap().len()), (Some(Kind::Thin), 3));
+        assert!(edits.undo(&mut layers));
+        assert_eq!((&layers[0].positions, &layers[1].positions), (&before[0].positions, &before[1].positions));
+        // only the points picked thin out, also across nought; nothing to take out is no step
+        let one = Selection::of_class(&layers, "B");
+        assert_eq!(edits.thin(&mut layers, &one, 2.0), 1);
+        assert_eq!(xs(&layers[0]).len(), 6);
+        let mut across = [Layer { positions: vec![-0.5, 0.0, 0.0, 0.5, 0.0, 0.0], ..line("C", 0) }];
+        let all = Selection::of_cloud(&across);
+        for cell in [1.0, 0.0, -1.0, f32::NAN] {
+            assert_eq!(edits.thin(&mut across, &all, cell), 0, "{cell}");
+        }
+        assert_eq!(edits.applied(), 1);
     }
 
     #[test]

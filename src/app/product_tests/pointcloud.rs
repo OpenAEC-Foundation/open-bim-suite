@@ -114,6 +114,27 @@ fn with_nothing_picked_a_scale_covers_the_whole_cloud_about_its_centre() {
 }
 
 #[test]
+fn a_cloud_is_thinned_out_to_the_distance_typed_in_one_step() {
+    let mut app = cloud();
+    // the points are a metre apart: nothing lies within the distance it starts with
+    let _ = app.update(Message::Pointcloud(Event::Thin));
+    assert_eq!((counts(&app), app.can_undo()), (vec![10, 4], false));
+    let _ = app.update(Message::Pointcloud(Event::Type(Typed::Spacing, "2000".into())));
+    // of the picked points alone
+    let _ = app.update(Message::Pointcloud(Event::Pick(Pick::Class("Building".into()))));
+    let _ = app.update(Message::Pointcloud(Event::Thin));
+    assert_eq!((counts(&app), app.cloud.points.picked.is_empty()), (vec![10, 2], true));
+    // of the whole cloud with nothing picked
+    let _ = app.update(Message::Pointcloud(Event::Thin));
+    assert_eq!(counts(&app), vec![5, 2]);
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!(counts(&app), vec![10, 4]);
+    let _ = app.update(Message::Redo);
+    assert_eq!(counts(&app), vec![10, 2]);
+}
+
+#[test]
 fn deleting_with_nothing_picked_does_nothing() {
     let mut app = cloud();
     let _ = app.update(Message::Pointcloud(Event::Delete));

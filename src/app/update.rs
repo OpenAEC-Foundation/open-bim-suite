@@ -1953,7 +1953,7 @@ pub impl App {
 fn changes_visibility(message: &Message) -> bool {
     // a step on the points of a cloud is one to take back with the rest
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-    if matches!(message, Message::Pointcloud(crate::app::pointcloud::Event::Delete | crate::app::pointcloud::Event::Shift | crate::app::pointcloud::Event::Scale | crate::app::pointcloud::Event::RegisterApply)) {
+    if matches!(message, Message::Pointcloud(crate::app::pointcloud::Event::Delete | crate::app::pointcloud::Event::Thin | crate::app::pointcloud::Event::Shift | crate::app::pointcloud::Event::Scale | crate::app::pointcloud::Event::RegisterApply)) {
         return true;
     }
     // and so is the fine fit that comes back to lay a cloud over another

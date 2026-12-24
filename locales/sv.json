@@ -2508,7 +2508,6 @@
     "Switch on Drag a box to pick points.": "Slå på Dra en ruta för att välja punkter.",
     "Pick by class or scan": "Välj efter klass eller skanning",
     "{n} points picked": "{n} punkter valda",
-    "No points picked: moving and scaling cover the whole cloud.": "Inga punkter valda: flytta och skala gäller hela molnet.",
     "Delete the picked points": "Ta bort de valda punkterna",
     "Move along X (m)": "Flytta längs X (m)",
     "Move along Y (m)": "Flytta längs Y (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Utformningen uppdaterad",
     "Pick a wall or a point to place the frame": "Välj en vägg eller en punkt för karmen",
     "Pick the foot and then the ascent direction": "Välj foten och sedan gångriktningen",
-    "Cross": "Kors"
+    "Cross": "Kors",
+    "{n} points gone in thinning out": "{n} punkter borttagna vid gallring",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Inga punkter valda: gallring, flytt och skalning gäller hela molnet.",
+    "Distance between points (mm)": "Avstånd mellan punkter (mm)",
+    "Thin out points": "Gallra punkter",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Senaste steget: punkter gallrade. Ctrl+Z ångrar det.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lämnar en av de valda punkterna, eller av hela molnet, i varje bit av rummet. Avståndet står i den högra panelen. Ctrl+Z ångrar; filen lämnas orörd."
   }
 }

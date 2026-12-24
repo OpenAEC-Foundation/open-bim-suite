@@ -2508,7 +2508,6 @@
     "Switch on Drag a box to pick points.": "Włącz Przeciągnij ramkę, aby wybierać punkty.",
     "Pick by class or scan": "Wybór według klasy lub skanu",
     "{n} points picked": "Wybrano {n} punktów",
-    "No points picked: moving and scaling cover the whole cloud.": "Nie wybrano punktów: przesuwanie i skalowanie obejmują całą chmurę.",
     "Delete the picked points": "Usuń wybrane punkty",
     "Move along X (m)": "Przesuń wzdłuż X (m)",
     "Move along Y (m)": "Przesuń wzdłuż Y (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Projekt zaktualizowany",
     "Pick a wall or a point to place the frame": "Wskaż ścianę lub punkt, aby wstawić ramę",
     "Pick the foot and then the ascent direction": "Wskaż początek, a potem kierunek wchodzenia",
-    "Cross": "Czwórnik"
+    "Cross": "Czwórnik",
+    "{n} points gone in thinning out": "Usunięto {n} punktów przy przerzedzaniu",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Nie wybrano punktów: przerzedzanie, przesuwanie i skalowanie dotyczą całej chmury.",
+    "Distance between points (mm)": "Odległość między punktami (mm)",
+    "Thin out points": "Przerzedź punkty",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Ostatni krok: punkty przerzedzone. Ctrl+Z cofa go.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Zostawia jeden z wybranych punktów lub z całej chmury w każdym kawałku przestrzeni. Odległość jest w prawym panelu. Ctrl+Z cofa; plik pozostaje bez zmian."
   }
 }

@@ -2508,7 +2508,6 @@
     "Switch on Drag a box to pick points.": "Attiva Trascina un riquadro per scegliere i punti.",
     "Pick by class or scan": "Scegli per classe o scansione",
     "{n} points picked": "{n} punti scelti",
-    "No points picked: moving and scaling cover the whole cloud.": "Nessun punto scelto: spostamento e scala riguardano tutta la nuvola.",
     "Delete the picked points": "Elimina i punti scelti",
     "Move along X (m)": "Sposta lungo X (m)",
     "Move along Y (m)": "Sposta lungo Y (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Progetto aggiornato",
     "Pick a wall or a point to place the frame": "Scegli un muro o un punto per il telaio",
     "Pick the foot and then the ascent direction": "Scegli il piede e poi la direzione di salita",
-    "Cross": "Croce"
+    "Cross": "Croce",
+    "{n} points gone in thinning out": "{n} punti rimossi dallo sfoltimento",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Nessun punto scelto: sfoltire, spostare e scalare valgono per tutta la nuvola.",
+    "Distance between points (mm)": "Distanza tra i punti (mm)",
+    "Thin out points": "Sfoltisci punti",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Ultimo passo: punti sfoltiti. Ctrl+Z lo annulla.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lascia uno dei punti scelti, o di tutta la nuvola, in ogni porzione di spazio. La distanza è nel pannello destro. Ctrl+Z lo annulla; il file resta invariato."
   }
 }

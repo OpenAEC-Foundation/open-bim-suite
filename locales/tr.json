@@ -2508,7 +2508,6 @@
     "Switch on Drag a box to pick points.": "Nokta seçmek için Kutu sürükle'yi açın.",
     "Pick by class or scan": "Sınıfa veya taramaya göre seç",
     "{n} points picked": "{n} nokta seçildi",
-    "No points picked: moving and scaling cover the whole cloud.": "Nokta seçilmedi: taşıma ve ölçekleme tüm buluta uygulanır.",
     "Delete the picked points": "Seçilen noktaları sil",
     "Move along X (m)": "X yönünde taşı (m)",
     "Move along Y (m)": "Y yönünde taşı (m)",
@@ -3897,6 +3896,12 @@
     "Design updated": "Tasarım güncellendi",
     "Pick a wall or a point to place the frame": "Çerçeveyi yerleştirmek için bir duvar veya nokta seçin",
     "Pick the foot and then the ascent direction": "Önce alt noktayı, sonra çıkış yönünü seçin",
-    "Cross": "Kruva"
+    "Cross": "Kruva",
+    "{n} points gone in thinning out": "Seyreltmede {n} nokta silindi",
+    "No points picked: thinning out, moving and scaling cover the whole cloud.": "Nokta seçilmedi: seyreltme, taşıma ve ölçekleme tüm buluta uygulanır.",
+    "Distance between points (mm)": "Noktalar arası mesafe (mm)",
+    "Thin out points": "Noktaları seyrelt",
+    "Last step: points thinned out. Ctrl+Z takes it back.": "Son adım: noktalar seyreltildi. Ctrl+Z geri alır.",
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Her uzay parçasında seçili noktalardan ya da tüm buluttan birini bırakır. Mesafe sağ paneldedir. Ctrl+Z geri alır; dosya olduğu gibi kalır."
   }
 }
