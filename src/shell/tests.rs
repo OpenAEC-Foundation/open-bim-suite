@@ -239,6 +239,37 @@ fn closing_a_tab_shows_its_neighbour_and_the_last_leaves_an_empty_project() {
 }
 
 #[test]
+fn a_project_closed_lets_go_of_its_model_however_often_it_is_opened() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let mut gone: Vec<std::sync::Weak<crate::model::Model>> = Vec::new();
+    // the only project first, then one beside another
+    for beside in [false, false, false, true, true, true] {
+        if beside && studio.tabs.len() == 1 {
+            studio.app.set_model(triangle("stays.rvt"));
+        }
+        if beside {
+            let _ = studio.update(Msg::App(Message::Open(PathBuf::from("house.rvt"))));
+        }
+        let model = crate::app::revit_house();
+        gone.push(std::sync::Arc::downgrade(&model));
+        let _ = studio.update(Msg::Project(studio.project, Message::Loaded(Ok(model))));
+        assert_eq!(studio.tabs.len(), 1 + usize::from(beside));
+        // what is worked out of it and kept: a plan with its cut, a selection and its data
+        let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+        let _ = studio.update(Msg::App(Message::NewPlan(level)));
+        studio.app.click(Some(crate::selection::Pickable::Element(7)), false);
+        assert!(!studio.app.sel.is_empty());
+        drop(iced_test::simulator(studio.view()));
+        let at = studio.tabs.iter().position(|t| *t == studio.project).unwrap();
+        studio.close_project_now(at);
+        drop(iced_test::simulator(studio.view()));
+        let held: Vec<usize> = gone.iter().map(std::sync::Weak::strong_count).collect();
+        assert!(held.iter().all(|n| *n == 0), "what a closed project held is still there: {held:?}");
+    }
+}
+
+#[test]
 fn desktop_only_file_opens_a_dialog_with_the_download_link() {
     let mut studio = Studio::new(App::default());
     let _ = studio.update(Msg::App(Message::Loaded(Err(crate::loaders::desktop_only_message("Vertex BD", false)))));

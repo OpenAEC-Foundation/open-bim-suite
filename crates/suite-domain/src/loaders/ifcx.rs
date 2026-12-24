@@ -1087,7 +1087,7 @@ mod tests {
         document.add_level("First floor", 3.0).unwrap();
         let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
         document.add_note(&plan, [1.0, 2.0], "Kitchen");
-        let empty = crate::loaders::Model::default();
+        let empty = crate::loaders::Model::new("begun.ifcx".into(), "IFCX", Vec::new());
         let text = String::from_utf8(crate::export::to_bytes(&empty, &document, "begun.ifcx").unwrap()).unwrap();
         let model = crate::loaders::load_with(&bytes("begun.ifcx", &text), &Progress::default()).expect("it opens");
         let again = crate::document::Document::from_model(&model);
