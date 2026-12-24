@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Tout, sans phase",
     "Shows": "Montre",
     "Phases of the project": "Phases du projet",
-    "Building phase": "Phase de construction"
+    "Building phase": "Phase de construction",
+    "Length of the shaft (m)": "Longueur de la gaine (m)",
+    "Shaft through all floors": "Gaine à travers tous les planchers",
+    "Foot from the level (m)": "Pied depuis le niveau (m)",
+    "Goes through floors": "Traverse des planchers"
   }
 }

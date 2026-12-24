@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Todo, sin fase",
     "Shows": "Muestra",
     "Phases of the project": "Fases del proyecto",
-    "Building phase": "Fase de construcción"
+    "Building phase": "Fase de construcción",
+    "Length of the shaft (m)": "Longitud del hueco (m)",
+    "Shaft through all floors": "Hueco por todos los forjados",
+    "Foot from the level (m)": "Base desde el nivel (m)",
+    "Goes through floors": "Atraviesa forjados"
   }
 }

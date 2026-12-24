@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Tudo, sem fase",
     "Shows": "Mostra",
     "Phases of the project": "Fases do projeto",
-    "Building phase": "Fase de construção"
+    "Building phase": "Fase de construção",
+    "Length of the shaft (m)": "Comprimento da courette (m)",
+    "Shaft through all floors": "Courette por todas as lajes",
+    "Foot from the level (m)": "Base a partir do nível (m)",
+    "Goes through floors": "Atravessa lajes"
   }
 }

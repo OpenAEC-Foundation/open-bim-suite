@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Allt, utan skede",
     "Shows": "Visar",
     "Phases of the project": "Projektets skeden",
-    "Building phase": "Byggskede"
+    "Building phase": "Byggskede",
+    "Length of the shaft (m)": "Schaktets längd (m)",
+    "Shaft through all floors": "Schakt genom alla bjälklag",
+    "Foot from the level (m)": "Underkant från nivån (m)",
+    "Goes through floors": "Går genom bjälklag"
   }
 }

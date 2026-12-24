@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Hepsi, evresiz",
     "Shows": "Gösterir",
     "Phases of the project": "Projenin evreleri",
-    "Building phase": "Yapım evresi"
+    "Building phase": "Yapım evresi",
+    "Length of the shaft (m)": "Şaftın uzunluğu (m)",
+    "Shaft through all floors": "Tüm döşemelerden geçen şaft",
+    "Foot from the level (m)": "Kottan alt kenar (m)",
+    "Goes through floors": "Geçtiği döşemeler"
   }
 }

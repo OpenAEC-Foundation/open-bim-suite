@@ -2931,6 +2931,9 @@ pub enum VoidMessage {
     WideLeft(bool),
     /// The opening selected follows its door or window no more.
     LetGo,
+    /// The opening selected in a floor is a shaft through every floor over and under it, or goes
+    /// through one floor again.
+    Shaft(bool),
 }
 }
 

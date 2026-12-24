@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Tutto, senza fase",
     "Shows": "Mostra",
     "Phases of the project": "Fasi del progetto",
-    "Building phase": "Fase di costruzione"
+    "Building phase": "Fase di costruzione",
+    "Length of the shaft (m)": "Lunghezza del cavedio (m)",
+    "Shaft through all floors": "Cavedio attraverso tutti i solai",
+    "Foot from the level (m)": "Base dal livello (m)",
+    "Goes through floors": "Attraversa solai"
   }
 }

@@ -3756,6 +3756,10 @@
     "Everything, without a phase": "Wszystko, bez fazy",
     "Shows": "Pokazuje",
     "Phases of the project": "Fazy projektu",
-    "Building phase": "Faza budowy"
+    "Building phase": "Faza budowy",
+    "Length of the shaft (m)": "Długość szachtu (m)",
+    "Shaft through all floors": "Szacht przez wszystkie stropy",
+    "Foot from the level (m)": "Spód od poziomu (m)",
+    "Goes through floors": "Przechodzi przez stropy"
   }
 }

@@ -17,6 +17,9 @@
 //! its width, its length in plan and, upright, the thickness of the floor, and it stands with the
 //! middle of its foot on the underside. It is square to its faces or round ([`VoidForm::round`]),
 //! in a wall as in a floor: its width is then its diameter.
+//!
+//! One that lies may be a shaft ([`VoidForm::shaft`]): it keeps the height it was given, and goes
+//! through every level floor it meets on its way.
 
 use crate::element::{Element, Opening, OpeningKind, PlanarDef, PlanarForm, PointDef, Shape};
 use crate::predicates::{point_in_ring, Inside};
@@ -54,6 +57,10 @@ pub struct VoidForm {
     /// It is round: its width is its diameter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub round: bool,
+    /// It is a shaft: from its foot to its top it goes through every floor, instead of being as
+    /// high as the one it lies in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shaft: bool,
 }
 
 impl VoidForm {
@@ -251,6 +258,23 @@ impl Model {
         at.z < top - LINEAR_TOLERANCE && at.z + form.through(p.size) > top - thickness + LINEAR_TOLERANCE && point_in_ring(at.truncate(), &crate::element::bowed(outline, bulges)) != Inside::Outside
     }
 
+    /// From where to where a shaft at `e` would go: the underside of the lowest and the top of the
+    /// highest level floor over or under its middle, in project coordinates.
+    pub fn shaft_span(&self, e: &Element) -> Option<(f64, f64)> {
+        let Shape::Point(p) = &e.shape else { return None };
+        let spans = self.iter().filter_map(|slab| {
+            let (top, thickness) = slab_of(slab)?;
+            // (an opening as high as this one floor)
+            let mut here = e.clone();
+            here.void = Some(e.void_form().map(|f| VoidForm { lying: true, ..f })?);
+            let z = top - thickness - self.grid.offset(e.tile, slab.tile).z;
+            here.shape = Shape::Point(PointDef { at: p.at.truncate().extend(z), size: DVec3::new(p.size.x, p.size.y, thickness), ..p.clone() });
+            let origin = self.grid.origin(slab.tile).z;
+            self.lies_in(slab, &here).then_some((origin + top - thickness, origin + top))
+        });
+        spans.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
     /// The opening elements that go down through `slab`.
     pub fn floor_voids(&self, slab: &Element) -> Vec<ElementId> {
         if slab_of(slab).is_none() {
@@ -372,7 +396,7 @@ impl Model {
                     Some((top - thickness, top))
                 });
                 let span = spans.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
-                if let (Some((low, high)), Shape::Point(p)) = (span, &mut fitted.shape) {
+                if let (Some((low, high)), false, Shape::Point(p)) = (span, form.shaft, &mut fitted.shape) {
                     (p.at.z, p.size.z) = (low, high - low);
                 }
                 if fitted != *now && self.replace(fitted).is_ok() {
@@ -390,6 +414,45 @@ impl Model {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod shaft_tests {
+    use super::*;
+
+    #[test]
+    fn a_shaft_goes_through_every_floor_on_its_way() {
+        let mut m = Model::default();
+        let grid = m.grid;
+        let floor = |m: &mut Model, top: f64| {
+            let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+            m.add(Element::in_project(&grid, "f", None, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None }))).unwrap()
+        };
+        let floors = [0.0, 3.0, 6.0].map(|top| floor(&mut m, top));
+        let volume = |m: &Model, id| m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let whole = volume(&m, floors[0]);
+        let mut e = Element::in_project(&grid, "s", None, Shape::Point(PointDef { at: DVec3::new(3.0, 2.0, 2.8), rotation: 0.0, size: DVec3::new(1.0, 1.5, 0.2), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() }));
+        e.void = Some(VoidForm { lying: true, ..Default::default() });
+        let id = m.add(e).unwrap();
+        let cut = |m: &Model| floors.map(|f| (whole - volume(m, f)) / 0.3);
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near(cut(&m), [0.0, 1.0, 0.0]), "{:?}", cut(&m));
+        // a shaft from the lowest floor to the highest
+        let mut shaft = m.get(id).unwrap().clone();
+        let (low, high) = m.shaft_span(&shaft).unwrap();
+        assert!((low + 0.2).abs() < 1e-9 && (high - 6.0).abs() < 1e-9, "{low} {high}");
+        let Shape::Point(mut p) = shaft.shape_in_project(&grid) else { panic!() };
+        (p.at.z, p.size.z) = (low, high - low);
+        shaft = shaft.reshaped(&grid, Shape::Point(p));
+        shaft.void = Some(VoidForm { lying: true, shaft: true, ..Default::default() });
+        m.replace(shaft).unwrap();
+        m.fit_voids();
+        assert!(near(cut(&m), [1.0; 3]), "{:?}", cut(&m));
+        // one added on its way later is cut too, one over it is not
+        let (between, over) = (floor(&mut m, 4.5), floor(&mut m, 9.0));
+        m.fit_voids();
+        assert!((whole - volume(&m, between) - 0.3).abs() < 1e-6 && (whole - volume(&m, over)).abs() < 1e-9);
     }
 }
 

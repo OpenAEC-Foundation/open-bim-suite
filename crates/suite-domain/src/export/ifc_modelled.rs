@@ -212,16 +212,24 @@ impl Modelled {
             for id in self.model.floor_voids(slab) {
                 let Some(e) = self.model.get(id) else { continue };
                 let (Shape::Point(p), Some(solid)) = (e.shape_in_project(&self.grid), self.model.void_solid(id, slab, 0.0)) else { continue };
+                // (a shaft goes on past this floor: here it is what it takes out of it)
+                let (foot, deep) = match slab.shape_in_project(&self.grid) {
+                    Shape::Planar(s) => match s.form {
+                        PlanarForm::Slab { top, .. } => (top - s.total_thickness(), s.total_thickness()),
+                        _ => (p.at.z, p.size.z),
+                    },
+                    _ => (p.at.z, p.size.z),
+                };
                 out.push(Void {
                     host,
                     filler: None,
-                    origin: p.at,
+                    origin: p.at.truncate().extend(foot),
                     along: DVec2::from_angle(p.rotation),
                     width: p.size.x,
                     depth: p.size.y,
-                    height: p.size.z,
+                    height: deep,
                     volume: solid.volume(),
-                    own: self.own_void(e, slab, p.size.z),
+                    own: self.own_void(e, slab, deep),
                 });
             }
         }

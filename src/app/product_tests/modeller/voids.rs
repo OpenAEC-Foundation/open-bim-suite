@@ -251,6 +251,46 @@ fn an_opening_in_a_floor_is_changed_kept_in_the_file_and_an_opening_in_ifc() {
 }
 
 #[test]
+fn an_opening_in_a_floor_becomes_a_shaft_through_all_floors() {
+    let (mut app, floor) = with_floor();
+    let grid = app.modeller.model.grid;
+    // two more floors over it
+    let floors = [3.0, 6.0].map(|top| {
+        let mut e = app.modeller.model.get(floor).unwrap().clone();
+        let Shape::Planar(mut p) = e.shape_in_project(&grid) else { panic!() };
+        let bim_core::element::PlanarForm::Slab { top: t, .. } = &mut p.form else { panic!() };
+        *t = top;
+        e = e.reshaped(&grid, Shape::Planar(p));
+        e.id = ElementId(0);
+        app.modeller.model.add(e).unwrap()
+    });
+    app.show_modelled();
+    app.keep_model_history();
+    app.sel.clear();
+    app.select_modelled_all(&[floor]);
+    let _ = app.update(Message::Void(VoidMessage::In(false)));
+    let id = voids(&app)[0];
+    let through = |app: &App| app.modeller.model.iter().filter(|s| app.modeller.model.lies_in(s, app.modeller.model.get(id).unwrap())).map(|s| s.id).collect::<Vec<_>>();
+    assert_eq!(through(&app), [floor]);
+    let _ = app.update(Message::Void(VoidMessage::Shaft(true)));
+    assert_eq!(app.modeller.refusal, None);
+    assert_eq!(through(&app), [floor, floors[0], floors[1]]);
+    assert!((point(&app, id).size.z - 6.2).abs() < 1e-9);
+    // an opening in each floor of the IFC, as thick as that floor
+    let scene = app.model.clone().unwrap();
+    let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document_now(), "shaft.ifc").unwrap()).unwrap();
+    assert_eq!((ifc.matches("IFCOPENINGELEMENT(").count(), ifc.matches("IFCRELVOIDSELEMENT(").count()), (3, 3));
+    // its foot up over the lowest floor, with its top where it was
+    typed(&mut app, ElementField::VoidSill, "1.0");
+    assert_eq!(through(&app), floors);
+    assert!((point(&app, id).at.z + point(&app, id).size.z - 6.0).abs() < 1e-9);
+    let _ = app.update(Message::Undo);
+    assert_eq!(through(&app).len(), 3);
+    let _ = app.update(Message::Void(VoidMessage::Shaft(false)));
+    assert_eq!(through(&app), [floor]);
+}
+
+#[test]
 fn the_opening_tool_clicks_through_a_floor() {
     let (mut app, floor) = with_floor();
     app.set_model_tool(Some((ModelTool::Void, "Opening")));
