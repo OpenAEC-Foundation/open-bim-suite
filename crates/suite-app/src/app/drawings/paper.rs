@@ -2067,7 +2067,8 @@ impl canvas::Program<Message> for PaperDrawing {
         // the paper and its frame (10 mm, 20 mm on the binding side), the title at the lower right
         let [w, h] = self.sheet.paper;
         let (at, size) = rect([0.0, 0.0], [w, h]);
-        if self.is_picked(SheetPick::Paper) {
+        // (not while a box is drawn: that picks what lies in it)
+        if self.is_picked(SheetPick::Paper) && !matches!(state.over, Some(SheetDrag::Box { from, to, .. }) if from != to) {
             // a glow round it, and its edge blue
             frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(Color { a: 0.25, ..PICKED }).with_width(8.0));
             frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(PICKED).with_width(2.0));

@@ -570,7 +570,7 @@ impl Dimension {
     /// Lets its line run `offset` off its points on paper.
     pub fn set_paper_offset(&mut self, offset: f64) {
         let axis = self.axis();
-        self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new() }).offset = offset;
+        self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None }).offset = offset;
     }
 
     /// Shift the line normal to its axis while retaining its witnesses and anchors.
