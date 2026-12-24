@@ -83,7 +83,7 @@ impl Document {
             return None;
         }
         let path = self.new_path("section", name);
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), tags: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -410,6 +410,13 @@ impl Document {
             let legend = p.scheme_notes.clone();
             p.tags.extend(legend);
             p.append_sounding_marks();
+        }
+    }
+
+    /// Gives every section what it says by itself: `of` makes it for a section.
+    pub fn set_section_tags(&mut self, of: impl Fn(&SectionView) -> Vec<Note>) {
+        for s in &mut self.sections {
+            s.tags = of(s);
         }
     }
 

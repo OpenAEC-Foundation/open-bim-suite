@@ -77,7 +77,7 @@ pub mod tests {
         let _ = app.update(Message::StandardDimensions(plan.clone()));
         assert_eq!(lengths(&app, &plan).len(), 2, "nothing twice");
         // with grids at x = 0, 3, 8 and y = 0, 5: a chain below, the overall 1 m further out
-        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let grids = vec![grid("1", [0.0, -1.0], [0.0, 6.0]), grid("2", [3.0, -1.0], [3.0, 6.0]), grid("3", [8.0, -1.0], [8.0, 6.0]), grid("A", [-1.0, 0.0], [9.0, 0.0]), grid("B", [-1.0, 5.0], [9.0, 5.0])];
         let (mut app, plan2) = plan_shown_with(grids);
         let _ = app.update(Message::StandardDimensions(plan2.clone()));
@@ -593,7 +593,7 @@ pub mod tests {
 
     #[test]
     fn a_plan_drawn_on_paper_marks_the_grid_lines_picked_and_locked() {
-        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let (mut app, _) = plan_shown_with(vec![g("A", [-1.0, 1.0], [9.0, 1.0]), g("B", [-1.0, 4.0], [9.0, 4.0])]);
         assert!(app.drawing_on_paper);
         // none to begin with

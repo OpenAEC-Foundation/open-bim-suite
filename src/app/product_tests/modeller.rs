@@ -8972,7 +8972,7 @@ pub mod modeller_lib {
         let mut app = modelling();
         assert!(app.modeller.model.grids().is_empty());
         let scene = std::sync::Arc::make_mut(app.model.as_mut().expect("the project's scene"));
-        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0], rise: 0.0, bare: [false; 2] });
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 3.04, 1.0);
         click(&mut app, 8.0, 1.0);
@@ -8980,7 +8980,7 @@ pub mod modeller_lib {
         // and its end is a point to land on
         let mut app = modelling();
         let scene = std::sync::Arc::make_mut(app.model.as_mut().unwrap());
-        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0], rise: 0.0, bare: [false; 2] });
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 3.05, -4.96);
         click(&mut app, 8.0, -5.0);
@@ -12977,3 +12977,4 @@ pub mod stair_studio {
 
 mod cast_in;
 mod recesses;
+mod drawings;

@@ -469,15 +469,19 @@ pub impl App {
             points.extend(self.grid_snap_points().into_iter().map(|p| (p, Snap::Grid)));
             // where a grid line crosses the side or the axis of a wall or the edge of a floor: a
             // column goes against the inside of a wall on its grid line
-            let grids = snaps::SnapsExt::shown_grid_segments(self);
+            let grids = snaps::SnapsExt::shown_grid_courses(self);
             for (a, b, z) in self.outline_lines(except) {
                 for g in &grids {
-                    let (u, v) = (b - a, g.1 - g.0);
+                    if g.is_curved() {
+                        points.extend(g.crossings(&bim_core::Course::straight(a, b)).into_iter().map(|p| (p.extend(z), Snap::Grid)));
+                        continue;
+                    }
+                    let (u, v) = (b - a, g.end - g.start);
                     let det = u.perp_dot(v);
                     if det.abs() < 1e-9 * u.length() * v.length() {
                         continue;
                     }
-                    let (t, w) = ((g.0 - a).perp_dot(v) / det, (g.0 - a).perp_dot(u) / det);
+                    let (t, w) = ((g.start - a).perp_dot(v) / det, (g.start - a).perp_dot(u) / det);
                     if (-1e-6..=1.0 + 1e-6).contains(&t) && (-1e-6..=1.0 + 1e-6).contains(&w) {
                         points.push(((a + u * t).extend(z), Snap::Grid));
                     }
@@ -490,6 +494,9 @@ pub impl App {
             let lines = self.snap_lines_except(except);
             if lines.len() <= MOST_CROSSING_LINES {
                 let z = self.work_plane().0;
+                for ring in snaps::SnapsExt::shown_grid_courses(self).iter().filter(|c| c.is_curved()) {
+                    points.extend(lines.iter().flat_map(|(a, b)| ring.crossings(&bim_core::Course::straight(*a, *b))).map(|p| (p.extend(z), Snap::Intersection)));
+                }
                 for (k, (a, b)) in lines.iter().enumerate() {
                     for (c, d) in &lines[k + 1..] {
                         let (u, v) = (*b - *a, *d - *c);
@@ -578,7 +585,9 @@ pub impl App {
     /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
     /// that is where it is, rounded).
     fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
-        let start = self.modeller.points.last().copied();
+        // (the point an arc goes through is held to no direction from the ends of it)
+        let bows = self.modeller.grid_tool && self.modeller.grid_curved && self.modeller.points.len() == 2;
+        let start = self.modeller.points.last().copied().filter(|_| !bows);
         let constrain = !self.draws_a_rectangle();
         self.snap_endpoint(p, (x, y), (width, height), start, ElementId(0), constrain)
     }
@@ -673,7 +682,7 @@ pub impl App {
         // the lines to land on: the axes and edges, and the faces of the elements
         // (an axis or an edge about as near as a face goes first: a wall drawn to a wall still
         // meets its axis, and its side when the cursor is clearly on that)
-        let lines = || self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, 0.0_f32));
+        let lines = || self.snap_lines_except(except).into_iter().chain(snaps::SnapsExt::curved_grid_pieces(self)).map(|l| (l.0, l.1, 0.0_f32));
         let faces = snaps::SnapsExt::face_lines_except(self, except);
         // the foot of the perpendicular from the last point to a line, when the cursor is near it
         if snaps.perpendicular {
@@ -757,7 +766,7 @@ pub impl App {
                 .filter(|(_, d, _)| *d <= SNAP_PIXELS)
                 .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
             if let Some((c, _, _)) = on_line {
-                return (c.extend(p.z), Some(snaps::Snap::Line));
+                return (snaps::SnapsExt::on_curved_grid(self, c).extend(p.z), Some(snaps::Snap::Line));
             }
         }
         let (at, kind) = snaps.track(start.map(|v| v.truncate()), p.truncate());

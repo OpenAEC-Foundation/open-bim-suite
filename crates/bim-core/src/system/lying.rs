@@ -84,6 +84,17 @@ fn body(s: &SystemDef) -> Option<Block> {
     Some(Block::new(outline, middle - s.panel / 2.0, middle + s.panel / 2.0))
 }
 
+impl SystemDef {
+    /// How thick a lying system is: the slabs themselves where they are hollow ones, else from the
+    /// underside of its slabs to its top. None for a standing one.
+    pub fn thickness(&self) -> Option<f64> {
+        if self.system_type.as_ref().is_some_and(|t| t.cores.is_some()) && self.lies() {
+            return Some(self.panel);
+        }
+        body(self).map(|b| self.base - b.bottom)
+    }
+}
+
 /// Lying system `s` with its line along `dir`: what it covers stays, its slabs run square to
 /// `dir` and are divided from where it starts that way. Its openings keep their middle.
 pub fn turned(s: &SystemDef, dir: DVec2) -> Option<SystemDef> {

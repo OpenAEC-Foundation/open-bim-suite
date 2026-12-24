@@ -43,7 +43,7 @@ pub impl App {
             return self.document.view_lines(view)[run.clone()].iter().map(|[a, b]| segment((*a).into(), (*b).into())).collect();
         }
         if let Some(line) = grid.and_then(|i| model.grids().get(i)) {
-            return vec![segment(line.start, line.end)];
+            return line.course().points().windows(2).map(|w| segment(w[0], w[1])).collect();
         }
         let mut faces = Vec::new();
         for id in ids {

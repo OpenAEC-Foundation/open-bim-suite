@@ -4,10 +4,14 @@ use super::*;
 /// lines, the shapes among them and its choices.
 pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>, ViewChoices)>;
 
-/// What was picked or typed for a view that is part of its history: how it shows bars, and what
-/// a pile legend says that no pile does.
+/// What was picked or typed for a view that is part of its history: its kind of drawing and its
+/// scale, how it shows bars, what a pile legend says that no pile does, and the own lines of the
+/// general notes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ViewChoices {
+    drawing: Option<String>,
+    scale: f64,
+    lines: Option<Value>,
     bars: BarChoices,
     legend: [Option<Value>; LEGEND_CHOICES.len()],
 }
@@ -31,12 +35,19 @@ fn legend_choices(presentation: &Value) -> [Option<&Value>; LEGEND_CHOICES.len()
     LEGEND_CHOICES.map(|key| presentation.get("legend")?.get(key))
 }
 
-fn kept_choices(presentation: &Value) -> ViewChoices {
-    ViewChoices { bars: bar_choices(presentation).map(|c| c.map(str::to_string)), legend: legend_choices(presentation).map(|c| c.cloned()) }
+fn own_lines(presentation: &Value) -> Option<&Value> {
+    presentation.get("schedule")?.get("lines")
+}
+
+fn kept_choices(presentation: &Value, drawing: &Option<String>, scale: f64) -> ViewChoices {
+    ViewChoices { drawing: drawing.clone(), scale, lines: own_lines(presentation).cloned(), bars: bar_choices(presentation).map(|c| c.map(str::to_string)), legend: legend_choices(presentation).map(|c| c.cloned()) }
 }
 
 fn put_choices(presentation: &mut Value, choices: &ViewChoices) {
     let Some(all) = presentation.as_object_mut() else { return };
+    if let (Some(lines), Some(notes)) = (&choices.lines, all.get_mut("schedule").and_then(Value::as_object_mut)) {
+        notes.insert("lines".into(), lines.clone());
+    }
     if let Some(legend) = all.get_mut("legend").and_then(Value::as_object_mut) {
         for (key, choice) in LEGEND_CHOICES.into_iter().zip(&choices.legend) {
             match choice {
@@ -73,20 +84,20 @@ impl Document {
     /// What is drawn by hand on every view: its path, its lines and the shapes among them. For
     /// the history, which takes a line drawn or removed back as it takes back an element.
     pub fn drawn(&self) -> Drawn {
-        let plans = self.plans.iter().map(|p| (p.path.clone(), p.lines.clone(), p.shapes.clone(), kept_choices(&p.presentation)));
-        plans.chain(self.sections.iter().map(|s| (s.path.clone(), s.lines.clone(), s.shapes.clone(), kept_choices(&s.presentation)))).collect()
+        let plans = self.plans.iter().map(|p| (p.path.clone(), p.lines.clone(), p.shapes.clone(), kept_choices(&p.presentation, &p.drawing, p.scale)));
+        plans.chain(self.sections.iter().map(|s| (s.path.clone(), s.lines.clone(), s.shapes.clone(), kept_choices(&s.presentation, &s.drawing, s.scale)))).collect()
     }
 
     /// Whether what is drawn on the views is `drawn` (see [`Document::drawn`]), without copying.
     pub fn drawn_is(&self, drawn: &Drawn) -> bool {
-        let plans = self.plans.iter().map(|p| (&p.path, &p.lines, &p.shapes, &p.presentation));
-        let mut now = plans.chain(self.sections.iter().map(|s| (&s.path, &s.lines, &s.shapes, &s.presentation)));
+        let plans = self.plans.iter().map(|p| (&p.path, &p.lines, &p.shapes, &p.presentation, &p.drawing, p.scale));
+        let mut now = plans.chain(self.sections.iter().map(|s| (&s.path, &s.lines, &s.shapes, &s.presentation, &s.drawing, s.scale)));
         let mut then = drawn.iter();
         loop {
             match (now.next(), then.next()) {
                 (None, None) => return true,
-                (Some((path, lines, shapes, shown)), Some((p, l, s, kept)))
-                    if path == p && lines == l && shapes == s && bar_choices(shown) == kept.bars.each_ref().map(Option::as_deref) && legend_choices(shown) == kept.legend.each_ref().map(Option::as_ref) => {}
+                (Some((path, lines, shapes, shown, drawing, scale)), Some((p, l, s, kept)))
+                    if path == p && lines == l && shapes == s && *drawing == kept.drawing && scale == kept.scale && own_lines(shown) == kept.lines.as_ref() && bar_choices(shown) == kept.bars.each_ref().map(Option::as_deref) && legend_choices(shown) == kept.legend.each_ref().map(Option::as_ref) => {}
                 _ => return false,
             }
         }
@@ -102,12 +113,14 @@ impl Document {
             (p.lines, p.shapes) = then(&p.path);
             if let Some(bars) = bars(&p.path) {
                 put_choices(&mut p.presentation, bars);
+                (p.drawing, p.scale) = (bars.drawing.clone(), bars.scale);
             }
         }
         for s in self.sections.iter_mut() {
             (s.lines, s.shapes) = then(&s.path);
             if let Some(bars) = bars(&s.path) {
                 put_choices(&mut s.presentation, bars);
+                (s.drawing, s.scale) = (bars.drawing.clone(), bars.scale);
             }
         }
     }

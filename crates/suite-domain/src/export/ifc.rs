@@ -1036,9 +1036,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let axes_of = |lines: &[&crate::model::GridLine], f: &mut Step<_>| -> io::Result<(Vec<u64>, Vec<u64>)> {
             let (mut axes, mut curves) = (Vec::new(), Vec::new());
             for g in lines {
-                let a = f.add(format!("IFCCARTESIANPOINT(({},{}))", q(g.a[0]), q(g.a[1])))?;
-                let b = f.add(format!("IFCCARTESIANPOINT(({},{}))", q(g.b[0]), q(g.b[1])))?;
-                let curve = f.add(format!("IFCPOLYLINE((#{a},#{b}))"))?;
+                // (a curved one through the points of its arc)
+                let mut points = Vec::new();
+                for p in g.points() {
+                    points.push(f.add(format!("IFCCARTESIANPOINT(({},{}))", q(p[0]), q(p[1])))?);
+                }
+                let curve = f.add(format!("IFCPOLYLINE({})", refs(&points)))?;
                 axes.push(f.add(format!("IFCGRIDAXIS({},#{curve},.T.)", text(&g.name)))?);
                 curves.push(curve);
             }

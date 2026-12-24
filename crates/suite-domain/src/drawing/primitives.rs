@@ -294,9 +294,35 @@ pub struct Datum2 {
     pub a: [f64; 2],
     pub b: [f64; 2],
     pub level: Option<f64>,
-    /// A grid line has a bubble at `b` only: it stands upright in a section or an elevation, where
-    /// its bubble is over the building.
-    pub one_head: bool,
+    /// The points a curved grid line runs through between its ends; empty for a straight one.
+    pub via: Vec<[f64; 2]>,
+    /// The ends (`a`, `b`) of a grid line without a bubble. One that stands upright in a section or
+    /// an elevation has its bubble at `b` only, over the building.
+    pub bare: [bool; 2],
+}
+
+impl Datum2 {
+    /// The points it is drawn through.
+    pub fn points(&self) -> Vec<[f64; 2]> {
+        std::iter::once(self.a).chain(self.via.iter().copied()).chain([self.b]).collect()
+    }
+
+    /// The same, a grid line `past` further on at each end that has a bubble.
+    pub fn extended(&self, past: f64) -> Vec<[f64; 2]> {
+        let mut points = self.points();
+        if self.level.is_some() {
+            return points;
+        }
+        let last = points.len() - 1;
+        for (end, next, bare) in [(0, 1, self.bare[0]), (last, last - 1, self.bare[1])] {
+            let (dx, dy) = (points[end][0] - points[next][0], points[end][1] - points[next][1]);
+            let run = dx.hypot(dy);
+            if !bare && run > 1e-9 {
+                points[end] = [points[end][0] + dx / run * past, points[end][1] + dy / run * past];
+            }
+        }
+        points
+    }
 }
 
 /// `grid` with its dashes made to fit a line `length` millimetres of paper long: it begins and
@@ -350,16 +376,23 @@ impl Drawing2d {
         let unit = 1.0 / self.paper_per_unit();
         let (r, h) = (BUBBLE * unit, TEXT * unit);
         for d in datums {
-            let (dx, dy) = (d.b[0] - d.a[0], d.b[1] - d.a[1]);
-            let run = dx.hypot(dy);
-            if run <= 0.0 {
-                continue;
+            let points = d.points();
+            let way = |p: [f64; 2], q: [f64; 2]| {
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let run = dx.hypot(dy);
+                (run > 0.0).then(|| ([dx / run, dy / run], run))
+            };
+            let run: f64 = points.windows(2).filter_map(|w| way(w[0], w[1])).map(|(_, run)| run).sum();
+            // the way it leaves its first end, and the way it comes to its last
+            let (Some((u, _)), Some((w, _))) = (way(points[0], points[1]), way(points[points.len() - 2], points[points.len() - 1])) else { continue };
+            let fitted = fitted_dashes(grid, run / unit * 1000.0);
+            let mut phase = 0.0;
+            for pair in points.windows(2) {
+                self.dashed(Pen::Grids, pair[0], pair[1], &fitted, unit / 1000.0, &mut phase);
             }
-            let u = [dx / run, dy / run];
-            self.dashed(Pen::Grids, d.a, d.b, &fitted_dashes(grid, run / unit * 1000.0), unit / 1000.0, &mut 0.0);
             match d.level {
                 None => {
-                    for (end, out) in [(d.a, [-u[0], -u[1]]), (d.b, u)].into_iter().skip(usize::from(d.one_head)) {
+                    for (end, out, _) in [(d.a, [-u[0], -u[1]], d.bare[0]), (d.b, w, d.bare[1])].into_iter().filter(|(_, _, bare)| !bare) {
                         let c = add(end, out, r);
                         let point = |k: usize| {
                             let t = std::f64::consts::TAU * k as f64 / BUBBLE_SIDES as f64;
@@ -863,7 +896,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         // the lines drawn on the view that are no model, and those the model draws by itself
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
-        let placed: Vec<Datum2> = datums(&v.plan).into_iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), ..m }).collect();
+        let placed: Vec<Datum2> = datums(&v.plan).into_iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), via: m.via.iter().map(|p| to(*p)).collect(), ..m }).collect();
         d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
         if doc.view_has_sheet_caption(&v.plan) && (!drawn || crop.is_some()) {
             d.rectangle(Pen::Frame, lo, hi);
@@ -1247,7 +1280,7 @@ mod tests {
         assert!(count(&chain, Pen::Frame) as f64 >= count(&base, Pen::Frame) as f64 + 2.0 * periods.floor() + 2.0, "{} at 1:{scale}", count(&chain, Pen::Frame));
         let d = sheet_drawing(&doc, &sheet, &|_| None, &|_| Vec::new(), &|_, _| whole(None)).unwrap();
         // a level of the view goes with it: its line and its name at the right end, at the view's place
-        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }], &|_, _| whole(None)).unwrap();
+        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] }], &|_, _| whole(None)).unwrap();
         assert!(count(&with, Pen::Grids) > count(&d, Pen::Grids));
         assert_eq!(with.texts.iter().filter(|t| t.text == "01 +3.000").count(), 1);
         assert_eq!(count(&d, Pen::Frame), count(&base, Pen::Frame) + 3);
@@ -1263,7 +1296,7 @@ mod tests {
         let sheet = doc.add_sheet("Plattegronden");
         doc.place_plan(&sheet, &plan).unwrap();
         let level = |doc: &Document| {
-            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }];
+            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] }];
             let d = sheet_drawing(doc, &sheet, &|_| None, &|_| datum(), &|_, _| Rules::default()).unwrap();
             d.texts.iter().filter(|t| t.text.starts_with("01 ")).map(|t| t.text.clone()).collect::<Vec<_>>()
         };
@@ -1312,12 +1345,12 @@ mod tests {
         // grid lines in their own style: the width and colour of the bubbles too, and no dashes
         // for a continuous one
         let mut with = d.clone();
-        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
+        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), via: Vec::new(), bare: [false; 2] }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
         let grids: Vec<&Line2d> = with.lines.iter().filter(|l| l.pen == Pen::Grids).collect();
         assert!(grids.len() == 1 && grids[0].width == 0.35 && grids[0].color == Some([0, 150, 0]) && grids[0].b == [0.0, 6.0], "{grids:?}");
         // a pattern that cannot be drawn (no length at all) draws the line whole
         let mut odd = d.clone();
-        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
+        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), via: Vec::new(), bare: [false; 2] }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
         assert_eq!(odd.lines.iter().filter(|l| l.pen == Pen::Grids).count(), 1);
     }
 
@@ -1332,8 +1365,8 @@ mod tests {
         let (doc, plan) = plan();
         let mut d = view_drawing(&doc, &plan, &room(), &Rules::default()).unwrap();
         d.datums(&[
-            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None, one_head: false },
-            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0), one_head: false },
+            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None, via: Vec::new(), bare: [false; 2] },
+            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] },
         ], &Rules::default().grid, &|z| format!("{z:+.3}"));
         let grid_lines = d.lines.iter().filter(|l| l.pen == Pen::Grids).count();
         // the two lines, and a round bubble at both ends of the grid

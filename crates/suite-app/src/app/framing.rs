@@ -125,7 +125,7 @@ impl App {
         }
         let mut b = framed.unwrap_or_else(Bounds::empty);
         for g in grids {
-            for p in [g.a, g.b] {
+            for p in g.points() {
                 b.extend([p[0] - GRID_MARGIN, p[1] - GRID_MARGIN, p[2]]);
                 b.extend([p[0] + GRID_MARGIN, p[1] + GRID_MARGIN, p[2]]);
             }

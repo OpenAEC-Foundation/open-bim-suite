@@ -1131,7 +1131,7 @@ pub impl App {
                 _ => {}
             }
         }
-        lines.extend(self.modeller.model.grids().iter().map(|g| Segment::line(g.start, g.end)));
+        lines.extend(self.modeller.model.grids().iter().map(|g| Segment { a: g.start, b: g.end, bulge: -2.0 * g.rise / g.start.distance(g.end).max(1e-9), curve: false }));
         let reach = |s: &Segment| {
             let (sx, sy) = self.on_screen(s.at(s.along(at)).extend(sketch.top), width, height)?;
             Some((sx - x).hypot(sy - y)).filter(|d| *d <= REACH)

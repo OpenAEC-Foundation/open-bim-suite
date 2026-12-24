@@ -28,8 +28,9 @@
 //!   [`Coupling`]): the ducts dashed with a row of dimensions of their own along the foot, the
 //!   starter bars a short way out of the top with theirs over it, and how many in the text block.
 //! - **Alone**: the other elements of the model are hidden in the view.
-//! - **A text block** under it: its name, its type or profile, its sizes in millimetres, its
-//!   strength class and its volume.
+//! - **A text block** under it: its mark and how many of it there are, its name, its type or
+//!   profile, its sizes in millimetres, its strength class, its volume and its weight.
+//! - **Several elements** selected give a sheet for every mark among them: equal pieces have one.
 //! - **The sheet**: A3, named after the element, the view at the largest usual scale that fits.
 //!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
 //! - **No grid lines or levels** through a reinforcement drawing: they would run through its bars.
@@ -853,7 +854,12 @@ impl App {
             _ => None,
         };
         let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-        let mut lines = vec![e.name.clone()];
+        let mut lines = Vec::new();
+        if let Some(mark) = &e.mark {
+            let number = self.modeller.model.iter().filter(|o| o.mark.as_ref() == Some(mark) && o.class() == e.class()).count();
+            lines.push(format!("{} {mark} · {number}×", l.text("Merk", "Mark")));
+        }
+        lines.push(e.name.clone());
         lines.extend(kind);
         lines.push(format!("{} × {} × {} mm", mm(frame.sizes[0]), mm(frame.sizes[1]), mm(frame.sizes[2])));
         if let Some(grade) = &e.grade {
@@ -861,6 +867,9 @@ impl App {
         }
         if frame.volume > 0.0 {
             lines.push(format!("{}: {:.3} m³", l.text("Volume", "Volume"), frame.volume));
+        }
+        if let Some(weight) = self.element_weight(e) {
+            lines.push(format!("{}: {weight:.0} kg", l.text("Gewicht", "Weight")));
         }
         if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
             let weight: f64 = bars.iter().map(|b| b.weight()).sum();
@@ -887,6 +896,16 @@ impl App {
             }
         }
         lines
+    }
+
+    /// What one piece of a concrete or steel element weighs (kg), its recesses taken off; its bars
+    /// count with the concrete. None for what is made of something else.
+    fn element_weight(&self, e: &Element) -> Option<f64> {
+        let grade = e.grade.as_deref()?;
+        let density = if grade.starts_with('C') && grade.contains('/') { 2500.0 } else if grade.starts_with('S') { 7850.0 } else { return None };
+        let parts = self.modeller.model.evaluate(e.id).ok()?;
+        let volume: f64 = parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS).map(|p| p.solid.volume()).sum();
+        (volume > 0.0).then_some(volume * density)
     }
 
     /// The place of the modelled elements among the models shown, as their keys have it.
@@ -1023,20 +1042,38 @@ impl App {
             let id = group.id;
             return self.assembly_drawing(id, l);
         }
-        let Some(e) = self.defined().cloned() else { return };
+        let sheets: Vec<String> = self.pieces_to_draw().into_iter().filter_map(|e| self.element_sheet(e, l)).collect();
+        if let Some(first) = sheets.first() {
+            self.tag_plans();
+            self.open_doc_sheet(first);
+        }
+    }
+
+    /// The elements selected that a drawing can be made of, one of every mark among them.
+    pub fn pieces_to_draw(&self) -> Vec<Element> {
+        let mut marks = std::collections::HashSet::new();
+        self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id))
+            .filter(|e| frame(&e.shape_in_project(&self.modeller.model.grid)).is_some())
+            .filter(|e| e.mark.as_ref().is_none_or(|m| marks.insert((e.class(), m.clone()))))
+            .cloned().collect()
+    }
+
+    /// Makes the drawing of element `e` on a sheet and gives that; none for what has no drawing.
+    fn element_sheet(&mut self, e: Element, l: Language) -> Option<String> {
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         // the doors and windows standing in a wall open it as its own openings do
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = self.modeller.model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return };
+        let frame = frame(&shape)?;
+        let called = e.mark.as_ref().unwrap_or(&e.name).clone();
         let reinforced = e.reinforcement.is_some() || e.nets.is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
-        let mut name = format!("{word} {}", e.name);
+        let mut name = format!("{word} {called}");
         let mut n = 1;
         while self.document.sections().iter().any(|s| s.name == name) || self.document.plans().iter().any(|p| p.name == name) {
             n += 1;
-            name = format!("{word} {} ({n})", e.name);
+            name = format!("{word} {called} ({n})");
         }
         let view = match frame.side {
             Some((from, to, depth)) => self.document.add_section_of(SectionKind::Elevation, &name, from, to, depth),
@@ -1049,7 +1086,7 @@ impl App {
                 plan
             }
         };
-        let Some(view) = view else { return };
+        let view = view?;
         let mut scale = scale_for(frame.hi - frame.lo);
         let mark = self.first_mark(e.id);
         let tongues = self.modeller.model.tongues(e.id);
@@ -1197,8 +1234,7 @@ impl App {
                 }
             }
         }
-        self.tag_plans();
-        self.open_doc_sheet(&sheet);
+        Some(sheet)
     }
 
     /// Makes the view of `slice` of element `id` in the drawing `name`: it cuts the model, and has

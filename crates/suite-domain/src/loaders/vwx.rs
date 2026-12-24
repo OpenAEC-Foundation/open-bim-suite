@@ -226,7 +226,7 @@ fn grids(meshes: &[vwx_read::model::Mesh]) -> Vec<GridLine> {
             Some([point(a), point(b)])
         });
         if let Some([a, b]) = segments.max_by(|x, y| length(*x).total_cmp(&length(*y))) {
-            out.push(GridLine { name: text(&props, "GridAxis.Label"), a, b });
+            out.push(GridLine { name: text(&props, "GridAxis.Label"), a, b, rise: 0.0, bare: [false; 2] });
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn grid_axes_become_grid_lines() {
         let grids = super::grids(&[grid_and_space()]);
-        assert_eq!(grids, [crate::model::GridLine { name: "1".into(), a: [0.0, 0.0, 0.0], b: [0.0, 10.0, 0.0] }]);
+        assert_eq!(grids, [crate::model::GridLine { name: "1".into(), a: [0.0, 0.0, 0.0], b: [0.0, 10.0, 0.0], rise: 0.0, bare: [false; 2] }]);
     }
 
     #[test]

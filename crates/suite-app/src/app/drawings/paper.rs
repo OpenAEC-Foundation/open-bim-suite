@@ -218,6 +218,41 @@ impl App {
         }
     }
 
+    /// Places the general notes at the upper right of `sheet`: a table of what the model is made of
+    /// and the lines typed under it. The sheets share one, so it is written once.
+    pub fn place_general_notes(&mut self, sheet: &str, name: &str) {
+        if self.document.sheet(sheet).is_none() { return; }
+        let existing = self.document.plans().iter().find(|v| v.presentation["schedule"]["of"] == "notes").map(|v| v.path.clone());
+        let path = existing.or_else(|| {
+            let level = self.document.levels().first()?.path.clone();
+            let path = self.document.add_plan_of(&level, crate::document::PlanKind::Floor, name)?;
+            self.document.set_view_name(&path, name);
+            self.document.set_view_presentation(&path, serde_json::json!({ "schedule": { "of": "notes", "level": level, "lines": [] }, "grids": false, "section_marks": false, "sheet_caption": false }));
+            self.tag_plans();
+            Some(path)
+        });
+        let Some(path) = path else { return };
+        let Some(centre) = self.pile_legend_centre(sheet, &path) else { return };
+        if let Some(index) = self.place_view_at(sheet, &path, centre) {
+            self.pick_on_sheet(Some(SheetPick::View(index)));
+        }
+    }
+
+    /// Own line `k` of the general notes `view` says `text`; an empty one is taken out, and one
+    /// past the last is a new one.
+    pub fn set_general_note(&mut self, view: &str, k: usize, text: String) {
+        let mut all = self.document.view_presentation(view)["schedule"].clone();
+        let Some(lines) = all["lines"].as_array_mut() else { return };
+        match (k < lines.len(), text.is_empty()) {
+            (true, true) => { lines.remove(k); }
+            (true, false) => lines[k] = text.into(),
+            (false, true) => return,
+            (false, false) => lines.push(text.into()),
+        }
+        self.present(view, "schedule", all);
+        self.tag_plans();
+    }
+
     /// Centre for placing a legend with 15 mm between its actual crop and the upper and right sheet edges.
     pub fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
         let paper = self.document.sheet(sheet)?.paper;
@@ -367,6 +402,19 @@ impl App {
                 }
             }
         }
+        let spans = self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) && self.document.view_presentation(path)["floor_names"] == "span";
+        if let (true, Some(index)) = (spans, self.explode_index.as_deref()) {
+            let modelled = &self.modeller.model;
+            let floor = |id| modelled.get(id).is_some_and(|e| matches!(&e.shape, bim_core::Shape::System(s) if s.lies()));
+            let joints: std::collections::HashSet<u64> = modelled.iter().filter(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if c.members().any(floor))).map(|e| e.id.0).collect();
+            units.resize(index.len().max(units.len()), false);
+            for unit in 1..index.len() {
+                let Some(crate::explode::UnitOwner::Element(id)) = index.owner(unit) else { continue };
+                let key = model.keys.get(&id);
+                let own = self.models.get(key.map_or(0, |k| k.model as usize)).is_none_or(|entry| Some(entry.model.id) == self.modeller.shown);
+                units[unit] |= own && joints.contains(&key.map_or(id, |k| k.source));
+            }
+        }
         let kind = if let Some(s) = self.document.section(path) {
             if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section(s.plane()) }
         } else {
@@ -424,8 +472,7 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        let joints = self.document.view_presentation(path)["floor_names"] != "span";
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, looks, signs, bars })
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints: !spans, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -773,6 +820,19 @@ impl App {
             if let Some(records) = schedule["rows"].as_array() {
                 rows = rows.push(label(&format!("{} {}", records.len(), l.text("rijen", "rows"))));
                 rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
+            } else if let Some(lines) = schedule["lines"].as_array() {
+                // the general notes: what the model says stands there by itself, these are added
+                rows = rows.push(label(l.text("Eigen regels", "Own lines")));
+                let said = lines.iter().map(|t| t.as_str().unwrap_or_default().to_string()).chain([String::new()]);
+                for (k, line) in said.enumerate() {
+                    use openaec_ui::design::a11y::{node, Node, Role};
+                    let of: Arc<str> = Arc::from(view.plan.as_str());
+                    let input = iced::widget::text_input(l.text("Nieuwe regel", "New line"), &line).on_input(move |t| Message::GeneralNote(of.clone(), k, t)).size(12).padding([3, 6]);
+                    rows = rows.push(node(input, Node::new(Role::TextField, &format!("{} {}", l.text("Regel", "Line"), k + 1)).value(line.clone())));
+                }
+                rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
+            } else if schedule.is_object() {
+                rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
             } else {
             rows = rows.push(label(l.text("Schaal", "Scale")));
             // the scales of its kind of drawing, and the one it has
@@ -855,6 +915,11 @@ impl App {
             if !has_legend && !self.document.levels().is_empty() {
                 let name = l.text("Paallegenda", "Pile legend");
                 rows = rows.push(small(name.into(), false, Message::PlacePileLegend(key.clone(), name)));
+            }
+            let has_notes = sheet.views.iter().any(|v| self.document.view_presentation(&v.plan)["schedule"]["of"] == "notes");
+            if self.annotates && !has_notes && !self.document.levels().is_empty() {
+                let name = l.text("Algemene opmerkingen", "General notes");
+                rows = rows.push(small(name.into(), false, Message::PlaceGeneralNotes(key.clone(), name)));
             }
             if self.document.plans().is_empty() {
             if self.house.key.eq_ignore_ascii_case("3bm") {
@@ -1676,9 +1741,8 @@ impl canvas::Program<Message> for PaperDrawing {
             }
             crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.shapes, &placed.pens, placed.crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             for d in &placed.datums {
-                let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
-                let (a, b) = (fit.point(self.to_paper(i, da)), fit.point(self.to_paper(i, db)));
-                crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), d.one_head, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+                let line: Vec<Point> = d.extended(crate::annotations::GRID_EXTENSION as f64).into_iter().map(|q| fit.point(self.to_paper(i, q))).collect();
+                crate::app::marks::draw_datum(&mut frame, &line, &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
             for (k, note) in placed.notes.iter().enumerate() {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.crop).is_none() { continue; }

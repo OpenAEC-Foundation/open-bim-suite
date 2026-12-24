@@ -51,7 +51,15 @@ pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measuremen
 /// Clip a finite extended segment in the local frame of the rotated box.
 /// Keep the original datum index so selection still resolves to the model.
 fn clip_grid(mut d: Datum, section:crate::section::SectionBox)->Option<Datum>{
-    let (a,b)=crate::annotations::extended(d.line.a,d.line.b);
+    let line=crate::annotations::extended_line(&d.line);
+    if line.is_curved() {
+        let (z0,z1)=(f64::from(line.a[2]),f64::from(line.b[2]));
+        let (from,to)=line.course().within(|t,p|section.contains(p.extend(z0+(z1-z0)*t).as_vec3()))?;
+        d.line=line.part(from,to);
+        d.clipped=Some([from>0.,to<1.]);
+        return Some(d);
+    }
+    let (a,b)=(line.a,line.b);
     let (a,b)=(Vec3::from_array(a),Vec3::from_array(b));
     let p=section.to_local(a);
     let v=section.to_local(b)-p;
@@ -73,6 +81,122 @@ fn clip_grid(mut d: Datum, section:crate::section::SectionBox)->Option<Datum>{
     Some(d)
 }
 
+/// The cosine from which two grid lines run the same way.
+const PARALLEL: f32 = 0.99999;
+/// The most two grid lines beside each other in a fan are turned from each other (degrees).
+const FAN: f64 = 15.0;
+
+/// How far along section `s` (which runs `along`) grid line `g` crosses its line, on or past the
+/// ends of the section: a curved one may cross it twice.
+pub fn grid_crossings(s: &SectionView, along: [f64; 2], g: &GridLine) -> Vec<f64> {
+    use glam::DVec2;
+    let (from, along) = (DVec2::from_array(s.from), DVec2::from_array(along));
+    let course = g.course();
+    if g.is_curved() {
+        // (farther than the arc reaches on both sides)
+        let reach = course.start.distance(from) + 2.0 * course.length();
+        return course.crossings(&bim_core::Course::straight(from - along * reach, from + along * reach)).into_iter().map(|p| (p - from).dot(along)).collect();
+    }
+    let d = course.end - course.start;
+    let det = along.perp_dot(d);
+    if det.abs() < 1e-6 * d.length() {
+        return Vec::new();
+    }
+    let w = course.start - from;
+    let t = w.perp_dot(along) / det;
+    // (a line that ends on the section still counts)
+    if (-1e-3..=1.0 + 1e-3).contains(&t) { vec![w.perp_dot(d) / det] } else { Vec::new() }
+}
+
+/// The distances between the parallel grid lines of a plan: a chain for each way they run, at the
+/// ends they all reach, with room outside for the figures.
+pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
+    let mut groups: Vec<(glam::DVec2, Vec<&GridLine>)> = Vec::new();
+    for g in grids.iter().filter(|g| !g.is_curved()) {
+        let way = g.course().way(0.0);
+        if way == glam::DVec2::ZERO {
+            continue;
+        }
+        match groups.iter_mut().find(|(w, _)| w.dot(way).abs() > f64::from(PARALLEL)) {
+            Some(group) => group.1.push(g),
+            None => groups.push((way, vec![g])),
+        }
+    }
+    let mut rows = Vec::new();
+    for (way, lines) in groups.into_iter().filter(|(_, lines)| lines.len() > 1) {
+        // below for lines that run up the plan, on the left for those that run across it
+        let out = if way.y.abs() > way.x.abs() { way * -way.y.signum() } else { way * -way.x.signum() };
+        let at = lines.iter().map(|g| g.course()).map(|c| c.start.dot(out).max(c.end.dot(out))).fold(f64::INFINITY, f64::min);
+        // the figures stand to the left of the way a chain runs
+        let along = -out.perp();
+        let mut across: Vec<f64> = lines.iter().map(|g| g.course().start.dot(along)).collect();
+        across.sort_by(f64::total_cmp);
+        across.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        if across.len() > 1 {
+            rows.push(across.iter().map(|d| (out * at + along * *d).to_array()).collect());
+        }
+    }
+    rows
+}
+
+/// The distances between grid lines that are not parallel: of straight ones that fan out, from
+/// each to the next at their wider ends; of curved ones about one centre, across them along the
+/// line their first ends lie on. Each row runs so that its left side is outward.
+pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
+    use glam::DVec2;
+    let mut rows = Vec::new();
+    // the straight ones no other runs parallel to, turned to run one way and in order of their turn
+    let straight: Vec<bim_core::Course> = grids.iter().filter(|g| !g.is_curved()).map(|g| g.course()).filter(|c| c.length() > 1e-6).collect();
+    let alone: Vec<bim_core::Course> = straight.iter().filter(|c| straight.iter().filter(|o| o.way(0.0).dot(c.way(0.0)).abs() > f64::from(PARALLEL)).count() == 1).copied().collect();
+    if let Some(first) = alone.first().map(|c| c.way(0.0)) {
+        let mut turned: Vec<(f64, bim_core::Course)> = alone.iter().map(|c| {
+            let c = if c.way(0.0).dot(first) < 0.0 { bim_core::Course::straight(c.end, c.start) } else { *c };
+            (first.angle_to(c.way(0.0)).to_degrees(), c)
+        }).collect();
+        turned.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for fan in turned.chunk_by(|a, b| b.0 - a.0 <= FAN && a.1.crossings(&b.1).is_empty()).filter(|fan| fan.len() > 2) {
+            let lines: Vec<bim_core::Course> = fan.iter().map(|(_, c)| *c).collect();
+            let spread = |end: fn(&bim_core::Course) -> DVec2| lines.windows(2).map(|w| end(&w[0]).distance(end(&w[1]))).sum::<f64>();
+            let at_end = spread(|c| c.end) >= spread(|c| c.start);
+            // where the outer two would meet: when all point there, the row lies on one ring
+            let far = |c: &bim_core::Course| bim_core::Course::straight(c.at(-1e3), c.at(1e3));
+            let centre = far(&lines[0]).crossings(&far(&lines[lines.len() - 1])).first().copied()
+                .filter(|m| lines.iter().all(|c| c.way(0.0).perp_dot(*m - c.start).abs() < 0.01));
+            let mut points: Vec<DVec2> = lines.iter().map(|c| if at_end { c.end } else { c.start }).collect();
+            if let Some(m) = centre {
+                let ring = points.iter().map(|p| p.distance(m)).fold(f64::INFINITY, f64::min);
+                points = points.iter().map(|p| m + (*p - m).normalize_or_zero() * ring).collect();
+            }
+            let outward = lines[lines.len() / 2].way(0.0) * if at_end { 1.0 } else { -1.0 };
+            if (points[points.len() - 1] - points[0]).perp().dot(outward) < 0.0 {
+                points.reverse();
+            }
+            // each distance is measured straight from line to line
+            rows.extend(points.windows(2).map(|w| vec![w[0].to_array(), w[1].to_array()]));
+        }
+    }
+    // the curved ones, by their centre
+    let mut rings: Vec<(DVec2, Vec<(f64, bim_core::Course)>)> = Vec::new();
+    for c in grids.iter().filter(|g| g.is_curved()).map(|g| g.course()) {
+        let Some((centre, radius)) = c.circle() else { continue };
+        match rings.iter_mut().find(|(o, _)| o.distance(centre) < 0.01) {
+            Some(ring) => ring.1.push((radius, c)),
+            None => rings.push((centre, vec![(radius, c)])),
+        }
+    }
+    for (centre, mut ring) in rings.into_iter().filter(|(_, ring)| ring.len() > 1) {
+        ring.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let widest = ring[ring.len() - 1].1;
+        let ray = (widest.start - centre).normalize_or_zero();
+        let mut points: Vec<[f64; 2]> = ring.iter().map(|(r, _)| (centre + ray * *r).to_array()).collect();
+        if ray.perp().dot(-widest.way(0.0)) < 0.0 {
+            points.reverse();
+        }
+        rows.push(points);
+    }
+    rows
+}
+
 fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measurement>{
     use glam::Vec2;
     // the lines by the way they run, either way round
@@ -83,15 +207,23 @@ fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measureme
     let mut groups: Vec<(Vec2, Vec<usize>)> = Vec::new();
     for (i, g) in grids.iter().enumerate() {
         let d = way(g);
-        if d == Vec2::ZERO {
+        if d == Vec2::ZERO || g.is_curved() {
             continue;
         }
-        match groups.iter_mut().find(|(other, _)| other.dot(d).abs() > 0.9998) {
+        match groups.iter_mut().find(|(other, _)| other.dot(d).abs() > PARALLEL) {
             Some(group) => group.1.push(i),
             None => groups.push((d, vec![i])),
         }
     }
     let mut out = Vec::new();
+    let metres = |p: [f64; 2], z: f32| Vec3::new(p[0] as f32, p[1] as f32, z);
+    let low = grids.iter().map(|g| g.a[2].min(g.b[2])).fold(f32::MAX, f32::min);
+    for row in fanned_dimensions(grids) {
+        for w in row.windows(2) {
+            let apart = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            out.push(crate::annotations::Measurement { points: vec![metres(w[0], low), metres(w[1], low)], label: format!("{:.0}", apart * 1000.0) });
+        }
+    }
     for (dir, mut lines) in groups.into_iter().filter(|(_, lines)| lines.len() > 1) {
         let n = Vec2::new(-dir.y, dir.x);
         let across = |i: usize| Vec2::new(grids[i].a[0], grids[i].a[1]).dot(n);
@@ -128,6 +260,24 @@ fn level_run(s: &SectionView, [lo, hi]: [[f64; 2]; 2]) -> (f64, f64) {
     (a.min(b), a.max(b))
 }
 
+/// At which ends a grid line shows its bubble, as the properties pane lets one choose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bubbles {
+    bare: [bool; 2],
+    language: Language,
+}
+
+impl std::fmt::Display for Bubbles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.bare {
+            [false, false] => self.language.text("Aan beide einden", "At both ends"),
+            [false, true] => self.language.text("Aan het begin", "At the start"),
+            [true, false] => self.language.text("Aan het eind", "At the end"),
+            [true, true] => self.language.text("Geen", "None"),
+        })
+    }
+}
+
 impl App {
     /// Whether the grid lines are drawn (not in the flipped view, whose up is another axis).
     pub fn grids_shown(&self) -> bool {
@@ -153,6 +303,7 @@ impl App {
         if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
             line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
             line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
+            line.rise = preview.rise as f32;
         }
         if let Some(edit) = &self.modeller.grid_edit {
             if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
@@ -214,7 +365,7 @@ impl App {
         let world = self.world_bounds()?;
         // around the grids where the model has them (a model can hold its whole neighbourhood),
         // else around the model
-        let ends: Vec<[f32; 3]> = self.model.as_ref().map(|m| m.project.grids.iter().flat_map(|g| [g.a, g.b]).collect()).unwrap_or_default();
+        let ends: Vec<[f32; 3]> = self.model.as_ref().map(|m| m.project.grids.iter().flat_map(|g| g.points()).collect()).unwrap_or_default();
         let (lo, hi) = if ends.len() >= 4 {
             ends.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
         } else {
@@ -243,7 +394,7 @@ impl App {
         for level in self.document.levels().iter().filter(|l| self.levels_3d || picked.as_ref() == Some(&l.path)) {
             let [[x0, y0], [x1, y1]] = level.area.unwrap_or(usual).map(|c| c.map(|v| v as f32));
             let z = level.elevation as f32;
-            let line = |a: [f32; 2], b: [f32; 2], kind| Datum { clipped: None, line: GridLine { name: level.name.clone(), a: [a[0], a[1], z], b: [b[0], b[1], z] }, kind };
+            let line = |a: [f32; 2], b: [f32; 2], kind| Datum { clipped: None, line: GridLine { name: level.name.clone(), a: [a[0], a[1], z], b: [b[0], b[1], z], rise: 0.0, bare: [false; 2] }, kind };
             out.push(line([x0, y0], [x1, y0], DatumKind::Level(level.elevation)));
             out.push(line([x0, y1], [x1, y1], DatumKind::Level(level.elevation)));
             out.push(line([x0, y0], [x0, y1], DatumKind::Outline));
@@ -340,7 +491,6 @@ impl App {
         // (an isometric view and a level section show no grid lines and no levels)
         let Some(world) = self.world_bounds().filter(|_| s.is_upright()) else { return Vec::new() };
         let (along, n) = s.axes();
-        let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
         let u_of = |x: f64, y: f64| (x - s.from[0]) * along[0] + (y - s.from[1]) * along[1];
         let levels = self.document.levels();
         let (u0, u1, v0, v1) = match s.crop {
@@ -357,18 +507,9 @@ impl App {
         let at = |u: f64, z: f64| [(s.from[0] + along[0] * u - n[0] * back) as f32, (s.from[1] + along[1] * u - n[1] * back) as f32, z as f32];
         let mut out = Vec::new();
         for (i, g) in grids.iter().enumerate() {
-            // where its line meets the section's: from + along u = a + (b - a) t
-            let d = [(g.b[0] - g.a[0]) as f64, (g.b[1] - g.a[1]) as f64];
-            let w = [g.a[0] as f64 - s.from[0], g.a[1] as f64 - s.from[1]];
-            let det = cross(along, d);
-            if det.abs() < 1e-6 * d[0].hypot(d[1]) {
-                continue;
+            for u in grid_crossings(s, along, g).into_iter().filter(|u| (u0..=u1).contains(u)) {
+            out.push(Datum { clipped: None, line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1), rise: 0.0, bare: [false; 2] }, kind: DatumKind::Grid(i) });
             }
-            let (u, t) = (cross(w, d) / det, cross(w, along) / det);
-            if !(-1e-3..=1.0 + 1e-3).contains(&t) || u < u0 || u > u1 {
-                continue;
-            }
-            out.push(Datum { clipped: None, line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1) }, kind: DatumKind::Grid(i) });
         }
         for level in levels.iter().filter(|l| (v0 - 1e-6..=v1 + 1e-6).contains(&l.elevation)) {
             // as far as its area reaches along the section, within its crop
@@ -380,7 +521,7 @@ impl App {
                 None => (u0, u1),
             };
             let (from, to) = if to > from { (from, to) } else { (u0, u1) };
-            out.push(Datum { clipped: None, line: GridLine { name: level.name.clone(), a: at(from, level.elevation), b: at(to, level.elevation) }, kind: DatumKind::Level(level.elevation) });
+            out.push(Datum { clipped: None, line: GridLine { name: level.name.clone(), a: at(from, level.elevation), b: at(to, level.elevation), rise: 0.0, bare: [false; 2] }, kind: DatumKind::Level(level.elevation) });
         }
         out
     }
@@ -458,7 +599,7 @@ impl App {
     pub fn modelled_grid_lines(&self) -> Vec<GridLine> {
         let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
         let z = if z.is_finite() { z as f32 } else { 0.0 };
-        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32] }).collect()
+        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32], rise: g.rise as f32, bare: g.bare }).collect()
     }
 
     /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
@@ -500,9 +641,9 @@ impl App {
         let mut taken = Vec::new();
         for datum in self.datums() {
             let crate::annotations::DatumKind::Grid(g) = datum.kind else { continue };
-            let (Some(a), Some(b)) = (on_screen(datum.line.a), on_screen(datum.line.b)) else { continue };
-            let whole = inside(a) && inside(b);
-            let touched = whole || inside(a) || inside(b) || (0..4).any(|k| crosses(a, b, corners[k], corners[(k + 1) % 4]));
+            let Some(line) = datum.line.points().into_iter().map(on_screen).collect::<Option<Vec<glam::Vec2>>>() else { continue };
+            let whole = line.iter().all(|p| inside(*p));
+            let touched = whole || line.iter().any(|p| inside(*p)) || line.windows(2).any(|w| (0..4).any(|k| crosses(w[0], w[1], corners[k], corners[(k + 1) % 4])));
             if (whole || (touching && touched)) && !taken.contains(&g) {
                 taken.push(g);
             }
@@ -550,9 +691,25 @@ impl App {
         if let Some(typed) = &self.modeller.grid_length {
             return typed.clone();
         }
-        let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
+        let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.course().length()).collect();
         match lengths.first() {
             Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// How far the picked grid lines bow out, as the field shows it: what is typed, else theirs
+    /// when it is the same (0 for straight ones), else nothing.
+    pub fn grid_rise_text(&self) -> String {
+        if let Some(typed) = &self.modeller.grid_rise {
+            return typed.clone();
+        }
+        let rises: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.rise).collect();
+        match rises.first() {
+            Some(first) if rises.iter().all(|r| (r - first).abs() < 0.0005) => {
+                let text = format!("{:.3}", first * 1000.);
+                text.trim_end_matches('0').trim_end_matches('.').to_owned()
+            }
             _ => String::new(),
         }
     }
@@ -648,7 +805,41 @@ impl App {
                 .align_y(Center),
             );
         } else {
-            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", along.length() * 1000.)));
+            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", if grid.is_curved() { grid.course().length() } else { f64::from(along.length()) } * 1000.)));
+        }
+        if modelled {
+            // straight, or curved: how far the middle of it lies out of the straight line
+            let label = l.text("Pijl van de boog (mm)", "Rise of the arc (mm)");
+            let value = self.grid_rise_text();
+            rows = rows.push(
+                iced::widget::row![
+                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
+                    container(a11y::node(
+                        text_input("0", &value).on_input(Message::GridRise).on_submit(Message::GridRiseDone).size(12).padding([2, 6]),
+                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
+                    ))
+                    .width(Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(Center),
+            );
+        }
+        if let Some((_, radius)) = grid.course().circle() {
+            rows = rows.push(row(l.text("Straal", "Radius"), format!("{:.0} mm", radius * 1000.)));
+        }
+        if modelled {
+            let label = l.text("Bollen", "Bubbles");
+            let bare: Vec<[bool; 2]> = picked.iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.bare).collect();
+            let now = bare.first().filter(|first| bare.iter().all(|b| b == *first)).map(|b| Bubbles { bare: *b, language: l });
+            let list = [[false, false], [false, true], [true, false], [true, true]].map(|bare| Bubbles { bare, language: l }).to_vec();
+            rows = rows.push(
+                iced::widget::row![
+                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
+                    container(a11y::menu::pick_list(list, now, |b| Message::GridBubbles(b.bare)).label(label).text_size(12).padding([2, 6]).width(Length::Fill)).width(Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(Center),
+            );
         }
         rows = rows
             .push(row(l.text("Richting", "Direction"), format!("{direction:.1}°")))
@@ -685,7 +876,7 @@ mod box_grids {
     fn box_clips_crossings_in_local_coordinates_and_keeps_model_indices() {
         let b=SectionBox{min:Vec3::new(-2.,-3.,-1.),max:Vec3::new(2.,3.,1.),turn:0.61,pivot:Vec3::new(4.,2.,0.)};
         let datum=|x:f32,z:f32|Datum{kind:DatumKind::Grid(5),clipped:None,line:GridLine{name:"A".into(),
-            a:b.to_world(Vec3::new(x,-10.,z)).to_array(),b:b.to_world(Vec3::new(x,10.,z)).to_array()}};
+            a:b.to_world(Vec3::new(x,-10.,z)).to_array(),b:b.to_world(Vec3::new(x,10.,z)).to_array(), rise: 0.0, bare: [false; 2]}};
         assert!(clip_grid(datum(4.,0.),b).is_none());
         assert!(clip_grid(datum(1.,2.),b).is_none());
         let d=clip_grid(datum(1.,0.),b).unwrap();

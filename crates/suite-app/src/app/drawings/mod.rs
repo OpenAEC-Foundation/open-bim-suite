@@ -17,6 +17,7 @@ pub(crate) mod underlays;
 pub mod views_in_3d;
 pub mod element_drawing;
 pub mod assembly_drawing;
+pub(crate) mod laying_sheet;
 pub mod sheet_snap;
 pub(crate) mod element_drawings;
 pub(crate) mod level_marks;

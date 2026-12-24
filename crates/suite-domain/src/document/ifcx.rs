@@ -367,6 +367,7 @@ impl Document {
                     drawing: s.get("drawing").and_then(Value::as_str).map(String::from),
                     dimensions: dims(s.get("dimensions")),
                     notes: notes(s.get("notes")),
+                    tags: Vec::new(),
                     lines: geometry(s),
                     line_types: line_types(s),
                     ty: s.get("type").and_then(Value::as_str).map(String::from),

@@ -362,6 +362,10 @@ pub enum Message {
     /// The selected piles are columns again.
     ReleasePiles,
     PlacePileLegend(Arc<str>, &'static str),
+    /// Place the general notes (named so) on this sheet: what the model is made of, and own lines.
+    PlaceGeneralNotes(Arc<str>, &'static str),
+    /// Line k of the own lines of the general notes (their view) is typed; an empty one goes.
+    GeneralNote(Arc<str>, usize, String),
     NewPileSchedule(Arc<str>, &'static str),
     /// Remove what is picked on the sheet shown.
     RemovePicked,
@@ -592,6 +596,13 @@ pub enum Message {
     GridNameApply,
     GridLength(String),
     GridLengthDone,
+    /// How far the picked grid lines bow out (millimetres, 0: straight); Enter sets it.
+    GridRise(String),
+    GridRiseDone,
+    /// The ends (start, end) of the picked grid lines that show no bubble.
+    GridBubbles([bool; 2]),
+    /// The Grid tool draws curved lines, through a third point, or straight ones.
+    GridCurved(bool),
     /// The name typed for the picked grid line; Enter sets it.
     GridName(String),
     GridNameDone,
@@ -665,6 +676,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Make the laying plan of the level of the floor selected, on a sheet of its own, and show it.
+    LayingSheet(Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
     Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Flip each selected member about its own axis: its left side becomes its right.

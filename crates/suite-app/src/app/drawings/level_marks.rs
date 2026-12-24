@@ -226,15 +226,12 @@ impl ViewMarks {
             .iter()
             .filter(|d| d.level.is_none())
             .filter_map(|d| {
-                let (da, db) = crate::annotations::extended_2d(d.a, d.b);
-                let (a, b) = (self.px(screen, da)?, self.px(screen, db)?);
-                let length = a.distance(b).max(1.0);
-                let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
+                let line = d.extended(crate::annotations::GRID_EXTENSION as f64).into_iter().map(|q| self.px(screen, q)).collect::<Option<Vec<Point>>>()?;
                 let per_mm = self.paper(screen, d.a) / 1000.0;
                 let radius = crate::annotations::grid_label_radius(4.0 * per_mm, crate::kept_canvas::text_size(2.5 * per_mm / 0.72).0, &d.name);
-                let heads = [Point::new(a.x - ux * radius, a.y - uy * radius), Point::new(b.x + ux * radius, b.y + uy * radius)];
-                let on_head = heads.into_iter().skip(usize::from(d.one_head)).any(|c| c.distance(pointer) <= radius.max(reach));
-                Some((&d.name, if on_head { 0.0 } else { near(a, b, pointer) }))
+                let heads = super::marks::bubble_places(&line, radius)?;
+                let on_head = heads.into_iter().zip(d.bare).any(|(c, bare)| !bare && c.distance(pointer) <= radius.max(reach));
+                Some((&d.name, if on_head { 0.0 } else { line.windows(2).map(|w| near(w[0], w[1], pointer)).fold(f32::INFINITY, f32::min) }))
             })
             .filter(|(_, d)| *d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1))

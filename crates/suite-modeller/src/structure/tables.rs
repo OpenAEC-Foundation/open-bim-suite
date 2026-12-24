@@ -1,7 +1,8 @@
 //! The tables on the sheet of an assembly, made again from the model with every change of it: the
-//! bending schedule of the bars in its elements and the list of what is cast in them. Each is a
-//! view of its own that shows nothing of the model (`schedule` in its presentation says which
-//! table, of which group), so it stands on a sheet and moves there as any view.
+//! bending schedule of the bars in its elements and the list of what is cast in them; and that of
+//! the precast planks of a level on its laying plan. Each is a view of its own that shows nothing
+//! of the model (`schedule` in its presentation says which table, of which group or level), so it
+//! stands on a sheet and moves there as any view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use bim_core::{Element, ElementId, Model, Shape};
@@ -148,14 +149,93 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
     }).collect()
 }
 
-/// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
+/// The rows of the table of the precast `planks` of a level: a row per mark, called `name` by what
+/// it is, with how many there are of it and their area together (m²).
+pub(super) fn plank_rows(planks: &[super::Plank], words: &[&'static str; 8], l: Language, name: impl Fn(ElementId) -> String) -> Vec<Vec<String>> {
+    let mut marks: BTreeMap<usize, (&super::Plank, usize)> = BTreeMap::new();
+    for p in planks {
+        marks.entry(p.mark).or_insert((p, 0)).1 += 1;
+    }
+    let area = |p: &super::Plank, count: usize| p.sizes[0] as f64 * p.sizes[1] as f64 / 1e6 * count as f64;
+    let mut rows = vec![vec![words[2], words[3], words[4], words[5], words[6], words[7], "m²"].into_iter().map(str::to_string).collect::<Vec<_>>()];
+    rows.extend(marks.iter().map(|(mark, (p, count))| {
+        vec![format!("P{mark}"), name(p.floor), p.sizes[0].to_string(), p.sizes[1].to_string(), p.sizes[2].to_string(), count.to_string(), format!("{:.1}", area(p, *count))]
+    }));
+    if !planks.is_empty() {
+        let mut last = vec![String::new(); 7];
+        (last[1], last[5], last[6]) = (l.text("totaal", "total").to_string(), planks.len().to_string(), format!("{:.1}", planks.iter().map(|p| area(p, 1)).sum::<f64>()));
+        rows.push(last);
+    }
+    rows
+}
+
+/// The rows of the general notes: how sizes and heights are given (`zero` is where the project's
+/// zero lies on NAP), what strength each kind of member of the model has and how much concrete
+/// covers its bars; then the lines typed there.
+fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -> Vec<Vec<String>> {
+    use bim_core::element::PlanarForm;
+    use bim_core::LinearKind;
+    let mut rows = vec![
+        vec![l.text("Maten", "Sizes").to_string(), l.text("in millimetres", "in millimetres").to_string()],
+        vec![l.text("Hoogten", "Heights").to_string(), l.text("ten opzichte van peil", "from the project's zero").to_string()],
+    ];
+    if zero.is_some() {
+        rows.push(vec![l.text("Peil", "Zero").to_string(), bim_core::nap::level_label(0.0, zero, bim_core::LevelBasis::Nap)]);
+    }
+    // the kinds in the order they are built
+    let kinds = [l.text("Palen", "Piles"), l.text("Wanden", "Walls"), l.text("Kolommen", "Columns"), l.text("Balken", "Beams"), l.text("Vloeren", "Floors")];
+    let kind = |e: &Element| match &e.shape {
+        Shape::Linear(_) if e.is_pile() => Some(0),
+        Shape::Linear(_) => match e.linear_kind()? {
+            LinearKind::Column => Some(2),
+            LinearKind::Beam => Some(3),
+            _ => None,
+        },
+        Shape::Planar(p) => match p.form {
+            PlanarForm::Wall { .. } => Some(1),
+            PlanarForm::Slab { .. } => Some(4),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (mut grades, mut covers) = (vec![std::collections::BTreeSet::new(); kinds.len()], vec![std::collections::BTreeSet::new(); kinds.len()]);
+    for e in model.iter() {
+        let Some(k) = kind(e) else { continue };
+        grades[k].extend(e.grade.clone());
+        covers[k].extend(e.reinforcement.as_ref().map(|r| r.cover).or(e.nets.as_ref().map(|n| n.cover)).map(|c| (c * 1000.0).round() as i64));
+    }
+    for (k, name) in kinds.into_iter().enumerate() {
+        if grades[k].is_empty() {
+            continue;
+        }
+        let mut said = grades[k].iter().cloned().collect::<Vec<_>>().join(", ");
+        if !covers[k].is_empty() {
+            said += &format!(" · {} {}", l.text("dekking", "cover"), covers[k].iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
+        }
+        rows.push(vec![name.to_string(), said]);
+    }
+    rows.extend(own.iter().enumerate().map(|(k, line)| vec![(k + 1).to_string(), line.clone()]));
+    rows
+}
+
+/// The table view `plan` is, when it is one: its texts and its lines; `planks` gives the title and
+/// the rows of the precast planks of a level. Its crop is made as large as
 /// the table, from the upper left corner at the origin.
-pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22]) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22], planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
-    let (what, group) = (of["of"].as_str()?.to_string(), of["group"].as_u64()?);
+    let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
+    if group.is_none() && level.is_none() {
+        return None;
+    }
     let l = crate::app::widgets::standalone_language();
-    let members = model.group(group).map(|g| g.members.clone()).unwrap_or_default();
-    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "bars" {
+    let members = group.and_then(|g| model.group(g)).map(|g| g.members.clone()).unwrap_or_default();
+    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if let ("planks", Some(level)) = (what.as_str(), &level) {
+        let (title, rows) = planks(level);
+        (title, rows, &[2, 3, 4, 5, 6])
+    } else if what == "notes" {
+        let own: Vec<String> = of["lines"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(str::to_string).collect();
+        (l.text("Algemene opmerkingen", "General notes"), general_rows(model, zero, &own, l), &[])
+    } else if what == "bars" {
         // by its mark first: that is what the labels in the plan say
         let own: Vec<_> = bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect();
         let total: f64 = own.iter().map(|r| r.2).sum();

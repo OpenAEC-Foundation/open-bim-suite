@@ -492,6 +492,16 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
 
 #[easy_ext::ext(ElementPropsExt)]
 pub impl App {
+    /// For several elements at once: their drawings, one sheet for every mark among them.
+    fn mark_sheets_row(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let sheets = self.pieces_to_draw().len();
+        if sheets == 0 { return None; }
+        let word = l.text("Merkbladen maken", "Make mark sheets");
+        let make = a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word);
+        let count = if sheets == 1 { l.text("1 blad", "1 sheet").to_string() } else { format!("{sheets} {}", l.text("bladen", "sheets")) };
+        Some(row![make, text(count).size(11).color(p.text_secondary)].spacing(6).align_y(Center).into())
+    }
+
     /// What a field shows: what is being typed in it, else the value in use.
     fn element_field_text(&self, e: &Element, field: ElementField) -> String {
         if let Some((id, f, typed)) = &self.modeller.typing {
@@ -1469,6 +1479,7 @@ pub impl App {
             if self.selected_modelled().len() > 1 {
                 let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
                 rows.extend(self.pile_switches(&self.selected_modelled(), l));
+                rows.extend(self.mark_sheets_row(p, l));
                 return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());
             }
             let source = self.source_gripped()?;
@@ -1929,7 +1940,9 @@ pub impl App {
             }
             let add = |label: &str, round: bool| a11y::named(button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::AddRecess(round)), a11y::Role::Button, label);
             rows = rows.push(row![add(l.text("Sparing toevoegen", "Add opening"), false), add(l.text("Ronde sparing toevoegen", "Add round opening"), true)].spacing(6));
-            // the plan its slabs are laid from
+            // the plan its slabs are laid from: on a sheet of the project, or as a file
+            let label = l.text("Legplan op blad", "Laying plan on a sheet");
+            rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::LayingSheet(l)), a11y::Role::Button, label));
             let label = l.text("Legplan…", "Laying plan…");
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, label));
         }

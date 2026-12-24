@@ -128,6 +128,10 @@ pub struct Modeller {
     pub lock_new_grids: bool,
     /// The length being typed for the picked grid lines, in metres; `None`: showing theirs.
     pub grid_length: Option<String>,
+    /// How far out it bows as it is typed for the picked grid lines; `None`: showing theirs.
+    pub grid_rise: Option<String>,
+    /// The Grid tool draws a curved line: a third point gives its arc.
+    pub grid_curved: bool,
     /// The name being typed for the picked grid line; `None`: showing its own.
     pub grid_name: Option<String>,
     /// The tool on the grid of curtain walls that is on (see `curtain`).

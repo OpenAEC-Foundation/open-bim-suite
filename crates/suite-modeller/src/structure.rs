@@ -157,6 +157,18 @@ pub(crate) fn kept_planks(shown: &ShownElements, model: &Model, library: &bim_li
     }
 }
 
+/// The title and the rows of the table of the precast planks of `level`, on its laying plan.
+pub(crate) fn plank_table(shown: &ShownElements, model: &Model, library: &bim_library::Library, level: &str, words: &[&'static str; 8]) -> (&'static str, Vec<Vec<String>>) {
+    let l = crate::app::widgets::standalone_language();
+    let lang = crate::app::kinds::library::explorer_tab::lang(l);
+    let planks = marked_planks(model, level, |e| kept_planks(shown, model, library, e));
+    let name = |floor| model.get(floor).and_then(|e| match &e.shape {
+        Shape::System(s) => s.system_type.as_ref().map(|t| library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone())),
+        _ => None,
+    }).unwrap_or_default();
+    (words[0], tables::plank_rows(&planks, words, l, name))
+}
+
 /// The planks of `e`, made now.
 fn made_planks(model: &Model, library: &bim_library::Library, e: &bim_core::Element) -> Vec<PlankBox> {
     match &e.shape {
@@ -188,11 +200,16 @@ fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> 
 /// What a structural plan of `level` (at `elevation`, drawn at 1 : `scale`) says by itself;
 /// `top_word` is what the top of a beam is called (`b.k.`).
 pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str) -> Vec<Note> {
-    member_tags(model, |e| made_planks(model, library, e), level, [elevation, elevation], scale, top_word, true, |_| true, |_, _| {})
+    member_tags(model, |e| made_planks(model, library, e), level, [elevation, elevation], scale, top_word, true, false, |_| true, |_, _| {}).0
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, [elevation, ground]: [f64; 2], scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+/// Those labels, and of which of them a line runs to the point they are about. With `sizes_only`
+/// a beam and a column say their size alone, the column's a little off it on such a line.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, [elevation, ground]: [f64; 2], scale: f64, top_word: &str, include_piles: bool, sizes_only: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<(usize, DVec2)>) {
+    // how far off its column a size stands (metres on paper)
+    const OFF: f64 = 0.004;
+    let mut leaders = Vec::new();
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
     let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
@@ -207,8 +224,8 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
         let before = notes.len();
         let (side, up) = reach(&l);
         let what = match &e.grade {
-            Some(grade) => format!("{} {grade}", l.profile.name()),
-            None => l.profile.name(),
+            Some(grade) if !sizes_only => format!("{} {grade}", l.profile.name()),
+            _ => l.profile.name(),
         };
         match e.linear_kind() {
             Some(bim_core::LinearKind::Beam) => {
@@ -219,7 +236,8 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                 }
                 let middle = ((l.start + l.end) / 2.0).truncate();
                 let top = l.start.z.max(l.end.z) + up - elevation;
-                notes.push(note(middle + along.perp() * (side + gap), format!("{what} {top_word} {}", to_level(top)), Align::Center, along.y.atan2(along.x)));
+                let what = if sizes_only { what } else { format!("{what} {top_word} {}", to_level(top)) };
+                notes.push(note(middle + along.perp() * (side + gap), what, Align::Center, along.y.atan2(along.x)));
             }
             Some(bim_core::LinearKind::Column | bim_core::LinearKind::Pile) => {
                 let at = l.start.truncate() + DVec2::splat(side + gap);
@@ -227,6 +245,12 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                     // to its lower right, clear of the label of a beam that lies over it
                     Some(_) if !include_piles => {}
                     Some(pile) => notes.push(note(l.start.truncate() + DVec2::new(side + gap, -(side + gap) - scale * NOTE_HEIGHT), pile.number.to_string(), Align::Left, 0.0)),
+                    None if sizes_only => {
+                        // from its corner, whichever way the column is turned
+                        let corner = l.start.truncate() + DVec2::splat(side.min(up.max(side)) * std::f64::consts::FRAC_1_SQRT_2);
+                        leaders.push((notes.len(), corner));
+                        notes.push(note(corner + DVec2::new(OFF, OFF) * scale, what, Align::Left, 0.0));
+                    }
                     None => notes.push(note(at, what, Align::Left, 0.0)),
                 }
             }
@@ -234,7 +258,16 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
         }
         if notes.len() > before { bind(before, e.id); }
     }
-    notes
+    (notes, leaders)
+}
+
+/// What a floor is called on a structural plan: the name of its type without the sizes in it, how
+/// thick it is and, under that, the height of its top: "Kanaalplaat d=200" over "b.k. +3940".
+fn floor_name(s: &bim_core::SystemDef, name: &str, top_word: &str) -> String {
+    let word = name.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
+    let word = if word.is_empty() { name } else { &word };
+    let thick = s.thickness().map_or(String::new(), |t| format!(" d={}", (t * 1000.0).round() as i64));
+    format!("{word}{thick}\n{top_word} {}", to_level(s.base))
 }
 
 /// Where a line through `at` along `way` leaves the ring round it, back and on (metres from `at`).
@@ -254,8 +287,9 @@ fn across(ring: &[DVec2], at: DVec2, way: DVec2) -> Option<(f64, f64)> {
 
 /// What a structural plan of `level` at 1 : `scale` shows of its floors laid of planks, field by
 /// field: its outline and its openings, an arrow the way it spans and, along that, what it is
-/// (`name` of its type). `bind` gets the place of each text with its floor.
-pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: &str, scale: f64, name: impl Fn(&str) -> String, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
+/// (`name` of its type, see [`floor_name`]). `bind` gets the place of each text with its floor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: &str, scale: f64, top_word: &str, name: impl Fn(&str) -> String, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
     // of the length across the field; on paper (metres): a barb, and the text over the arrow
     const SHARE: f64 = 0.7;
     const BARB: DVec2 = DVec2::new(0.004, 0.0015);
@@ -295,12 +329,13 @@ pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: 
             lines.push([end.to_array(), (end + (way * BARB.x + way.perp() * BARB.y) * scale * turn).to_array()]);
         }
         bind(notes.len(), e.id);
-        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: name(&t.id), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None });
+        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: floor_name(&s, &name(&t.id), top_word), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None });
     }
     (notes, lines)
 }
 
 mod legend;
+pub mod section_tags;
 pub mod tables;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
@@ -452,7 +487,7 @@ pub impl crate::app::App {
     /// level's floors, with how many there are of it. A click on a row selects the floors they
     /// lie in. It comes with the first precast floor and stays, empty, when the last one goes.
     fn list_planks(&mut self) {
-        let words = if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words };
+        let words = self.plank_words();
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
         // (a type is numbered among all of its group: named once, not for every mark)
@@ -486,6 +521,11 @@ pub impl crate::app::App {
             None if !schedule.rows.is_empty() => self.schedules.push(schedule),
             None => self.modeller.plank_schedule = named,
         }
+    }
+
+    /// What the precast schedule and its columns are called.
+    fn plank_words(&self) -> [&'static str; 8] {
+        if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words }
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.

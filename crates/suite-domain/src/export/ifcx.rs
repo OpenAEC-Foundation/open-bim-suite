@@ -644,7 +644,14 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             key = format!("Grid {} ({n})", grid.name);
         }
         project_children.insert(key, path.clone().into());
-        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets}}}));
+        let mut definition = json!({"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets});
+        if grid.rise != 0.0 {
+            definition["rise"] = ((f64::from(grid.rise) * 1e5).round() / 1e5).into();
+        }
+        if grid.bare != [false; 2] {
+            definition["bare"] = json!(grid.bare);
+        }
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: definition}}));
     }
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());

@@ -53,7 +53,7 @@ pub use boolean::{boolean, BooleanOp};
 pub use cast_in::{CastIn, CastInKind, FaceHit};
 pub use recess::Neck;
 pub use void::VoidForm;
-pub use datum::GridDef;
+pub use datum::{Course, GridDef};
 pub use group::Group;
 pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
 pub use kind_data::{BarInfo, LinearData, PileInfo};

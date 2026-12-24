@@ -2371,7 +2371,12 @@ fn downscale(rgba: &[u8], w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
 
 /// A grid line: its name and the ends of its line (world, metres).
 fn grid_json(grid: &crate::model::GridLine) -> Value {
-    json!({ "grid": grid.name, "start": jv(Vec3::from_array(grid.a)), "end": jv(Vec3::from_array(grid.b)) })
+    let mut out = json!({ "grid": grid.name, "start": jv(Vec3::from_array(grid.a)), "end": jv(Vec3::from_array(grid.b)) });
+    if let Some((centre, radius)) = grid.course().circle() {
+        out["centre"] = json!([centre.x, centre.y]);
+        out["radius"] = radius.into();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2957,7 +2962,7 @@ mod tests {
     #[test]
     fn pick_names_a_grid_line_and_selects_it() {
         let mut model = Model::new(PathBuf::from("grids.rvt"), "Revit", Vec::new());
-        model.project.grids = vec![crate::model::GridLine { name: "A".into(), a: [-5.0, 0.0, 0.0], b: [5.0, 0.0, 0.0] }];
+        model.project.grids = vec![crate::model::GridLine { name: "A".into(), a: [-5.0, 0.0, 0.0], b: [5.0, 0.0, 0.0], rise: 0.0, bare: [false; 2] }];
         let mut app = App::default();
         app.set_model(Arc::new(model));
         app.viewport_size = (800.0, 600.0);

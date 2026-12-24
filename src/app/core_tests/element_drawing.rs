@@ -65,6 +65,30 @@ pub mod tests {
     }
 
     #[test]
+    fn several_elements_give_a_sheet_for_every_mark_with_its_amount_and_its_weight() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut beam = |y: f64, long: f64, mark: &str| {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(long, y, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0 });
+            let id = app.add_element("Beam", None, shape).unwrap();
+            let mut e = app.modeller.model.get(id).unwrap().clone();
+            (e.mark, e.grade) = (Some(mark.into()), Some("C45/55".into()));
+            app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+            id
+        };
+        let ids = [beam(0.0, 5.0, "B1"), beam(4.0, 6.0, "B2"), beam(8.0, 5.0, "B1")];
+        app.show_modelled();
+        app.select_modelled_all(&ids);
+        assert_eq!(app.pieces_to_draw().len(), 2);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let names: Vec<&str> = app.document.sheets().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Element drawing B1", "Element drawing B2"]);
+        let said: Vec<&str> = app.document.sections().iter().find(|s| s.name.ends_with("B1")).unwrap().notes.iter().map(|n| n.text.as_str()).collect();
+        // 5 x 0,4 x 0,5 m of concrete
+        assert!(said.contains(&"Mark B1 · 2×") && said.contains(&"Weight: 2500 kg"), "{said:?}");
+    }
+
+    #[test]
     fn a_reinforced_beam_is_drawn_with_its_bars_its_stirrups_and_its_section() {
         let mut app = App::default();
         app.new_model("Level 0");

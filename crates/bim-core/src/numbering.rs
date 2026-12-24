@@ -10,6 +10,9 @@
 //!   its type, its level), and counters, each of which starts again for every class, type or
 //!   level when it is asked to.
 //!
+//! - **Equal elements** can share one mark, as precast pieces do: those of one likeness (see
+//!   [`crate::Model::likeness`]) get the mark of the first of them, and count once.
+//!
 //! What the rule gives is only worked out here; whoever asked for it writes it down.
 
 use glam::DVec3;
@@ -30,6 +33,8 @@ pub struct Item {
     pub group: String,
     /// The mark it has now.
     pub mark: String,
+    /// What it is alike to: equal pieces have the same. Empty: nothing is known to be equal to it.
+    pub likeness: String,
     /// The corners of its box (metres).
     pub low: DVec3,
     pub high: DVec3,
@@ -176,6 +181,9 @@ pub struct Rule {
     /// Also takes the marks off what the rule does not take. Off unless it is asked for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_others: bool,
+    /// Equal elements get one mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub equal: bool,
 }
 
 /// From the lowest up, then from top to bottom and from left to right on a plan.
@@ -197,7 +205,7 @@ impl Part {
 
 impl Default for Rule {
     fn default() -> Self {
-        Self { name: String::new(), classes: Vec::new(), order: usual_order(), place: Place::Middle, parts: usual_parts(), target: Target::Mark, clear_others: false }
+        Self { name: String::new(), classes: Vec::new(), order: usual_order(), place: Place::Middle, parts: usual_parts(), target: Target::Mark, clear_others: false, equal: false }
     }
 }
 
@@ -238,6 +246,52 @@ impl crate::Model {
         let before = self.numberings.len();
         self.numberings.retain(|r| r.name != name);
         self.numberings.len() < before
+    }
+}
+
+impl crate::Model {
+    /// What says that element `id` is the same piece as another, wherever and whichever way round
+    /// it stands: its class, its grade, its reinforcement and its solids to a millimetre, recesses
+    /// and all, seen along itself. A mirrored piece is another one. `None` without solids.
+    pub fn likeness(&self, id: crate::ElementId) -> Option<String> {
+        use crate::element::{PlanarForm, Shape};
+        use glam::DVec2;
+        use std::hash::{Hash, Hasher};
+        let e = self.get(id)?;
+        let way = match e.shape_in_project(&self.grid) {
+            Shape::Linear(l) => {
+                let flat = (l.end - l.start).truncate();
+                if flat.length() > crate::LINEAR_TOLERANCE { flat } else { DVec2::from_angle(l.roll) }
+            }
+            Shape::System(s) => s.end - s.start,
+            Shape::Planar(p) => match p.form {
+                PlanarForm::Wall { start, end, .. } => end - start,
+                // along its longest side
+                PlanarForm::Slab { outline, .. } => outline.iter().zip(outline.iter().cycle().skip(1)).map(|(a, b)| *b - *a).max_by(|a, b| a.length().total_cmp(&b.length()))?,
+                PlanarForm::Stair { .. } => DVec2::X,
+            },
+            _ => DVec2::X,
+        }.try_normalize()?;
+        let parts = self.evaluate(id).ok()?;
+        let concrete: Vec<&crate::model::Part> = parts.iter().filter(|p| p.class != crate::reinforcement::BAR_CLASS).collect();
+        if concrete.is_empty() {
+            return None;
+        }
+        // the same whichever of the four ways round it is turned: the least of them
+        let seen = |turn: usize| -> u64 {
+            let along = (0..turn).fold(way, |w, _| w.perp());
+            let placed: Vec<DVec3> = concrete.iter().flat_map(|part| part.solid.positions.iter().map(|p| *p + self.grid.origin(part.tile)))
+                .map(|p| DVec3::new(p.truncate().dot(along), along.perp_dot(p.truncate()), p.z)).collect();
+            let low = placed.iter().copied().fold(DVec3::INFINITY, DVec3::min);
+            let mut points: Vec<[i64; 3]> = placed.iter().map(|p| ((*p - low) * 1000.0).to_array().map(|v| v.round() as i64)).collect();
+            points.sort_unstable();
+            points.dedup();
+            let mut hash = std::hash::DefaultHasher::new();
+            points.hash(&mut hash);
+            hash.finish()
+        };
+        let form = (0..4).map(seen).min()?;
+        Some(format!("{} {} {form:016x} {:?} {:?} {:?}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets, e.extras))
     }
 }
 
@@ -321,9 +375,20 @@ impl Rule {
         let (mut taken, others): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| self.takes(i));
         self.arrange(&mut taken, &self.order);
         let mut counts: HashMap<(usize, Vec<&str>), i64> = HashMap::new();
+        // the marks given to equal elements, by what the parts of a mark read of them
+        let mut given: HashMap<Vec<&str>, String> = HashMap::new();
+        let reads: Vec<Field> = self.parts.iter().flat_map(|p| match p {
+            Part::Value { field, .. } => vec![*field],
+            Part::Counter { per, .. } => per.clone(),
+            Part::Text { .. } => Vec::new(),
+        }).collect();
         let mut out: Vec<Numbered> = taken
             .into_iter()
             .map(|item| {
+                let alike = (self.equal && !item.likeness.is_empty()).then(|| std::iter::once(item.likeness.as_str()).chain(reads.iter().map(|f| f.of(item))).collect::<Vec<_>>());
+                if let Some(after) = alike.as_ref().and_then(|a| given.get(a)) {
+                    return Numbered { id: item.id, before: self.current(item).to_string(), after: after.clone() };
+                }
                 let mut after = String::new();
                 for (k, part) in self.parts.iter().enumerate() {
                     match part {
@@ -337,7 +402,11 @@ impl Rule {
                         }
                     }
                 }
-                Numbered { id: item.id, before: self.current(item).to_string(), after: after.trim().to_string() }
+                let after = after.trim().to_string();
+                if let Some(alike) = alike {
+                    given.insert(alike, after.clone());
+                }
+                Numbered { id: item.id, before: self.current(item).to_string(), after }
             })
             .collect();
         // (a name is not cleared: an element without one is not found again)
@@ -348,14 +417,17 @@ impl Rule {
     }
 }
 
-/// The marks that more than one element would have once `numbered` is written, among all `items`.
+/// The marks that more than one element would have once `numbered` is written, among all `items`;
+/// where equal elements share a mark, those that elements that are not equal would have.
 pub fn doubles(rule: &Rule, items: &[Item], numbered: &[Numbered]) -> Vec<String> {
     let new: HashMap<u64, &str> = numbered.iter().map(|n| (n.id, n.after.as_str())).collect();
     let given: HashSet<&str> = new.values().copied().filter(|m| !m.is_empty()).collect();
     let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut alike: HashSet<(&str, &str)> = HashSet::new();
     for item in items {
         let mark = new.get(&item.id).copied().unwrap_or(rule.current(item));
-        if given.contains(mark) {
+        let another = !rule.equal || item.likeness.is_empty() || alike.insert((mark, &item.likeness));
+        if given.contains(mark) && another {
             *seen.entry(mark).or_default() += 1;
         }
     }
@@ -406,6 +478,46 @@ mod tests {
         assert_eq!((made[0].after.as_str(), made[25].after.as_str(), made[26].after.as_str(), made[27].after.as_str()), ("B001.A", "B026.Z", "B027.AA", "V001.AB"));
         let tens = Rule { parts: vec![Part::Counter { start: 10, step: 10, width: 1, digits: Digits::Number, per: Vec::new() }], ..Rule::default() };
         assert_eq!(tens.number(&items)[2].after, "30");
+    }
+
+    #[test]
+    fn equal_elements_share_one_mark() {
+        let mut items: Vec<Item> = (0..5).map(|i| item(i, "IfcBeam", if i < 4 { "1" } else { "2" }, [i as f64, 0.0, 0.0])).collect();
+        for (item, like) in items.iter_mut().zip(["a", "b", "a", "", "a"]) {
+            item.likeness = like.into();
+        }
+        let counter = |per| Part::Counter { start: 1, step: 1, width: 1, digits: Digits::Number, per };
+        let mut rule = Rule { parts: vec![Part::Text { text: "B".into() }, counter(Vec::new())], equal: true, ..Rule::default() };
+        let made = rule.number(&items);
+        assert_eq!(marks(&made), [(0, "B1"), (1, "B2"), (2, "B1"), (3, "B3"), (4, "B1")]);
+        assert!(doubles(&rule, &items, &made).is_empty(), "they are meant to be the same");
+        // counted again for every level: equal ones of another level have a mark of their own
+        rule.parts[1] = counter(vec![Field::Level]);
+        assert_eq!(rule.number(&items)[4].after, "B1");
+        assert_eq!(doubles(&rule, &items, &rule.number(&items)), Vec::<String>::new());
+        rule.equal = false;
+        assert_eq!(marks(&rule.number(&items))[2], (2, "B3"));
+    }
+
+    #[test]
+    fn pieces_are_alike_wherever_and_whichever_way_they_lie() {
+        use crate::{Element, LinearDef, Model, ProfileDef, Shape, TileGrid};
+        let grid = TileGrid::default();
+        let mut model = Model::new(grid);
+        let mut beam = |at: DVec3, degrees: f64, long: f64, grade: &str| {
+            let way = glam::DVec2::from_angle(degrees.to_radians()).extend(0.0);
+            let mut e = Element::in_project(&grid, "Beam", None, Shape::Linear(LinearDef { start: at, end: at + way * long, profile: ProfileDef::Rectangle { width: 0.4, height: 0.6 }, roll: 0.0, role: Default::default() }));
+            e.grade = Some(grade.into());
+            model.add(e).unwrap()
+        };
+        let one = beam(DVec3::ZERO, 0.0, 5.0, "C45/55");
+        let turned = beam(DVec3::new(20.0, 3.0, 4.0), 37.0, 5.0, "C45/55");
+        let back = beam(DVec3::new(-20.0, 3.0, 0.0), 180.0, 5.0, "C45/55");
+        let longer = beam(DVec3::new(0.0, 9.0, 0.0), 0.0, 5.01, "C45/55");
+        let weaker = beam(DVec3::new(0.0, 19.0, 0.0), 0.0, 5.0, "C30/37");
+        let like = |id| model.likeness(id).unwrap();
+        assert!(like(one) == like(turned) && like(one) == like(back), "{}\n{}\n{}", like(one), like(turned), like(back));
+        assert!(like(one) != like(longer) && like(one) != like(weaker));
     }
 
     #[test]

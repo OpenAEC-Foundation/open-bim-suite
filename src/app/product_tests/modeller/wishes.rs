@@ -377,7 +377,7 @@ fn a_grid_line_in_a_section_has_its_bubble_at_the_top_only() {
     let section = app.document.add_section("Section A", [-1.0, -1.0], [6.0, -1.0], 12.0).unwrap();
     let grids: Vec<_> = app.view_datums(&section).into_iter().filter(|d| d.level.is_none()).collect();
     assert_eq!(grids.len(), 1);
-    assert!(grids[0].one_head && grids[0].b[1] > grids[0].a[1], "{:?}", grids[0]);
+    assert!(grids[0].bare == [true, false] && grids[0].b[1] > grids[0].a[1], "{:?}", grids[0]);
 }
 
 #[test]

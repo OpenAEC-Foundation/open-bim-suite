@@ -1,0 +1,179 @@
+//! The drawings of a structure: curved grid lines and what is measured between the grid lines, and
+//! what a structural plan and a structural section say by themselves.
+
+use super::modeller_lib::{click, modelling};
+use crate::app::common::view_props::ViewField;
+use crate::app::ext::*;
+use crate::app::{App, Message};
+use bim_core::{Course, LinearDef, ProfileDef, Shape};
+use glam::{DVec2, DVec3};
+use openaec_ui::Language;
+use std::sync::Arc;
+use suite_modeller::structure::section_tags::KIND;
+
+/// The Modeller with the Grid tool on, set to draw curved lines.
+fn curving() -> App {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let _ = app.update(Message::GridTool);
+    let _ = app.update(Message::GridCurved(true));
+    app
+}
+
+fn grid(app: &App, k: usize) -> bim_core::GridDef {
+    app.modeller.model.grids()[k].clone()
+}
+
+#[test]
+fn a_curved_grid_line_takes_three_points_and_its_rise_is_typed() {
+    let mut app = curving();
+    click(&mut app, -6.0, 0.0);
+    click(&mut app, 6.0, 0.0);
+    assert!(app.modeller.grid_tool && app.modeller.model.grids().is_empty(), "it waits for the point of its arc");
+    click(&mut app, 0.0, 2.0);
+    assert!(!app.modeller.grid_tool && app.picked_grid == Some(0));
+    let line = grid(&app, 0);
+    assert!((line.rise - 2.0).abs() < 1e-6, "{line:?}");
+    assert!(app.model.as_ref().unwrap().project.grids[0].is_curved(), "shown as it is");
+    // the field in the pane: another rise, straight for 0, each one step to take back
+    let _ = app.update(Message::GridRise("-1500".into()));
+    let _ = app.update(Message::GridRiseDone);
+    assert!((grid(&app, 0).rise + 1.5).abs() < 1e-9 && grid(&app, 0).start == line.start);
+    let _ = app.update(Message::Undo);
+    assert!((grid(&app, 0).rise - 2.0).abs() < 1e-6);
+    // no bubble at its end, and back
+    let _ = app.update(Message::GridBubbles([false, true]));
+    assert_eq!(grid(&app, 0).bare, [false, true]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(grid(&app, 0).bare, [false, false]);
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.grids().is_empty(), "the line itself");
+}
+
+/// Five straight grid lines that fan out from (0, -20), and two rings across them.
+fn fan() -> App {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let centre = DVec2::new(0.0, -20.0);
+    let on = |degrees: f64, far: f64| centre + DVec2::from_angle(degrees.to_radians()) * far;
+    for k in 0..5 {
+        let a = 80.0 + 5.0 * f64::from(k);
+        app.modeller.model.add_grid(on(a, 16.0), on(a, 27.0)).unwrap();
+    }
+    for far in [18.0, 25.2] {
+        app.modeller.model.add_grid_along(Course::through(on(70.0, far), on(90.0, far), on(110.0, far)).unwrap()).unwrap();
+    }
+    app.show_modelled();
+    app
+}
+
+fn lengths(app: &App, view: &str) -> Vec<i64> {
+    app.document.view_marks(view).unwrap().0.iter().flat_map(|d| d.intervals()).map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect()
+}
+
+#[test]
+fn a_plan_measures_a_fan_of_grid_lines_and_the_rings_across_it() {
+    let mut app = fan();
+    let level = app.work_plane().2.unwrap();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    assert_eq!(app.dimension_grids(&plan), 5, "four between the five that fan out, one across the rings");
+    // on one ring, 5 degrees apart
+    let wide = (2.0 * 27.0 * 2.5f64.to_radians().sin() * 1000.0).round() as i64;
+    assert_eq!(lengths(&app, &plan), [wide, wide, wide, wide, 7200]);
+    assert_eq!(app.dimension_grids(&plan), 0, "nothing twice");
+}
+
+#[test]
+fn curved_grid_lines_come_back_from_the_file() {
+    let app = fan();
+    let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "rings.ifcx").unwrap();
+    let mut back = App::default();
+    let source = crate::loaders::Source::Bytes { name: "rings.ifcx".into(), data: Arc::new(bytes) };
+    back.set_model(Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap()));
+    let grids = back.modeller.model.grids();
+    assert_eq!(grids.len(), 7);
+    for (was, is) in app.modeller.model.grids().iter().zip(grids) {
+        assert!(was.name == is.name && (was.rise - is.rise).abs() < 1e-3 && was.start.distance(is.start) < 1e-3, "{was:?} {is:?}");
+    }
+}
+
+#[test]
+fn a_structural_plan_says_sizes_only_beside_its_columns() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let column = Shape::Linear(LinearDef { start: DVec3::new(2.0, 1.0, 0.0), end: DVec3::new(2.0, 1.0, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() });
+    app.add_element("Column", level.clone(), column).unwrap();
+    let _ = app.update(Message::NewPlanOf(level.unwrap().as_str().into(), crate::document::PlanKind::Structural, "structure"));
+    let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let _ = app.update(Message::ViewField(ViewField::MemberNames, "size".into()));
+    let scale = app.document.view_scale(&plan).unwrap();
+    let tags = app.document.view_tags(&plan);
+    assert_eq!(tags.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["400×400"]);
+    // a line from the column to its size
+    let [[from, to]] = app.document.view_symbols(&plan)[..] else { panic!("{:?}", app.document.view_symbols(&plan)) };
+    assert_eq!(to, tags[0].at);
+    assert!((to[0] - from[0] - 0.004 * scale).abs() < 1e-9 && from[0] > 2.0 && from[0] < 2.2, "{from:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.document.view_symbols(&plan).is_empty(), "one step back");
+}
+
+#[test]
+fn a_hollow_core_floor_gets_its_laying_plan_and_its_table_on_a_sheet() {
+    use bim_core::SystemDef;
+    use glam::DVec2;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
+    let floor = |x: f64, wide: f64, long: f64| SystemDef { grid: None, start: DVec2::new(x, 0.0), end: DVec2::new(x + wide, 0.0), base: t.lying.unwrap(), height: long, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
+    app.add_element("Floor", level.clone(), Shape::System(floor(5.0, 2.4, 4.0))).unwrap();
+    let id = app.add_element("Floor", level, Shape::System(floor(0.0, 4.2, 6.0))).unwrap();
+    app.select_modelled(id);
+    app.keep_model_history();
+    let _ = app.update(Message::LayingSheet(Language::Dutch));
+    let [sheet] = app.document.sheets() else { panic!("{:?}", app.document.sheets()) };
+    assert_eq!(sheet.views.len(), 2);
+    let (plan, table) = (sheet.views[0].plan.clone(), sheet.views[1].plan.clone());
+    assert!(sheet.views[0].scale == sheet.views[1].scale && app.document.view_scale(&plan) == Some(50.0));
+    assert!(app.document.view_presentation(&table)["schedule"]["of"] == "planks" && app.document.view_drawing(&plan) == Some("structural-plan"));
+    // the plan says every plank's mark, the table counts them by mark
+    let marks = app.document.view_tags(&plan).iter().filter(|n| n.text.starts_with('P')).count();
+    let said: Vec<String> = app.document.view_tags(&table).iter().map(|n| n.text.clone()).collect();
+    assert!(marks == 6 && said.contains(&"P1".to_string()) && said.contains(&marks.to_string()), "{marks} {said:?}");
+    // the two stand clear of each other
+    let views = [plan.clone(), table.clone()];
+    let sheet = app.document.sheets()[0].clone();
+    let items = app.layout_items(&views);
+    let right = sheet.views[0].at[0] + items[0].hi[0] / 50.0;
+    let left = sheet.views[1].at[0] + items[1].lo[0] / 50.0;
+    assert!(left > right && sheet.views[1].at[0] + items[1].hi[0] / 50.0 < sheet.paper[0], "{left} {right}");
+}
+
+#[test]
+fn a_section_made_a_structural_one_looks_shallow_and_names_what_it_cuts() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    for y in [0.0, 30.0] {
+        let column = Shape::Linear(LinearDef { start: DVec3::new(2.0, y, 0.0), end: DVec3::new(2.0, y, 3.0), profile: ProfileDef::Circle { diameter: 0.5 }, roll: 0.0, role: Default::default() });
+        app.add_element("Column", level.clone(), column).unwrap();
+    }
+    app.new_section([0.0, -0.1], [6.0, -0.1], "Section");
+    app.keep_model_history();
+    let path = app.document.sections()[0].path.clone();
+    assert!(app.document.view_tags(&path).is_empty() && app.document.section(&path).unwrap().depth > 20.0);
+    let _ = app.update(Message::ViewKind(KIND.into()));
+    let depth = app.document.section(&path).unwrap().depth;
+    assert!(depth < 2.0, "{depth}");
+    let said: Vec<_> = app.document.view_tags(&path).iter().map(|n| n.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| t.contains("500")).count(), 1, "the near column alone: {said:?}");
+    // and the height of every level, left of its line
+    let levels: Vec<_> = app.view_datums(&path).into_iter().filter(|d| d.level.is_some()).collect();
+    assert!(!levels.is_empty() && said.len() == 1 + levels.len(), "{said:?}");
+    let heights: Vec<_> = app.document.view_tags(&path).iter().filter(|n| !n.text.contains("500")).cloned().collect();
+    assert!(heights.iter().zip(&levels).all(|(n, d)| n.at[0] < d.a[0].min(d.b[0]) && (n.at[1] - d.a[1]).abs() < 0.2), "{heights:?} {levels:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.document.section(&path).unwrap().depth > 20.0 && app.document.view_tags(&path).is_empty(), "one step back");
+}

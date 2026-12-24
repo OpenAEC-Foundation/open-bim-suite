@@ -492,6 +492,15 @@ pub impl App {
         made
     }
 
+    /// Measures between the grid lines of floor plan `view` when a rule of the drawing set it
+    /// follows asks for that; how many chains came with it. Only when the set is picked or
+    /// applied by hand: a chain taken off by the user does not come back by itself.
+    fn measure_drawing_set(&mut self, view: &str) -> usize {
+        use bim_library::annotate::{Gives, Measure};
+        let Some(set) = self.document.view_annotation(view).set.and_then(|key| self.library.drawing_set(&key).cloned()) else { return 0 };
+        if set.rules.iter().any(|r| !r.off && matches!(r.gives, Gives::Dimension { measure: Measure::Grids, .. })) { self.dimension_grids(view) } else { 0 }
+    }
+
     /// Applies the drawing set a floor plan follows: each rule finds the elements it speaks of on
     /// the plan's level and gives them the label it says (marked as the rule's). What the user
     /// took off stays off, a label the user made or moved or turned stays as it is, and a label
@@ -595,6 +604,7 @@ pub impl App {
         annotation.mode = mode;
         self.document.set_view_annotation(view, &annotation);
         self.apply_drawing_set(view);
+        self.measure_drawing_set(view);
         // once: it was applied now, and by hand from then on
         if mode == crate::document::AnnotateMode::Once {
             annotation.mode = crate::document::AnnotateMode::Manual;

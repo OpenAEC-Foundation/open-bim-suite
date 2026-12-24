@@ -314,6 +314,9 @@ pub struct SectionView {
     pub dimensions: Vec<Dimension>,
     /// Its texts, in its drawing's (u, v).
     pub notes: Vec<Note>,
+    /// What it says by itself, made again from the model and not written (a structural section its
+    /// floors, columns and beams).
+    pub tags: Vec<Note>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (u, v).
     pub lines: Vec<[[f64; 2]; 2]>,
     /// The line type each of those lines holds (see [`PlanView::line_types`]).

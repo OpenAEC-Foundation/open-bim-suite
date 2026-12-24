@@ -63,6 +63,31 @@ pub mod tests {
     }
 
     #[test]
+    fn general_notes_stand_on_a_sheet_with_lines_of_ones_own() {
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        let _ = app.update(Message::PlaceGeneralNotes(sheet.clone(), "General notes"));
+        let [_, notes] = &app.document.sheet(&sheet).unwrap().views[..] else { panic!() };
+        let view: Arc<str> = notes.plan.as_str().into();
+        let said = |app: &App| app.document.view_tags(&view).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        assert!(said(&app).contains(&"in millimetres".to_string()), "{:?}", said(&app));
+        let _ = app.update(Message::GeneralNote(view.clone(), 0, "Props stay 14 days".into()));
+        let _ = app.update(Message::GeneralNote(view.clone(), 1, "Joints filled with C20/25".into()));
+        assert!(said(&app).iter().any(|t| t == "Joints filled with C20/25"));
+        // an emptied line goes, the other moves up
+        let _ = app.update(Message::GeneralNote(view.clone(), 0, String::new()));
+        assert_eq!(app.document.view_presentation(&view)["schedule"]["lines"], serde_json::json!(["Joints filled with C20/25"]));
+        app.keep_model_history();
+        let _ = app.update(Message::GeneralNote(view.clone(), 1, "Another".into()));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_presentation(&view)["schedule"]["lines"].as_array().unwrap().len(), 1, "a line is one step");
+        // a second sheet has the same ones
+        let _ = app.update(Message::NewSheet("Second sheet"));
+        let second = Arc::<str>::from(app.active_doc_sheet.as_deref().unwrap());
+        let _ = app.update(Message::PlaceGeneralNotes(second.clone(), "General notes"));
+        assert_eq!(app.document.sheet(&second).unwrap().views[0].plan, *view);
+    }
+
+    #[test]
     #[ignore = "requires a local IFCX fixture with a placed pile legend and a new output directory"]
     fn an_imported_pile_legend_reopens_and_exports_on_its_sheet() {
         let input = PathBuf::from(std::env::var_os("PILE_LEGEND_IFCX").unwrap());

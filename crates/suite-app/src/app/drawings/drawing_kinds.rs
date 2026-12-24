@@ -19,6 +19,9 @@ use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;
 use bim_library::drawing::{DrawingKind, View};
 
+/// How far a section made a structural one looks (metres).
+const FRAME: f64 = 1.5;
+
 impl App {
     /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
     /// usual for it; `None` for a 3D view, a sheet or no view.
@@ -98,6 +101,11 @@ impl App {
         }
         self.document.set_view_drawing(&path, Some(key.to_string()));
         self.view_made(&path);
+        // a structural section shows the frame it runs through, not the whole building behind it
+        if key == "structural-section" && self.document.section(&path).is_some_and(|s| s.depth > FRAME) && self.document.set_view_depth(&path, FRAME) {
+            self.view_changed(&path);
+        }
+        self.tag_plans();
         // the kind's own fields, when they stand open under the view's, are those of this kind
         if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
             self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };
@@ -108,6 +116,7 @@ impl App {
     pub fn set_view_scale(&mut self, scale: u32) {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
+            self.tag_plans();
         }
     }
 

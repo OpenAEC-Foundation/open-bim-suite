@@ -81,7 +81,7 @@ impl App {
             ViewField::BarLook => return self.set_bar_look(&path, "bar_look", &typed),
             ViewField::BarColours => return self.set_bar_look(&path, "bar_colours", &typed),
             ViewField::MemberNames => {
-                if self.document.plan(&path).is_some_and(|p| p.kind.looks_up()) {
+                if self.document.plan(&path).is_some_and(|p| p.kind.structural()) {
                     self.present(&path, "member_names", typed.into());
                     self.view_changed(&path);
                 }

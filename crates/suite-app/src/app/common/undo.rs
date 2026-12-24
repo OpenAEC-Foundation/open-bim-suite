@@ -69,6 +69,8 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// An own line of the general notes (their view).
+    GeneralNote(Arc<str>, usize),
     /// A field of a pile legend (its path).
     PileLegend(Arc<str>, crate::document::PileLegendField),
     /// A field of the modelled elements selected.
@@ -113,6 +115,7 @@ impl App {
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
+            Message::GeneralNote(view, k, _) => Some(Typing::GeneralNote(view.clone(), *k)),
             Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
@@ -299,7 +302,7 @@ impl App {
     /// A grid line drawn, as the Grid tool draws one: a change to save.
     pub fn modeller_insert_grid_for_test(&mut self) {
         let n = self.modeller.model.grids().len();
-        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false };
+        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false, rise: 0.0, bare: [false; 2] };
         let _ = self.modeller.model.insert_grid(grid);
     }
 

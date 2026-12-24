@@ -781,7 +781,7 @@ fn project_data(doc: &rvt_read::Document, levels: &[(String, f32)]) -> ProjectDa
         let u = |i: usize| corners.get(i).and_then(FieldValue::as_list).and_then(|c| c.first()).and_then(FieldValue::as_f64);
         let (Some(u0), Some(u1)) = (u(0), u(1)) else { continue };
         let at = |u: f64| [((origin[0] + u * x[0]) as f32) * FT, ((origin[1] + u * x[1]) as f32) * FT, ground];
-        out.grids.push(GridLine { name: name.to_string(), a: at(u0), b: at(u1) });
+        out.grids.push(GridLine { name: name.to_string(), a: at(u0), b: at(u1), rise: 0.0, bare: [false; 2] });
     }
     out.grids.sort_by(|a, b| a.name.cmp(&b.name));
 

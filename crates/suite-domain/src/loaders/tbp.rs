@@ -236,7 +236,7 @@ impl Loader for TbpLoader {
             for g in one.project.grids {
                 let (a, b) = (to_scene(g.a), to_scene(g.b));
                 if !grids.iter().any(|h| h.name == g.name && h.a == a && h.b == b) {
-                    grids.push(GridLine { name: g.name, a, b });
+                    grids.push(GridLine { name: g.name, a, b, rise: 0.0, bare: [false; 2] });
                 }
             }
             for (name, z) in one.project.levels {

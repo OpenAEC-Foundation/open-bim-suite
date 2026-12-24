@@ -480,8 +480,10 @@ pub impl App {
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         let bar_words = self.bar_words();
+        let plank_words = self.plank_words();
+        let zero = self.document.reference_height();
         self.document.set_plan_tags(|plan| {
-            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words) {
+            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words, |level| super::structure::plank_table(kept, model, library, level, &plank_words), zero) {
                 return table;
             }
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
@@ -514,14 +516,15 @@ pub impl App {
                 let mut bindings = Vec::new();
                 // its floors by their planks, or by the way each field spans
                 let spans = plan.kind == crate::document::PlanKind::Structural && plan.presentation["floor_names"] == "span";
-                let mut tags = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.pile_symbols,
+                let sizes_only = plan.kind == crate::document::PlanKind::Structural && plan.presentation["member_names"] == "size";
+                let (mut tags, leaders) = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.pile_symbols, sizes_only,
                     |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 let mut span_lines = Vec::new();
                 if spans {
                     let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
                     let before = tags.len();
-                    let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale,
+                    let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale, top_word,
                         |id| library.system_name(id, lang).unwrap_or_else(|| id.to_string()), visible,
                         |k, id| bindings.push((before + k, format!("floor.{}", id.0))));
                     tags.extend(notes);
@@ -530,6 +533,8 @@ pub impl App {
                 for (k,key) in bindings {
                     super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
                 }
+                // (from where the texts stand now that those dragged are where they were put)
+                span_lines.extend(leaders.into_iter().filter_map(|(k, to)| Some([to.to_array(), tags.get(k)?.at])));
                 super::pile_symbols::member_labels(plan,model,source,&mut tags);
                 let mut symbols = span_lines;
                 if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
@@ -596,6 +601,28 @@ pub impl App {
                 }
             }
             (notes, lines)
+        });
+        // a structural section: its floors, columns and beams
+        let model = &self.modeller.model;
+        let standard = &self.standard;
+        let structural = |s: &crate::document::SectionView| s.is_upright() && s.drawing.as_deref() == Some(super::structure::section_tags::KIND) && standard.kind(super::structure::section_tags::KIND).is_some();
+        // the heights of the levels it shows, at the left of their lines: their names stand right
+        let heights = (self.document.reference_height(), self.document.level_basis());
+        let levels_at: std::collections::HashMap<String, Vec<([f64; 2], String)>> = self.document.sections().iter().filter(|s| structural(s)).map(|s| {
+            let left = self.view_datums(&s.path).into_iter().filter_map(|d| Some((if d.a[0] <= d.b[0] { d.a } else { d.b }, bim_core::nap::level_label(d.level?, heights.0, heights.1)))).collect();
+            (s.path.clone(), left)
+        }).collect();
+        self.document.set_section_tags(|s| if structural(s) {
+            let mut notes = super::structure::section_tags::section_tags(model, s, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
+            }));
+            let paper = s.scale * NOTE_HEIGHT;
+            notes.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
+                at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None,
+            }));
+            notes
+        } else {
+            Vec::new()
         });
         // what the labels say, of the model as it is
         self.apply_followed_drawing_sets();

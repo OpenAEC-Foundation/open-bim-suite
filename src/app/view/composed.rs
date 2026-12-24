@@ -26,7 +26,6 @@ use openaec_ui::Language;
 use std::sync::Arc;
 use iced::FillPortion;
 use crate::app::prop_row;
-use iced::widget::pick_list;
 use iced::Length;
 use super::*;
 
@@ -389,6 +388,16 @@ pub impl App {
                 let label = l.text("Vloeren", "Floors");
                 let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::FloorNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, label, picked.into()));
+                // its beams and columns: with their strength and height, or their size alone
+                let choices = vec![
+                    Choice { key: String::new(), label: l.text("Maat, sterkte en hoogte", "Size, strength and height").to_string() },
+                    Choice { key: "size".into(), label: l.text("Alleen de maat", "Size only").to_string() },
+                ];
+                let now = self.view_field_text(&path, ViewField::MemberNames);
+                let now = choices.iter().find(|c| c.key == now).cloned();
+                let label = l.text("Balken en kolommen", "Beams and columns");
+                let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewField(ViewField::MemberNames, c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, label, picked.into()));
             }
             // its rooms or areas filled by a parameter, with a legend
             let scheme = self.document.colour_scheme(&path);
@@ -398,13 +407,13 @@ pub impl App {
                 let mut by: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
                 by.extend(keys.iter().map(|k| Choice { key: k.clone(), label: k.clone() }));
                 let now = scheme.as_ref().and_then(|s| by.iter().find(|c| c.key == s.by).cloned().or_else(|| Some(Choice { key: s.by.clone(), label: s.by.clone() }))).or_else(|| by.first().cloned());
-                let picked = pick_list(by, now, |c: Choice| Message::ViewField(ViewField::ColourScheme, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                let picked = openaec_ui::design::a11y::menu::pick_list(by, now, |c: Choice| Message::ViewField(ViewField::ColourScheme, c.key)).label(l.text("Kleurschema", "Colour scheme")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Kleurschema", "Colour scheme"), picked.into()));
             }
             if scheme.is_some() {
                 let of_choices = vec![Choice { key: "rooms".into(), label: l.text("Ruimten", "Rooms").to_string() }, Choice { key: "areas".into(), label: l.text("Gebieden", "Areas").to_string() }];
                 let now = of_choices.iter().find(|c| (c.key == "areas") == (of == crate::drawing::colour_fill::Of::Areas)).cloned();
-                let picked = pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                let picked = openaec_ui::design::a11y::menu::pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).label(l.text("Kleurschema van", "Colour scheme of")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Kleurschema van", "Colour scheme of"), picked.into()));
             }
             // the drawing set whose rules annotate it, and when they are applied
@@ -413,7 +422,7 @@ pub impl App {
             let mut sets: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
             sets.extend(self.library.drawing_sets.iter().filter(|s| s.kind != "section").map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
             let now = sets.iter().find(|c| Some(&c.key) == follows.set.as_ref()).cloned().or_else(|| sets.first().cloned());
-            let picked = pick_list(sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            let picked = openaec_ui::design::a11y::menu::pick_list(sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))).label(l.text("Tekeningset", "Drawing set")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
             rows = rows.push(pick_row(p, l.text("Tekeningset", "Drawing set"), picked.into()));
             if follows.set.is_some() {
                 use crate::document::AnnotateMode;
@@ -423,7 +432,7 @@ pub impl App {
                     Choice { key: "once".into(), label: l.text("Eenmaal automatisch", "Automatic once").to_string() },
                 ];
                 let now = modes.iter().find(|c| c.key == follows.mode.key()).cloned();
-                let picked = pick_list(modes, now, |c: Choice| Message::ViewAnnotateMode(AnnotateMode::from_key(&c.key).unwrap_or_default())).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                let picked = openaec_ui::design::a11y::menu::pick_list(modes, now, |c: Choice| Message::ViewAnnotateMode(AnnotateMode::from_key(&c.key).unwrap_or_default())).label(l.text("Annotatie", "Annotation")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
                 rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
             }
@@ -433,7 +442,7 @@ pub impl App {
             let choices: Vec<Choice> = corners.iter().enumerate().map(|(k, c)| Choice { key: k.to_string(), label: c.to_string() }).collect();
             let now = crate::app::drawings::isometric::isometric_corner(s).and_then(|k| choices.get(k).cloned());
             let at: Arc<str> = Arc::from(path.as_str());
-            let picked = pick_list(choices, now, move |c: Choice| Message::IsometricFrom(at.clone(), c.key.parse().unwrap_or(0))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            let picked = openaec_ui::design::a11y::menu::pick_list(choices, now, move |c: Choice| Message::IsometricFrom(at.clone(), c.key.parse().unwrap_or(0))).label(l.text("Gezien uit", "Seen from")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
             rows = rows.push(row(l.text("Soort", "Kind"), l.text("Isometrie", "Isometric view").into())).push(pick_row(p, l.text("Gezien uit", "Seen from"), picked.into()));
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);

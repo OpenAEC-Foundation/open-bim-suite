@@ -60,9 +60,12 @@ impl Document {
         self.section(path).map(|s| &s.notes[..])
     }
 
-    /// What a floor plan says and draws by itself (see [`PlanView::tags`]); nothing for a section.
+    /// What a floor plan or a section says by itself (see [`PlanView::tags`]).
     pub fn view_tags(&self, path: &str) -> &[Note] {
-        self.plan(path).map_or(&[], |p| &p.tags[..])
+        match self.plan(path) {
+            Some(p) => &p.tags,
+            None => self.section(path).map_or(&[], |s| &s.tags),
+        }
     }
 
     pub fn view_symbols(&self, path: &str) -> &[[[f64; 2]; 2]] {
