@@ -77,7 +77,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::type_use`].
     pub type_use: fn(&App, TypeRef) -> Use,
     /// Provided by the Modeller; see [`App::set_join_recipe`].
-    pub set_join_recipe: fn(&mut App, ConnectionKind),
+    pub set_join_recipe: fn(&mut App, ConnectionKind, bim_core::LineJoin, Option<f64>),
     /// Provided by the Modeller; see [`App::save_design_options`].
     pub save_design_options: fn(&mut App, &std::path::Path) -> Option<Task<Message>>,
 
@@ -93,7 +93,7 @@ pub struct Hooks {
     /// Provided by the Library; see [`App::assignable_systems`].
     pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
     /// Provided by the Library; see [`App::join_type_picker`].
-    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'static, Message>,
+    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &bim_core::ConnectionDef) -> iced::Element<'static, Message>,
 
     // ---- Provided by the Validator (`suite-validator`).
     /// Provided by the Validator; see [`App::collab_go_to`].
@@ -412,9 +412,11 @@ impl App {
     }
 
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
-    /// cut, and a join of members takes no cut).
-    pub fn set_join_recipe(&mut self, kind: ConnectionKind) {
-        (hooks().set_join_recipe)(self, kind)
+    /// cut, and a join of members takes no cut). `line` is what the type says of the edges of
+    /// planar elements: a type with a finish is one for a line join, any other for members.
+    /// `stiffness` is the type's rotational stiffness, where it has one.
+    pub fn set_join_recipe(&mut self, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
+        (hooks().set_join_recipe)(self, kind, line, stiffness)
     }
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
@@ -443,9 +445,9 @@ impl App {
     }
 
     /// The line of a join's properties that picks its type: the types of the project's library
-    /// between two members, with the one the join is of now picked (none when its sizes are
-    /// its own).
-    pub fn join_type_picker(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
+    /// between two members, or between two planar elements where the join is one of those, with
+    /// the one the join is of now picked (none when its sizes are its own).
+    pub fn join_type_picker(&self, p: Palette, l: Language, now: &bim_core::ConnectionDef) -> Element<'static, Message> {
         (hooks().join_type_picker)(self, p, l, now)
     }
 

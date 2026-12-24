@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 mod connectors;
 mod held;
 mod nodes;
+mod ports;
+pub use ports::{ServicePort, ServicePorts};
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
 const STANDS_IN: f64 = 0.01;
@@ -336,8 +338,8 @@ impl Model {
         }
         element.rehome(&self.grid);
         let previous = &self.elements[&element.id];
-        if previous.shape != element.shape && (previous.linear_kind().is_some_and(LinearKind::is_service)
-            || matches!(&previous.shape, Shape::Point(p) if !p.connectors().is_empty())) {
+        if (previous.shape != element.shape || previous.type_connectors != element.type_connectors)
+            && (previous.linear_kind().is_some_and(LinearKind::is_service) || !previous.connectors().is_empty()) {
             return self.edit_connected(vec![element], &[]).map(|_| ());
         }
         // An imported branch often ends on the physical face. Keep that reference
@@ -443,9 +445,8 @@ impl Model {
     /// service when the connector has none; a run or a connector of no service takes any).
     pub fn connectors(&self, id: ElementId) -> Vec<(crate::element::Connector, Option<ElementId>)> {
         let Some(e) = self.get(id) else { return Vec::new() };
-        let Shape::Point(p) = &e.shape else { return Vec::new() };
         let offset = self.grid.origin(e.tile);
-        p.connectors()
+        e.connectors()
             .into_iter()
             .map(|mut c| {
                 c.at += offset;
@@ -460,8 +461,22 @@ impl Model {
             .collect()
     }
 
-    /// Ends without a compatible run, branch or equipment connector in project coordinates.
+    /// Ends without a compatible run, branch, cap or equipment connector in project coordinates.
     pub fn open_service_ends(&self, id: ElementId) -> Vec<DVec3> {
+        let mut ends = self.free_service_ends(id);
+        if let Ok(line) = self.member(id) {
+            for e in self.connections_of(id) {
+                if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(cap), .. }) = &e.shape {
+                    let closed = if cap.at_end { line.end } else { line.start };
+                    ends.retain(|end| end.distance(closed) >= TOUCH);
+                }
+            }
+        }
+        ends
+    }
+
+    /// The ends of a service run that nothing meets, capped or not.
+    fn free_service_ends(&self, id: ElementId) -> Vec<DVec3> {
         let Some(run) = self.get(id) else { return Vec::new() };
         let Some(kind) = run.linear_kind().filter(|k| k.is_service()) else { return Vec::new() };
         let Ok(line) = self.member(id) else { return Vec::new() };
@@ -469,8 +484,8 @@ impl Model {
         for other in self.iter() {
             if other.id == id { continue; }
             if ends.is_empty() { break; }
-            if let Shape::Point(p) = &other.shape {
-                for port in p.connectors() {
+            if matches!(other.shape, Shape::Point(_)) {
+                for port in other.connectors() {
                     if LinearKind::of_service(port.role) == Some(kind) && serves(run.service, port.service.or(other.service)) {
                         let at = port.at + self.grid.origin(other.tile);
                         ends.retain(|pt| pt.distance(at) >= TOUCH);
@@ -555,6 +570,12 @@ impl Model {
         let broken: Vec<ElementId> = self
             .iter()
             .filter_map(|e| match &e.shape {
+                // a cap goes when something meets the end it closes, whatever changed
+                Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(cap), primary, .. }) => {
+                    let closed = self.member(*primary).ok().map(|l| if cap.at_end { l.end } else { l.start });
+                    let free = closed.is_some_and(|at| self.free_service_ends(*primary).iter().any(|end| end.distance(at) < TOUCH));
+                    (!free).then_some(e.id)
+                }
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut && touched(c) => {
                     (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
                 }
@@ -1182,7 +1203,7 @@ impl Model {
             // a door or a window: its frame, and its leaf or its pane of glass
             Shape::Point(p) => Ok(match element.studio.as_deref() {
                 Some(frame @ crate::studio::StudioDesign::Frame{..}) if p.opening.is_some()=>frame.frame_solids(p)?,
-                _=>opening_solids(p)?,
+                _=>opening_solids(p, &element.type_connectors)?,
             }
                 .into_iter()
                 .map(|(solid, glass)| if glass { Part { class: "IfcPlate", tile: element.tile, solid, material: Some("glass".into()) } } else { part(solid) })
@@ -1269,8 +1290,14 @@ impl Model {
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
+        if c.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return Err(Refusal::NotPositive);
+        }
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j).map(|_| ());
+        }
+        if matches!(c.kind, ConnectionKind::Cap(_)) {
+            return self.join(c).map(|_| ());
         }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
@@ -1289,6 +1316,7 @@ impl Model {
         match c.kind {
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
+            ConnectionKind::Cap(_) => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.get(c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -1372,6 +1400,16 @@ impl Model {
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j);
         }
+        if let ConnectionKind::Cap(cap) = &c.kind {
+            if c.primary != c.secondary || !c.others.is_empty() {
+                return Err(Refusal::TwoMembers);
+            }
+            let run = self.member(c.primary)?;
+            if !self.kind_of(c.primary).is_some_and(LinearKind::is_service) {
+                return Err(Refusal::NotLinear);
+            }
+            return Ok((vec![c.primary], join::cap(&Member::of(&run)?, cap)?));
+        }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
@@ -1399,6 +1437,8 @@ impl Model {
         let kind = match c.kind {
             ConnectionKind::Cut => return Ok((Vec::new(), JoinResult::default())),
             ConnectionKind::Joint(j) => return self.connector_join(c, &j),
+            // (of one member: made above)
+            ConnectionKind::Cap(_) => return Err(Refusal::SameMember),
             ConnectionKind::Butt => JoinKind::Butt,
             ConnectionKind::ButtToProfile => JoinKind::ButtToProfile,
             ConnectionKind::Mitre => JoinKind::Mitre,
@@ -2019,6 +2059,24 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_with_a_stiffness_is_semi_rigid_and_keeps_it_in_a_file() {
+        let mut m = Model::default();
+        let column = add(&mut m, bar_of(0.3, 0.3, DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0)));
+        let beam = add(&mut m, bar_of(0.2, 0.4, DVec3::new(0.0, 0.0, 3.0), DVec3::new(5.0, 0.0, 3.0)));
+        let plain = ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam);
+        assert_eq!(plain.fixity(), Some(crate::Fixity::Rigid));
+        assert!(serde_json::to_value(&plain).unwrap().get("stiffness").is_none(), "written only where it is given");
+        let sprung = ConnectionDef { stiffness: Some(25_000.0), ..plain.clone() };
+        assert_eq!(sprung.fixity(), Some(crate::Fixity::SemiRigid));
+        assert_eq!(serde_json::from_value::<ConnectionDef>(serde_json::to_value(&sprung).unwrap()).unwrap(), sprung);
+        // a butt says nothing to the analysis, whatever is typed on it
+        assert_eq!(ConnectionDef { kind: ConnectionKind::Butt, ..sprung.clone() }.fixity(), None);
+        let of = |stiffness: f64| Element::in_project(&TileGrid::default(), "Joint", None, Shape::Connection(ConnectionDef { stiffness: Some(stiffness), ..plain.clone() }));
+        assert_eq!(m.add(of(0.0)), Err(Refusal::NotPositive));
+        assert!(m.add(of(25_000.0)).is_ok());
+    }
+
+    #[test]
     fn a_splice_and_a_base_plate_are_assemblies_with_their_fixity() {
         let mut m = Model::new(TileGrid::default());
         let steel = |a: DVec3, b: DVec3, name: &str| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel(name).unwrap(), roll: 0.0 });
@@ -2279,19 +2337,28 @@ mod tests {
         let bend = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Bend(_))).expect("a bend")];
         let tee = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Tee(_))).expect("a tee")];
         assert_eq!(m.get(bend).unwrap().class(), "IfcDuctFitting");
-        // a quarter turn in pieces of 15°, each a closed hollow solid of the fitting's class
+        // a quarter turn is one closed hollow solid of the fitting's class
         let parts = m.evaluate(bend).unwrap();
-        assert_eq!(parts.len(), 6);
-        assert!(parts.iter().all(|p| p.class == "IfcDuctFitting" && p.solid.volume() > 0.0));
+        assert_eq!(parts.len(), 1);
+        assert_eq!((parts[0].class, parts[0].solid.check()), ("IfcDuctFitting", Ok(())));
+        assert!(parts[0].solid.volume() > 0.0 && parts[0].solid.volume() < 0.1 * 0.4 * 0.2 * 0.4 * std::f64::consts::FRAC_PI_2, "hollow: {}", parts[0].solid.volume());
         // the radius is once the width (0.4): both ducts stop 0.4 from the corner
         let (lo, hi) = m.evaluate(a).unwrap()[0].solid.bounds();
         assert!((hi.x - 3.6).abs() < 1e-9 && lo.x.abs() < 1e-9, "{lo} {hi}");
         let (lo, _) = m.evaluate(b).unwrap()[0].solid.bounds();
         assert!((lo.y - 0.4).abs() < 1e-9, "{lo}");
-        // the bend stays within the corner's square (its straight pieces reach 2 mm past the
-        // true arc at their joints), and reaches both ducts
+        // the bend stays within the corner's square, and reaches both ducts
         let (lo, hi) = parts.iter().map(|p| p.solid.bounds()).reduce(|(a, b), (c, d)| (a.min(c), b.max(d))).unwrap();
         assert!((lo.x - 3.6).abs() < 1e-9 && (hi.y - 0.4).abs() < 1e-9 && hi.x <= 4.2 + 0.003 && lo.y >= -0.2 - 0.003, "{lo} {hi}");
+        // the main has a hole where the branch leaves it: it is the wall of one side there, as wide
+        // and as high as the branch is inside
+        let Shape::Linear(LinearDef { profile, .. }) = &m.get(a).unwrap().shape else { panic!("a duct") };
+        let section = profile.profile().unwrap();
+        let (lo, hi) = section.holes()[0].iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (inside, wall) = (hi - lo, 0.2 - hi.x);
+        let whole = section.area() * 3.6;
+        let cut = whole - m.evaluate(a).unwrap()[0].solid.volume();
+        assert!((cut - inside.x * inside.y * wall).abs() < 1e-7, "{cut} {inside} {wall}");
         // the branch stops 0.1 short of the main's side (at y = −0.2), and the tee's branch fills that
         let (_, hi) = m.evaluate(branch).unwrap()[0].solid.bounds();
         assert!((hi.y + 0.3).abs() < 1e-9, "{hi}");
@@ -2304,6 +2371,38 @@ mod tests {
         add(&mut m, beam(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
         let (added, _) = m.update_joins("Joint", None);
         assert!(added.iter().all(|id| matches!(&m.get(*id).unwrap().shape, Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Bend(_) | ConnectionKind::Tee(_)))));
+    }
+
+    #[test]
+    fn a_cap_closes_an_open_end_until_a_run_meets_it() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        assert_eq!(m.open_service_ends(a).len(), 2);
+        let cap = |at_end| Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap { at_end, ..join::Cap::of(crate::LinearRole::Duct) }), a, a));
+        let (start, end) = (add(&mut m, cap(false)), add(&mut m, cap(true)));
+        assert!(m.open_service_ends(a).is_empty());
+        // each is a closed piece of 20 mm within the duct's own length, and the duct stops at it
+        for (id, from, to) in [(start, 0.0, 0.02), (end, 3.98, 4.0)] {
+            let parts = m.evaluate(id).unwrap();
+            let (lo, hi) = parts[0].solid.bounds();
+            assert!(parts.len() == 1 && (lo.x - from).abs() < 1e-9 && (hi.x - to).abs() < 1e-9, "{lo} {hi}");
+            assert!((parts[0].solid.volume() - 0.02 * (hi.y - lo.y) * (hi.z - lo.z)).abs() < 1e-9, "no hole through it");
+            assert_eq!(m.get(id).unwrap().class(), "IfcDuctFitting");
+        }
+        let (lo, hi) = m.evaluate(a).unwrap()[0].solid.bounds();
+        assert!((lo.x - 0.02).abs() < 1e-9 && (hi.x - 3.98).abs() < 1e-9, "{lo} {hi}");
+        let back: Element = serde_json::from_value(serde_json::to_value(m.get(end).unwrap()).unwrap()).unwrap();
+        assert_eq!(&back, m.get(end).unwrap());
+        // a duct drawn on from the end takes the cap's place with a bend; the other cap stays
+        let b = add(&mut m, duct(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
+        let (added, removed) = m.update_joins("Fitting", Some(&[b]));
+        assert_eq!(removed, [end]);
+        assert!(matches!(&m.get(added[0]).unwrap().shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Bend(_))));
+        assert!(m.get(start).is_some() && m.open_service_ends(a).is_empty() && m.open_service_ends(b).len() == 1);
+        // a beam has no end to cap
+        let beam = add(&mut m, beam(DVec3::new(0.0, 9.0, 0.0), DVec3::new(4.0, 9.0, 0.0)));
+        let on_beam = Element::in_project(&m.grid, "Cap", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap::of(crate::LinearRole::Pipe)), beam, beam)));
+        assert_eq!(m.add(on_beam), Err(Refusal::NotLinear));
     }
 
     #[test]
@@ -2516,10 +2615,60 @@ mod tests {
         assert!(!network.contains(&apart) && !network.contains(&hot));
         assert_eq!(m.network(feed), network);
         assert_eq!(m.network(apart), vec![apart]);
+        // a cable to a light from above and one to an outlet from the wall behind it, which is of
+        // the outlet's own service
+        let light = add(&mut m, Shape::Point(PointDef { at: DVec3::new(0.0, 20.0, 2.5), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::Light }));
+        let of_data = Shape::Point(PointDef { at: DVec3::new(0.0, 25.0, 0.3), rotation: 0.0, size: DVec3::new(0.08, 0.04, 0.08), opening: None, mirrored: false, role: PointRole::Outlet });
+        let outlet = served(&mut m, of_data, Service::Data);
+        let tray = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.02, height: 0.02 }, roll: 0.0, role: crate::LinearRole::CableTray });
+        let above = served(&mut m, tray(DVec3::new(0.0, 20.0, 3.0), DVec3::new(0.0, 20.0, 2.6)), Service::Power);
+        let behind = DVec3::new(0.0, 25.02, 0.34);
+        served(&mut m, tray(DVec3::new(0.0, 26.0, 0.34), behind), Service::Power);
+        assert_eq!(m.connectors(outlet)[0].1, None, "a power cable does not end on a data outlet");
+        let data = served(&mut m, tray(DVec3::new(1.0, 25.02, 0.34), behind), Service::Data);
+        assert_eq!((m.connectors(light)[0].1, m.connectors(outlet)[0].1), (Some(above), Some(data)));
         // turned a quarter, its connectors turn with it
         let turned = PointDef { at: DVec3::ZERO, rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
         let c = turned.connectors();
         assert!((c[0].at - DVec3::new(0.0, -0.5, 0.06)).length() < 1e-9 && (c[0].out - DVec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn the_connectors_of_its_type_go_before_those_of_the_role_and_the_run_follows_them() {
+        use crate::element::{PointRole, Service};
+        use bim_library::object::{Side, TypeConnector};
+        for service in Service::ALL {
+            assert_eq!((serde_json::to_value(service).unwrap(), Service::of_key(service.key())), (service.key().into(), Some(service)));
+        }
+        let mut m = Model::default();
+        let own = TypeConnector { side: Side::Right, at: [0.0, 0.5], role: bim_library::LinearRole::Pipe, service: Some("heating_supply".into()), size: 0.02 };
+        let radiator = PointDef { at: DVec3::new(2.0, 1.0, 0.0), rotation: 0.0, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
+        let plain = Element::in_project(&m.grid, "Radiator", None, Shape::Point(radiator));
+        assert!(serde_json::to_value(&plain).unwrap().get("type_connectors").is_none(), "written only where it has them");
+        let id = m.add(Element { type_connectors: vec![own.clone()], ..plain }).unwrap();
+        let found = m.connectors(id);
+        assert_eq!(found.len(), 1, "in place of the two a radiator has");
+        assert!(found[0].0.at.distance(DVec3::new(2.5, 1.0, 0.5)) < 1e-9 && found[0].0.service == Some(Service::HeatingSupply));
+        // its box and the one stub
+        assert_eq!(m.evaluate(id).unwrap().len(), 2);
+        let profile = ProfileDef::Catalogue { designation: "Ø20".into(), shape: bim_library::ProfileShape::Chs { d: 0.02, t: 0.002 } };
+        let line = LinearDef { start: DVec3::new(2.5, 1.0, 0.5), end: DVec3::new(6.0, 1.0, 0.5), profile, roll: 0.0, role: crate::LinearRole::Pipe };
+        let mut run = Element::in_project(&m.grid, "Pipe", None, Shape::Linear(line));
+        run.service = Some(Service::HeatingSupply);
+        let run = m.add(run).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        // the type has it lower now: the element takes that, and the end of the run goes along
+        let lower = Element { type_connectors: vec![TypeConnector { at: [0.0, 0.1], ..own }], ..m.get(id).unwrap().clone() };
+        m.replace(lower.clone()).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        assert!(m.member(run).unwrap().start.distance(DVec3::new(2.5, 1.0, 0.1)) < 1e-9);
+        // a type that takes no pipe there is refused while the run is on it
+        let duct = TypeConnector { role: bim_library::LinearRole::Duct, service: None, ..lower.type_connectors[0].clone() };
+        assert_eq!(m.replace(Element { type_connectors: vec![duct], ..lower.clone() }), Err(Refusal::NotTouching));
+        assert_eq!(m.get(id).unwrap(), &lower);
+        // moved, it keeps them
+        let moved = lower.reshaped(&m.grid, lower.shape_in_project(&m.grid));
+        assert_eq!(moved.type_connectors, lower.type_connectors);
     }
 
     /// The connections of `m` as (kind, primary, secondary), by the order the elements were added.

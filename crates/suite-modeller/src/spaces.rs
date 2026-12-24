@@ -666,7 +666,7 @@ pub impl App {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
             }
             if super::structure::is_pile_legend(plan) {
-                return super::structure::schedule_table(model, plan, &self.house, &pile_types);
+                return super::structure::schedule_table(model, library, plan, &self.house, &pile_types);
             }
             if plan.kind.structural() {
                 let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);
@@ -711,7 +711,7 @@ pub impl App {
                 super::pile_symbols::member_labels(plan,model,source,&mut tags);
                 let mut symbols = span_lines;
                 if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
-                    super::pile_symbols::draw(model, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
+                    super::pile_symbols::draw(model, library, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
                     if let Some(scene) = self.model.as_deref() {
                         plan.symbol_hits.retain_mut(|hit| {
                             let key = crate::model::ElementKey { model: source, source: hit.element };

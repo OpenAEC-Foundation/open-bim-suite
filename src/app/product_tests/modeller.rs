@@ -9312,7 +9312,7 @@ pub mod modeller_lib {
         let fittings: Vec<_> = app.modeller.model.iter().filter(|e| e.class() == "IfcDuctFitting").map(|e| e.id).collect();
         assert_eq!(fittings.len(), 2);
         for id in fittings {
-            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 6);
+            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 1, "a bend is one body");
         }
         // and on, at the same height but smaller: a transition
         app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
@@ -9395,6 +9395,170 @@ pub mod modeller_lib {
         app.select_modelled(boiler);
         app.create_similar(Language::English);
         assert_eq!(app.tool_settings().map(|(tool, s)| (tool, s.appliance, s.service, s.width)), Some((ModelTool::Appliance, PointRole::Boiler, Some(Service::HeatingSupply), 0.45)));
+    }
+
+    #[test]
+    fn a_run_takes_a_size_of_its_type_from_the_list_of_the_strip() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let sizes = |app: &App| app.tool_options(Language::Dutch).into_iter().find(|(name, ..)| *name == "size").map(|(_, sizes, picked)| (sizes.len(), picked));
+        assert_eq!(sizes(&app), None, "a pipe of no type is typed");
+        let series = app.library.service_types_of(bim_library::service::Carrier::Pipe).find(|t| t.sizes.len() > 2).unwrap().clone();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some(series.id.clone()))));
+        let last = series.sizes.last().unwrap();
+        let _ = app.update(Message::Place(PlaceMessage::Size(last.nominal.clone())));
+        assert_eq!(sizes(&app), Some((series.sizes.len(), last.nominal.clone())));
+        assert_eq!(app.tool_settings().unwrap().1.width, last.width);
+        // the remote control picks in the list too; what the type is not made in is not there
+        let first = &series.sizes[0];
+        assert!(app.pick_tool_option("size", &first.nominal, Language::Dutch) && !app.pick_tool_option("size", "9999", Language::Dutch));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 3.0, 0.0);
+        let run = app.modeller.model.iter().last().unwrap();
+        assert_eq!(run.service_type.as_deref(), Some(series.id.as_str()));
+        let Shape::Linear(l) = &run.shape else { panic!("a run") };
+        assert!((l.profile.profile().unwrap().outer().iter().map(|p| p.x).fold(f64::MIN, f64::max) * 2.0 - first.width).abs() < 1e-3);
+        // the list is in the pane while the type is, and goes with it
+        let shows = |app: &App| iced_test::simulator(app.placement_bar(crate::theme::ThemeKind::Light.palette(), Language::Dutch).unwrap()).find("Maat").is_ok();
+        assert!(shows(&app));
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.0333".into()));
+        assert!(!shows(&app));
+    }
+
+    #[test]
+    fn a_pile_is_placed_of_a_type_of_the_library_and_changed_to_another() {
+        use suite_modeller::placement::PlaceMessage;
+        use suite_modeller::type_select::{Current, TypeSelectMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        let offered = app.tool_types(Language::English).unwrap().0;
+        for wanted in ["pile.precast-320x320", "pile.in-situ-round-500"] {
+            assert!(offered.iter().any(|(id, _)| id.as_deref() == Some(wanted)), "{wanted} in {offered:?}");
+        }
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("pile.precast-320x320".into()))));
+        click(&mut app, 2.0, 3.0);
+        app.set_model_tool(None);
+        let id = app.modeller.model.iter().last().unwrap().id;
+        assert!(app.modeller.model.get(id).unwrap().is_pile());
+        let name = |app: &App| {
+            let Shape::Linear(l) = &app.modeller.model.get(id).unwrap().shape else { panic!("a pile is linear") };
+            l.profile.name()
+        };
+        assert_eq!(name(&app), "Precast concrete 320x320");
+        app.select_modelled(id);
+        assert!(matches!(app.type_choices(Language::English).unwrap().current, Current::Type(t) if t.id.as_deref() == Some("pile.precast-320x320")));
+        let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("pile.in-situ-round-500".into()))));
+        assert_eq!(name(&app), "Concrete, cast in situ round 500");
+        let _ = app.update(Message::Undo);
+        assert_eq!(name(&app), "Precast concrete 320x320", "one step");
+    }
+
+    #[test]
+    fn a_pile_plan_and_its_legend_show_the_symbol_of_the_pile_type() {
+        use crate::app::profiles::ProfileMessage;
+        use bim_library::PileSymbol;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (id, x) in [("pile.precast-320x320", 0.0), ("pile.in-situ-round-500", 3.0)] {
+            let _ = app.update(Message::Place(PlaceMessage::Kind(Some(id.into()))));
+            click(&mut app, x, 0.0);
+        }
+        app.set_model_tool(None);
+        let level = app.document.levels()[0].path.clone();
+        let legend = app.add_pile_legend(&level, "Legend").unwrap();
+        let fills = |app: &App| app.document.plan(&legend).unwrap().symbol_fills.len();
+        assert_eq!(fills(&app), 0, "each a cross by its size");
+        for (id, symbol) in [("pile.precast-320x320", PileSymbol::Solid), ("pile.in-situ-round-500", PileSymbol::Hourglass)] {
+            let _ = app.update(Message::Profile(ProfileMessage::Pick(id.into())));
+            let _ = app.update(Message::Profile(ProfileMessage::Symbol(Some(symbol))));
+        }
+        assert_eq!(fills(&app), 3, "one filled shaft and two quarters");
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), suite_library::profiles::ProfilesExt::profile_pane(&app, app.theme.palette(), Language::English));
+            assert!(pane.find("Symbol on a pile plan").is_ok());
+        }
+        // the legend names both types
+        let text: String = app.document.plan(&legend).unwrap().tags.iter().map(|n| n.text.clone() + "\n").collect();
+        assert!(text.contains("Precast concrete 320x320") && text.contains("Concrete, cast in situ round 500"), "{text}");
+        // kept with the type in the library's file
+        let file = bim_library::ifcx::file(&app.library, "a", "b", "2026-01-01T00:00:00Z");
+        assert_eq!(bim_library::ifcx::read(&file).unwrap().linear_type("pile.in-situ-round-500").unwrap().symbol, Some(PileSymbol::Hourglass));
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.library.linear_type("pile.in-situ-round-500").unwrap().symbol, fills(&app)), (None, 1), "one step");
+    }
+
+    #[test]
+    fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
+        use crate::app::kinds::library::objects::{Field, ObjectMessage};
+        use bim_core::{PointRole, Service};
+        use bim_library::object::Side;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let first = app.modeller.model.iter().last().unwrap().id;
+        let connectors = |app: &App, id| -> Vec<(DVec3, Option<Service>)> { app.modeller.model.connectors(id).into_iter().map(|(c, _)| (c.at, c.service)).collect() };
+        let at_only = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9, "{found:?}");
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.0, 2.6));
+        // one of its own takes the place of that one, on the side and of the service picked
+        let send = |app: &mut App, message: ObjectMessage| drop(app.update(Message::Object(message)));
+        send(&mut app, ObjectMessage::Pick("object.luminaire".into()));
+        send(&mut app, ObjectMessage::AddConnector);
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.3, 2.56));
+        send(&mut app, ObjectMessage::ConnectorSide(0, Side::Left));
+        send(&mut app, ObjectMessage::ConnectorService(0, Some(Service::Data)));
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "100".into()));
+        let near = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9 && found[0].1 == Some(Service::Data), "{found:?}");
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // outside the side it is on it is not taken
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "900".into()));
+        assert!(app.object_view.refused.is_some());
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // a cable to a pipe: the service does not go along
+        send(&mut app, ObjectMessage::ConnectorRole(0, bim_library::LinearRole::Pipe));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service, None);
+        // one step takes the change of the type and of its elements back
+        let _ = app.update(Message::Undo);
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service.as_deref(), Some("data"));
+        // the next one placed has it at once
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 6.0, 3.0);
+        let second = app.modeller.model.iter().last().unwrap().id;
+        assert_ne!(first, second);
+        near(connectors(&app, second), DVec3::new(5.7, 3.1, 2.56));
+    }
+
+    #[test]
+    fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        use bim_core::PointRole;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        // only the lights are offered for a light
+        let (types, picked) = app.tool_types(Language::English).unwrap();
+        assert_eq!((types, picked), (vec![(None, "Generic".to_string()), (Some("object.luminaire".to_string()), "luminaire".to_string())], None));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let e = app.modeller.model.iter().last().unwrap().clone();
+        let Shape::Point(p) = &e.shape else { panic!("a point") };
+        assert_eq!((e.object_type.as_deref(), p.size, p.at.z, e.class()), (Some("object.luminaire"), DVec3::new(0.6, 0.6, 0.08), 2.52, "IfcLightFixture"));
+        assert_eq!(app.modeller.model.connectors(e.id).len(), 1, "a cable comes to it");
+        // another size is no longer of the type, and another kind of thing neither
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "1.2".into()));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        app.place_message(PlaceMessage::Appliance(PointRole::Outlet));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        click(&mut app, 5.0, 3.0);
+        assert_eq!(app.modeller.model.iter().last().unwrap().object_type, None);
     }
 
     #[test]
@@ -10069,7 +10233,7 @@ pub mod services_more2 {
     use suite_modeller::*;
     use super::modeller_lib::*;
     use crate::app::{App, Message};
-    use bim_core::{ProfileDef, Shape};
+    use bim_core::{ConnectionDef, ConnectionKind, ProfileDef, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -10115,6 +10279,127 @@ pub mod services_more2 {
         app.select_network();
         assert_eq!(app.selected_modelled().len(), 7, "a radiator, four pipes and two bends");
         assert_eq!(PointRole::Radiator.class(), "IfcSpaceHeater");
+        // in IFC: each part with its ports, connected, in a system for the supply and one for the
+        // return that both hold the radiator
+        let ifc = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "heating.ifc").unwrap();
+        let ifc = String::from_utf8(ifc).unwrap();
+        let count = |what: &str| ifc.lines().filter(|line| line.contains(what)).count();
+        assert_eq!([count("=IFCDISTRIBUTIONPORT("), count("=IFCRELNESTS("), count("=IFCRELCONNECTSPORTS(")], [14, 7, 6]);
+        assert!(ifc.contains(",.NOTDEFINED.,.PIPE.,.HEATING.)"), "{ifc}");
+        let of = |line: &str| line.split('=').next().unwrap().to_string();
+        let heater = ifc.lines().find(|line| line.contains("=IFCSPACEHEATER(")).map(of).unwrap();
+        for name in ["Heating supply", "Heating return"] {
+            let system = ifc.lines().find(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains(&format!("'{name}'"))).map(of).unwrap_or_else(|| panic!("{name} in {ifc}"));
+            let group = ifc.lines().find(|line| line.contains("=IFCRELASSIGNSTOGROUP(") && line.ends_with(&format!(",$,{system});"))).unwrap();
+            let members = group.split('(').nth(2).unwrap().split(')').next().unwrap();
+            assert_eq!(members.split(',').count(), 4, "two pipes, a bend and the radiator: {group}");
+            assert!(members.split(',').any(|m| m == heater), "{group}");
+        }
+    }
+
+    #[test]
+    fn runs_are_drawn_by_their_side_and_at_the_height_of_their_top_or_bottom() {
+        use suite_modeller::placement::{LevelOn, LocationLine, PlaceField};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        app.place_message(PlaceMessage::Location(LocationLine::Exterior));
+        app.place_message(PlaceMessage::LevelOn(LevelOn::Bottom));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "2.5".into()));
+        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0)] {
+            click(&mut app, x, y);
+        }
+        let runs = |app: &App| -> Vec<(DVec3, DVec3)> {
+            let model = &app.modeller.model;
+            model.iter().filter_map(|e| match e.shape_in_project(&model.grid) { Shape::Linear(l) => Some((l.start, l.end)), _ => None }).collect()
+        };
+        let near = |a: DVec3, x: f64, y: f64, z: f64| assert!(a.distance(DVec3::new(x, y, z)) < 1e-6, "{a} for {x} {y} {z}");
+        // 400 × 200, its right side on the line and its underside at 2.5
+        let made = runs(&app);
+        assert_eq!(made.len(), 2, "no riser between them");
+        near(made[0].0, 0.0, 0.2, 2.6);
+        near(made[0].1, 9.8, 0.2, 2.6);
+        near(made[1].0, 9.8, 0.2, 2.6);
+        near(made[1].1, 9.8, 8.0, 2.6);
+        let fittings = |app: &App| app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => c.kind.meeting().map(bim_library::meeting::Meeting::english), _ => None }).collect::<Vec<_>>();
+        assert_eq!(fittings(&app), ["Bend"]);
+        // straight on in a smaller size: on the axis of the one before, with a transition
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
+        app.place_message(PlaceMessage::Field(PlaceField::Depth, "0.1".into()));
+        click(&mut app, 10.0, 16.0);
+        let made = runs(&app);
+        near(made[2].0, 9.8, 8.0, 2.6);
+        near(made[2].1, 9.8, 16.0, 2.6);
+        assert_eq!(fittings(&app), ["Bend", "Transition"]);
+        // a new run that starts on another keeps to that point; one that starts free has its
+        // own underside at the height
+        app.modeller.points.clear();
+        click(&mut app, 20.0, 0.0);
+        click(&mut app, 20.0, 5.0);
+        near(runs(&app)[3].0, 19.9, 0.0, 2.55);
+        app.modeller.points.clear();
+        click(&mut app, 9.8, 16.0);
+        click(&mut app, 14.0, 16.0);
+        near(runs(&app)[4].0, 9.8, 16.0, 2.6);
+    }
+
+    #[test]
+    fn a_bend_has_the_radius_of_the_type_of_its_runs() {
+        let mut app = modelling();
+        // a type with a bend of its own radius
+        let mut series = app.library.service_types_of(bim_library::service::Carrier::Pipe).next().unwrap().clone();
+        series.id = "service.pipe.long".into();
+        series.fittings.radius = 2.5;
+        app.library.add_service_type(series).unwrap();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let radii = |app: &App| -> Vec<f64> {
+            app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => Some(b.radius), _ => None }).collect()
+        };
+        for (x, y) in [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0], "a pipe of no type has the kernel's own bend");
+        app.modeller.points.clear();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("service.pipe.long".into()))));
+        for (x, y) in [(0.0, 10.0), (3.0, 10.0), (3.0, 13.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0, 2.5]);
+    }
+
+    #[test]
+    fn the_open_ends_of_a_run_are_capped_in_one_step() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let run = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(run);
+        let caps = |app: &App| -> Vec<(String, Option<Service>)> {
+            app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(_), .. }))).map(|e| (e.name.clone(), e.service)).collect()
+        };
+        assert!(app.selected_open_runs());
+        let _ = app.update(Message::CapOpenEnds);
+        assert_eq!(caps(&app), [("Cap 1".to_string(), Some(Service::ColdWater)), ("Cap 2".to_string(), Some(Service::ColdWater))]);
+        assert!(app.modeller.model.open_service_ends(run).is_empty() && !app.selected_open_runs());
+        assert_eq!(app.selected_modelled(), [run], "the run stays selected");
+        // a cap says what it is and takes a type of the library, on the end it is on
+        let cap = app.modeller.model.iter().find(|e| e.name == "Cap 1").unwrap().id;
+        app.select_modelled(cap);
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), openaec_ui::Language::Dutch).expect("the definition");
+        assert!(iced_test::simulator(pane).find("Lengte (m)").is_ok());
+        let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::FittingLength, "0,05".into()));
+        let kind = |app: &App| match &app.modeller.model.get(cap).unwrap().shape { Shape::Connection(c) => c.kind, _ => panic!("a connection") };
+        let ConnectionKind::Cap(typed) = kind(&app) else { panic!("a cap") };
+        assert_eq!(typed.length, 0.05);
+        let _ = app.update(Message::JoinType("services.cap.pipe".into()));
+        assert_eq!(kind(&app), ConnectionKind::Cap(bim_core::join::Cap { length: 0.02, ..typed }));
+        for _ in 0..3 {
+            let _ = app.update(Message::Undo);
+        }
+        assert!(caps(&app).is_empty(), "both caps are one step");
     }
 
     #[test]
@@ -10167,7 +10452,7 @@ pub mod services_more2 {
         app.select_modelled(id);
         let line = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l, _ => unreachable!() };
         let before = line(&app);
-        let ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
+        let bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
         app.type_element_field(F::Invert, "-0.8".into());
         app.finish_element_field();
         let after = line(&app);

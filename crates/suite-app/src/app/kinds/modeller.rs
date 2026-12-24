@@ -120,8 +120,8 @@ pub struct Modeller {
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
     pub join_word: &'static str,
-    /// The words fittings made automatically are named with: a bend, a tee, a transition.
-    pub fitting_words: [&'static str; 3],
+    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap.
+    pub fitting_words: [&'static str; bim_library::meeting::Meeting::FITTINGS.len()],
     /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
     pub top_word: &'static str,
     /// What the pile schedule and its columns are called, in the interface language (see
@@ -1125,6 +1125,8 @@ pub enum ElementField {
     /// Bend centre radius as a profile factor, or the branch / transition length in metres.
     BendFactor,
     FittingLength,
+    /// The rotational stiffness of a connection (kNm/rad); empty when it is not known.
+    Stiffness,
     /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
     /// how many bolts in each row.
     PlateThickness,
@@ -1644,6 +1646,8 @@ use std::collections::HashMap;
 pub enum PlaceMessage {
     /// The type picked (`None`: generic).
     Kind(Option<String>),
+    /// The size picked of the service type in use, by its nominal name ("DN 25", "300x200").
+    Size(String),
     /// The material picked for a wall, a floor or a roof (`None`: of no material): its type is
     /// the one of that material alone, as thick as the strip says.
     Material(Option<String>),
@@ -1651,6 +1655,8 @@ pub enum PlaceMessage {
     /// Enter: the fields show the values in use.
     Done,
     Location(LocationLine),
+    /// What of a run lies at the height typed.
+    LevelOn(LevelOn),
     /// A column's or beam's strength class (`None`: not given).
     Grade(Option<String>),
     /// The kind the linear tool places, picked in the right pane (a duct with its section): the
@@ -1684,7 +1690,8 @@ pub struct Placement {
     /// The Wall tool draws a rectangle of four walls with two clicks.
     pub rectangle: bool,
     pub typing: Option<(PlaceField, String)>,
-    /// The wall placed last while chaining: the next one on a face meets it where their axes cross.
+    /// The wall or the run of a service placed last while chaining: the next one on a face or on
+    /// its side meets it where their axes cross.
     pub last_wall: Option<ElementId>,
     /// What the Frame button starts: the Door or the Window tool, whichever was used last.
     pub frame: ModelTool,
@@ -1778,6 +1785,56 @@ impl LocationLine {
     }
 }
 
+/// What of a run of a building service lies at the height typed for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LevelOn {
+    #[default]
+    Centre,
+    Top,
+    Bottom,
+}
+
+impl LevelOn {
+    pub const ALL: [LevelOn; 3] = [LevelOn::Centre, LevelOn::Top, LevelOn::Bottom];
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            LevelOn::Centre => l.text("Hart", "Centre"),
+            LevelOn::Top => l.text("Bovenkant", "Top"),
+            LevelOn::Bottom => l.text("Onderkant", "Bottom"),
+        }
+    }
+
+    /// How far it lies above the axis of a run of `profile`.
+    pub fn above_axis(self, profile: &bim_core::ProfileDef) -> f64 {
+        let up = match self {
+            LevelOn::Centre => return 0.0,
+            LevelOn::Top => glam::DVec2::Y,
+            LevelOn::Bottom => glam::DVec2::NEG_Y,
+        };
+        profile.profile().map_or(0.0, |p| up.y * p.support(up))
+    }
+}
+
+/// The name of a service in the interface language.
+pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
+    use bim_core::Service as S;
+    match service {
+        S::SupplyAir => l.text("Toevoerlucht", "Supply air"),
+        S::ReturnAir => l.text("Retourlucht", "Return air"),
+        S::ExhaustAir => l.text("Afvoerlucht", "Exhaust air"),
+        S::HeatingSupply => l.text("Verwarming aanvoer", "Heating supply"),
+        S::HeatingReturn => l.text("Verwarming retour", "Heating return"),
+        S::ColdWater => l.text("Koud water", "Cold water"),
+        S::HotWater => l.text("Warm water", "Hot water"),
+        S::Waste => l.text("Vuilwater", "Waste water"),
+        S::RainWater => l.text("Hemelwater", "Rain water"),
+        S::Gas => l.text("Gas", "Gas"),
+        S::Power => l.text("Elektra", "Power"),
+        S::Data => l.text("Data", "Data"),
+    }
+}
+
 /// A kind of appliance in the strip, named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Appliance(pub bim_core::PointRole, pub &'static str);
@@ -1819,6 +1876,8 @@ pub struct Settings {
     /// A window's sill.
     pub sill: f64,
     pub location: LocationLine,
+    /// What of a run lies at `height`.
+    pub level_on: LevelOn,
     /// A column's or beam's strength class (see [`GRADES`]); `None`: not given.
     pub grade: Option<String>,
     /// What the Slab tool makes: a floor, a roof or a ceiling.
@@ -1845,10 +1904,11 @@ impl Settings {
         Settings { round, width, depth, kind: None, ..self }
     }
 
-    /// These settings for appliance `role`: its usual size and height above the level.
+    /// These settings for appliance `role`: its usual size and height above the level, of no
+    /// type (the type was one of the kind before).
     pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
         let (size, above) = role.usual();
-        Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
+        Settings { kind: None, width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
     }
 
     /// These settings for cast-in item `kind`: its usual size, and a height above the level for
@@ -1860,7 +1920,7 @@ impl Settings {
 
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, level_on: LevelOn::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;

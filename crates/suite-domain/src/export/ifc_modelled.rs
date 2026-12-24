@@ -89,6 +89,33 @@ impl Extrusion {
     }
 }
 
+/// What the building services of a model are in IFC: the ports of its elements, which of them are
+/// connected, and the systems. The elements are those of the model shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Services {
+    pub ports: Vec<Port>,
+    /// The connected ports, by their place in the list.
+    pub pairs: Vec<(usize, usize)>,
+    pub systems: Vec<DistributionSystem>,
+}
+
+/// A port of an element (world).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Port {
+    pub of: u64,
+    pub at: DVec3,
+    /// Its predefined type and that of its system.
+    pub kind: &'static str,
+    pub system: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct DistributionSystem {
+    pub name: String,
+    pub kind: &'static str,
+    pub members: Vec<u64>,
+}
+
 /// The modelled elements of `model`, or none when it has none.
 pub(super) fn read(model: &Model) -> Option<Modelled> {
     let key = crate::export::ifcx::DEFINITION;
@@ -195,6 +222,34 @@ impl Modelled {
         }
         out.sort_by_key(|v| (v.host, v.filler));
         out
+    }
+
+    /// Its building services. Where a service has several systems that are not connected, they
+    /// are numbered. A connection between two ports is left out when an element of it is not shown.
+    pub fn services(&self) -> Services {
+        let found = self.model.service_ports();
+        let mut services = Services::default();
+        let mut place = vec![None; found.ports.len()];
+        for (k, port) in found.ports.iter().enumerate() {
+            let Some(&of) = self.shown.get(&port.element) else { continue };
+            let kind = match port.role {
+                bim_core::LinearRole::Duct => "DUCT",
+                bim_core::LinearRole::Pipe => "PIPE",
+                bim_core::LinearRole::CableTray => "CABLECARRIER",
+                _ => "NOTDEFINED",
+            };
+            place[k] = Some(services.ports.len());
+            services.ports.push(Port { of, at: port.at, kind, system: port.service.map_or("NOTDEFINED", |s| s.ifc_system()) });
+        }
+        services.pairs = found.pairs.iter().filter_map(|(a, b)| Some((place[*a]?, place[*b]?))).collect();
+        let systems = self.model.service_systems();
+        for (k, (service, members)) in systems.iter().enumerate() {
+            let same = |all: &[(bim_core::Service, Vec<ElementId>)]| all.iter().filter(|(s, _)| s == service).count();
+            let name = if same(&systems) > 1 { format!("{} {}", service.name(), same(&systems[..=k])) } else { service.name().to_string() };
+            let members = members.iter().filter_map(|id| self.shown.get(id).copied()).collect();
+            services.systems.push(DistributionSystem { name, kind: service.ifc_system(), members });
+        }
+        services
     }
 
     /// What opening element `e` in `wall` is besides a hole.

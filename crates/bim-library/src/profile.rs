@@ -637,6 +637,45 @@ impl LinearRole {
     }
 }
 
+/// What a pile plan and its legend mark the shaft of a pile with, so that they tell the types
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PileSymbol {
+    /// Two lines across the shaft.
+    Cross,
+    /// The same, with two opposite quarters filled.
+    Hourglass,
+    /// The shaft alone.
+    Open,
+    Solid,
+    /// One quarter filled.
+    Quarter,
+    /// One half filled.
+    Half,
+}
+
+impl PileSymbol {
+    pub const ALL: [Self; 6] = [Self::Cross, Self::Hourglass, Self::Open, Self::Solid, Self::Quarter, Self::Half];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::Cross => ["Kruis", "Cross", "Kreuz", "Croix"],
+            Self::Hourglass => ["Kruis, twee delen gevuld", "Cross, two parts filled", "Kreuz, zwei Teile gefüllt", "Croix, deux parties pleines"],
+            Self::Open => ["Open", "Open", "Offen", "Vide"],
+            Self::Solid => ["Gevuld", "Filled", "Gefüllt", "Plein"],
+            Self::Quarter => ["Kwart gevuld", "Quarter filled", "Viertel gefüllt", "Quart plein"],
+            Self::Half => ["Half gevuld", "Half filled", "Halb gefüllt", "Demi plein"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+}
+
 /// A linear type: a role, a material and a profile; a steel designation when it is a profile of
 /// the steel table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -658,17 +697,20 @@ pub struct LinearType {
     /// its role and its code.
     #[serde(default, skip_serializing_if = "crate::ils::Delivery::is_empty")]
     pub delivery: crate::ils::Delivery,
+    /// What a pile of it is drawn with on a pile plan and in its legend; none: a mark by its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<PileSymbol>,
 }
 
 impl LinearType {
     pub fn new(id: &str, role: LinearRole, material: &str, profile: ProfileShape) -> Self {
-        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default() }
+        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None }
     }
 
     /// A type of `role` of the steel profile `designation`, of steel.
     pub fn steel(id: &str, role: LinearRole, designation: &str) -> Option<Self> {
         let p = steel(designation)?;
-        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default() })
+        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None })
     }
 
     /// Checks it against `materials`: an id, a known material, a profile that checks.
@@ -717,7 +759,11 @@ impl LinearType {
 pub fn starter() -> Vec<LinearType> {
     use LinearRole::*;
     let rect = |w: f64, d: f64| ProfileShape::Rectangle { width: w, depth: d };
-    vec![
+    // piles: square ones that are driven and round ones cast in the ground, by their size alone
+    // (what one bears is calculated, not looked up here)
+    let driven = [220, 250, 290, 320, 350, 380, 400, 450].map(|w| LinearType::new(&format!("pile.precast-{w}x{w}"), Pile, "precast-concrete", rect(w as f64 / 1000.0, w as f64 / 1000.0)));
+    let cast = [300, 400, 500, 600].map(|d| LinearType::new(&format!("pile.in-situ-round-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 }));
+    let mut types = vec![
         LinearType::new("column.concrete-300x300", Column, "concrete", rect(0.3, 0.3)),
         LinearType::new("column.concrete-round-300", Column, "concrete", ProfileShape::Circle { diameter: 0.3 }),
         LinearType::new("column.steel-200x200", Column, "steel", rect(0.2, 0.2)),
@@ -749,7 +795,9 @@ pub fn starter() -> Vec<LinearType> {
         LinearType::new("beam.precast-l-400x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.4, web: 0.25, left: 0.0, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-inverted-t-600x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.6, web: 0.3, left: 0.15, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-ring-570x1030", Beam, "concrete", ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 }),
-    ]
+    ];
+    types.extend(driven.into_iter().chain(cast));
+    types
 }
 
 /// Open BIM Studio's steel table, per series: nominal size (0 when the designation is its
@@ -979,13 +1027,14 @@ mod tests {
 
     #[test]
     fn linear_types_are_named_by_rule() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         let types = starter();
         let name = |id: &str, lang| types.iter().find(|t| t.id == id).unwrap().rule_name(&materials, lang);
         assert_eq!(name("column.concrete-300x300", Lang::Nl), "Beton 300x300");
         assert_eq!(name("column.concrete-round-300", Lang::Nl), "Beton rond 300");
         assert_eq!(name("column.concrete-round-300", Lang::De), "Beton rund 300");
         assert_eq!(name("skirting.timber-12x70", Lang::En), "Timber 12x70");
+        assert_eq!((name("pile.precast-320x320", Lang::Nl), name("pile.in-situ-round-500", Lang::En)), ("Prefab beton 320x320".to_string(), "Concrete, cast in situ round 500".to_string()));
         let hea = LinearType::steel("column.hea-200", LinearRole::Column, "HEA 200").unwrap();
         assert_eq!(hea.rule_name(&materials, Lang::Fr), "HEA 200");
         assert_eq!(hea.material, "steel");
@@ -1021,7 +1070,7 @@ mod tests {
 
     #[test]
     fn linear_types_are_checked() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         for t in starter() {
             assert_eq!(t.check(&materials), Ok(()), "{}", t.id);
         }

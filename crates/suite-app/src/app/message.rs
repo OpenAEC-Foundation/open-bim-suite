@@ -676,6 +676,8 @@ pub enum Message {
     EqualGrid,
     /// Select the network of the selected run, fitting or appliance.
     SelectNetwork,
+    /// Close the open ends of the selected runs with a cap.
+    CapOpenEnds,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
     /// The System tool (named) with the types of a group of building systems, or off when it is

@@ -302,6 +302,7 @@ pub impl App {
             Message::RemoveGridLine(upright, index) => self.remove_grid_line(upright, index),
             Message::EqualGrid => self.equal_grid(),
             Message::SelectNetwork => self.select_network(),
+            Message::CapOpenEnds => self.cap_open_ends(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::SystemTool(group, name) => self.start_system_tool(group, name),

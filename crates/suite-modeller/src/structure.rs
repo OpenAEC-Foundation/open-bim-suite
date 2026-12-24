@@ -37,6 +37,26 @@ fn reach(l: &LinearDef) -> (f64, f64) {
     l.profile.profile().map_or((0.0, 0.0), |p| p.outer().iter().fold((0.0, 0.0), |(x, y): (f64, f64), q| (x.max(q.x.abs()), y.max(q.y))))
 }
 
+/// The top of steel of `e`: the highest its profile reaches at its higher end, in metres against
+/// the project zero (its coordinates in its tile, whose origin lies at height zero). The profile
+/// is the drawn one: what a connection cuts off or adds is left out. None for what is no steel
+/// member: a steel member has a profile of the steel table, or a steel strength class.
+pub fn top_of_steel(e: &bim_core::Element) -> Option<f64> {
+    let Shape::Linear(l) = &e.shape else { return None };
+    if !e.linear_kind()?.is_member() {
+        return None;
+    }
+    let of_table = matches!(&l.profile, bim_core::ProfileDef::Catalogue { designation, .. } if bim_library::profile::steel(designation).is_some());
+    // (S235, S355J2: a letter and a number, where concrete has C and timber C, D or GL)
+    let of_grade = e.grade.as_deref().is_some_and(|g| g.strip_prefix('S').is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit())));
+    if !of_table && !of_grade {
+        return None;
+    }
+    let (axes, _) = bim_core::element::linear_axes(l).ok()?;
+    let above = l.profile.profile().ok()?.support(DVec2::new(axes.x.z, axes.y.z));
+    Some(l.start.z.max(l.end.z) + above)
+}
+
 /// The linear elements of `level` (those on no level with them), in project coordinates.
 fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bim_core::Element, LinearDef)> + 'a {
     model.iter().filter(move |e| e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| match e.shape_in_project(&model.grid) {
@@ -560,6 +580,37 @@ mod tests {
         add("Beam", None, DVec3::new(3.0, 0.0, 2.6), DVec3::new(3.0, 5.0, 2.6), ProfileDef::Rectangle { width: 0.2, height: 0.4 });
         add("Column", Some("S355"), DVec3::new(3.0, 2.0, 0.0), DVec3::new(3.0, 2.0, 3.0), ProfileDef::steel("HEA 200").unwrap());
         model
+    }
+
+    #[test]
+    fn the_top_of_steel_is_the_top_of_the_profile_as_it_lies() {
+        let grid = TileGrid::default();
+        // far from the project's origin, so in another tile
+        let member = |start: DVec3, end: DVec3, profile: ProfileDef, roll: f64| {
+            let far = DVec3::new(5000.0, 3000.0, 0.0);
+            Element::in_project(&grid, "Beam", None, Shape::Linear(LinearDef { start: start + far, end: end + far, profile, roll, role: Default::default() }))
+        };
+        let hea = || ProfileDef::steel("HEA 200").unwrap();
+        let near = |e: &Element, wanted: f64| assert!((top_of_steel(e).unwrap() - wanted).abs() < 1e-9, "{:?}", top_of_steel(e));
+        let (a, b) = (DVec3::new(0.0, 0.0, 3.0), DVec3::new(6.0, 0.0, 3.0));
+        // 190 high, 200 wide: half of that over its axis, upright and on its side
+        near(&member(a, b, hea(), 0.0), 3.095);
+        near(&member(a, b, hea(), std::f64::consts::FRAC_PI_2), 3.1);
+        // a column: its head; a sloping one: over its higher end
+        near(&member(DVec3::ZERO, DVec3::Z * 3.2, hea(), 0.0), 3.2);
+        let slope = member(a, b + DVec3::Z * 6.0, hea(), 0.0);
+        near(&slope, 9.0 + 0.095 * std::f64::consts::FRAC_1_SQRT_2);
+        // a rectangle is steel when its strength class says so; concrete has no top of steel
+        let mut beam = member(a, b, ProfileDef::Rectangle { width: 0.2, height: 0.4 }, 0.0);
+        assert_eq!(top_of_steel(&beam), None);
+        beam.grade = Some("C30/37".into());
+        assert_eq!(top_of_steel(&beam), None);
+        beam.grade = Some("S355".into());
+        near(&beam, 3.2);
+        // a steel pipe is no steel member
+        let mut pipe = member(a, b, hea(), 0.0);
+        if let Shape::Linear(l) = &mut pipe.shape { l.role = bim_core::LinearRole::Pipe; }
+        assert_eq!(top_of_steel(&pipe), None);
     }
 
     #[test]

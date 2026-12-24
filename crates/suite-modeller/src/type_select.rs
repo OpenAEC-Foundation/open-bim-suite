@@ -517,7 +517,12 @@ pub(crate) fn object_retyped(library: &Library, e: &Element, id: &str, sill: boo
         },
         _ => return None,
     };
-    Some(Element { shape, object_type: Some(id.to_string()), ..e.clone() })
+    Some(Element { shape, object_type: Some(id.to_string()), type_connectors: ty.connectors.clone(), ..e.clone() })
+}
+
+/// The connectors an element of object type `id` gets from its type.
+pub(crate) fn connectors_of(library: &Library, id: Option<&str>) -> Vec<bim_library::object::TypeConnector> {
+    id.and_then(|id| library.object_type(id)).map(|ty| ty.connectors.clone()).unwrap_or_default()
 }
 
 /// The objects: doors, windows, stairs and everything else that stands, by the object types of

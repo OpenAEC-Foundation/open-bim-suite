@@ -127,6 +127,20 @@ pub fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Follow
     done
 }
 
+/// Puts each of `elements` in the place of the one it is made from, as far as the kernel can make
+/// it.
+pub fn replace_elements(model: &mut Model, elements: Vec<Element>) -> Followed {
+    let mut done = Followed::default();
+    for element in elements {
+        let id = element.id;
+        match model.replace(element) {
+            Ok(()) => done.changed.push(id),
+            Err(refusal) => done.refused.push((id, refusal)),
+        }
+    }
+    done
+}
+
 /// Makes the elements of `model` made of type `of` as the type is now.
 pub fn follow(model: &mut Model, library: &Library, of: TypeRef) -> Followed {
     let links = if matches!(of, TypeRef::Linear(_)) { linear_links(library) } else { Vec::new() };

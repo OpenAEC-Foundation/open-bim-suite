@@ -27,15 +27,17 @@ pub enum Meeting {
     Tee,
     /// A fitting between two runs in one line with different profiles.
     Transition,
+    /// A fitting that closes the open end of one run.
+    Cap,
 }
 
 impl Meeting {
-    pub const ALL: [Meeting; 6] = [Meeting::Butt, Meeting::Mitre, Meeting::ButtToProfile, Meeting::Bend, Meeting::Tee, Meeting::Transition];
+    pub const ALL: [Meeting; 7] = [Meeting::Butt, Meeting::Mitre, Meeting::ButtToProfile, Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap];
 
     /// The fittings among them: the ones that are a body of their own in a run.
-    pub const FITTINGS: [Meeting; 3] = [Meeting::Bend, Meeting::Tee, Meeting::Transition];
+    pub const FITTINGS: [Meeting; 4] = [Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap];
 
-    /// Whether it is a fitting between runs of a service.
+    /// Whether it is a fitting between runs of a service, or on the end of one.
     pub fn is_fitting(self) -> bool {
         Self::FITTINGS.contains(&self)
     }
@@ -49,6 +51,7 @@ impl Meeting {
             Meeting::Bend => "bend",
             Meeting::Tee => "tee",
             Meeting::Transition => "transition",
+            Meeting::Cap => "cap",
         }
     }
 
@@ -61,6 +64,7 @@ impl Meeting {
             Meeting::Bend => "Bend",
             Meeting::Tee => "Tee",
             Meeting::Transition => "Transition",
+            Meeting::Cap => "Cap",
         }
     }
 
@@ -77,7 +81,7 @@ impl Meeting {
             Meeting::Butt => pick("Stompe aansluiting", "Butt joint", "Stumpfer Anschluss", "Assemblage bout à bout"),
             Meeting::Mitre => pick("Verstek", "Mitre", "Gehrung", "Assemblage à onglet"),
             Meeting::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
-            Meeting::Bend | Meeting::Tee | Meeting::Transition => self.noun(lang).unwrap_or_default().to_string(),
+            Meeting::Bend | Meeting::Tee | Meeting::Transition | Meeting::Cap => self.noun(lang).unwrap_or_default().to_string(),
         }
     }
 
@@ -87,6 +91,7 @@ impl Meeting {
             Meeting::Bend => ["Bocht", "bend", "Bogen", "Coude"],
             Meeting::Tee => ["T-stuk", "tee", "Abzweig", "Té"],
             Meeting::Transition => ["Overgang", "transition", "Übergang", "Réduction"],
+            Meeting::Cap => ["Eindkap", "cap", "Endkappe", "Bouchon"],
             Meeting::Butt | Meeting::Mitre | Meeting::ButtToProfile => return None,
         };
         Some(match lang {
@@ -127,8 +132,8 @@ mod tests {
                 assert!(!a.name(lang).is_empty());
             }
         }
-        assert_eq!(Meeting::FITTINGS.map(Meeting::is_fitting), [true; 3]);
-        assert_eq!(Meeting::ALL.iter().filter(|m| m.is_fitting()).count(), 3);
+        assert_eq!(Meeting::FITTINGS.map(Meeting::is_fitting), [true; 4]);
+        assert_eq!(Meeting::ALL.iter().filter(|m| m.is_fitting()).count(), 4);
     }
 
     #[test]
@@ -137,6 +142,7 @@ mod tests {
         let duct = ["kanaal", "duct", "kanal", "gaine"];
         assert_eq!(named(Meeting::Bend, duct), ["Bocht kanaal", "Duct bend", "Kanal-Bogen", "Coude gaine"]);
         assert_eq!(named(Meeting::Tee, duct), ["T-stuk kanaal", "Duct tee", "Kanal-Abzweig", "Té gaine"]);
+        assert_eq!(named(Meeting::Cap, duct), ["Eindkap kanaal", "Duct cap", "Kanal-Endkappe", "Bouchon gaine"]);
         assert_eq!(named(Meeting::Transition, ["leiding", "pipe", "rohr", "tuyau"]), ["Overgang leiding", "Pipe transition", "Rohr-Übergang", "Réduction tuyau"]);
     }
 }

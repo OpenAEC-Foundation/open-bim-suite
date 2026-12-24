@@ -164,6 +164,8 @@ pub enum Recipe {
     Tee { length: f64, role: LinearRole },
     /// A fitting between two runs in one line with different profiles, `length` long.
     Transition { length: f64, role: LinearRole },
+    /// A fitting that closes the open end of a run, `length` long.
+    Cap { length: f64, role: LinearRole },
 }
 
 /// How the edges of planar elements are finished where they meet along a line: the kernel's own
@@ -244,6 +246,7 @@ impl Recipe {
             Recipe::Bend { .. } => Some(Meeting::Bend),
             Recipe::Tee { .. } => Some(Meeting::Tee),
             Recipe::Transition { .. } => Some(Meeting::Transition),
+            Recipe::Cap { .. } => Some(Meeting::Cap),
             _ => None,
         }
     }
@@ -288,7 +291,7 @@ impl Recipe {
             ],
             Recipe::Bend { radius, .. } => vec![(say("Straal", "Radius"), format!("{} × {}", times(radius, lang), say("profiel", "profile")))],
             Recipe::Tee { length, .. } => vec![(say("Aftak", "Branch"), mm(length))],
-            Recipe::Transition { length, .. } => vec![(say("Lengte", "Length"), mm(length))],
+            Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(say("Lengte", "Length"), mm(length))],
             Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Ruimte tot het vlak", "Gap to the face"), mm(gap)),
@@ -337,6 +340,7 @@ impl Recipe {
                 Meeting::Transition.named_for(lang, role_word(role, lang)),
                 mm(length)
             ),
+            Recipe::Cap { length, role } => format!("{}, {} mm", Meeting::Cap.named_for(lang, role_word(role, lang)), mm(length)),
             Recipe::LineJoin { finish, bevel } => {
                 let at = bevel.map_or(String::new(), |b| format!(" {} mm", mm(b)));
                 format!("{}, {}{at}", pick("Lijnaansluiting", "Line join", "Linienanschluss", "Jonction linéaire"), finish.name(lang))
@@ -393,7 +397,7 @@ impl Recipe {
                     Ok(())
                 }
             }
-            Recipe::Tee { length, role } | Recipe::Transition { length, role } => {
+            Recipe::Tee { length, role } | Recipe::Transition { length, role } | Recipe::Cap { length, role } => {
                 if !service(role) {
                     Err("a fitting of a pipe, a duct or a cable tray")
                 } else if !(length.is_finite() && (0.01..=2.0).contains(&length)) {
@@ -450,11 +454,15 @@ pub struct ConnectionType {
     /// One an office reaches for first: a picker lists its favourites before the others.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favourite: bool,
+    /// Its rotational stiffness in kNm/rad, where it is known: the joint is semi-rigid to the
+    /// analysis then. It comes from a calculation or a test and is typed; nothing here works it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
 }
 
 impl ConnectionType {
     pub fn new(id: &str, family: Family, between: Between, recipe: Recipe) -> Self {
-        Self { id: id.into(), family, between, recipe, names: None, material: None, code: None, favourite: false }
+        Self { id: id.into(), family, between, recipe, names: None, material: None, code: None, favourite: false, stiffness: None }
     }
 
     /// Its name: its own, else the rule's for its recipe.
@@ -495,6 +503,9 @@ impl ConnectionType {
         }
         if let Err(what) = self.recipe.check() {
             return bad(what);
+        }
+        if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return bad("a stiffness above zero");
         }
         if let Some(code) = &self.code {
             if !crate::nlsfb::valid(code) {
@@ -586,10 +597,15 @@ pub fn starter() -> Vec<ConnectionType> {
     *cut = Some(Names::new("Doorvoer", "Penetration", "Durchführung", "Traversée"));
     // the fittings of services, as the kernel makes them with its own defaults
     for (key, role) in [("duct", LinearRole::Duct), ("pipe", LinearRole::Pipe), ("cable-tray", LinearRole::CableTray)] {
-        for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }] {
+        for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }, Recipe::Cap { length: 0.02, role }] {
             let meeting = recipe.meeting().expect("a fitting");
             types.push(of(&format!("services.{}.{key}", meeting.id()), Family::Services, Between::Members, recipe));
         }
+    }
+    // the ways the edges of walls, floors and roofs meet along a line; a bevel at the distance
+    // the kernel takes for the elements it is between
+    for (key, finish) in [("square", EdgeFinish::Square), ("mitre", EdgeFinish::Mitre), ("bevel", EdgeFinish::Bevel), ("lap", EdgeFinish::Lap)] {
+        types.push(of(&format!("planar.{key}"), Family::Planar, Between::Planars, Recipe::LineJoin { finish, bevel: None }));
     }
     types
 }
@@ -602,7 +618,8 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 39);
+        assert_eq!(types.len(), 46);
+        assert_eq!(types.iter().filter(|t| t.between == Between::Planars).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
         for t in &types {
@@ -686,6 +703,7 @@ mod tests {
         assert_eq!((by("services.bend.duct").name(Lang::Nl), by("services.bend.duct").name(Lang::En)), ("Bocht kanaal, R 1,0 × profiel".into(), "Duct bend, R 1.0 × profile".into()));
         assert_eq!(by("services.tee.pipe").name(Lang::En), "Pipe tee, branch 100 mm");
         assert_eq!(by("services.transition.duct").name(Lang::De), "Kanal-Übergang, 300 mm");
+        assert_eq!((by("services.cap.pipe").name(Lang::Nl), by("services.cap.pipe").name(Lang::En)), ("Eindkap leiding, 20 mm".into(), "Pipe cap, 20 mm".into()));
         for t in [splice, by("steel.base-plate.m24"), by("services.bend.pipe"), by("services.tee.duct"), by("services.transition.pipe")] {
             assert!(t.check().is_ok(), "{}", t.id);
             for lang in Lang::ALL {

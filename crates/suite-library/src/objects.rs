@@ -17,21 +17,27 @@
 //! with every type of the source at that level: its build-ups, linear types, system types,
 //! objects, connections and service types.
 //!
-//! Not yet: placing an object of a type in the Modeller.
+//! **Connectors**: where the runs of the building services connect to the objects of a type, each
+//! on a side of the object, for a duct, a pipe or a cable tray, and of a service or of the
+//! object's own. A type without them has the usual ones of what it is placed as. The elements
+//! made of a type follow a change of it, and the runs on them go along.
 
 use crate::ext::library::*;
 use crate::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
-use bim_library::object::{ObjectGroup, ObjectType};
-use bim_library::{Lang, Library, LibraryError};
+use crate::app::type_follow::{use_note, TypeRef};
+use bim_library::object::{ObjectGroup, ObjectType, Side, Trade, TypeConnector};
+use bim_library::{Lang, Library, LibraryError, LinearRole};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
+
+use crate::app::kinds::modeller::placement::service_label;
 
 pub use crate::app::kinds::library::objects::Field;
 
@@ -119,6 +125,13 @@ fn put(object: &mut ObjectType, field: Field, typed: &str) -> bool {
             Some(property) => property.1 = typed.to_string(),
             None => return false,
         },
+        Field::Connector(at, of) => match (metres(typed), object.connectors.get_mut(at)) {
+            (Some(value), Some(connector)) => match connector.at.get_mut(of) {
+                Some(place) => *place = value,
+                None => connector.size = value,
+            },
+            _ => return false,
+        },
     }
     true
 }
@@ -133,7 +146,56 @@ fn shown(object: &ObjectType, field: Field) -> String {
         Field::Predefined => object.predefined.clone().unwrap_or_default(),
         Field::Property(at) => object.properties.get(at).map(|p| p.0.clone()).unwrap_or_default(),
         Field::Value(at) => object.properties.get(at).map(|p| p.1.clone()).unwrap_or_default(),
+        Field::Connector(at, of) => object.connectors.get(at).map(|c| mm(c.at.get(of).copied().unwrap_or(c.size))).unwrap_or_default(),
     }
+}
+
+/// Whether the building services connect to the objects of `group`: not to a door, a window or a
+/// stair.
+fn connects(group: ObjectGroup) -> bool {
+    !group.opening() && !matches!(group, ObjectGroup::Stair | ObjectGroup::Railing)
+}
+
+/// A connector to begin with, in the middle of the back of `object`: for the kind of run its
+/// trade works with.
+fn new_connector(object: &ObjectType) -> TypeConnector {
+    let role = match object.group.trade() {
+        Trade::Ventilation => LinearRole::Duct,
+        Trade::Electrical | Trade::Safety => LinearRole::CableTray,
+        _ => LinearRole::Pipe,
+    };
+    TypeConnector { side: Side::Back, at: [0.0, object.size[2] / 2.0], role, service: None, size: 0.04 }
+}
+
+/// Something to pick from a list, by its name in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Named<T>(T, &'static str);
+
+impl<T> std::fmt::Display for Named<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// A side in the interface language.
+fn side_name(side: Side, l: Language) -> &'static str {
+    let (nl, en) = side.name();
+    l.text(nl, en)
+}
+
+/// The kind of run a connector takes, in the interface language.
+fn run_name(role: LinearRole, l: Language) -> &'static str {
+    match role {
+        LinearRole::Duct => l.text("kanaal", "duct"),
+        LinearRole::CableTray => l.text("kabelgoot", "cable tray"),
+        _ => l.text("leiding", "pipe"),
+    }
+}
+
+/// What a connector is, in a line: "back · pipe · Cold water · 15 mm".
+fn connector_text(c: &TypeConnector, l: Language) -> String {
+    let service = c.service.as_deref().and_then(bim_core::Service::of_key).map(|s| format!(" · {}", service_label(s, l))).unwrap_or_default();
+    format!("{} · {}{service} · {} mm", side_name(c.side, l), run_name(c.role, l), bim_library::millimetres(c.size, Lang::En))
 }
 
 pub use crate::app::kinds::library::objects::Level;
@@ -190,6 +252,22 @@ pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(St
 #[easy_ext::ext(ObjectsExt)]
 pub impl App {
     fn object_update(&mut self, message: ObjectMessage) {
+        self.follow_refused.clear();
+        let of_the_library = matches!(message, ObjectMessage::Pick(_) | ObjectMessage::Take(..) | ObjectMessage::Add(_) | ObjectMessage::Copy | ObjectMessage::Remove);
+        self.object_apply(message);
+        if of_the_library || self.object_view.refused.is_some() {
+            return;
+        }
+        // the elements made of the picked type follow it
+        if let Some(id) = self.object_view.picked.clone() {
+            if !self.follow_type(TypeRef::Object(&id)).changed.is_empty() && self.modeller.shown.is_some() {
+                self.show_modelled();
+            }
+        }
+    }
+
+    /// What `message` changes in the library and in the pane.
+    fn object_apply(&mut self, message: ObjectMessage) {
         match message {
             ObjectMessage::Pick(id) => self.object_view = ObjectView { picked: Some(id), ..ObjectView::default() },
             ObjectMessage::Take(shelf, id) => {
@@ -254,6 +332,33 @@ pub impl App {
                     object.properties.remove(at);
                 }
             }),
+            ObjectMessage::AddConnector => self.object_change(|object| object.connectors.push(new_connector(object))),
+            ObjectMessage::RemoveConnector(at) => self.object_change(|object| {
+                if at < object.connectors.len() {
+                    object.connectors.remove(at);
+                }
+            }),
+            ObjectMessage::ConnectorSide(at, side) => self.object_change(|object| {
+                let size = object.size;
+                if let Some(connector) = object.connectors.get_mut(at) {
+                    *connector = connector.on(side, size);
+                }
+            }),
+            ObjectMessage::ConnectorRole(at, role) => self.object_change(|object| {
+                if let Some(connector) = object.connectors.get_mut(at) {
+                    connector.role = role;
+                    // a service such a run does not carry goes
+                    let carried = |key: &String| bim_core::Service::of_key(key).is_some_and(|s| s.role() == bim_core::LinearRole::of_library(role));
+                    connector.service = connector.service.take().filter(carried);
+                }
+            }),
+            ObjectMessage::ConnectorService(at, service) => self.object_change(|object| {
+                if let Some(connector) = object.connectors.get_mut(at) {
+                    connector.service = service.map(|s| s.key().to_string());
+                }
+            }),
+            // (the elements follow, see above)
+            ObjectMessage::Follow => {}
         }
     }
 
@@ -308,6 +413,43 @@ pub impl App {
             properties = properties.push(row![cell(Field::Property(at), l.text("naam", "name")), cell(Field::Value(at), l.text("waarde", "value")), remove].spacing(4).align_y(Center));
         }
         properties = properties.push(row![act(l.text("+ Eigenschap", "+ Property"), ObjectMessage::AddProperty), Space::new().width(Fill)]);
+        let mut connectors: Column<'_, ObjectMessage> = Column::new().spacing(4);
+        if connects(object.group) {
+            connectors = connectors.push(text(l.text("Aansluitingen", "Connectors")).size(11).color(p.text_secondary));
+            if object.connectors.is_empty() {
+                let usual = l.text("Geen eigen aansluitingen: die van het soort waarvoor het object geplaatst wordt.", "No connectors of its own: those of the kind of thing it is placed as.");
+                connectors = connectors.push(text(usual).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            }
+            for (at, c) in object.connectors.iter().enumerate() {
+                let side = l.text("Zijde", "Side");
+                let sides = pick_list(Side::ALL.map(|side| Named(side, side_name(side, l))), Some(Named(c.side, side_name(c.side, l))), move |side: Named<Side>| ObjectMessage::ConnectorSide(at, side.0)).text_size(12).padding([2, 6]).width(Fill);
+                let remove = a11y::named(button(text("×").size(12).color(p.text_secondary)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(ObjectMessage::RemoveConnector(at)), Aria::Button, l.text("Aansluiting verwijderen", "Remove connector"));
+                connectors = connectors.push(row![container(field(p, format!("{} · {side}", at + 1), a11y::named(sides, Aria::ComboBox, side))).width(Fill), remove].spacing(4).align_y(Center));
+                let kind = l.text("Voor", "Takes");
+                let kinds = pick_list(TypeConnector::ROLES.map(|role| Named(role, run_name(role, l))), Some(Named(c.role, run_name(c.role, l))), move |role: Named<LinearRole>| ObjectMessage::ConnectorRole(at, role.0)).text_size(12).padding([2, 6]).width(Fill);
+                connectors = connectors.push(field(p, kind.to_string(), a11y::named(kinds, Aria::ComboBox, kind)));
+                let of = l.text("Dienst", "Service");
+                let none = Named(None, l.text("van het object", "of the object"));
+                let services: Vec<Named<Option<bim_core::Service>>> =
+                    std::iter::once(none).chain(bim_core::Service::ALL.into_iter().filter(|s| s.role() == bim_core::LinearRole::of_library(c.role)).map(|s| Named(Some(s), service_label(s, l)))).collect();
+                let service = c.service.as_deref().and_then(bim_core::Service::of_key);
+                let now = services.iter().find(|s| s.0 == service).copied();
+                let services = pick_list(services, now, move |service: Named<Option<bim_core::Service>>| ObjectMessage::ConnectorService(at, service.0)).text_size(12).padding([2, 6]).width(Fill);
+                connectors = connectors.push(field(p, of.to_string(), a11y::named(services, Aria::ComboBox, of)));
+                let across = match c.side {
+                    Side::Left | Side::Right => l.text("Naar achter uit midden (mm)", "To the back from the middle (mm)"),
+                    _ => l.text("Naar rechts uit midden (mm)", "To the right from the middle (mm)"),
+                };
+                let up = match c.side {
+                    Side::Top | Side::Bottom => l.text("Naar achter uit midden (mm)", "To the back from the middle (mm)"),
+                    _ => l.text("Boven onderkant (mm)", "Above the underside (mm)"),
+                };
+                for (k, label) in [across, up, l.text("Diameter (mm)", "Diameter (mm)")].into_iter().enumerate() {
+                    connectors = connectors.push(input(Field::Connector(at, k), label.to_string()));
+                }
+            }
+            connectors = connectors.push(row![act(l.text("+ Aansluiting", "+ Connector"), ObjectMessage::AddConnector), Space::new().width(Fill)]);
+        }
         let refused = view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         let pane: Column<'_, ObjectMessage> = column![
             text(object.name(lang).to_string()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
@@ -315,9 +457,11 @@ pub impl App {
             text(format!("{class} · {predefined}")).size(11).color(p.text_muted),
             fields,
             properties,
+            connectors,
             row![act(l.text("Kopiëren", "Copy"), ObjectMessage::Copy), act(l.text("Verwijderen", "Remove"), ObjectMessage::Remove), Space::new().width(Fill)].spacing(4),
         ]
         .push(refused)
+        .push(use_note(p, l, &self.type_use(TypeRef::Object(&object.id)), &self.follow_refused, ObjectMessage::Follow))
         .spacing(8);
         container(Element::from(pane).map(Message::Object)).padding(8).into()
     }
@@ -378,6 +522,9 @@ pub impl App {
         }
         for (key, value) in &object.properties {
             pane = pane.push(row![text(key.clone()).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)), text(value.clone()).size(12).color(p.text).width(iced::Length::FillPortion(3))].spacing(8));
+        }
+        for c in &object.connectors {
+            pane = pane.push(line(l.text("Aansluiting", "Connector"), connector_text(c, l)));
         }
         let act = |label: &'static str, message: ObjectMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Object(message));
         pane = pane.push(row![act(l.text("Naar het project", "Take into the project"), ObjectMessage::Take(shelf, object.id.clone())), Space::new().width(Fill)]);

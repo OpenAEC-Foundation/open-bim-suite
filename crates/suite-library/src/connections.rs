@@ -19,7 +19,8 @@
 //! The picker lists the favourites first, then the types last given to a join, and leaves only
 //! what typed words find; a favourite and a last used type is also a button to give with a click.
 //!
-//! A join of service runs lists the fittings ([`for_join`]) and every other join of members the rest.
+//! A join of service runs lists the fittings ([`for_join`]) and every other join of members the
+//! rest; a join of two walls, floors or roofs lists the line joins ([`for_planars`]).
 //!
 //! Not yet: previews in the picker, a key, applying a type to all like meetings at once, only
 //! the types that fit the members' own kinds (the picker knows the join's kind, not the members),
@@ -29,7 +30,7 @@ use crate::{Category, Shelf};
 use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
-use bim_core::join::{BasePlate, Bend, EndPlate, FinPlate, Tee, Transition};
+use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::{Lang, Library, LibraryError};
@@ -54,6 +55,8 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: bim_core::LinearRole::of_library(role) }),
+        // (a type says nothing of which end it closes: a cap stays on the end it is on)
+        Recipe::Cap { length, role } => ConnectionKind::Cap(Cap { length, ..Cap::of(bim_core::LinearRole::of_library(role)) }),
         // (a type of the library says nothing of welds: its plate is welded as the kernel's own)
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
@@ -76,6 +79,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: role.library_role()? },
         ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: role.library_role()? },
+        ConnectionKind::Cap(Cap { length, role, .. }) => Recipe::Cap { length, role: role.library_role()? },
         // (the library has no gusset plates yet: one keeps the sizes it was made with; a connector
         // is of the catalogue, see `bim_library::joint`)
         ConnectionKind::Apart | ConnectionKind::Gusset(_) | ConnectionKind::Joint(_) => return None,
@@ -123,19 +127,35 @@ pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
     library.connection_types.iter().filter(|t| t.between == Between::Members)
 }
 
-/// The types of `library` a join that does `now` can be of: the fittings for a join that is one
-/// (a bend, a tee or a transition between service runs), the others for every other join of
-/// two members.
+/// The types of `library` a join that does `now` can be of: the caps for a cap, which has one
+/// member; the other fittings for a join that is one (a bend, a tee or a transition between
+/// service runs), the others for every other join of two members.
 pub fn for_join<'a>(library: &'a Library, now: &ConnectionKind) -> impl Iterator<Item = &'a ConnectionType> {
-    let fitting = now.is_fitting();
-    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting)
+    let cap = |meeting: Option<bim_library::meeting::Meeting>| meeting == Some(bim_library::meeting::Meeting::Cap);
+    let (fitting, capped) = (now.is_fitting(), cap(now.meeting()));
+    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting && cap(t.recipe.meeting()) == capped)
 }
+
+
 
 /// The type of `library` a join that does `kind` is of: the first between two members with
 /// that recipe, sizes and all.
 pub fn type_of<'a>(library: &'a Library, kind: &ConnectionKind) -> Option<&'a ConnectionType> {
     let recipe = recipe(kind)?;
     for_members(library).find(|t| t.recipe == recipe)
+}
+
+/// The type of `library` a join of two planar elements is of: the first between two planar
+/// elements with its finish, and with its bevel distance where it is bevelled.
+pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Option<&'a ConnectionType> {
+    if c.kind == ConnectionKind::Apart {
+        return None;
+    }
+    let now = line(&line_recipe(c));
+    for_planars(library).find(|t| {
+        let of = line(&t.recipe);
+        of.finish == now.finish && (of.finish != Some(bim_core::EdgeFinish::Bevel) || of.bevel == now.bevel)
+    })
 }
 
 pub use crate::app::kinds::library::connections::Field;
@@ -182,7 +202,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
         (Recipe::FinPlate { gap, .. }, Field::Gap) => (Some(gap), None),
         (Recipe::BasePlate { grout, .. }, Field::Grout) => (Some(grout), None),
         (Recipe::BasePlate { length, .. }, Field::Length) => (Some(length), None),
-        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. }, Field::Length) => (Some(length), None),
         (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. } | Recipe::Splice { bolt, .. } | Recipe::BasePlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
         (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. } | Recipe::Splice { hole, .. } | Recipe::BasePlate { hole, .. }, Field::Hole) => (Some(hole), None),
         (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. } | Recipe::Splice { rows, .. }, Field::Rows) => (None, Some(rows)),
@@ -194,6 +214,17 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+/// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
+/// is not known. False when it is no number.
+fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
+    let typed = typed.trim().replace(',', ".");
+    if typed.is_empty() {
+        *stiffness = None;
+        return true;
+    }
+    typed.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *stiffness = Some(v)).is_some()
 }
 
 /// The sizes of `recipe` to type into, each with its label and what it shows.
@@ -217,7 +248,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Length, l.text("Ankerlengte (mm)", "Anchor length (mm)"), mm(length)),
         ],
         Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
-        Recipe::Transition { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
+        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
         Recipe::Bend { radius, .. } => vec![(Field::Radius, l.text("Straal (× profiel)", "Radius (× profile)"), radius.to_string())],
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -293,7 +324,7 @@ pub impl App {
             ConnectionMessage::Typed(field, typed) => {
                 let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
                 let mut changed = self.library.connection_types[at].clone();
-                let took = put(&mut changed.recipe, field, &typed);
+                let took = if field == Field::Stiffness { put_stiffness(&mut changed.stiffness, &typed) } else { put(&mut changed.recipe, field, &typed) };
                 let checked = changed.check();
                 // what does not hold together yet stays in the field, the type as it was
                 self.connection_view.refused = checked.as_ref().err().filter(|_| took).map(|why| why.to_string());
@@ -311,7 +342,7 @@ pub impl App {
     /// cut, and takes only a cut's type).
     fn set_join_type(&mut self, id: &str) {
         let Some(connection) = self.library.connection_type(id) else { return };
-        self.set_join_recipe(kind(&connection.recipe));
+        self.set_join_recipe(kind(&connection.recipe), line(&connection.recipe), connection.stiffness);
         // the last used are listed first the next time
         let recent = &mut self.connection_view.recent;
         recent.retain(|used| used != id);
@@ -351,7 +382,9 @@ pub impl App {
         ]
         .spacing(4);
         if shelf == Shelf::Project {
-            for (of, label, value) in fields(&connection.recipe, l) {
+            // a joint with parts may be known to be semi-rigid
+            let stiffness = connection.recipe.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
+            for (of, label, value) in fields(&connection.recipe, l).into_iter().chain(stiffness) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
                 let input = a11y::named(text_input("", &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
@@ -359,6 +392,9 @@ pub impl App {
         } else {
             for (label, value) in connection.recipe.sizes(lang) {
                 pane = pane.push(line(label.to_string(), value));
+            }
+            if let Some(k) = connection.stiffness {
+                pane = pane.push(line(l.text("Rotatiestijfheid", "Rotational stiffness").to_string(), format!("{k} kNm/rad")));
             }
         }
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
@@ -383,17 +419,27 @@ pub impl App {
     }
 
     /// The line of a join's properties that picks its type: the types of the project's library
-    /// between two members, with the one the join is of now picked (none when its sizes are
-    /// its own).
-    fn join_type_picker_impl(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
+    /// between two members (or two planar elements, for a join of those), with the one the join
+    /// is of now picked (none when its sizes are its own).
+    fn join_type_picker_impl(&self, p: Palette, l: Language, now: &bim_core::ConnectionDef) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
+        let all = |is: fn(&bim_core::Element) -> bool| now.members().all(|id| self.modeller.model.get(id).is_some_and(is));
+        let (types, of): (Vec<&ConnectionType>, _) = if all(|e| e.base() == bim_core::BaseKind::Planar) {
+            // only walls are halved into each other
+            let walls = all(|e| e.shape.is_wall());
+            let lap = |t: &ConnectionType| matches!(t.recipe, Recipe::LineJoin { finish: EdgeFinish::Lap, .. });
+            (for_planars(&self.library).filter(|t| walls || !lap(t)).collect(), line_type_of(&self.library, now))
+        } else {
+            let does = recipe(&now.kind);
+            let of = for_members(&self.library).find(|t| Some(t.recipe) == does && t.stiffness == now.stiffness);
+            (for_join(&self.library, &now.kind).collect(), of)
+        };
         // the favourites first, then the last used, then the others; only those the typed words find
-        let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_join(&self.library, now), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
+        let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(types.into_iter(), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
         let mark = |t: &ConnectionType| if t.favourite { "★ " } else if view.recent.contains(&t.id) { "↺ " } else { "" };
         let choices: Vec<Choice> = listed.iter().map(|t| Choice { id: t.id.clone(), name: format!("{}{} · {}", mark(t), t.family.name(lang), t.name(lang)) }).collect();
-        let of = type_of(&self.library, now).map(|t| t.id.clone());
-        let picked = choices.iter().find(|c| Some(&c.id) == of.as_ref()).cloned();
+        let picked = choices.iter().find(|c| of.is_some_and(|t| t.id == c.id)).cloned();
         let label = l.text("Type uit de bibliotheek", "Type of the library");
         let find_label = l.text("Zoek een type", "Find a type");
         let find = a11y::named(text_input(find_label, &view.find).on_input(|typed| Message::Connection(ConnectionMessage::Find(typed))).size(12).padding([2, 6]), Aria::TextField, find_label);
@@ -417,6 +463,12 @@ mod tests {
         let library = Library::starter();
         // every type of the catalogue is something the kernel makes, and reads back as it was
         for t in &library.connection_types {
+            if t.between == Between::Planars {
+                // a line join has its finish beside its kind
+                let c = line_join(&t.recipe, bim_core::ElementId(1), bim_core::ElementId(2));
+                assert_eq!((line_recipe(&c), line_type_of(&library, &c).map(|t| &t.id)), (t.recipe, Some(&t.id)));
+                continue;
+            }
             assert_eq!(recipe(&kind(&t.recipe)), Some(t.recipe), "{}", t.id);
         }
         // the kernel's own defaults are types of the catalogue, found by what they do
@@ -437,7 +489,7 @@ mod tests {
         // a cut is no join of two members
         assert!(type_of(&library, &ConnectionKind::Cut).is_none() && for_members(&library).all(|t| t.recipe != Recipe::Cut));
         // the recipe, the connection and the join of one type say the same meeting
-        for t in &library.connection_types {
+        for t in library.connection_types.iter().filter(|t| t.between != Between::Planars) {
             assert_eq!(t.recipe.meeting(), kind(&t.recipe).meeting(), "{}", t.id);
             let join = match kind(&t.recipe) {
                 ConnectionKind::Butt => Some(bim_core::join::JoinKind::Butt),
@@ -463,6 +515,11 @@ mod tests {
         assert_eq!(id(&ConnectionKind::Bend(Bend::of(Run::Duct))).as_deref(), Some("services.bend.duct"));
         assert_eq!(id(&ConnectionKind::Tee(Tee::of(Run::Pipe))).as_deref(), Some("services.tee.pipe"));
         assert_eq!(id(&ConnectionKind::Transition(Transition::of(Run::CableTray))).as_deref(), Some("services.transition.cable-tray"));
+        // a cap is of its type whichever end it closes, and is offered caps only
+        let start = ConnectionKind::Cap(Cap { at_end: false, ..Cap::of(Run::Duct) });
+        assert_eq!(id(&start).as_deref(), Some("services.cap.duct"));
+        assert!(for_join(&library, &start).count() == 3 && for_join(&library, &start).all(|t| matches!(t.recipe, Recipe::Cap { .. })));
+
         // a splice that follows no profile, whatever its plate's flag: the kernel's splice has no use for it
         assert_eq!(recipe(&ConnectionKind::Splice(EndPlate::default())).map(|r| kind(&r)), Some(ConnectionKind::Splice(EndPlate::default())));
         // a join of service runs lists the fittings; a join of members lists none

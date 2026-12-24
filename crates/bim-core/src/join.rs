@@ -211,8 +211,8 @@ impl Transition {
 /// How many sides a transition has around.
 const TRANSITION_SIDES: usize = 32;
 
-/// A bend between two runs of a building service (metres). The fitting is made of straight
-/// pieces of the runs' profile, each turning at most [`BEND_STEP`].
+/// A bend between two runs of a building service (metres). The fitting is one body, the runs'
+/// profile turned round in steps of at most [`BEND_STEP`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Bend {
     /// The radius of the bend's centre line, as a multiple of the profile's size in the plane of
@@ -245,7 +245,55 @@ impl Tee {
     }
 }
 
-/// The most one piece of a bend turns (radians): 15°.
+/// A cap on an open end of a run of a building service (metres). It is a connection of the one
+/// run, which it closes within the run's own length.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cap {
+    /// How much of the run's end the fitting is.
+    pub length: f64,
+    /// Whether it closes the end of the run; else its start.
+    pub at_end: bool,
+    pub role: crate::element::LinearRole,
+}
+
+impl Cap {
+    /// A cap 20 mm long on the run's end.
+    pub fn of(role: crate::element::LinearRole) -> Self {
+        Self { length: 0.02, at_end: true, role }
+    }
+
+    /// The end of the run it closes.
+    pub fn end(&self) -> MemberEnd {
+        if self.at_end { MemberEnd::End } else { MemberEnd::Start }
+    }
+}
+
+/// What cap `c` does to `run`: the run stops short by the length of the cap, which fills the
+/// outline of its profile from there to its end.
+pub(crate) fn cap(run: &Member, c: &Cap) -> Result<JoinResult, Refusal> {
+    if !(c.length.is_finite() && c.length > crate::LINEAR_TOLERANCE) {
+        return Err(Refusal::NotPositive);
+    }
+    if c.length >= run.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let which = c.end();
+    let (at, into) = run.end_of(which);
+    let stop = Plane { point: at + into * c.length, normal: -into };
+    // (the cap ends where the run does: its other plane looks the other way)
+    let inner = Plane { point: stop.point, normal: into };
+    let filled = Profile::new(run.profile.outer().to_vec(), Vec::new())?;
+    let solid = match which {
+        MemberEnd::Start => Solid::sweep_between(&filled, &run.axes, run.square_end(which), inner),
+        MemberEnd::End => Solid::sweep_between(&filled, &run.axes, inner, run.square_end(which)),
+    }?;
+    let mut result = JoinResult::default();
+    result.trims.push((0, which, stop));
+    result.parts.push(PartSolid { class: c.role.fitting_class(), solid, material: None });
+    Ok(result)
+}
+
+/// The most a bend turns from one section of its body to the next (radians): 15°.
 pub const BEND_STEP: f64 = std::f64::consts::PI / 12.0;
 
 /// A fin plate's sizes (metres). Editable geometric defaults, not a checked structural design.
@@ -865,7 +913,8 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
 }
 
 /// A bend between `first` and `second`, whose nearest ends meet: both stop where the bend's arc
-/// leaves their axis, and the fitting follows the arc in straight pieces of the first's profile.
+/// leaves their axis, and the fitting is the first's profile turned along the arc: one body, its
+/// sections as large as the runs they meet.
 fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> Result<(), Refusal> {
     if !(b.radius.is_finite() && b.radius >= 0.5) {
         return Err(Refusal::NotPositive);
@@ -901,32 +950,95 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
     result.trims.push((0, e0, Plane { point: t0, normal: from }));
     result.trims.push((1, e1, Plane { point: outlet, normal: -to }));
     let centre = t0 + inward * radius;
-    let turned = |v: DVec3, angle: f64| glam::DQuat::from_axis_angle(axis, angle) * v;
-    let pieces = ((turn / BEND_STEP).ceil() as usize).max(1);
-    let step = turn / pieces as f64;
     // the profile keeps the side it shows in the first member: its frame runs with the member
-    let with = if e0 == MemberEnd::End { 1.0 } else { -1.0 };
-    for k in 0..pieces {
-        let (a0, a1) = (step * k as f64, step * (k + 1) as f64);
-        let (p0, p1) = (centre + turned(t0 - centre, a0), centre + turned(t0 - centre, a1));
-        let middle = (a0 + a1) / 2.0;
-        let axes = Axes::new(p0, turned(first.axes.x, middle), turned(from, middle) * with)?;
-        let (start, end) = (Plane { point: p0, normal: -turned(from, a0) }, Plane { point: p1, normal: turned(from, a1) });
-        let solid = if with > 0.0 { Solid::sweep_between(&first.profile, &axes, start, end) } else { Solid::sweep_between(&first.profile, &axes, end, start) }?;
-        result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
-    }
+    let with = e0 == MemberEnd::End;
+    let solid = revolved(&first.profile, &Axes { origin: t0, ..first.axes }, with, centre, axis, turn)?;
+    result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
     Ok(())
+}
+
+/// `profile` in the frame `at` turned by `turn` round the line through `centre` along `axis`:
+/// one closed body with a flat section every [`BEND_STEP`] or less. `with`: the turn sets off
+/// along the frame's `z`, else against it. What of the profile lies on the axis stays where it
+/// is, so a bend whose inner side is a sharp corner closes there; a profile that reaches past the
+/// axis is refused.
+fn revolved(profile: &Profile, at: &Axes, with: bool, centre: DVec3, axis: DVec3, turn: f64) -> Result<Solid, Refusal> {
+    let steps = ((turn / BEND_STEP).ceil() as usize).max(1);
+    let outwards = (at.origin - centre).try_normalize().ok_or(Refusal::Degenerate)?;
+    let mut positions: Vec<DVec3> = Vec::new();
+    // per ring of the profile and per section, the number of each of its points
+    let mut rings: Vec<Vec<Vec<u32>>> = Vec::new();
+    for (k, ring) in std::iter::once(profile.outer()).chain(profile.holes().iter().map(|h| &h[..])).enumerate() {
+        // the outline runs round to the left as seen along the turn, a hole to the right
+        let area: f64 = (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum();
+        let forward = (area > 0.0) == ((k == 0) == with);
+        let ring: Vec<DVec2> = if forward { ring.to_vec() } else { ring.iter().rev().copied().collect() };
+        let mut sections = vec![Vec::with_capacity(ring.len()); steps + 1];
+        for q in ring {
+            let from = at.origin + at.x * q.x + at.y * q.y - centre;
+            let out = from.dot(outwards);
+            if out < -crate::LINEAR_TOLERANCE {
+                return Err(Refusal::NotPositive);
+            }
+            let still = out < crate::LINEAR_TOLERANCE;
+            for (s, section) in sections.iter_mut().enumerate() {
+                if s > 0 && still {
+                    section.push(positions.len() as u32 - 1);
+                    continue;
+                }
+                section.push(positions.len() as u32);
+                positions.push(centre + glam::DQuat::from_axis_angle(axis, turn * s as f64 / steps as f64) * from);
+            }
+        }
+        rings.push(sections);
+    }
+    let mut faces = vec![
+        Face { rings: rings.iter().map(|sections| sections[0].iter().rev().copied().collect()).collect() },
+        Face { rings: rings.iter().map(|sections| sections[steps].clone()).collect() },
+    ];
+    for sections in &rings {
+        for pair in sections.windows(2) {
+            let (here, next) = (&pair[0], &pair[1]);
+            for i in 0..here.len() {
+                let j = (i + 1) % here.len();
+                // (an edge on the axis makes no side, a point on it a side of three)
+                let mut side = vec![here[i], here[j], next[j], next[i]];
+                side.dedup();
+                if side.len() > 1 && side.first() == side.last() {
+                    side.pop();
+                }
+                if side.len() >= 3 {
+                    faces.push(Face { rings: vec![side] });
+                }
+            }
+        }
+    }
+    let solid = Solid { positions, faces };
+    solid.check()?;
+    Ok(solid)
 }
 
 /// A tee between `first` (which runs through) and `second`, which ends on its side: the second
 /// stops `length` short of the first's face, and the fitting's branch, of the second's profile,
-/// reaches from that face to the second's end.
+/// reaches from that face to the second's end. Between two hollow profiles the first has a hole
+/// where the branch leaves it, as wide as the branch is inside.
 fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Result<(), Refusal> {
     if !(t.length.is_finite() && t.length > crate::LINEAR_TOLERANCE) {
         return Err(Refusal::NotPositive);
     }
     let (which, face) = butt(first, second)?;
     let (_, into) = second.end_of(which);
+    if let ([_], [bore]) = (first.profile.holes(), second.profile.holes()) {
+        // through the one wall: from the axis of the first to past its face
+        let (_, axis, n) = butt_frame(first, second)?;
+        let bore = Profile::new(bore.clone(), Vec::new())?;
+        let (from, to) = (Plane { point: axis, normal: -n }, Plane { point: face.point + n * (t.length / 2.0), normal: n });
+        let hole = match which {
+            MemberEnd::Start => Solid::sweep_between(&bore, &second.axes, from, to),
+            MemberEnd::End => Solid::sweep_between(&bore, &second.axes, to, from),
+        }?;
+        result.removals.push((0, hole));
+    }
     // along the branch, from the face outwards: how far its axis is from the face to its stop
     let slant = (-face.normal).dot(into).abs().max(1e-9);
     let stop = Plane { point: face.point - face.normal * t.length, normal: face.normal };
