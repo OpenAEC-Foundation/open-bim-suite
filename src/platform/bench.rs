@@ -17,7 +17,8 @@
 //!
 //! `O3V_BENCH_EDGES=1` runs `--throughput` with the edges of the elements, as the Modeller shows
 //! them; `O3V_NO_OCCLUSION=1` draws what is hidden and every edge too, to tell what leaving them
-//! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn.
+//! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn; `O3V_BENCH_FRAMES=1` leaves
+//! out the timings of the processor, for a quick look at the frames alone.
 //!
 //! Of every model it first times what the processor still does and a user waits for: a plan, a
 //! section and an elevation, the edges of the 3D view, and a click.
@@ -186,7 +187,14 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         model.point_count(),
         model.load_time.as_secs_f32()
     );
-    processor_timings(&model);
+    let mut largest: Vec<_> = model.layers.iter().filter(|l| !l.indices.is_empty()).collect();
+    largest.sort_by_key(|l| std::cmp::Reverse(l.indices.len()));
+    for l in largest.iter().take(8) {
+        println!("  {}: {} triangles in {} elements", l.name, l.indices.len() / 3, l.elements.len());
+    }
+    if std::env::var_os("O3V_BENCH_FRAMES").is_none() {
+        processor_timings(&model);
+    }
     if let Some(d) = &model.structural_display {
         println!(
             "structural: {} nodes, {} members, {} segment instances, {} glyph instances",
@@ -333,6 +341,9 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 s.over_budget,
                 if s.passes() { "PASS" } else { "FAIL" }
             );
+        }
+        if std::env::var_os("O3V_BENCH_FRAMES").is_some() {
+            return Ok(());
         }
         // selecting, isolating and hiding every element must each be done within one frame
         let mut timed = |what: String, ms: f64| {
