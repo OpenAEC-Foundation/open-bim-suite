@@ -38,9 +38,11 @@ impl Loader for CadLoader {
             // a drawing with a record the reader stumbles over is read again without that record
             DwgReader::from_stream(Cursor::new(&data[..])).read().or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
         } else {
-            DxfReader::from_reader(Cursor::new(&data[..])).and_then(DxfReader::read).or_else(|_| {
+            // (the reader keeps what it reads from)
+            let data: std::sync::Arc<[u8]> = data.into();
+            DxfReader::from_reader(Cursor::new(data.clone())).and_then(DxfReader::read).or_else(|_| {
                 let tolerant = acadrust::DxfReaderConfiguration { failsafe: true, ..Default::default() };
-                DxfReader::from_reader(Cursor::new(&data[..])).and_then(|reader| reader.with_configuration(tolerant).read())
+                DxfReader::from_reader(Cursor::new(data)).and_then(|reader| reader.with_configuration(tolerant).read())
             })
         }.map_err(|error| format!("DWG/DXF: {error}"))?;
         progress.set(Phase::Convert);
