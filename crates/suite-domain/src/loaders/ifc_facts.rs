@@ -14,6 +14,8 @@ pub enum Facet {
     PropertySet,
     Quantities,
     Classification,
+    /// What it is made of: one material, or the layers of its build-up.
+    Material,
     PartOf,
 }
 
@@ -36,6 +38,18 @@ struct Set {
     members: Vec<u32>,
 }
 
+/// What a record of a material says: its name, a layer, a set of layers, profiles or parts, or
+/// how such a set is used.
+#[derive(Debug)]
+enum Made {
+    Of(Text),
+    Layer { of: Option<u32>, thickness: Text },
+    /// A profile of a section or a part of an element: its own name and its material.
+    Part { name: Text, of: Option<u32> },
+    Set { name: Text, members: Vec<u32> },
+    Use(u32),
+}
+
 /// How an object is part of a group, a system or a zone.
 const IN_GROUP: &str = "Group";
 /// The way a part is in a spatial element besides the one that holds it: a spatial zone, or the
@@ -56,6 +70,8 @@ pub struct IfcFacts {
     type_of: HashMap<u32, u32>,
     classes: HashMap<u32, Row>,
     classes_of: HashMap<u32, Vec<u32>>,
+    materials: HashMap<u32, Made>,
+    material_of: HashMap<u32, Vec<u32>>,
     /// What an object is part of: how, and the record.
     part_of: HashMap<u32, Vec<Row>>,
 }
@@ -175,7 +191,7 @@ impl IfcFacts {
             let kind = keyword.to_ascii_uppercase();
             let relation = kind.starts_with("IFCREL");
             let property = kind.starts_with("IFCPROPERTY") || kind.starts_with("IFCQUANTITY") || kind == "IFCCOMPLEXPROPERTY" || kind == "IFCPHYSICALCOMPLEXQUANTITY";
-            let known = relation || property || matches!(kind.as_str(), "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION");
+            let known = relation || property || matches!(kind.as_str(), "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION") || kind.starts_with("IFCMATERIAL");
             let bytes = &content[start..end];
             // anything else that counts has an identity: a text of 22 letters first
             if !known && !rooted(bytes) {
@@ -220,6 +236,34 @@ impl IfcFacts {
                         for object in references(args.get(4)) {
                             out.classes_of.entry(object).or_default().push(class);
                         }
+                    }
+                }
+                "IFCRELASSOCIATESMATERIAL" => {
+                    if let Some(material) = args.get(5).and_then(|a| reference(a)) {
+                        for object in references(args.get(4)) {
+                            out.material_of.entry(object).or_default().push(material);
+                        }
+                    }
+                }
+                _ if kind.starts_with("IFCMATERIAL") => {
+                    let of = |k: usize| args.get(k).and_then(|a| reference(a));
+                    let mut name = |k: usize| texts.of(&text(k).unwrap_or_default());
+                    let made = match kind.as_str() {
+                        "IFCMATERIAL" => Some(Made::Of(name(0))),
+                        "IFCMATERIALLIST" => Some(Made::Set { name: name(usize::MAX), members: references(args.first()) }),
+                        "IFCMATERIALLAYER" | "IFCMATERIALLAYERWITHOFFSETS" => {
+                            // (a thickness is a length without saying so)
+                            let thickness = args.get(1).and_then(|a| value(a, "")).map(|v| if length.is_empty() { v } else { format!("{v} {length}") });
+                            Some(Made::Layer { of: of(0), thickness: texts.of(&thickness.unwrap_or_default()) })
+                        }
+                        "IFCMATERIALLAYERSET" => Some(Made::Set { name: name(1), members: references(args.first()) }),
+                        "IFCMATERIALPROFILE" | "IFCMATERIALPROFILEWITHOFFSETS" | "IFCMATERIALCONSTITUENT" => Some(Made::Part { name: name(0), of: of(2) }),
+                        "IFCMATERIALPROFILESET" | "IFCMATERIALCONSTITUENTSET" => Some(Made::Set { name: name(0), members: references(args.get(2)) }),
+                        "IFCMATERIALLAYERSETUSAGE" | "IFCMATERIALPROFILESETUSAGE" | "IFCMATERIALPROFILESETUSAGETAPERING" => of(0).map(Made::Use),
+                        _ => None,
+                    };
+                    if let Some(made) = made {
+                        out.materials.insert(id, made);
                     }
                 }
                 "IFCRELAGGREGATES" | "IFCRELNESTS" | "IFCRELCONTAINEDINSPATIALSTRUCTURE" | "IFCRELREFERENCEDINSPATIALSTRUCTURE" | "IFCRELASSIGNSTOGROUP" | "IFCRELASSIGNSTOGROUPBYFACTOR" => {
@@ -350,6 +394,12 @@ impl IfcFacts {
             give(set.facet, set.name, set.rows);
         }
         give(Facet::Classification, String::new(), self.classes_of(id));
+        // its own materials, else those of its type
+        if let Some(materials) = self.material_of.get(&id).or_else(|| self.material_of.get(&of_type?)) {
+            for (name, rows) in materials.iter().map(|m| self.made_of(*m)) {
+                give(Facet::Material, name, rows);
+            }
+        }
         // up through what holds it: its assembly, its storey, the building, and its groups
         let mut parts: Vec<(String, String)> = Vec::new();
         let mut at = vec![id];
@@ -369,6 +419,34 @@ impl IfcFacts {
         }
         give(Facet::PartOf, String::new(), parts);
         out
+    }
+
+    /// What material record `id` says: the name of the set and a row for each layer or part.
+    fn made_of(&self, id: u32) -> (String, Vec<(String, String)>) {
+        let text = |n: Text| self.texts.get(n as usize).map(|t| t.to_string()).unwrap_or_default();
+        let material = |id: Option<u32>| match id.and_then(|id| self.materials.get(&id)) {
+            Some(Made::Of(name)) => text(*name),
+            _ => String::new(),
+        };
+        let mut at = id;
+        if let Some(Made::Use(set)) = self.materials.get(&at) {
+            at = *set;
+        }
+        let one = |id: u32, n: usize| -> Option<(String, String)> {
+            let joined = |parts: [String; 2]| parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            let (key, said) = match self.materials.get(&id)? {
+                Made::Of(name) => (format!("Material {n}"), text(*name)),
+                Made::Layer { of, thickness } => (format!("Layer {n}"), joined([material(*of), text(*thickness)])),
+                Made::Part { name, of } => (Some(text(*name)).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Material {n}")), material(*of)),
+                Made::Set { .. } | Made::Use(_) => return None,
+            };
+            (!said.is_empty()).then_some((key, said))
+        };
+        match self.materials.get(&at) {
+            Some(Made::Set { name, members }) => (text(*name), members.iter().enumerate().filter_map(|(k, m)| one(*m, k + 1)).collect()),
+            Some(Made::Of(name)) if !text(*name).is_empty() => (String::new(), vec![("Material".into(), text(*name))]),
+            _ => (String::new(), one(at, 1).into_iter().collect()),
+        }
     }
 
     /// The name of the building storey the record `id` is on, itself or by what holds it.
@@ -496,6 +574,18 @@ DATA;
 #39=IFCRELAGGREGATES('kabcdefghijklmnopqrstu',$,$,$,#3,(#7));
 #40=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#41,$,$);
 #41=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);
+#50=IFCMATERIAL('Brickwork',$,$);
+#51=IFCMATERIAL('Mineral wool',$,$);
+#52=IFCMATERIALLAYER(#50,100.,$,$,$,$,$);
+#53=IFCMATERIALLAYER(#51,140.,.F.,'Insulation',$,$,$);
+#54=IFCMATERIALLAYERSET((#52,#53,#55),'Cavity 380',$);
+#55=IFCMATERIALLAYER($,40.,.T.,$,$,$,$);
+#56=IFCMATERIALLAYERSETUSAGE(#54,.AXIS2.,.POSITIVE.,0.,$);
+#57=IFCRELASSOCIATESMATERIAL('labcdefghijklmnopqrstu',$,$,$,(#2),#56);
+#58=IFCRELASSOCIATESMATERIAL('mabcdefghijklmnopqrstu',$,$,$,(#7),#50);
+#59=IFCMATERIALCONSTITUENT('Frame',$,#50,$,$);
+#60=IFCMATERIALCONSTITUENTSET('Window',$,(#59));
+#61=IFCRELASSOCIATESMATERIAL('nabcdefghijklmnopqrstu',$,$,$,(#6),#60);
 ENDSEC;
 END-ISO-10303-21;
 ";
@@ -532,6 +622,18 @@ END-ISO-10303-21;
         assert_eq!(facts.groups_of(7), ["Fire 2"], "the zone, not the other storey it reaches");
         assert_eq!(facts.storey_of(7).as_deref(), Some("Ground"));
         assert_eq!(rows(&facts.of(6), Facet::Attributes), [("Class", "IfcSpatialZone"), ("Name", "Fire 2"), ("Description", "Compartment"), ("LongName", "Fire compartment 2"), ("PredefinedType", "FIRESAFETY")]);
+    }
+
+    #[test]
+    fn an_element_says_its_material_or_every_layer_of_its_build_up() {
+        let facts = IfcFacts::read(FILE, 0.001);
+        // the wall has none of its own: the layers of its type
+        let wall = facts.of(1);
+        assert_eq!(rows(&wall, Facet::Material), [("Layer 1", "Brickwork, 100 mm"), ("Layer 2", "Mineral wool, 140 mm"), ("Layer 3", "40 mm")]);
+        assert_eq!(wall.iter().find(|f| f.facet == Facet::Material).unwrap().name, "Cavity 380");
+        assert_eq!(rows(&facts.of(7), Facet::Material), [("Material", "Brickwork")]);
+        assert_eq!(rows(&facts.of(6), Facet::Material), [("Frame", "Brickwork")]);
+        assert!(rows(&facts.of(3), Facet::Material).is_empty());
     }
 
     #[test]

@@ -553,10 +553,13 @@ pub impl App {
             }
             content = content.push(rule::horizontal(1));
             for f in facts {
+                let made = format!("{} · {}", l.text("Materiaal", "Material"), f.name);
                 let title = match f.facet {
                     Facet::Attributes => l.text("Kenmerken", "Attributes"),
                     Facet::Type => l.text("Type", "Type"),
                     Facet::Classification => l.text("Classificatie", "Classification"),
+                    Facet::Material if f.name.is_empty() => l.text("Materiaal", "Material"),
+                    Facet::Material => made.as_str(),
                     Facet::PartOf => l.text("Onderdeel van", "Part of"),
                     Facet::PropertySet | Facet::Quantities => f.name.as_str(),
                 };
@@ -935,6 +938,11 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
     if l != Language::Dutch {
         return key.to_string();
     }
+    for (said, own) in [("Layer ", "Laag"), ("Material ", "Materiaal")] {
+        if let Some(n) = key.strip_prefix(said).filter(|n| n.parse::<u32>().is_ok()) {
+            return format!("{own} {n}");
+        }
+    }
     match key {
         "Name" => "Naam",
         "Base element" => "Basiselement",
@@ -998,6 +1006,7 @@ mod property_label_tests {
     #[test]
     fn the_keys_of_a_modelled_elements_properties_are_named_in_the_language_of_the_window() {
         assert_eq!(property_label("Base element", Language::Dutch), "Basiselement");
+        assert_eq!((property_label("Layer 2", Language::Dutch), property_label("Layer thickness", Language::Dutch)), ("Laag 2".into(), "Layer thickness".into()));
         assert_eq!(property_label("Thickness", Language::Dutch), "Dikte");
         assert_eq!(property_label("class", Language::Dutch), "Klasse");
         assert_eq!(property_label("Thickness", Language::English), "Thickness");
