@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{CircuitsExt, FallsExt, MassingExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{CircuitsExt, FallsExt, MassingExt, PaintExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -73,6 +73,8 @@ pub mod circuits;
 pub use circuits::CircuitsExt;
 pub mod falls;
 pub use falls::FallsExt;
+pub mod paint;
+pub use paint::PaintExt;
 pub mod massing;
 pub use massing::MassingExt;
 pub(crate) mod pile_props;
@@ -2274,6 +2276,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     // a column or a beam of a type: of what the type is made of
     let linear = linear_type_of(element, library);
     let own = linear.and_then(|t| library.material(&t.material));
+    let finishes = bim_core::paint::Finishes::of(element, &parts);
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
         let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
@@ -2301,7 +2304,23 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
         // of a service: in its colour, so the systems are told apart
         let plain = of_system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
         let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
-        shown.colours.extend(std::iter::repeat_n([colour[0], colour[1], colour[2], 255], mesh.positions.len()));
+        let bare = [colour[0], colour[1], colour[2], 255];
+        match &finishes {
+            None => shown.colours.extend(std::iter::repeat_n(bare, mesh.positions.len())),
+            Some(finishes) => {
+                // a face at a time: its corners follow each other
+                let mut last: Option<(DVec3, f64, [u8; 4])> = None;
+                for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
+                    let away = p.dot(*n);
+                    let colour = match last {
+                        Some((normal, at, colour)) if normal == *n && (at - away).abs() < 1e-6 => colour,
+                        _ => finishes.at(*p, *n).and_then(|(_, key)| library.material(key)).map_or(bare, |m| [m.colour[0], m.colour[1], m.colour[2], 255]),
+                    };
+                    last = Some((*n, away, colour));
+                    shown.colours.push(colour);
+                }
+            }
+        }
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
             shown.positions.extend((origin + *p).as_vec3().to_array());
             shown.normals.extend(n.as_vec3().to_array());
@@ -2450,7 +2469,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
-    for (key, value) in circuits::properties(model, e).into_iter().chain(falls::properties(e)).chain(massing::properties(model, e)) { put(key, value); }
+    for (key, value) in circuits::properties(model, e).into_iter().chain(falls::properties(e)).chain(massing::properties(model, e)).chain(paint::properties(e, parts, library)) { put(key, value); }
     if let Some(phase) = &e.phase.made { put("PhaseMade", phase.clone()); }
     if let Some(phase) = &e.phase.gone { put("PhaseDemolished", phase.clone()); }
     // (first: what the element says by itself goes over a property of that name)

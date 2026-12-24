@@ -36,6 +36,7 @@ pub mod mesh;
 pub mod model;
 pub mod nap;
 pub mod numbering;
+pub mod paint;
 pub mod parallel;
 pub mod picture;
 pub mod options;

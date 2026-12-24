@@ -807,6 +807,27 @@ fn a_free_face_is_pushed_up_to_a_body_by_a_typed_height() {
 }
 
 #[test]
+fn a_side_of_a_wall_shows_in_the_colour_of_its_finish_and_undo_takes_it_off() {
+    use bim_core::paint::Side;
+    let mut app = two_walls();
+    app.keep_model_history();
+    app.select_modelled(WALLS[0]);
+    let first = &app.library.materials[0];
+    let bare = |app: &App| app.modeller.model.get(WALLS[0]).unwrap().paint.is_empty();
+    // a colour no layer of the wall has
+    let (key, colour) = (first.key.clone(), [1, 2, 3]);
+    app.library.materials[0].colour = colour;
+    let _ = app.update(Message::PaintSide(Side::Outside, Some(key.clone())));
+    assert!(!bare(&app));
+    let coloured = |app: &App| app.model.as_ref().unwrap().layers.iter().filter_map(|l| l.colors.as_ref()).flatten().filter(|c| c[..3] == colour[..]).count();
+    assert!(coloured(&app) >= 4, "a face of four corners at least");
+    let _ = app.update(Message::PaintSide(Side::Top, Some(key)));
+    assert_eq!(app.modeller.model.get(WALLS[0]).unwrap().paint.len(), 1, "a wall has no such side");
+    let _ = app.update(Message::Undo);
+    assert!(bare(&app));
+}
+
+#[test]
 fn a_mass_becomes_floors_walls_and_a_roof_in_one_step() {
     use crate::app::kinds::modeller::massing::{MassMessage, MassPart};
     use bim_core::{LinearDef, PlanarDef, PlanarForm, Shape, SlabRole};

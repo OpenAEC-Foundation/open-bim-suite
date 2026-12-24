@@ -1478,6 +1478,7 @@ pub impl App {
             Message::OpenSchedule(i) => return self.open_schedule(i),
             Message::ShowSchedule(i) => return self.show_schedule(i),
             Message::CloseSchedule(i) => return self.close_schedule(i),
+            Message::PaintSide(side, material) => self.paint_side(side, material),
             Message::Massing(message) => self.massing_update(message),
             Message::Falls(message) => self.falls_update(message),
             Message::PickWall => self.pick_wall(),
