@@ -286,6 +286,7 @@ fn an_opening_in_a_floor_becomes_a_shaft_through_all_floors() {
     assert!((point(&app, id).at.z + point(&app, id).size.z - 6.0).abs() < 1e-9);
     let _ = app.update(Message::Undo);
     assert_eq!(through(&app).len(), 3);
+    app.select_modelled(id);
     let _ = app.update(Message::Void(VoidMessage::Shaft(false)));
     assert_eq!(through(&app), [floor]);
 }

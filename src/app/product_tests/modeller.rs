@@ -3326,6 +3326,7 @@ pub mod openings {
         let was = app.modeller.model.get(roof).unwrap().clone();
         let wider = was.reshaped(&app.modeller.model.grid, Shape::Planar(PlanarDef { form: form(0.0), thickness: 0.3, openings: Vec::new(), build_up: None }));
         app.modeller.model.replace(wider).unwrap();
+        app.show_modelled();
         assert_eq!(drains(&app), [DVec2::new(3.0, 5.0), DVec2::new(7.0, 5.0)]);
         app.keep_model_history();
         for left in [2, 2, 2, 1, 0] {

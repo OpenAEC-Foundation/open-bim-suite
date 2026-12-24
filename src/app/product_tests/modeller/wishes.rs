@@ -422,6 +422,7 @@ fn an_end_of_a_levels_line_is_dragged_and_its_area_follows_in_3d() {
     let mut app = two_walls();
     let section: Arc<str> = app.document.add_section("Section A", [-1.0, -1.0], [6.0, -1.0], 6.0).unwrap().into();
     let level: Arc<str> = app.document.levels()[0].path.as_str().into();
+    app.keep_model_history();
     let line = |app: &App| app.view_datums(&section).into_iter().find(|d| d.level.is_some()).map(|d| (d.a[0].min(d.b[0]), d.a[0].max(d.b[0]))).unwrap();
     let before = line(&app);
     let _ = app.update(Message::LevelEnd(section.clone(), level.clone(), true, 9.0));
@@ -1334,7 +1335,7 @@ fn a_property_asked_of_a_kind_is_filled_in_for_all_selected_at_once() {
     app.sel.clear();
     app.select_modelled_group(&WALLS);
     assert!(app.asked_rows(app.theme.palette(), openaec_ui::Language::English).is_some());
-    for typed in ["N", "No", "North"] {
+    for typed in ["N", "No", "Nor", "Nort", "North"] {
         let _ = app.update(Message::ElementField(ElementField::Asked(0), typed.into()));
     }
     let said = |app: &App| WALLS.map(|id| app.modeller.model.get(id).unwrap().facts.iter().find(|f| f.0 == "Supplier").map(|f| f.1.clone()));

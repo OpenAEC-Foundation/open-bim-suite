@@ -257,7 +257,10 @@ mod tests {
     #[test]
     fn a_circle_is_measured_by_its_radius_its_diameter_and_along_it() {
         assert_eq!(says(json!({"kind": "radius", "points": [[0.0, 0.0], [1.2, 0.0]]})), ["R 1200"]);
-        assert_eq!(says(json!({"kind": "radius", "diameter": true, "points": [[0.0, 0.0], [1.2, 0.0]]})), ["⌀2400"]);
+        // (the sign for a diameter is drawn, a ring and three lines before the figure)
+        let whole = |text: Value| drawn(json!({"kind": "radius", "diameter": true, "text": text, "points": [[0.0, 0.0], [1.2, 0.0]]}));
+        assert_eq!(says(json!({"kind": "radius", "diameter": true, "points": [[0.0, 0.0], [1.2, 0.0]]})), ["2400"]);
+        assert!(whole(Value::Null).len() > whole(json!("2400")).len());
         let half = PI * 1000.0;
         for through in [[0.0, 1.0], [0.0, -1.0]] {
             assert_eq!(says(json!({"kind": "arc-length", "points": [[1.0, 0.0], through, [-1.0, 0.0], [0.0, 1.5]]})), [format!("{half:.0}")]);

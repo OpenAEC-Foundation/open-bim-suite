@@ -43,6 +43,7 @@ fn the_keys_of_the_starter_types_that_meet_are_the_same() {
             "services.bend.cable-tray",
             "services.tee.cable-tray",
             "services.transition.cable-tray",
+            "planar.mitre",
         ]
     );
 }

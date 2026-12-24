@@ -341,6 +341,7 @@ pub mod connections {
     fn the_picker_shows_the_types_that_fit_in_pictures_and_jt_gives_the_last_used() {
         use suite_modeller::keys::ModelKey;
         let mut app = App::default();
+        app.library.connection_types.iter_mut().find(|t| t.id == "timber.mitre").expect("a type of timber").names = Some(bim_library::Names::same("Glued mitre"));
         let steel = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel("HEA 300").expect("a profile of the library"), roll: 0.0 });
         let column = app.add_element("Column", None, steel(DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0))).unwrap();
         let beams = [2.0, 5.0].map(|z| app.add_element("Beam", None, steel(DVec3::new(0.0, 0.0, z), DVec3::new(0.0, 4.0, z))).unwrap());
@@ -365,10 +366,8 @@ pub mod connections {
         let Shape::Connection(c) = app.defined().expect("the join is selected").shape.clone() else { panic!("a join") };
         let shows = |app: &App, name: &str| crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.join_type_picker(app.theme.palette(), Language::English, &c)).find(name).is_ok();
         assert!(shows(&app, "↺ End plate 15 mm, 2 × 2 M20"));
-        // (a mitre is one of both: a type of timber no type of steel is named as)
-        let named = |family| app.library.connection_types.iter().filter(move |t| t.family == family && t.between == bim_library::connection::Between::Members).map(|t| t.name(bim_library::Lang::En));
-        let steel: Vec<String> = named(bim_library::connection::Family::Steel).collect();
-        let timber = named(bim_library::connection::Family::Timber).find(|name| !steel.contains(name)).expect("a type of timber alone");
+        // (a mitre is one of both, so the one of timber is called otherwise here)
+        let timber = "Glued mitre".to_string();
         assert!(!shows(&app, &timber));
         app.connection_view.find = timber.clone();
         assert!(shows(&app, &timber));

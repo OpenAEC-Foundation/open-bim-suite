@@ -1268,7 +1268,9 @@ fn a_view_shows_the_phase_it_stands_in() {
 fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
     use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
     let mut app = model();
-    let wall = |x: f64, length: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, length), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+    app.library.add_buildup(bim_library::BuildUp::new("own.wall", Role::Wall, vec![bim_library::Layer::new("concrete", 0.2)])).unwrap();
+    let kind = BuildUpDef::from_library(&app.library, "own.wall");
+    let wall = |x: f64, length: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, length), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }.with_build_up(kind.clone()));
     for (x, length) in [(0.0, 4.0), (5.0, 6.0)] {
         app.add_element("Wall", None, wall(x, length)).unwrap();
     }
@@ -1279,7 +1281,7 @@ fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
         let s = &app.schedules[app.active_schedule.expect("its table shows")];
         s.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect::<Vec<_>>()
     };
-    // of the walls alone; both are called the same, so they are one row
+    // of the walls alone; both are of one type, so they are one row
     let (view, own) = app.shown_own_schedule().unwrap();
     assert_eq!((own.kinds.len(), app.schedules[app.active_schedule.unwrap()].rows[0].elements.clone()), (1, vec![1, 2]));
     assert!(table(&app)[0].ends_with("|2"), "{:?}", table(&app));
@@ -1340,8 +1342,13 @@ fn ma_gives_the_type_of_one_element_to_those_picked_after_it() {
     use crate::app::ext::*;
     use suite_app::app::common::element_tree::TreeMessage;
     let mut app = open_typed(typed_file());
-    let [a, b, column] = [10, 11, 12].map(|local| imported_beam(&app, local));
+    let [a, b] = [10, 11].map(|local| imported_beam(&app, local));
+    // (a column stays an element of its file)
+    let column = ElementId(u64::MAX);
     let shown = |app: &mut App, id: ElementId| {
+        if id == column {
+            return app.model.as_ref().unwrap().element_with_key(crate::model::ElementKey { model: 0, source: 12 }).unwrap();
+        }
         app.select_modelled(id);
         let crate::selection::Pickable::Element(shown) = app.sel.items()[0] else { panic!("an element") };
         app.sel.clear();
