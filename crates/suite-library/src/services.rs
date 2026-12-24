@@ -16,8 +16,8 @@
 //! **Cover types** (insulation and lining) are a category of their own: a tile each, and the
 //! thickness of one of the project typed.
 //!
-//! Not yet: the MEP tools of the Modeller taking a type and its fittings, a flat oval's
-//! series, and changing a type's section, material or standard.
+//! Not yet: the MEP tools of the Modeller taking a type and its fittings, and changing a type's
+//! section, material or standard.
 
 use crate::ext::library::*;
 use crate::{Category, Shelf};

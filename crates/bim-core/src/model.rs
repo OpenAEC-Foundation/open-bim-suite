@@ -3307,6 +3307,31 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_oval_duct_turns_and_goes_over_into_a_round_and_a_rectangular_one() {
+        let of = |shape: bim_library::ProfileShape| ProfileDef::Catalogue { designation: String::new(), shape };
+        let run = |a: DVec3, b: DVec3, profile: ProfileDef| Shape::Linear(LinearDef { start: a, end: b, profile, roll: 0.0, role: crate::element::LinearRole::Duct });
+        let oval = || of(bim_library::ProfileShape::flat_oval(0.4, 0.2, 0.001));
+        let mut m = Model::new(TileGrid::default());
+        let first = add(&mut m, run(DVec3::ZERO, DVec3::X * 4.0, oval()));
+        // the section it has: a rectangle of the width less the height, and a circle
+        let sheet = |w: f64, h: f64| (w - h) * h + std::f64::consts::PI * h * h / 4.0;
+        let volume = m.evaluate(first).unwrap()[0].solid.volume();
+        assert!((volume / 4.0 - (sheet(0.4, 0.2) - sheet(0.398, 0.198))).abs() < 2e-5, "{volume}");
+        add(&mut m, run(DVec3::X * 4.0, DVec3::new(4.0, 4.0, 0.0), oval()));
+        add(&mut m, run(DVec3::new(4.0, 4.0, 0.0), DVec3::new(4.0, 8.0, 0.0), of(bim_library::ProfileShape::Chs { d: 0.315, t: 0.001 })));
+        add(&mut m, run(-DVec3::X * 4.0, DVec3::ZERO, of(bim_library::ProfileShape::Rhs { h: 0.2, b: 0.4, t: 0.001, r_out: 0.0, r_in: 0.0 })));
+        add(&mut m, run(DVec3::X * 2.0, DVec3::new(2.0, -3.0, 0.0), oval()));
+        let (added, _) = m.update_joins("Fitting", None);
+        let kinds: Vec<&str> = added.iter().map(|id| match &m.get(*id).unwrap().shape { Shape::Connection(c) => c.kind.meeting().unwrap().id(), other => panic!("{other:?}") }).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == "bend").count(), 1, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == "transition").count(), 2, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == "tee").count(), 1, "{kinds:?}");
+        for id in &added {
+            assert!(m.evaluate(*id).unwrap().iter().all(|p| p.solid.check().is_ok() && p.solid.volume() > 0.0), "{id:?}");
+        }
+    }
+
+    #[test]
     fn two_branches_on_either_side_of_a_run_get_one_cross_that_is_a_tee_without_one_of_them() {
         let mut m = Model::new(TileGrid::default());
         let main = add(&mut m, duct(-DVec3::X * 5.0, DVec3::X * 5.0));

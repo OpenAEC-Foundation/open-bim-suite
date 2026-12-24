@@ -429,7 +429,14 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
                 _ => return None,
             };
             if !v.is_finite() || v<=2.*wall {return None}
+            // (a flat oval keeps its round ends)
+            let oval = matches!(&l.profile, ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()) && width != depth;
             l.profile=crate::service_profile(bim_core::LinearKind::of_service(l.role)?,round,width,depth,Some(wall));
+            if let ProfileDef::Catalogue { shape, .. } = &mut l.profile {
+                if oval {
+                    *shape = ProfileShape::flat_oval(width, depth, wall);
+                }
+            }
         }
         (Shape::Linear(l), F::Width) => match &mut l.profile {
             ProfileDef::Rectangle { width, .. } => set(width),

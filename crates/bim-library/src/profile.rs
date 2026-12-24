@@ -100,6 +100,17 @@ pub struct ProfileProps {
 }
 
 impl ProfileShape {
+    /// A flat oval tube: a rectangle `width` by `height` with round ends, of wall `wall`.
+    pub fn flat_oval(width: f64, height: f64, wall: f64) -> Self {
+        let r = width.min(height) / 2.0;
+        ProfileShape::Rhs { h: height, b: width, t: wall, r_out: r, r_in: (r - wall).max(0.0) }
+    }
+
+    /// Whether it is a flat oval: a tube whose ends are round.
+    pub fn is_flat_oval(&self) -> bool {
+        matches!(*self, ProfileShape::Rhs { h, b, r_out, .. } if (h - b).abs() > 1e-9 && r_out > 0.0 && (2.0 * r_out - h.min(b)).abs() < 1e-9)
+    }
+
     /// The same shape in the structural model's terms.
     pub fn structural(&self) -> Shape {
         match *self {
