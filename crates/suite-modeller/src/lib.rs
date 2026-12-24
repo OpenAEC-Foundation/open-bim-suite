@@ -2404,10 +2404,14 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
                 _ => "Apart",
             });
             put("Kind", kind.into());
-            match c.kind.fixity() {
+            match c.fixity() {
                 Some(bim_core::Fixity::Pinned) => put("Fixity", "Pinned".into()),
                 Some(bim_core::Fixity::Rigid) => put("Fixity", "Rigid".into()),
+                Some(bim_core::Fixity::SemiRigid) => put("Fixity", "SemiRigid".into()),
                 None => {}
+            }
+            if let Some(k) = c.stiffness.filter(|_| c.fixity().is_some()) {
+                put("RotationalStiffness", format!("{k} kNm/rad"));
             }
             put("Primary", c.primary.0.to_string());
             put("Secondary", c.secondary.0.to_string());

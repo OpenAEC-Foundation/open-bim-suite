@@ -899,6 +899,8 @@ pub enum Field {
     Length,
     /// A bend's radius, as a multiple of the profile.
     Radius,
+    /// A joint's rotational stiffness in kNm/rad, where it is known.
+    Stiffness,
 }
 }
 

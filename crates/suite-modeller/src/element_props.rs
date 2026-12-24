@@ -571,6 +571,9 @@ pub impl App {
             });
             return format!("{:.3}", c.line.bevel.unwrap_or_else(|| thickest.fold(0.0, f64::max)));
         }
+        if let (ElementField::Stiffness, Shape::Connection(c)) = (field, &e.shape) {
+            return c.stiffness.map_or(String::new(), |k| k.to_string());
+        }
         if field == ElementField::PileMark { return e.pile_mark().unwrap_or_default().to_string(); }
         if field == ElementField::Grade {
             return e.grade.clone().unwrap_or_default();
@@ -675,6 +678,14 @@ pub impl App {
             if value.as_deref() != e.pile_mark() {
                 let mut changed = e.clone();
                 changed.kind_data.pile_mut().mark = value;
+                self.change_element(changed);
+            }
+        } else if let (ElementField::Stiffness, Shape::Connection(c)) = (field, &e.shape) {
+            // nothing typed: not known
+            let stiffness = number(&typed).filter(|k| *k > 0.0);
+            if stiffness != c.stiffness && (stiffness.is_some() || typed.trim().is_empty()) {
+                let mut changed = e.clone();
+                changed.shape = Shape::Connection(ConnectionDef { stiffness, ..c.clone() });
                 self.change_element(changed);
             }
         } else if field == ElementField::Grade {
@@ -1238,7 +1249,8 @@ pub impl App {
             return;
         }
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { kind, ..c.clone() });
+        // (the stiffness was that of the other kind)
+        changed.shape = Shape::Connection(ConnectionDef { kind, stiffness: None, ..c.clone() });
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -1246,7 +1258,7 @@ pub impl App {
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
     /// cut, and a join of members takes no cut). One with an edge finish is for a join of two
     /// planar elements, and only for that: it keeps the gap the join has.
-    fn set_join_recipe_impl(&mut self, kind: ConnectionKind, line: bim_core::LineJoin) {
+    fn set_join_recipe_impl(&mut self, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
@@ -1254,7 +1266,7 @@ pub impl App {
             return;
         }
         let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line } } else { c.line };
-        let made = ConnectionDef { kind, line, ..c.clone() };
+        let made = ConnectionDef { kind, line, stiffness, ..c.clone() };
         if made == *c {
             return;
         }
@@ -1344,7 +1356,7 @@ pub impl App {
         let members: Vec<_> = std::iter::once(id).chain(c.members().filter(|m| *m != id)).collect();
         let Some(turned) = ConnectionDef::of(c.kind, &members) else { return };
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { line: c.line, ..turned });
+        changed.shape = Shape::Connection(ConnectionDef { line: c.line, stiffness: c.stiffness, ..turned });
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -2041,12 +2053,16 @@ pub impl App {
                 }
             }
             // what it is to the analysis model
-            if let Some(fixity) = c.kind.fixity() {
+            if let Some(fixity) = c.fixity() {
                 let word = match fixity {
                     bim_core::Fixity::Pinned => l.text("Scharnierend", "Pinned"),
                     bim_core::Fixity::Rigid => l.text("Momentvast", "Rigid"),
+                    bim_core::Fixity::SemiRigid => l.text("Verend", "Semi-rigid"),
                 };
-                rows = rows.push(prop_row(p, l.text("Voor de berekening", "For the analysis").to_string(), word.to_string()));
+                // the stiffness is the engineer's: with none given the kind says what it is
+                rows = rows
+                    .push(prop_row(p, l.text("Voor de berekening", "For the analysis").to_string(), word.to_string()))
+                    .push(field(l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), F::Stiffness));
             }
             if matches!(c.kind, ConnectionKind::FinPlate(_)) {
                 rows = rows

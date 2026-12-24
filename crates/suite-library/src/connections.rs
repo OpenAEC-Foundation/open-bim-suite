@@ -210,6 +210,17 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     true
 }
 
+/// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
+/// is not known. False when it is no number.
+fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
+    let typed = typed.trim().replace(',', ".");
+    if typed.is_empty() {
+        *stiffness = None;
+        return true;
+    }
+    typed.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *stiffness = Some(v)).is_some()
+}
+
 /// The sizes of `recipe` to type into, each with its label and what it shows.
 fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
@@ -307,7 +318,7 @@ pub impl App {
             ConnectionMessage::Typed(field, typed) => {
                 let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
                 let mut changed = self.library.connection_types[at].clone();
-                let took = put(&mut changed.recipe, field, &typed);
+                let took = if field == Field::Stiffness { put_stiffness(&mut changed.stiffness, &typed) } else { put(&mut changed.recipe, field, &typed) };
                 let checked = changed.check();
                 // what does not hold together yet stays in the field, the type as it was
                 self.connection_view.refused = checked.as_ref().err().filter(|_| took).map(|why| why.to_string());
@@ -325,7 +336,7 @@ pub impl App {
     /// cut, and takes only a cut's type).
     fn set_join_type(&mut self, id: &str) {
         let Some(connection) = self.library.connection_type(id) else { return };
-        self.set_join_recipe(kind(&connection.recipe), line(&connection.recipe));
+        self.set_join_recipe(kind(&connection.recipe), line(&connection.recipe), connection.stiffness);
         // the last used are listed first the next time
         let recent = &mut self.connection_view.recent;
         recent.retain(|used| used != id);
@@ -365,7 +376,9 @@ pub impl App {
         ]
         .spacing(4);
         if shelf == Shelf::Project {
-            for (of, label, value) in fields(&connection.recipe, l) {
+            // a joint with parts may be known to be semi-rigid
+            let stiffness = connection.recipe.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
+            for (of, label, value) in fields(&connection.recipe, l).into_iter().chain(stiffness) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
                 let input = a11y::named(text_input("", &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
@@ -373,6 +386,9 @@ pub impl App {
         } else {
             for (label, value) in connection.recipe.sizes(lang) {
                 pane = pane.push(line(label.to_string(), value));
+            }
+            if let Some(k) = connection.stiffness {
+                pane = pane.push(line(l.text("Rotatiestijfheid", "Rotational stiffness").to_string(), format!("{k} kNm/rad")));
             }
         }
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
@@ -409,7 +425,9 @@ pub impl App {
             let lap = |t: &ConnectionType| matches!(t.recipe, Recipe::LineJoin { finish: EdgeFinish::Lap, .. });
             (for_planars(&self.library).filter(|t| walls || !lap(t)).collect(), line_type_of(&self.library, now))
         } else {
-            (for_join(&self.library, &now.kind).collect(), type_of(&self.library, &now.kind))
+            let does = recipe(&now.kind);
+            let of = for_members(&self.library).find(|t| Some(t.recipe) == does && t.stiffness == now.stiffness);
+            (for_join(&self.library, &now.kind).collect(), of)
         };
         // the favourites first, then the last used, then the others; only those the typed words find
         let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(types.into_iter(), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();

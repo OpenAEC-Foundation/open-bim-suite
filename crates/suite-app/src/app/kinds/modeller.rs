@@ -1125,6 +1125,8 @@ pub enum ElementField {
     /// Bend centre radius as a profile factor, or the branch / transition length in metres.
     BendFactor,
     FittingLength,
+    /// The rotational stiffness of a connection (kNm/rad); empty when it is not known.
+    Stiffness,
     /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
     /// how many bolts in each row.
     PlateThickness,

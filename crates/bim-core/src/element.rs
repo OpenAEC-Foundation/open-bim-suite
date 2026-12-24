@@ -1475,6 +1475,9 @@ pub enum Fixity {
     Pinned,
     /// It passes moments on.
     Rigid,
+    /// It passes moments on and turns with them: a rotational spring (see
+    /// [`ConnectionDef::stiffness`]).
+    SemiRigid,
 }
 
 impl ConnectionKind {
@@ -1613,12 +1616,22 @@ pub struct ConnectionDef {
     /// How planar elements meeting along a line are finished there; plain for others.
     #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
     pub line: LineJoin,
+    /// Its rotational stiffness in kNm/rad, where it is known: as its type has it or as it was
+    /// typed, never worked out here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
 }
 
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default() }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None }
+    }
+
+    /// What it is to the analysis model: semi-rigid where its stiffness is given, else as its
+    /// kind says (see [`ConnectionKind::fixity`]).
+    pub fn fixity(&self) -> Option<Fixity> {
+        self.kind.fixity().map(|f| if self.stiffness.is_some() { Fixity::SemiRigid } else { f })
     }
 
     /// A connection of `kind` between all of `members` (the first is the primary, the second

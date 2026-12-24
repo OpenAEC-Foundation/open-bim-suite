@@ -450,11 +450,15 @@ pub struct ConnectionType {
     /// One an office reaches for first: a picker lists its favourites before the others.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favourite: bool,
+    /// Its rotational stiffness in kNm/rad, where it is known: the joint is semi-rigid to the
+    /// analysis then. It comes from a calculation or a test and is typed; nothing here works it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
 }
 
 impl ConnectionType {
     pub fn new(id: &str, family: Family, between: Between, recipe: Recipe) -> Self {
-        Self { id: id.into(), family, between, recipe, names: None, material: None, code: None, favourite: false }
+        Self { id: id.into(), family, between, recipe, names: None, material: None, code: None, favourite: false, stiffness: None }
     }
 
     /// Its name: its own, else the rule's for its recipe.
@@ -495,6 +499,9 @@ impl ConnectionType {
         }
         if let Err(what) = self.recipe.check() {
             return bad(what);
+        }
+        if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return bad("a stiffness above zero");
         }
         if let Some(code) = &self.code {
             if !crate::nlsfb::valid(code) {

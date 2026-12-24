@@ -1269,6 +1269,9 @@ impl Model {
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
+        if c.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return Err(Refusal::NotPositive);
+        }
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j).map(|_| ());
         }
@@ -2016,6 +2019,24 @@ mod tests {
         let json = serde_json::to_string(m.get(joint).unwrap()).unwrap();
         assert!(json.contains("fin_plate"), "{json}");
         assert_eq!(&serde_json::from_str::<Element>(&json).unwrap(), m.get(joint).unwrap());
+    }
+
+    #[test]
+    fn a_connection_with_a_stiffness_is_semi_rigid_and_keeps_it_in_a_file() {
+        let mut m = Model::default();
+        let column = add(&mut m, bar_of(0.3, 0.3, DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0)));
+        let beam = add(&mut m, bar_of(0.2, 0.4, DVec3::new(0.0, 0.0, 3.0), DVec3::new(5.0, 0.0, 3.0)));
+        let plain = ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam);
+        assert_eq!(plain.fixity(), Some(crate::Fixity::Rigid));
+        assert!(serde_json::to_value(&plain).unwrap().get("stiffness").is_none(), "written only where it is given");
+        let sprung = ConnectionDef { stiffness: Some(25_000.0), ..plain.clone() };
+        assert_eq!(sprung.fixity(), Some(crate::Fixity::SemiRigid));
+        assert_eq!(serde_json::from_value::<ConnectionDef>(serde_json::to_value(&sprung).unwrap()).unwrap(), sprung);
+        // a butt says nothing to the analysis, whatever is typed on it
+        assert_eq!(ConnectionDef { kind: ConnectionKind::Butt, ..sprung.clone() }.fixity(), None);
+        let of = |stiffness: f64| Element::in_project(&TileGrid::default(), "Joint", None, Shape::Connection(ConnectionDef { stiffness: Some(stiffness), ..plain.clone() }));
+        assert_eq!(m.add(of(0.0)), Err(Refusal::NotPositive));
+        assert!(m.add(of(25_000.0)).is_ok());
     }
 
     #[test]

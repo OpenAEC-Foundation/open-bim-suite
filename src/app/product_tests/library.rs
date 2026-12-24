@@ -306,6 +306,28 @@ pub mod connections {
         assert_eq!(type_of(&app.library, &kind_now(&app)).map(|t| t.id.as_str()), Some("steel.fin-plate.m16-2"));
         let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
         assert_eq!(kind_now(&app), ConnectionKind::EndPlate(EndPlate::default()));
+        // a type whose stiffness is known makes the join semi-rigid, one of another kind takes
+        // that back; typed on the join itself it is its own, and nothing typed is not known
+        let stiffness = |app: &App| match &app.modeller.model.get(joint).expect("the join").shape {
+            Shape::Connection(c) => (c.stiffness, c.fixity()),
+            _ => panic!("no join"),
+        };
+        app.connection_update(ConnectionMessage::Pick("steel.end-plate.m20-2x2".into()));
+        app.connection_update(ConnectionMessage::Typed(Field::Stiffness, "0".into()));
+        assert!(app.connection_view.refused.is_some());
+        app.connection_update(ConnectionMessage::Typed(Field::Stiffness, "25000".into()));
+        assert_eq!(app.library.connection_type("steel.end-plate.m20-2x2").and_then(|t| t.stiffness), Some(25_000.0));
+        app.keep_model_history();
+        let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
+        assert_eq!(stiffness(&app), (Some(25_000.0), Some(bim_core::Fixity::SemiRigid)));
+        let _ = app.update(Message::Undo);
+        assert_eq!(stiffness(&app), (None, Some(bim_core::Fixity::Rigid)));
+        app.select_modelled(joint);
+        let field = suite_modeller::element_props::ElementField::Stiffness;
+        let _ = app.update(Message::ElementField(field, "18000".into()));
+        assert_eq!(stiffness(&app), (Some(18_000.0), Some(bim_core::Fixity::SemiRigid)));
+        let _ = app.update(Message::ElementField(field, "".into()));
+        assert_eq!(stiffness(&app), (None, Some(bim_core::Fixity::Rigid)));
         // a key the library lacks, and a cut's type on a join of members, change nothing
         let _ = app.update(Message::JoinType("steel.no-such".into()));
         let _ = app.update(Message::JoinType("services.penetration".into()));
