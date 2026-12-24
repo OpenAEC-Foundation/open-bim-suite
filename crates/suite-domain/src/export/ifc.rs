@@ -1751,7 +1751,7 @@ mod tests {
             indices,
             elements: vec![(1, 0, 36)],
             lines: vec![first, first + 1, first + 1, first + 2],
-            line_elements: vec![(2, 0, 4)],
+            inside: Vec::new(), line_elements: vec![(2, 0, 4)],
             props: vec![(1, r#"{"Type":"Brep","Id":"a"}"#.into()), (2, r#"{"Type":"Curve","Id":"b"}"#.into())],
             ..Layer::default()
         };

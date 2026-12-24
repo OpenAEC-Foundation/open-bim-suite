@@ -135,6 +135,7 @@ impl Loader for RvtLoader {
                     hidden: false,
                     points: false,
                     lines: Vec::new(),
+                    inside: Vec::new(),
                     line_elements: Vec::new(),
                     texturing: None,
                     splats: None,

@@ -382,7 +382,7 @@ fn layer(mesh: vwx_read::model::Mesh) -> Layer {
         hidden: mesh.hidden,
         points: false,
         lines: mesh.lines,
-        line_elements: mesh.line_elements,
+        inside: Vec::new(), line_elements: mesh.line_elements,
         texturing: None,
         splats: None,
     }

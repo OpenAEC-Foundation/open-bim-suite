@@ -29,7 +29,7 @@ pub mod panel {
 
     /// Boxes as elements of one layer: the first a wall, the others pipes.
     pub(crate) fn blocks(boxes: &[(u64, [f32; 3], [f32; 3])]) -> Model {
-        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
         for &(id, lo, hi) in boxes {
             let first = layer.indices.len() as u32;
             let base = (layer.positions.len() / 3) as u32;
