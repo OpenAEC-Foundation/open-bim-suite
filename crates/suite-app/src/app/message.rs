@@ -689,6 +689,9 @@ pub enum Message {
     SelectNetwork,
     /// Close the open ends of the selected runs with a cap.
     CapOpenEnds,
+    /// The line of runs the selected one is part of is drawn again beside itself, at the distance
+    /// typed (see `ElementField::Beside`).
+    RunBeside,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
     /// The System tool (named) with the types of a group of building systems, or off when it is

@@ -181,6 +181,25 @@ pub impl App {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { format!("{:.3} m", (g.end - g.start).length()) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
             }
         }
+        // the systems of the building services, and the runs that are of none
+        let systems = &self.modeller.systems;
+        let served: Vec<ElementId> = elements.iter().filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service)).map(|e| e.id).collect();
+        if !served.is_empty() {
+            rows.push(branch(1, "systems", l.text("Installatiesystemen", "Service systems"), systems.len()));
+            if open("systems") {
+                for (k, (service, members)) in systems.iter().enumerate().take(MOST) {
+                    let label = crate::services::ModellerServicesExt::system_label(self, k, l);
+                    let kind = crate::placement::service_label(*service, l);
+                    let beside = if label.starts_with(kind) { members.len().to_string() } else { format!("{kind} · {}", members.len()) };
+                    let picked = !members.is_empty() && members.iter().all(|id| picked.contains(id));
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label, beside, count: None, open: None, picked, on_click: ExplorerMessage::Select(members.clone()) });
+                }
+                let loose: Vec<ElementId> = served.into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.service.is_none())).collect();
+                if !loose.is_empty() {
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label: l.text("Zonder systeem", "Of no system").to_string(), beside: loose.len().to_string(), count: None, open: None, picked: false, on_click: ExplorerMessage::Select(loose) });
+                }
+            }
+        }
         // the groups and assemblies: a row each, with its mark and how many elements it has
         let groups = self.modeller.model.groups();
         if !groups.is_empty() {

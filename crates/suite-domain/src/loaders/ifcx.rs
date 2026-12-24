@@ -782,6 +782,10 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     if let Some(rules) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::NUMBERINGS)) {
         definitions.push(serde_json::json!({ crate::export::ifcx::NUMBERINGS: (**rules).clone() }));
     }
+    // and what is said of its systems of building services
+    if let Some(systems) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::SYSTEMS)) {
+        definitions.push(serde_json::json!({ crate::export::ifcx::SYSTEMS: (**systems).clone() }));
+    }
     // its design options and variants, and whether the files composed are those of a variant or
     // of a design option of such a project (by path, so the same file each time)
     let mut paths: Vec<&String> = flat.keys().collect();

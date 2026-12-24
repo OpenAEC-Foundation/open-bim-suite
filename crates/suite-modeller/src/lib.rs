@@ -231,6 +231,11 @@ pub impl App {
                     Ok(rules) => for rule in rules { self.modeller.model.keep_numbering(rule, None); },
                     Err(_) => unread += 1,
                 }
+            } else if let Some(systems) = definition.get(crate::export::ifcx::SYSTEMS) {
+                match serde_json::from_value(systems.clone()) {
+                    Ok(systems) => self.modeller.model.keep_systems(systems),
+                    Err(_) => unread += 1,
+                }
             } else if definition.get(crate::export::ifcx::VARIANT).is_some() || definition.get(crate::export::ifcx::OPTION_LAYER).is_some() {
             } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
                 match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
@@ -1390,6 +1395,8 @@ pub impl App {
         self.issue_pile_numbers();
         // the openings made for a door or a window go with it
         self.modeller.model.fit_voids();
+        // and the names of the systems with those as they are now
+        self.find_systems();
         steps.done("before");
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
@@ -1539,6 +1546,10 @@ pub impl App {
         // and the numberings kept with it
         if !self.modeller.model.numberings().is_empty() {
             built.project.types.push(serde_json::json!({ "path": "openaec-numberings", "attributes": { crate::export::ifcx::NUMBERINGS: self.modeller.model.numberings() } }));
+        }
+        // and what is said of its systems of building services
+        if !self.modeller.model.named_systems().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-systems", "attributes": { crate::export::ifcx::SYSTEMS: self.modeller.model.named_systems() } }));
         }
         // and its groups and assemblies
         if !self.modeller.model.groups().is_empty() {
@@ -1995,6 +2006,11 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     for id in recoded.iter().flatten() {
         kept.shown.remove(id);
     }
+    // what is of a system whose colour changed, or that came into one with a colour or left it
+    if let Some(before) = kept.model.as_ref().filter(|before| before.named_systems() != model.named_systems()) {
+        let colour = |model: &bim_core::Model, id: ElementId| model.named_system_of(id).and_then(|s| s.colour);
+        kept.shown.retain(|id, _| colour(before, *id) == colour(model, *id));
+    }
     // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
     // changed or went, or on a pile that came or went, is made again with it
     let zones: Vec<ElementId> = model.iter().filter(|e| e.is_zone()).map(|e| e.id).collect();
@@ -2184,6 +2200,8 @@ mod bar_tests {
 /// What `element` shows; `None` for one without a body (a connection without parts, one that
 /// cannot be made).
 fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Vec<Shown>> {
+    // the colour the user gave the system of building services it is of
+    let system = model.named_system_of(element.id).and_then(|s| s.colour).map(|c| c.map(|v| f32::from(v) / 255.0));
     let grid = model.grid;
     let mut parts = model.evaluate(element.id).ok()?;
     if parts.is_empty() {
@@ -2247,7 +2265,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             None => own.filter(|_| part.class == element.class()),
         };
         // of a service: in its colour, so the systems are told apart
-        let plain = element.service.map_or_else(|| class_colour(part.class), service_colour);
+        let plain = system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
         let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
         shown.colours.extend(std::iter::repeat_n([colour[0], colour[1], colour[2], 255], mesh.positions.len()));
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {

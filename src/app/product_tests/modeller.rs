@@ -10466,6 +10466,57 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn a_system_has_a_name_and_a_colour_and_a_run_gets_another_beside_it() {
+        use bim_core::Service;
+        use suite_modeller::element_props::ElementField as F;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        let runs = |app: &App| app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| e.id).collect::<Vec<_>>();
+        let first = runs(&app)[0];
+        assert_eq!(app.modeller.systems.len(), 1);
+        app.keep_model_history();
+        app.select_modelled(first);
+        // typed in the pane: the tree, the colour in 3D and the IFC follow
+        for typed in ["C", "Co", "Cold west"] {
+            let _ = app.update(Message::ElementField(F::SystemName, typed.into()));
+        }
+        let _ = app.update(Message::ElementFieldDone);
+        let _ = app.update(Message::ElementField(F::SystemColour, "#ff0080".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!(app.system_label(0, openaec_ui::Language::Dutch), "Cold west");
+        let colours = |app: &App| app.model.as_ref().unwrap().layers.iter().filter(|l| l.name.contains("IfcPipe")).filter_map(|l| l.colors.as_ref().map(|c| [c[0], c[1], c[2]])).collect::<Vec<_>>();
+        assert!(colours(&app).iter().all(|c| *c == [255, 0, 128]) && !colours(&app).is_empty(), "{:?}", colours(&app));
+        let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "water.ifc").unwrap()).unwrap();
+        assert!(ifc.lines().any(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains("'Cold west'")));
+        let _ = app.update(Message::Undo);
+        assert!(colours(&app).iter().all(|c| *c != [255, 0, 128]), "the colour is one step");
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.model.named_systems().is_empty(), "the name typed is one step");
+        let _ = app.update(Message::Redo);
+        // one beside it, 200 mm to its left, with a bend of its own and of the same service
+        app.select_modelled(first);
+        let _ = app.update(Message::ElementField(F::Beside, "200".into()));
+        let _ = app.update(Message::RunBeside);
+        assert_eq!(app.modeller.refusal, None);
+        assert_eq!(app.component_counts(), [("IfcPipeSegment", 4), ("IfcPipeFitting", 2)]);
+        let made = app.selected_modelled()[0];
+        let grid = app.modeller.model.grid;
+        let Shape::Linear(l) = app.modeller.model.get(made).unwrap().shape_in_project(&grid) else { panic!("a run") };
+        assert!((l.start.y - 0.2).abs() < 1e-6 && (l.end.x - 5.8).abs() < 1e-6, "{l:?}");
+        assert_eq!(app.modeller.model.get(made).unwrap().service, Some(Service::ColdWater));
+        // it is a system of its own: the name stays with the first
+        assert_eq!(app.modeller.systems.len(), 2);
+        assert!(app.modeller.model.named_system_of(first).is_some() && app.modeller.model.named_system_of(made).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(runs(&app).len(), 2, "all of it is one step");
+    }
+
+    #[test]
     fn the_inside_bottom_of_a_pipe_is_typed_and_takes_the_run_along() {
         use suite_modeller::element_props::ElementField as F;
         let mut app = modelling();

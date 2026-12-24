@@ -246,6 +246,8 @@ impl Modelled {
         for (k, (service, members)) in systems.iter().enumerate() {
             let same = |all: &[(bim_core::Service, Vec<ElementId>)]| all.iter().filter(|(s, _)| s == service).count();
             let name = if same(&systems) > 1 { format!("{} {}", service.name(), same(&systems[..=k])) } else { service.name().to_string() };
+            let own = self.model.named_system(*service, members).map(|s| s.name.trim()).filter(|name| !name.is_empty());
+            let name = own.map_or(name, str::to_string);
             let members = members.iter().filter_map(|id| self.shown.get(id).copied()).collect();
             services.systems.push(DistributionSystem { name, kind: service.ifc_system(), members });
         }

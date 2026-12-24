@@ -16,6 +16,9 @@ use super::{vertical_run, ModelTool};
 /// How near in plan a run's end is to a connector to be on it (metres).
 const ON: f64 = 1e-3;
 
+/// How far beside a run the next one is drawn while no distance was typed (metres).
+pub const BESIDE: f64 = 0.15;
+
 #[easy_ext::ext(ModellerServicesExt)]
 pub impl App {
     fn start_service_run(&mut self, service: bim_core::Service, l: Language) {
@@ -203,6 +206,156 @@ pub impl App {
             .collect()
     }
 
+    /// The line run `id` is part of: the runs that go on from each other end to end in one
+    /// service, from one end to the other or up to a branch, and the points they go through.
+    fn line_of_runs(&self, id: ElementId) -> Option<(Vec<ElementId>, Vec<glam::DVec3>)> {
+        let model = &self.modeller.model;
+        let first = model.get(id)?;
+        let kind = first.linear_kind().filter(|k| k.is_service())?;
+        let mut runs: Vec<(ElementId, glam::DVec3, glam::DVec3)> = Vec::new();
+        for e in model.iter().filter(|e| e.linear_kind() == Some(kind) && e.service == first.service) {
+            if let Shape::Linear(l) = e.shape_in_project(&model.grid) {
+                runs.push((e.id, l.start, l.end));
+            }
+        }
+        let own = *runs.iter().find(|r| r.0 == id)?;
+        let (mut ids, mut points) = (std::collections::VecDeque::from([id]), std::collections::VecDeque::from([own.1, own.2]));
+        for forward in [true, false] {
+            loop {
+                let end = if forward { *points.back()? } else { *points.front()? };
+                let mut here = runs.iter().filter(|r| r.1.distance(end) < ON || r.2.distance(end) < ON);
+                // (two ends here: this run's and that of the one it goes on in)
+                let (Some(a), Some(b), None) = (here.next(), here.next(), here.next()) else { break };
+                let next = if ids.contains(&a.0) { b } else { a };
+                if ids.contains(&next.0) {
+                    break;
+                }
+                let far = if next.1.distance(end) < ON { next.2 } else { next.1 };
+                if forward {
+                    ids.push_back(next.0);
+                    points.push_back(far);
+                } else {
+                    ids.push_front(next.0);
+                    points.push_front(far);
+                }
+            }
+        }
+        Some((ids.into(), points.into()))
+    }
+
+    /// Draws the line of runs the selected one is part of again beside itself, at the distance
+    /// typed: runs of the same type, size and service, with their own bends. The new run beside
+    /// the selected one is selected, so the next goes beside that.
+    fn run_beside(&mut self) {
+        let Some(id) = self.selected_runs().first().copied() else { return };
+        let Some((ids, points)) = self.line_of_runs(id) else { return };
+        self.modeller.refusal = None;
+        // (the side is that of the selected run as it was drawn, whichever way the line was read)
+        let k = ids.iter().position(|run| *run == id).unwrap_or(0);
+        let turned = match self.modeller.model.get(id).map(|e| e.shape_in_project(&self.modeller.model.grid)) {
+            Some(Shape::Linear(l)) => l.start.distance(points[k]) > ON,
+            _ => false,
+        };
+        let distance = self.modeller.beside.unwrap_or(BESIDE) * if turned { -1.0 } else { 1.0 };
+        let Some(beside) = bim_core::parallel::beside(&points, distance) else { return };
+        let mut model = self.modeller.model.clone();
+        let (mut added, mut next) = (Vec::new(), None);
+        for (n, run) in ids.iter().enumerate() {
+            let Some(e) = model.get(*run).cloned() else { continue };
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { continue };
+            let (a, b) = if l.start.distance(points[n]) < ON { (beside[n], beside[n + 1]) } else { (beside[n + 1], beside[n]) };
+            // (inside a sharp corner a short run has no room)
+            if a.distance(b) < 0.01 || (b - a).dot(l.end - l.start) <= 0.0 {
+                continue;
+            }
+            let shape = Shape::Linear(bim_core::LinearDef { start: a, end: b, ..l });
+            let number = model.iter().filter(|o| o.class() == e.class()).count() + 1;
+            let word = e.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string();
+            let mut new = Element::in_project(&model.grid, format!("{word} {number}").trim(), e.level.clone(), shape);
+            (new.service, new.service_type, new.grade) = (e.service, e.service_type.clone(), e.grade.clone());
+            match model.add(new) {
+                Ok(made) => {
+                    added.push(made);
+                    if *run == id {
+                        next = Some(made);
+                    }
+                }
+                Err(refusal) => {
+                    self.modeller.refusal = Some(refusal);
+                    return;
+                }
+            }
+        }
+        if added.is_empty() {
+            return;
+        }
+        self.modeller.model = model;
+        self.joins_follow(&added);
+        self.show_modelled();
+        self.select_modelled(next.unwrap_or(added[0]));
+    }
+
+    /// Finds the systems of the building services again where something of them changed since the
+    /// model was shown last, and lets their names go along.
+    fn find_systems(&mut self) {
+        let model = &self.modeller.model;
+        let of_services = |e: &Element| match &e.shape {
+            Shape::Linear(_) => e.linear_kind().is_some_and(bim_core::LinearKind::is_service),
+            Shape::Connection(c) => c.kind.is_fitting(),
+            Shape::Point(p) => !p.role.is_object(),
+            _ => false,
+        };
+        // (a run that has gone is no longer in the model: it was in one of the systems)
+        let changed = match self.modeller.kept.model.as_ref() {
+            Some(before) => {
+                model.iter().any(|e| of_services(e) && before.get(e.id) != Some(e)) || before.iter().any(|e| of_services(e) && model.get(e.id).is_none())
+            }
+            None => true,
+        };
+        if changed {
+            self.modeller.systems = model.service_systems();
+            self.modeller.model.follow_systems(&self.modeller.systems);
+        }
+    }
+
+    /// What system `k` of those there are is called: as the user says, else by its service, with
+    /// a number where there are more of one service.
+    fn system_label(&self, k: usize, l: Language) -> String {
+        let Some((service, members)) = self.modeller.systems.get(k) else { return String::new() };
+        if let Some(said) = self.modeller.model.named_system(*service, members).filter(|s| !s.name.trim().is_empty()) {
+            return said.name.clone();
+        }
+        let label = crate::placement::service_label(*service, l);
+        let same = |systems: &[(bim_core::Service, Vec<ElementId>)]| systems.iter().filter(|(s, _)| s == service).count();
+        if same(&self.modeller.systems) > 1 { format!("{label} {}", same(&self.modeller.systems[..=k])) } else { label.to_string() }
+    }
+
+    /// Takes the name or the colour typed for the system `e` is part of. A colour is taken once it
+    /// is one; an empty field gives back that of the service.
+    fn type_of_system(&mut self, e: &Element, field: crate::app::kinds::modeller::element_props::ElementField, typed: &str) {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let Some((service, members)) = self.modeller.systems.iter().find(|(service, members)| Some(*service) == e.service && members.contains(&e.id)).cloned() else { return };
+        let typed = typed.trim();
+        let colour = match typed {
+            "" => None,
+            _ => match crate::drawing::signs::edit::colour_typed(typed) {
+                Some(colour) => Some(colour),
+                None if field == ElementField::SystemColour => return,
+                None => None,
+            },
+        };
+        let mut model = self.modeller.model.clone();
+        model.say_of_system(service, &members, |said| match field {
+            ElementField::SystemName => said.name = typed.to_string(),
+            _ => said.colour = colour,
+        });
+        if model != self.modeller.model {
+            self.modeller.model = model;
+            self.show_modelled();
+            self.select_modelled(e.id);
+        }
+    }
+
     /// Selects the network of the selected element: every run, fitting and appliance connected
     /// to it. A beam or a column selects the frame it is part of.
     fn select_network(&mut self) {
@@ -246,8 +399,44 @@ pub impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
+            // the name and the colour of the system it is part of
+            if e.service.is_some() {
+                use crate::app::kinds::modeller::element_props::ElementField;
+                let own = self.modeller.systems.iter().position(|(service, members)| Some(*service) == e.service && members.contains(&e.id));
+                let usual = own.map_or(String::new(), |k| self.system_label(k, l));
+                for (label, field, hint) in [(l.text("Naam systeem", "Name of the system"), ElementField::SystemName, usual.as_str()), (l.text("Kleur systeem", "Colour of the system"), ElementField::SystemColour, "#rrggbb")] {
+                    let shown = self.element_field_text(e, field);
+                    let input = iced::widget::text_input(hint, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]);
+                    rows = rows.push(
+                        iced::widget::row![
+                            text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
+                            iced::widget::container(crate::app::common::view_props::said_field(input, label, &shown)).width(iced::Length::FillPortion(3)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    );
+                }
+            }
             if let Some((_, end)) = crate::element_props::inverts(&run) {
                 rows = rows.push(prop_row(p, l.text("Binnenonderkant eind (m)", "Invert at end (m)").to_string(), format!("{end:.3}")));
+            }
+            // the next one beside it
+            {
+                use crate::app::kinds::modeller::element_props::ElementField;
+                let label = l.text("Afstand hart op hart (mm)", "Distance between centres (mm)");
+                let shown = self.element_field_text(e, ElementField::Beside);
+                let input = iced::widget::text_input("150", &shown).on_input(|t| Message::ElementField(ElementField::Beside, t)).on_submit(Message::RunBeside).size(12).padding([3, 6]);
+                let make = l.text("Evenwijdig ernaast", "Another beside it");
+                rows = rows
+                    .push(
+                        iced::widget::row![
+                            text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
+                            iced::widget::container(crate::app::common::view_props::said_field(input, label, &shown)).width(iced::Length::FillPortion(3)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::RunBeside), a11y::Role::Button, make));
             }
             let open = model.open_service_ends(e.id);
             rows = rows.push(prop_row(p,l.text("Open uiteinden","Open ends").to_string(),open.len().to_string()));

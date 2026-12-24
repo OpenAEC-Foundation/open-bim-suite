@@ -63,6 +63,9 @@ pub struct Model {
     /// The numberings kept with the project (see [`crate::numbering`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) numberings: Vec<crate::numbering::Rule>,
+    /// What the user says of the systems of the building services (see [`crate::service_system`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) systems: Vec<crate::service_system::NamedSystem>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
     /// for, and kept up to date with every element put in or taken out.
     #[serde(skip)]
@@ -185,7 +188,7 @@ fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>
 
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), index: Kept::default() }
+        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), systems: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {

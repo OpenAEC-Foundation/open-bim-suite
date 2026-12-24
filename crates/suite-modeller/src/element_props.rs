@@ -556,6 +556,16 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if field == ElementField::Beside {
+            return format!("{:.0}", self.modeller.beside.unwrap_or(crate::services::BESIDE) * 1000.0);
+        }
+        if matches!(field, ElementField::SystemName | ElementField::SystemColour) {
+            let said = self.modeller.model.named_system_of(e.id);
+            return match field {
+                ElementField::SystemName => said.map_or(String::new(), |s| s.name.clone()),
+                _ => said.and_then(|s| s.colour).map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
+            };
+        }
         if let ElementField::FactName(k) | ElementField::FactValue(k) = field {
             return e.facts.get(k).map_or(String::new(), |(name, value)| if matches!(field, ElementField::FactName(_)) { name.clone() } else { value.clone() });
         }
@@ -653,6 +663,18 @@ pub impl App {
         use ElementField as F;
         if field == F::AxisLength || (e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
             && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Invert|F::Turn)) {
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
+        if field == ElementField::Beside {
+            if let Some(mm) = number(&typed).filter(|mm| mm.abs() >= 1.0 && mm.abs() <= 10_000.0) {
+                self.modeller.beside = Some(mm / 1000.0);
+            }
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
+        if matches!(field, ElementField::SystemName | ElementField::SystemColour) {
+            self.type_of_system(&e, field, &typed);
             self.modeller.typing = Some((e.id, field, typed));
             return;
         }

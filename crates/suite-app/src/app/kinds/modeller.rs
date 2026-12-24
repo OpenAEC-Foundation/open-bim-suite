@@ -82,6 +82,11 @@ pub struct Modeller {
     pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
     /// What was shown of the model the last time: a change makes only what it touches again.
     pub kept: Kept,
+    /// The systems of the building services as they are now (see `Model::service_systems`):
+    /// found again when something of them changed.
+    pub systems: Vec<(bim_core::Service, Vec<ElementId>)>,
+    /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
+    pub beside: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
@@ -1137,6 +1142,13 @@ pub enum ElementField {
     /// A property the user gave the element, by its place among them: its name, and what it says.
     FactName(usize),
     FactValue(usize),
+    /// The name of the system of building services the element is part of, and its colour as six
+    /// hexadecimal digits; empty: those of its service.
+    SystemName,
+    SystemColour,
+    /// How far beside a run the next one is drawn, centre to centre (millimetres; negative: to
+    /// its right).
+    Beside,
     /// A grid line of a curtain wall's own grid: an upright one's distance from its start, a
     /// level one's height above its base.
     GridAlong(usize),

@@ -132,6 +132,9 @@ pub const GROUPS: &str = "openaec::groups";
 /// The attribute of the node that holds the numberings kept with a modelled project (see
 /// `bim_core::numbering`); the reader gives it back among the project's definitions.
 pub const NUMBERINGS: &str = "openaec::numberings";
+/// The attribute of the node that holds what the user says of the systems of the building
+/// services (see `bim_core::service_system`); the reader gives it back the same way.
+pub const SYSTEMS: &str = "openaec::systems";
 /// The attribute of the node that holds a modelled project's design options and variants (see
 /// `bim_core::options`); the reader gives it back among the project's definitions, under this key.
 pub const OPTIONS: &str = "openaec::options";
