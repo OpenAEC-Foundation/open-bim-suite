@@ -351,6 +351,53 @@ fn frame_corners(frame: Frame, half_w: f64, half_h: f64) -> Vec<DVec2> {
     }
 }
 
+/// Half the width and half the height of a label that says `said` in letters of `size`, and how
+/// far the foot of its first line stands above its middle.
+fn label_extent(said: &str, size: f64, scale: f64) -> (f64, f64, f64) {
+    let more = said.lines().count().max(1) as f64 - 1.0;
+    let half_w = longest(said) as f64 * size * scale * 0.3 + scale * size * 0.3;
+    (half_w, scale * size * (0.8 + 0.65 * more), scale * size * (0.65 * more - 0.35))
+}
+
+/// The room label `note` of type `ty` takes on its view, its frame counted.
+fn label_box(note: &Note, ty: &LabelType, scale: f64) -> crate::annotate::Boxed {
+    use crate::annotate::Boxed;
+    let (half_w, half_h, level) = label_extent(&note.text, note.size, scale);
+    let (turn, up) = (DVec2::from_angle(note.angle), DVec2::from_angle(note.angle).perp());
+    let half = frame_corners(ty.frame, half_w, half_h).into_iter().map(|c| (turn * c.x + up * c.y).abs()).fold(DVec2::ZERO, DVec2::max);
+    if half == DVec2::ZERO {
+        return Boxed::of_text(DVec2::from(note.at), longest(&note.text), note.size, scale, note.angle);
+    }
+    Boxed { centre: DVec2::from(note.at) - up * level, half }
+}
+
+/// The room text `note` takes on its view, whichever way it is set.
+fn text_box(note: &Note, scale: f64) -> crate::annotate::Boxed {
+    let (half_w, half_h, level) = label_extent(&note.text, note.size, scale);
+    let turn = DVec2::from_angle(note.angle);
+    let aside = match note.align {
+        Align::Left => half_w,
+        Align::Center => 0.0,
+        Align::Right => -half_w,
+    };
+    crate::annotate::Boxed { centre: DVec2::from(note.at) + turn * aside - turn.perp() * level, half: turn.abs() * half_w + turn.perp().abs() * half_h }
+}
+
+/// Where the line from `from`, inside the closed outline `corners`, to `to` leaves it; none when
+/// `to` lies inside as well.
+fn leaves_at(corners: &[DVec2], from: DVec2, to: DVec2) -> Option<DVec2> {
+    let run = to - from;
+    (0..corners.len()).filter_map(|k| {
+        let (a, side) = (corners[k], corners[(k + 1) % corners.len()] - corners[k]);
+        let across = run.perp_dot(side);
+        if across.abs() < 1e-12 {
+            return None;
+        }
+        let (t, s) = ((a - from).perp_dot(side) / across, (a - from).perp_dot(run) / across);
+        ((0.0..1.0).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&s)).then_some(t)
+    }).max_by(f64::total_cmp).map(|t| from + run * t)
+}
+
 /// What one label says and draws on a view of scale `scale`: its text, then the lines of its
 /// frame and leader. `text` is what the element says now (`None` when it is gone).
 pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: Option<(DVec2, Option<DVec2>)>, scale: f64, fallback: DVec2) -> (Option<Note>, Vec<[[f64; 2]; 2]>) {
@@ -367,10 +414,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     // read from the foot or from the right of the sheet
     let along = along.map(|a| if a.x < -1e-9 || (a.x.abs() <= 1e-9 && a.y < 0.0) { -a } else { a });
     // `at` is the foot of the first line; the lines after it stand 1.3 letters lower each
-    let more = said.lines().count().max(1) as f64 - 1.0;
-    let half_w = longest(&said) as f64 * size * scale * 0.3 + scale * size * 0.3;
-    let half_h = scale * size * (0.8 + 0.65 * more);
-    let level = scale * size * (0.65 * more - 0.35);
+    let (half_w, half_h, level) = label_extent(&said, size, scale);
     let aside = |x: f64| DVec2::new(x * (half_w + scale * (GAP + size)), level);
     let (mut at, mut angle) = match (ty.place, along) {
         (Place::Along, Some(a)) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
@@ -391,12 +435,14 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     let corners: Vec<DVec2> = frame_corners(ty.frame, half_w, half_h).into_iter().map(|c| at + turn * c.x + up * (c.y - level)).collect();
     lines.extend((0..corners.len()).map(|k| [corners[k].to_array(), corners[(k + 1) % corners.len()].to_array()]));
     if label.leader.unwrap_or(ty.leader) && !gone {
-        // from the near edge of the text to the element's place
-        let toward = (place - at).try_normalize().unwrap_or(DVec2::NEG_Y);
-        if (place - at).length() > half_h {
-            let start = at + toward * half_h.min((place - at).length());
-            lines.push([start.to_array(), place.to_array()]);
-        }
+        // from the edge of its frame, or of its text when it has none, to the element's place
+        let middle = at - up * level;
+        let edge = if corners.is_empty() {
+            frame_corners(Frame::Rectangle, half_w, half_h).into_iter().map(|c| middle + turn * c.x + up * c.y).collect()
+        } else {
+            corners
+        };
+        lines.extend(leaves_at(&edge, middle, place).map(|start| [start.to_array(), place.to_array()]));
     }
     (Some(note), lines)
 }
@@ -801,23 +847,46 @@ pub impl App {
                 done.added += 1;
             }
         }
-        done.nudged = self.nudge_rule_labels(view, scale);
         (done.dimensions, done.dimensions_removed) = if self.document.section(view).is_some() {
             crate::RuleDimensionsExt::apply_section_rules(self, view, &set)
         } else {
             crate::RuleDimensionsExt::apply_dimension_rules(self, view, &set)
         };
+        // (last: the labels keep clear of the figures of the dimensions)
+        done.nudged = self.nudge_rule_labels(view, scale);
         done
     }
 
+    /// What stands on view `view` besides its labels, for a label to keep clear of: the room its
+    /// texts and the figures of its dimensions take, and the lines of those dimensions.
+    fn standing_on(&self, view: &str, scale: f64) -> (Vec<crate::annotate::Boxed>, Vec<(DVec2, DVec2)>) {
+        let notes = self.document.view_notes(view).unwrap_or(&[]);
+        let tags = self.document.view_tags(view).iter().enumerate().filter(|(k, _)| self.document.label_of_text(view, notes.len() + k).is_none()).map(|(_, n)| n);
+        let mut texts: Vec<_> = notes.iter().chain(tags).filter(|n| !n.text.trim().is_empty()).map(|n| text_box(n, scale)).collect();
+        let mut lines = Vec::new();
+        for d in self.document.view_dimensions(view) {
+            let style = self.document.dimension_style(d.style);
+            for (i, (witnesses, [from, to])) in d.intervals().enumerate() {
+                let drawn = crate::drawing2d::Dim2d { first_witness: i == 0, from, to, witnesses, units_per_paper_metre: scale, shift: d.figure_shift(i) * scale, value: d.interval_value(from, to, style),
+                    offset: d.paper_offset() * scale, style: style.clone(), text_height: style.paper_font_size() * scale };
+                let figure = drawn.label();
+                let (turn, half) = (DVec2::from_angle(figure.angle), DVec2::new(drawn.figure_width() / 2.0, figure.height * 0.6));
+                texts.push(crate::annotate::Boxed { centre: DVec2::from(figure.at) + turn.perp() * (figure.height / 2.0), half: turn.abs() * half.x + turn.perp().abs() * half.y });
+                lines.extend(drawn.lines().into_iter().map(|[a, b]| (DVec2::from(a), DVec2::from(b))));
+            }
+        }
+        (texts, lines)
+    }
+
     /// Moves the labels the rules placed on view `view` (and nobody touched) clear of the other
-    /// labels and, on a floor plan, of the lines of the elements of its level; how many moved.
+    /// labels, of its texts and dimensions and, on a floor plan, of the lines of the elements of
+    /// its level; how many moved.
     fn nudge_rule_labels(&mut self, view: &str, scale: f64) -> usize {
         use crate::annotate::{nudge_clear, Boxed};
         let Some(seen) = self.labels_seen(view) else { return 0 };
         let grid = self.modeller.model.grid;
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
-        let mut lines: Vec<(DVec2, DVec2)> = Vec::new();
+        let (standing, mut lines) = self.standing_on(view, scale);
         let level = self.document.plan(view).map(|p| p.level.clone());
         for e in self.modeller.model.iter().filter(|e| level.is_some() && e.level.as_ref().is_none_or(|l| Some(l) == level.as_ref())) {
             let shape = e.shape_in_project(&grid);
@@ -826,6 +895,14 @@ pub impl App {
             lines.extend(flat.windows(2).map(|w| (w[0], w[1])));
             if closed && flat.len() > 2 {
                 lines.push((flat[flat.len() - 1], flat[0]));
+            }
+            // a door is drawn open: clear of its leaf and its swing too
+            if let Shape::Point(p) = &shape {
+                if p.opening == Some(bim_core::OpeningKind::Door) {
+                    let width = (p.size.x - 2.0 * bim_core::element::FRAME_WIDTH).max(0.0);
+                    let swing = crate::spaces::door_swing(p.at.truncate(), DVec2::from_angle(p.rotation), width, p.size.y, p.mirrored);
+                    lines.extend(swing.into_iter().map(|[a, b]| (DVec2::from(a), DVec2::from(b))));
+                }
             }
         }
         let types = self.document.label_types();
@@ -841,10 +918,10 @@ pub impl App {
             bare.nudge = [0.0, 0.0];
             let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
             let Some(note) = note else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
-            boxes.push((Boxed::of_text(DVec2::from(note.at), longest(&note.text), note.size, scale, note.angle), !label.touched()));
+            boxes.push((label_box(&note, ty, scale), !label.touched()));
         }
-        // the user's own labels stand first, then the rules' in order
-        let mut taken: Vec<Boxed> = boxes.iter().filter(|(_, free)| !free).map(|(b, _)| *b).collect();
+        // what stands there and the user's own labels first, then the rules' in order
+        let mut taken: Vec<Boxed> = standing.into_iter().chain(boxes.iter().filter(|(_, free)| !free).map(|(b, _)| *b)).collect();
         let mut moved = 0;
         let nudges: Vec<DVec2> = boxes.iter().map(|(b, free)| {
             if !*free {
@@ -1007,7 +1084,7 @@ fn draw_read_labels(labels: &mut [Label], of_read: &[(usize, String, DVec2, Opti
     // the user's own first: they stand where they were put
     for (k, text, middle, along) in of_read.iter().filter(|r| own(&labels[r.0])) {
         let Some(ty) = ty_of(&labels[*k]) else { continue };
-        taken.extend(draw_label(&labels[*k], ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO).0.as_ref().map(boxed));
+        taken.extend(draw_label(&labels[*k], ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO).0.as_ref().map(|n| label_box(n, ty, scale)));
     }
     let (mut notes, mut lines, mut whose) = (Vec::new(), Vec::new(), Vec::new());
     for (k, text, middle, along) in of_read {
@@ -1018,7 +1095,7 @@ fn draw_read_labels(labels: &mut [Label], of_read: &[(usize, String, DVec2, Opti
             // where it would stand by itself, and how far from there it finds a clear place
             drawn.nudge = [0.0, 0.0];
             let Some(bare) = draw_label(&drawn, &ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO).0 else { continue };
-            let by = nudge_clear(boxed(&bare), &taken, &[]);
+            let by = nudge_clear(label_box(&bare, &ty, scale), &taken, &[]);
             label.nudge = by.to_array();
             drawn.nudge = label.nudge;
             // moved off its element: a leader says whose it is
@@ -1026,7 +1103,7 @@ fn draw_read_labels(labels: &mut [Label], of_read: &[(usize, String, DVec2, Opti
         }
         let (note, mut leader) = draw_label(&drawn, &ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO);
         if !own(label) {
-            taken.extend(note.as_ref().map(boxed));
+            taken.extend(note.as_ref().map(|n| label_box(n, &ty, scale)));
         }
         whose.extend(note.as_ref().map(|_| *k));
         notes.extend(note);
@@ -1154,6 +1231,28 @@ mod tests {
         assert!((at[0] - 1.0).abs() < 1e-9 && (at[1] - (0.5 + 100.0 * (GAP + 2.0 * NOTE_HEIGHT))).abs() < 1e-9, "{at:?}");
         assert_eq!(lines.len(), 5, "four sides of the frame and the leader");
         assert_eq!(lines[4][1], [0.0, 0.0], "the leader ends on the element");
+    }
+
+    #[test]
+    fn a_leader_starts_at_the_edge_of_its_frame_and_never_runs_through_the_text() {
+        for frame in [Frame::None, Frame::Rectangle, Frame::Rounded, Frame::Circle, Frame::Hexagon] {
+            for offset in [[1.5, 0.0], [-1.5, 0.3], [0.0, -2.0], [0.8, 1.2]] {
+                let mut moved = label();
+                (moved.offset, moved.leader) = (offset, Some(true));
+                let ty = LabelType { frame, place: Place::Centre, ..ty(false, false, false) };
+                let (note, lines) = draw_label(&moved, &ty, Some("100".into()), Some((DVec2::ZERO, None)), 100.0, DVec2::ZERO);
+                let leader = lines.last().expect("a leader");
+                assert_eq!(leader[1], [0.0, 0.0], "{frame:?}: on the element");
+                let boxed = label_box(&note.unwrap(), &ty, 100.0);
+                let (start, half) = ((DVec2::from(leader[0]) - boxed.centre).abs(), if frame == Frame::None { DVec2::new(0.29, 0.1) } else { DVec2::new(0.24, 0.12) });
+                assert!(start.x > half.x || start.y > half.y, "{frame:?} {offset:?}: starts {start} from the middle, in the text");
+            }
+        }
+        // on its element: nothing to point at
+        let mut here = label();
+        here.leader = Some(true);
+        let on = LabelType { frame: Frame::Hexagon, place: Place::Centre, ..ty(false, false, false) };
+        assert_eq!(draw_label(&here, &on, Some("100".into()), Some((DVec2::ZERO, None)), 100.0, DVec2::ZERO).1.len(), 6);
     }
 
     #[test]

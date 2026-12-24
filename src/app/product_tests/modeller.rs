@@ -10879,6 +10879,53 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn a_riser_through_several_levels_gets_a_branch_on_each_and_what_is_of_no_system_is_listed_apart() {
+        use suite_modeller::placement::PlaceField;
+        use bim_core::Service;
+        use openaec_ui::Language::English;
+        use suite_modeller::explorer::ExplorerMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        // nine metres up from one point, with both clicks on it
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "0".into()));
+        app.place_message(PlaceMessage::Field(PlaceField::Offset, "9".into()));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 0.0, 0.0);
+        app.place_message(PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        // a branch on two storeys, and a run on from its top
+        for height in ["3", "6", "9"] {
+            app.modeller.points.clear();
+            app.place_message(PlaceMessage::Field(PlaceField::Height, height.into()));
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.0, 0.0);
+        }
+        let grid = app.modeller.model.grid;
+        let runs: Vec<LinearDef> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) { Shape::Linear(l) => Some(l), _ => None }).collect();
+        let upright: Vec<&LinearDef> = runs.iter().filter(|l| (l.end - l.start).truncate().length() < 1e-6).collect();
+        assert_eq!((runs.len(), upright.len()), (4, 1), "the riser stays one, and no branch needs another: {runs:?}");
+        assert!((upright[0].end.z - upright[0].start.z - 9.0).abs() < 1e-9);
+        let kinds: Vec<_> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(c.kind), _ => None }).collect();
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::Tee(_))).count(), 2, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::Bend(_))).count(), 1, "{kinds:?}");
+        assert_eq!(app.modeller.systems.len(), 1, "all of it is one system");
+        assert_eq!(app.modeller.refusal, None);
+        // one pipe elsewhere, of nothing: the tree has it apart from the systems, and picks it
+        app.modeller.points.clear();
+        app.place_message(PlaceMessage::Service(None));
+        click(&mut app, 0.0, 20.0);
+        click(&mut app, 4.0, 20.0);
+        app.set_model_tool(None);
+        let _ = app.update(Message::Explorer(ExplorerMessage::Toggle("systems".into())));
+        let rows = app.explorer_rows(English);
+        let row = rows.iter().find(|r| r.label == "Of no system").expect("a row of its own");
+        assert_eq!(row.beside, "1");
+        let _ = app.update(Message::Explorer(row.on_click.clone()));
+        let picked = app.selected_modelled();
+        assert!(picked.len() == 1 && app.modeller.model.get(picked[0]).unwrap().service.is_none());
+    }
+
+    #[test]
     fn a_run_takes_the_service_it_starts_on_and_a_network_changes_service_as_one() {
         use bim_core::Service;
         let mut app = modelling();
@@ -14567,6 +14614,55 @@ pub mod labels {
         for (k, a) in notes.iter().enumerate() {
             for b in &notes[k + 1..] {
                 assert!(a != b, "two labels in one place: {notes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn labels_the_rules_place_keep_clear_of_a_text_and_of_the_figure_of_a_dimension() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let path: Arc<str> = Arc::from(plan.as_str());
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        app.tag_plans();
+        let stood = |app: &App| -> Vec<(u64, glam::DVec2)> {
+            let labels = app.document.view_labels(&plan);
+            labels.iter().map(|l| (l.element, glam::DVec2::from(app.document.view_tags(&plan).iter().find(|n| n.text == l.last && !n.text.is_empty()).unwrap().at))).collect()
+        };
+        let before = stood(&app);
+        // a dimension whose figure falls right on the label of the first wall
+        let at = before[0].1;
+        let _ = app.update(Message::AddDimension(path, [at.x - 2.0, at.y - 0.9], [at.x + 2.0, at.y - 0.9]));
+        app.apply_drawing_set(&plan);
+        app.tag_plans();
+        let after = stood(&app);
+        assert_ne!(before[0].1, after[0].1, "moved off the figure");
+        // applied once more: it stays where it is
+        app.apply_drawing_set(&plan);
+        app.tag_plans();
+        assert_eq!(stood(&app), after);
+    }
+
+    #[test]
+    fn the_label_of_a_door_stands_clear_of_its_leaf_and_swing_with_its_frame_whole() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let size = glam::DVec3::new(0.93, 0.1, 2.115);
+        let door = bim_core::PointDef { at: glam::DVec3::new(3.0, 0.0, 0.0), rotation: 0.0, size, opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() };
+        let door = app.add_element("Door", None, bim_core::Shape::Point(door)).unwrap();
+        app.tag_plans();
+        let swing = app.document.plan(&plan).unwrap().symbols.clone();
+        assert!(swing.len() > 10, "its leaf and its arc: {}", swing.len());
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        app.tag_plans();
+        let label = app.document.view_labels(&plan).iter().find(|l| l.element == door.0).expect("a label of the door").clone();
+        assert_ne!(label.nudge, [0.0, 0.0], "moved aside");
+        let at = app.document.view_tags(&plan).iter().find(|n| n.text == label.last).unwrap().at;
+        // (a circle of a good 3 mm on paper round its text)
+        for l in &swing {
+            for t in 0..=10 {
+                let p = glam::DVec2::from(l[0]).lerp(glam::DVec2::from(l[1]), f64::from(t) / 10.0);
+                assert!((p - glam::DVec2::from(at)).length() > 0.3, "{p} lies in the label at {at:?}");
             }
         }
     }

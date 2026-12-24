@@ -230,7 +230,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 return Err("from and to are the same point: a section runs between two".into());
             }
             let before = app.document.sections().len();
-            app.new_section(from, to, "Section");
+            app.new_section(from, to, crate::app::generated_language().text("Doorsnede", "Section"));
             if app.document.sections().len() == before {
                 return Err("the section was not made".into());
             }

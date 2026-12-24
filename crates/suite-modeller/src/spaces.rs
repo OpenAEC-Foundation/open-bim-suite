@@ -844,22 +844,7 @@ pub impl App {
                     }
                     continue;
                 }
-                // a door: hinged at the jamb at the start of its width (at its end when hung the
-                // other way), its leaf open square to the wall on the left of the way its width
-                // runs (as thick as it is), and the quarter circle its end runs to the other jamb
-                let hand = if *mirrored { -1.0 } else { 1.0 };
-                let hinge = middle - *along * (hand * width / 2.0);
-                let leaf = |turn: f64| hinge + DVec2::from_angle(hand * turn).rotate(*along * hand) * width;
-                let thick = *along * (hand * size.y.clamp(0.02, 0.06));
-                let tip = leaf(std::f64::consts::FRAC_PI_2);
-                lines.push([hinge.to_array(), tip.to_array()]);
-                lines.push([tip.to_array(), (tip + thick).to_array()]);
-                lines.push([(tip + thick).to_array(), (hinge + thick).to_array()]);
-                const STEPS: usize = 12;
-                for k in 0..STEPS {
-                    let turn = |k: usize| std::f64::consts::FRAC_PI_2 * k as f64 / STEPS as f64;
-                    lines.push([leaf(turn(k)).to_array(), leaf(turn(k + 1)).to_array()]);
-                }
+                lines.extend(door_swing(middle, *along, width, size.y, *mirrored));
             }
             (notes, lines)
         });
@@ -925,6 +910,23 @@ impl<M> canvas::Program<M> for SpaceLabels {
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// What a plan draws of a door `width` wide between its jambs, its middle at `middle` and its
+/// width running `along`: hinged at the jamb at the start of its width (at its end when it is
+/// hung the other way, `mirrored`), its leaf open square to the wall on the left of the way its
+/// width runs (as thick as it is), and the quarter circle its end runs to the other jamb.
+pub(crate) fn door_swing(middle: DVec2, along: DVec2, width: f64, thickness: f64, mirrored: bool) -> Vec<[[f64; 2]; 2]> {
+    let hand = if mirrored { -1.0 } else { 1.0 };
+    let hinge = middle - along * (hand * width / 2.0);
+    let leaf = |turn: f64| hinge + DVec2::from_angle(hand * turn).rotate(along * hand) * width;
+    let thick = along * (hand * thickness.clamp(0.02, 0.06));
+    let tip = leaf(std::f64::consts::FRAC_PI_2);
+    let mut lines = vec![[hinge.to_array(), tip.to_array()], [tip.to_array(), (tip + thick).to_array()], [(tip + thick).to_array(), (hinge + thick).to_array()]];
+    const STEPS: usize = 12;
+    let turn = |k: usize| std::f64::consts::FRAC_PI_2 * k as f64 / STEPS as f64;
+    lines.extend((0..STEPS).map(|k| [leaf(turn(k)).to_array(), leaf(turn(k + 1)).to_array()]));
+    lines
 }
 
 #[cfg(test)]
