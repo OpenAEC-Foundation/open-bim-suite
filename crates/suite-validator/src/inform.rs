@@ -927,9 +927,7 @@ pub impl App {
         }
         out.into()
     }
-}
 
-impl App {
     /// The rows of the takeoff made last as bars, the longest first; a click on one selects its
     /// elements, as a click on its row in the table does.
     fn takeoff_chart<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {

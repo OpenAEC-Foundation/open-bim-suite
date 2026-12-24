@@ -10868,6 +10868,32 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn a_smaller_duct_goes_on_with_its_top_in_line_when_its_type_reduces_eccentrically() {
+        let mut app = modelling();
+        let series = app.library.service_types_of(bim_library::service::Carrier::Duct).find(|t| t.fittings.transition == bim_library::service::TransitionStyle::Eccentric).unwrap().clone();
+        let size = |height: f64| series.sizes.iter().find(|s| (s.height - height).abs() < 1e-6).unwrap().nominal.clone();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some(series.id.clone()))));
+        let _ = app.update(Message::Place(PlaceMessage::Size(size(0.3))));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        let _ = app.update(Message::Place(PlaceMessage::Size(size(0.2))));
+        click(&mut app, 8.0, 0.0);
+        // and round a corner in the same size
+        click(&mut app, 8.0, 4.0);
+        let runs: Vec<(f64, f64)> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&app.modeller.model.grid) {
+            Shape::Linear(l) => Some((l.start.z, l.end.z)),
+            _ => None,
+        }).collect();
+        assert_eq!(runs.len(), 3, "no riser of 50 mm between them");
+        for (start, end) in &runs[1..] {
+            assert!((start - runs[0].0 - 0.05).abs() < 1e-6 && (end - start).abs() < 1e-9, "{runs:?}");
+        }
+        let kinds: Vec<&ConnectionKind> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(&c.kind), _ => None }).collect();
+        assert!(matches!(kinds[..], [ConnectionKind::Transition(bim_core::join::Transition { offset: Some(bim_core::join::Offset::Straight), .. }), ConnectionKind::Bend(_)]), "{kinds:?}");
+    }
+
+    #[test]
     fn the_open_ends_of_a_run_are_capped_in_one_step() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));

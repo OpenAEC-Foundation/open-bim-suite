@@ -1064,7 +1064,8 @@ pub impl App {
         }
         let (a, b) = (self.modeller.points[0], *self.modeller.points.last().unwrap());
         let heading = (b - a).truncate().try_normalize().map(|d| d.y.atan2(d.x).to_degrees());
-        let shape = self.shape_for(tool, a, b);
+        let mut shape = self.shape_for(tool, a, b);
+        let reduced = self.keep_side_flush(tool, &mut shape);
         // a wall on a face or a run on its side, chained: the last one's end goes to where the
         // axes cross
         let joined = match (&shape, self.modeller.placement.last_wall.filter(|_| self.modeller.points.len() > 1)) {
@@ -1082,7 +1083,8 @@ pub impl App {
             Shape::Linear(run) => self.run_service(tool, run.start, run.end),
             _ => self.tool_service(tool),
         };
-        if let Some(riser) = self.riser_to(tool, service, &shape) {
+        // (an eccentric reducer takes the step between two sizes itself)
+        if let Some(riser) = (!reduced).then(|| self.riser_to(tool, service, &shape)).flatten() {
             let _ = self.add_element_served(name, level.clone(), None, service, riser);
         }
         // and one from each end that is over or under a connector of an appliance

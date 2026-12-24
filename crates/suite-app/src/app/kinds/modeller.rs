@@ -1784,13 +1784,16 @@ pub struct Placement {
     /// The wall or the run of a service placed last while chaining: the next one on a face or on
     /// its side meets it where their axes cross.
     pub last_wall: Option<ElementId>,
+    /// How far the runs of the chain lie over the height of the strip (metres): what an eccentric
+    /// reducer took them up or down, so that the next run goes on where the last one is.
+    pub flush: f64,
     /// What the Frame button starts: the Door or the Window tool, whichever was used last.
     pub frame: ModelTool,
 }
 
 impl Default for Placement {
     fn default() -> Self {
-        Self { studio: None, settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
+        Self { studio: None, settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, flush: 0.0, frame: ModelTool::Window }
     }
 }
 

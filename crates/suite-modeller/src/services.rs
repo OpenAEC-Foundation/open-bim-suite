@@ -235,6 +235,52 @@ pub impl App {
             .collect()
     }
 
+    /// Where the type of a run asks for an eccentric reducer: takes a level run of another size
+    /// that goes on in line from the end of a run up or down, so that the top of the two is one
+    /// line, and of a drain the bottom. The runs drawn on from it stay at that height. Whether it
+    /// meets a run of another size so.
+    fn keep_side_flush(&mut self, tool: ModelTool, shape: &mut Shape) -> bool {
+        use bim_core::Service;
+        let going_on = self.modeller.placement.last_wall.is_some();
+        let before = if going_on { self.modeller.placement.flush } else { 0.0 };
+        self.modeller.placement.flush = 0.0;
+        let Shape::Linear(run) = shape else { return false };
+        let level = |l: &bim_core::LinearDef| (l.end.z - l.start.z).abs() < 1e-6 && (l.end - l.start).length() > ON;
+        let eccentric = self.modeller.placement.of(tool).kind.as_deref().and_then(|id| self.library.service_type(id))
+            .is_some_and(|t| t.fittings.transition == bim_library::service::TransitionStyle::Eccentric);
+        let Some(kind) = tool.linear_kind().filter(|k| k.is_service() && eccentric && level(run)) else { return false };
+        let mut by = before;
+        let service = self.run_service(tool, run.start, run.end);
+        let drain = matches!(service, Some(Service::Waste | Service::RainWater));
+        // how far a run reaches over its line, or under it
+        let reach = |l: &bim_core::LinearDef| -> Option<f64> {
+            let (axes, _) = bim_core::element::linear_axes(l).ok()?;
+            let way = if drain { -glam::DVec3::Z } else { glam::DVec3::Z };
+            Some(l.profile.profile().ok()?.support(glam::DVec2::new(way.dot(axes.x), way.dot(axes.y))))
+        };
+        let along = (run.end - run.start).normalize_or_zero();
+        let mine = reach(run);
+        let model = &self.modeller.model;
+        let shift = model.iter().filter(|e| e.linear_kind() == Some(kind) && e.service == service).find_map(|e| {
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { return None };
+            if !level(&l) || l.profile == run.profile || (l.end - l.start).normalize_or_zero().cross(along).length() > 1e-6 {
+                return None;
+            }
+            // one of its ends is where that run ends, and it goes on from there
+            let raised = run.start + glam::DVec3::Z * by;
+            let ended = run.end + glam::DVec3::Z * by;
+            let meets = [(l.start, l.end), (l.end, l.start)].into_iter().any(|(end, far)| {
+                (raised.distance(end) < ON && (end - far).dot(along) > 0.0) || (ended.distance(end) < ON && (far - end).dot(along) > 0.0)
+            });
+            meets.then_some((reach(&l)? - mine?) * if drain { -1.0 } else { 1.0 })
+        });
+        by += shift.unwrap_or(0.0);
+        run.start.z += by;
+        run.end.z += by;
+        self.modeller.placement.flush = by;
+        shift.is_some()
+    }
+
     /// The risers a run just drawn needs to the connectors its ends are over or under: a
     /// vertical run of its profile from each such end to the connector. Taken before the run is
     /// added, so the connectors are still open.
