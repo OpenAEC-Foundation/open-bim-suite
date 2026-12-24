@@ -412,6 +412,9 @@ impl App {
     /// The project was written to `path`: when that keeps the modelled project (its IFCX file or
     /// a project file), it is saved as it is now.
     pub fn saved_to(&mut self, path: &std::path::Path) {
+        for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
+            entry.file_is_read();
+        }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
             self.modeller.saved = Some(self.modelled_step());

@@ -3783,6 +3783,7 @@
     "Place a distribution board first to put this on a circuit.": "Coloque primero un cuadro eléctrico para asignar esto a un circuito.",
     "Ask of all {kind}": "Pedir a todos los {kind}",
     "Asked by the project": "Pedido por el proyecto",
-    "Cables (number x mm)": "Cables (número x mm)"
+    "Cables (number x mm)": "Cables (número x mm)",
+    "Newer version on disk": "Versión más reciente en el disco"
   }
 }

@@ -43,6 +43,10 @@ pub enum Message {
     /// A new revision of the picked model's file to load in its place.
     ReplaceModelDialog,
     ReplacePicked(Option<loaders::Source>),
+    /// The window has the user again: were the files of the open models written since?
+    LookAtFiles,
+    /// Reads the file of a model again, as it is now.
+    RereadModel(usize),
     /// Open or close a folder of views in the explorer (by its path).
     ToggleFolder(String),
     /// Order the views of the files in the explorer: see [`App::view_order`].

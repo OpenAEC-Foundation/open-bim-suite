@@ -621,6 +621,15 @@ pub impl App {
                 self.side_tab = SideTab::Properties;
                 return self.load_map();
             }
+            Message::LookAtFiles => self.models.iter_mut().for_each(ModelEntry::look_at_file),
+            Message::RereadModel(i) => {
+                if matches!(self.status, Status::Loading { .. }) {
+                    return Task::none();
+                }
+                let Some(path) = self.models.get(i).map(|entry| entry.model.path.clone()) else { return Task::none() };
+                self.replacing = Some(i);
+                return self.open(loaders::Source::File(path), true);
+            }
             Message::ModelVisible(i, shown) => {
                 if let Some(entry) = self.models.get_mut(i) {
                     entry.visible = shown;
@@ -1842,6 +1851,7 @@ pub impl App {
         };
         let events = event::listen_with(|event, status, _window| match event {
             iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
+            iced::Event::Window(window::Event::Focused) => Some(Message::LookAtFiles),
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Modifiers(m)),
             iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed(true)),
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(Message::Pressed(false)),

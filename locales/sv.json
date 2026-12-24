@@ -3783,6 +3783,7 @@
     "Place a distribution board first to put this on a circuit.": "Placera först en elcentral för att lägga detta på en grupp.",
     "Ask of all {kind}": "Begär av alla {kind}",
     "Asked by the project": "Begärt av projektet",
-    "Cables (number x mm)": "Kablar (antal x mm)"
+    "Cables (number x mm)": "Kablar (antal x mm)",
+    "Newer version on disk": "Nyare version på disken"
   }
 }

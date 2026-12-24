@@ -3783,6 +3783,7 @@
     "Place a distribution board first to put this on a circuit.": "Najpierw umieść rozdzielnicę, aby przypisać to do obwodu.",
     "Ask of all {kind}": "Wymagaj od wszystkich: {kind}",
     "Asked by the project": "Wymagane przez projekt",
-    "Cables (number x mm)": "Kable (liczba x mm)"
+    "Cables (number x mm)": "Kable (liczba x mm)",
+    "Newer version on disk": "Nowsza wersja na dysku"
   }
 }

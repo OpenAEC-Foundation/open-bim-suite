@@ -76,6 +76,12 @@ pub impl App {
                 .style(move |_, status| if picked { p.ribbon_button(true, status) } else { p.row_button(status) })
                 .on_press(Message::PickModel(i));
             body = body.push(row![eye, name].spacing(2).align_y(Center));
+            // its file was written since: read it again
+            if self.newer_file(i) {
+                let said = text(l.text("Nieuwere versie op schijf", "Newer version on disk")).size(11).color(p.accent).width(Fill);
+                let read = button(text(l.text("Bijwerken", "Update")).size(11)).padding([2, 8]).style(move |_, status| p.ribbon_button(false, status)).on_press(Message::RereadModel(i));
+                body = body.push(row![said, read].spacing(6).align_y(Center).padding(Padding { top: 0.0, right: 4.0, bottom: 2.0, left: 46.0 }));
+            }
             if !open {
                 continue;
             }

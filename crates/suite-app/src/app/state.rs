@@ -10,13 +10,36 @@ pub struct ModelEntry {
     /// The discipline and the party that made it (typed; kept in the project).
     pub discipline: String,
     pub party: String,
+    /// When its file was written last as it was read (none where there is no file), and whether
+    /// it was written again since.
+    pub written: Option<std::time::SystemTime>,
+    pub newer: bool,
+}
+
+/// When the file at `path` was written last.
+fn written(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl ModelEntry {
     pub fn new(model: Arc<Model>, first_layer: usize) -> Self {
         let layers = first_layer..first_layer + model.layers.len();
         let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
-        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
+        let written = written(&model.path);
+        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new(), written, newer: false }
+    }
+
+    /// Looks whether its file was written again since it was read. (One that is away for a
+    /// moment, as while another program writes it, says nothing.)
+    pub fn look_at_file(&mut self) {
+        if let (Some(then), Some(now)) = (self.written, written(&self.model.path)) {
+            self.newer = then != now;
+        }
+    }
+
+    /// Its file as it is now is what is open: this program wrote it.
+    pub fn file_is_read(&mut self) {
+        (self.written, self.newer) = (written(&self.model.path), false);
     }
 }
 

@@ -385,6 +385,39 @@ fn named_square(name: &str, id: u64, x: f32) -> Arc<Model> {
 }
 
 #[test]
+fn a_file_written_again_can_be_read_again_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("structure.obj");
+    let square = |x: f32| format!("v {x} 0 0\nv {} 0 0\nv {x} 1 0\nf 1 2 3\n", x + 1.0);
+    std::fs::write(&path, square(0.0)).unwrap();
+    let mut app = App::default();
+    app.set_model(named_square("architect", 7, 0.0));
+    app.add_model(Arc::new(loaders::load(&path).unwrap()));
+    app.models[1].placed.moved = glam::DVec3::new(5.0, 0.0, 0.0);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(0) && !app.newer_file(1));
+    // another program writes it
+    std::fs::write(&path, square(3.0)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    let _ = app.update(Message::LookAtFiles);
+    assert!(app.newer_file(1) && !app.newer_file(0));
+    let mut ui = test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    assert!(ui.find("Newer version on disk").is_ok());
+    drop(ui);
+    let _ = app.update(Message::RereadModel(1));
+    assert_eq!(app.replacing, Some(1));
+    let _ = app.update(Message::Loaded(loaders::load(&path).map(Arc::new)));
+    assert_eq!((app.models.len(), app.models[1].placed.moved.x), (2, 5.0), "in its place, moved as it was");
+    assert!(!app.newer_file(1));
+    // what this program writes itself is not news
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later + std::time::Duration::from_secs(5)).unwrap();
+    app.saved_to(&path);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(1));
+}
+
+#[test]
 fn a_hidden_or_detached_distant_model_does_not_change_the_fit() {
     use serde_json::json;
     let mut app = App::default();

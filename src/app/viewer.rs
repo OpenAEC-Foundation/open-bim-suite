@@ -33,7 +33,7 @@ pub impl Message {
         use Message::*;
         matches!(self,
             OpenDialog | OpenFolderDialog | AddDialog | Open(_) | Dropped(_) | Picked(_) | AddPicked(_) | AddSeveral(_) | Loaded(_) |
-            ModelVisible(..) | PickModel(_) | ToggleFolder(_) | ViewOrder(_) | ProjectView(_) | Origin(crate::app::origin::Message::Map(..)) |
+            ModelVisible(..) | PickModel(_) | LookAtFiles | RereadModel(_) | ToggleFolder(_) | ViewOrder(_) | ProjectView(_) | Origin(crate::app::origin::Message::Map(..)) |
             BuildFilmDialog | BuildFilmPicked(_) | BuildFilmDone(_) | RenderDialog | RenderPicked(_) | Saved(_) |
             Mode(_) | ToggleGrid | ToggleFlipUp | Theme(_) | Tab(_) | Preset(_) | Ortho(_) | Fit | NavigateSheet { .. } |
             ToggleLayersPanel | TogglePropertiesPanel | Layer(..) | AllLayers(_) | ToggleLayerGroup(_) | LayerGroup(..) |

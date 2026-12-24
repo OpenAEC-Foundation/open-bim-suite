@@ -453,6 +453,12 @@ impl App {
         }
     }
 
+    /// Whether the file of model `i` was written since it was read and can be read again: not
+    /// the project that is worked in, whose own changes would be lost.
+    pub fn newer_file(&self, i: usize) -> bool {
+        self.models.get(i).is_some_and(|entry| entry.newer && self.modeller.shown != Some(entry.model.id)) && (self.models.len() > 1 || !self.unsaved())
+    }
+
     /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
     /// turned as the one it replaces.
     pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
