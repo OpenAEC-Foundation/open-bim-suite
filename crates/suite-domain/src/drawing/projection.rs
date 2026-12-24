@@ -15,7 +15,9 @@ pub type Cut = projection::Cut<crate::raster::PlacedImage>;
 
 /// What a drawing takes of the model.
 pub fn scene(model: &Model) -> Scene<'_> {
-    let layer = |l: &'_ crate::model::Layer| -> Layer<'_> { Layer { positions: &l.positions, indices: &l.indices, elements: &l.elements, points: l.points, ground: l.name.contains("Topograph") } };
+    fn layer(l: &crate::model::Layer) -> Layer<'_> {
+        Layer { positions: &l.positions, indices: &l.indices, elements: &l.elements, points: l.points, ground: l.name.contains("Topograph") }
+    }
     Scene {
         layers: model.layers.iter().map(layer).collect(),
         parts: &model.project.parts,

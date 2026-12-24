@@ -718,8 +718,8 @@ mod tests {
     fn a_shape_that_changed_takes_the_place_of_the_one_in_the_file() {
         let opened = open(FOREIGN);
         let mut model = (*opened.model).clone();
-        for layer in &mut model.layers {
-            for p in layer.positions.chunks_exact_mut(3) {
+        for k in 0..model.layers.len() {
+            for p in model.layers[k].positions.chunks_exact_mut(3) {
                 p[1] += 1.0;
             }
         }
