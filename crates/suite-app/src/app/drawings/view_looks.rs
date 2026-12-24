@@ -92,6 +92,23 @@ fn switch(p: Palette, label: String, on: bool, message: impl Fn(String) -> Messa
     button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message(next)).into()
 }
 
+/// A list of how much a cut shows of an element, with what is said now; the first: `as_is`.
+fn detail_row(p: Palette, l: Language, as_is: &'static str, now: &str, message: impl Fn(String) -> Message + 'static) -> Element<'static, Message> {
+    let all = [
+        ("", as_is),
+        ("outline", l.text("Omtrek (LOD 200)", "Outline (LOD 200)")),
+        ("coarse", l.text("Eén arcering", "One hatch")),
+        ("layers", l.text("Lagen (LOD 350)", "Layers (LOD 350)")),
+    ]
+    .map(|(key, label)| Choice { key: key.into(), label: label.to_string() })
+    .to_vec();
+    // (all of it is drawn as its layers are)
+    let now = all.iter().find(|c| c.key == if now == "full" { "layers" } else { now }).cloned();
+    let label = l.text("Detailniveau", "Level of detail");
+    let pick = openaec_ui::design::a11y::menu::pick_list(all, now, move |c: Choice| message(c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+    pick_row(p, label, pick.into())
+}
+
 /// A label with a field to type in.
 fn typed_row(p: Palette, label: &str, shown: &str, message: impl Fn(String) -> Message + 'static) -> Element<'static, Message> {
     row![
@@ -159,6 +176,10 @@ impl App {
             .push(typed(l.text("Aanzichtlijn (mm)", "Line beyond (mm)"), Field::Beyond))
             .push(typed(l.text("Streepjes aanzicht (mm)", "Dashes beyond (mm)"), Field::BeyondDashes))
             .push(typed(l.text("Vulling doorsnede (kleur)", "Fill of the cut (colour)"), Field::Solid));
+        if !isometric {
+            let of = key.clone();
+            rows = rows.push(detail_row(p, l, l.text("Zoals de tekensjabloon", "As the drawing template"), &self.look_shown(path, &Field::Detail), move |t| Message::ViewLook(of.clone(), Field::Detail, t)));
+        }
         let mut flags = vec![
             flag(l.text("Arcering", "Hatch").to_string(), Field::Hatched),
             flag(l.text("Eén geheel", "One piece").to_string(), Field::OnePiece),
@@ -243,6 +264,8 @@ impl App {
             let (key, shown) = (key.clone(), self.look_shown(path, &field));
             rows = rows.push(typed_row(p, label, &shown, move |t| Message::ViewLook(key.clone(), field.clone(), t)));
         }
+        let (of, field) = (key.clone(), Field::Class(class.clone(), ClassPart::Detail));
+        rows = rows.push(detail_row(p, l, l.text("Zoals de weergave", "As the view"), &self.look_shown(path, &field), move |t| Message::ViewLook(of.clone(), field.clone(), t)));
         for (label, part) in [(l.text("Arcering", "Hatch"), ClassPart::Hatched), (l.text("Grijs", "Faint"), ClassPart::Faint)] {
             let field = Field::Class(class.clone(), part);
             let said = [("", l.text("Zoals de weergave", "As the view")), ("on", l.text("Aan", "On")), ("off", l.text("Uit", "Off"))].map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).to_vec();

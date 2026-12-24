@@ -13,6 +13,8 @@ pub enum Field {
     Cut,
     Beyond,
     BeyondDashes,
+    /// How much of an element a cut through it shows; empty: as its template says.
+    Detail,
     /// The one colour what is cut is filled with, instead of its hatch.
     Solid,
     Hatched,
@@ -57,6 +59,21 @@ pub enum ClassPart {
     /// Said `on` or `off`; empty: as the view does.
     Hatched,
     Faint,
+    /// How much a cut through them shows.
+    Detail,
+}
+
+/// How much of an element a view with presentation `shown` says it shows itself.
+pub fn detail(shown: &Value) -> Option<bim_library::template::Detail> {
+    serde_json::from_value(shown["drawingStyle"]["detail"].clone()).ok()
+}
+
+/// A level of detail as it is typed or picked: its word, or nothing at all.
+fn detail_typed(text: &str) -> Option<Value> {
+    if text.is_empty() {
+        return Some(Value::Null);
+    }
+    serde_json::from_value::<bim_library::template::Detail>(text.into()).ok().map(|_| text.into())
 }
 
 impl ClassPart {
@@ -67,6 +84,7 @@ impl ClassPart {
             ClassPart::Colour => "colour",
             ClassPart::Hatched => "hatched",
             ClassPart::Faint => "faint",
+            ClassPart::Detail => "detail",
         }
     }
 }
@@ -83,13 +101,14 @@ pub struct ClassLook {
     pub colour: Option<[u8; 3]>,
     pub hatched: Option<bool>,
     pub faint: Option<bool>,
+    pub detail: Option<bim_library::template::Detail>,
 }
 
 impl ClassLook {
     /// Those of a view with presentation `shown`, by class.
     pub fn all(shown: &Value) -> std::collections::BTreeMap<String, ClassLook> {
         let width = |v: &Value| v.as_f64().filter(|mm| (0.01..=5.0).contains(mm)).map(|mm| mm as f32);
-        let read = |v: &Value| ClassLook { cut: width(&v["cut_mm"]), beyond: width(&v["beyond_mm"]), colour: serde_json::from_value(v["colour"].clone()).ok(), hatched: v["hatched"].as_bool(), faint: v["faint"].as_bool() };
+        let read = |v: &Value| ClassLook { cut: width(&v["cut_mm"]), beyond: width(&v["beyond_mm"]), colour: serde_json::from_value(v["colour"].clone()).ok(), hatched: v["hatched"].as_bool(), faint: v["faint"].as_bool(), detail: serde_json::from_value(v["detail"].clone()).ok() };
         shown[CLASSES].as_object().into_iter().flatten().map(|(class, v)| (class.clone(), read(v))).filter(|(_, look)| *look != ClassLook::default()).collect()
     }
 
@@ -102,6 +121,7 @@ impl ClassLook {
         look.seen_line.width = self.beyond.or(look.seen_line.width);
         look.no_pattern = self.hatched.map_or(look.no_pattern, |on| !on);
         look.halftone = self.faint.unwrap_or(look.halftone);
+        look.whole = self.detail.map(Into::into).or(look.whole);
     }
 }
 
@@ -137,6 +157,7 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::Cut => plain(&style["cut_mm"]),
         Field::Beyond => plain(&style["beyond_mm"]),
         Field::BeyondDashes => style["beyond_dashes"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|v| v.to_string()).collect::<Vec<_>>().join(" "),
+        Field::Detail => style["detail"].as_str().unwrap_or("").to_string(),
         Field::Solid => hex(&style["solid"]),
         Field::Hatched => flag(style["hatched"] != false),
         Field::OnePiece => flag(style["one_piece"] == true),
@@ -163,6 +184,7 @@ pub fn typed(shown: &Value, field: &Field) -> String {
             match part {
                 ClassPart::Cut | ClassPart::Beyond => plain(v),
                 ClassPart::Colour => hex(v),
+                ClassPart::Detail => v.as_str().unwrap_or("").to_string(),
                 ClassPart::Hatched | ClassPart::Faint => v.as_bool().map_or("", |on| if on { "on" } else { "off" }).to_string(),
             }
         }
@@ -186,6 +208,7 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
             let dashes: Vec<f64> = text.split_whitespace().map(|t| number(t).filter(|v| (0.01..=100.0).contains(v))).collect::<Option<_>>()?;
             (&["drawingStyle", "beyond_dashes"], if dashes.is_empty() { Value::Null } else { dashes.into() })
         }
+        Field::Detail => (&["drawingStyle", "detail"], detail_typed(text)?),
         Field::Solid => (&["drawingStyle", "solid"], colour()?),
         Field::Hatched => (&["drawingStyle", "hatched"], on.into()),
         Field::OnePiece => (&["drawingStyle", "one_piece"], on.into()),
@@ -240,6 +263,7 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
             let v = match part {
                 ClassPart::Cut | ClassPart::Beyond => width()?,
                 ClassPart::Colour => colour()?,
+                ClassPart::Detail => detail_typed(text)?,
                 ClassPart::Hatched | ClassPart::Faint => match text {
                     "" => Value::Null,
                     "on" => true.into(),
@@ -301,7 +325,7 @@ mod tests {
     #[test]
     fn a_field_of_a_view_s_look_is_set_and_read_back() {
         let mut shown = Value::Null;
-        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
+        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::Detail, "coarse"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
             shown = retyped(&shown, &field, text, &[]).unwrap_or_else(|| panic!("{field:?}"));
             assert_eq!(typed(&shown, &field), text, "{field:?}");
         }
@@ -312,7 +336,7 @@ mod tests {
         let shown = retyped(&shown, &Field::Caption, "", &[]).unwrap();
         assert!(shown.get("caption").is_none() && shown.get("sheet_caption").is_none());
         // what says nothing is not taken
-        for (field, text) in [(Field::Cut, "wide"), (Field::Cut, "9"), (Field::Solid, "grey"), (Field::Heads, "left"), (Field::CaptionSize, "4")] {
+        for (field, text) in [(Field::Cut, "wide"), (Field::Cut, "9"), (Field::Solid, "grey"), (Field::Detail, "much"), (Field::Heads, "left"), (Field::CaptionSize, "4")] {
             assert_eq!(retyped(&shown, &field, text, &[]), None, "{field:?}");
         }
     }
@@ -321,7 +345,7 @@ mod tests {
     fn a_class_is_given_a_look_of_its_own_and_loses_it_when_nothing_is_said() {
         let wall = |part| Field::Class("IfcWall".into(), part);
         let mut shown = json!({"grids": false});
-        for (part, text) in [(ClassPart::Cut, "0.7"), (ClassPart::Beyond, "0.13"), (ClassPart::Colour, "#ff0000"), (ClassPart::Hatched, "off"), (ClassPart::Faint, "on")] {
+        for (part, text) in [(ClassPart::Cut, "0.7"), (ClassPart::Beyond, "0.13"), (ClassPart::Colour, "#ff0000"), (ClassPart::Hatched, "off"), (ClassPart::Faint, "on"), (ClassPart::Detail, "outline")] {
             shown = retyped(&shown, &wall(part), text, &[]).unwrap_or_else(|| panic!("{part:?}"));
             assert_eq!(typed(&shown, &wall(part)), text, "{part:?}");
         }
@@ -329,13 +353,13 @@ mod tests {
         let looks = ClassLook::all(&shown);
         assert_eq!(looks.len(), 1);
         let look = looks["IfcWall"];
-        assert_eq!(look, ClassLook { cut: Some(0.7), beyond: Some(0.13), colour: Some([255, 0, 0]), hatched: Some(false), faint: Some(true) });
+        assert_eq!(look, ClassLook { cut: Some(0.7), beyond: Some(0.13), colour: Some([255, 0, 0]), hatched: Some(false), faint: Some(true), detail: Some(bim_library::template::Detail::Outline) });
         // it stands over what a template or a filter says, and leaves the rest
         let mut drawn = crate::drawing::hatching::Look { halftone: true, transparency: 30, ..Default::default() };
         ClassLook { faint: Some(false), cut: Some(0.7), ..ClassLook::default() }.put(&mut drawn);
         assert_eq!((drawn.halftone, drawn.cut_line.width, drawn.cut_line.color, drawn.transparency), (false, Some(0.7), None, 30));
         // emptied, nothing of it is kept
-        for part in [ClassPart::Cut, ClassPart::Beyond, ClassPart::Colour, ClassPart::Hatched, ClassPart::Faint] {
+        for part in [ClassPart::Cut, ClassPart::Beyond, ClassPart::Colour, ClassPart::Hatched, ClassPart::Faint, ClassPart::Detail] {
             shown = retyped(&shown, &wall(part), "", &[]).unwrap();
         }
         assert_eq!(shown, json!({"grids": false}));

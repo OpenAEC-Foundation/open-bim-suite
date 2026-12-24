@@ -1092,6 +1092,29 @@ fn a_view_is_given_a_look_of_its_own_a_step_at_a_time() {
 }
 
 #[test]
+fn a_view_shows_as_much_of_an_element_as_it_says_over_its_template() {
+    use crate::drawing::view_look::{ClassPart, Field};
+    use crate::hatching::Whole;
+    use bim_library::template::Detail;
+    let (mut app, plan, _) = drawn_plan();
+    let shows = |app: &App| {
+        let job = app.cut_job(&plan).unwrap();
+        let of: std::collections::BTreeSet<_> = job.looks.iter().flat_map(|l| l.values()).filter_map(|l| l.whole.map(|w| format!("{w:?}"))).collect();
+        (job.whole, of.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(shows(&app), (Whole::Parts, vec![]));
+    assert!(app.set_view_template(&plan, Some("floor-plan-vo-200")));
+    assert_eq!((app.view_detail(&plan), shows(&app).0), (Some(Detail::Outline), Whole::Plain));
+    let say = |app: &mut App, field: Field, text: &str| { let _ = app.update(Message::ViewLook(plan.clone(), field, text.into())); };
+    say(&mut app, Field::Detail, "layers");
+    say(&mut app, Field::Class("IfcWall".into(), ClassPart::Detail), "outline");
+    assert_eq!((app.template_detail(&plan), shows(&app)), (Some(Detail::Outline), (Whole::Parts, vec!["Plain".to_string()])));
+    let _ = app.look_rows(&plan, app.theme.palette(), English);
+    let _ = app.update(Message::Undo);
+    assert_eq!(shows(&app), (Whole::Parts, vec![]), "the walls as the view again");
+}
+
+#[test]
 fn a_view_draws_the_elements_of_one_class_its_own_way() {
     use crate::drawing::view_look::{ClassPart, Field};
     let (mut app, plan, _) = drawn_plan();

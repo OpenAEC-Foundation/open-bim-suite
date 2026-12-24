@@ -398,6 +398,7 @@ fn look_of(doc: &rvt_read::Document, view: &ObjectView, over: &NestedObject, fil
         no_behind: flag("m_bCutBackgroundFillPatternVisible") == Some(false),
         surface,
         transparency,
+        whole: None,
     }
 }
 

@@ -453,9 +453,8 @@ impl App {
         let dots = style["dots"] == true;
         let one_piece = style["one_piece"] == true;
         // (what the view fills or joins itself stands over the detail its template asks)
-        let detail = self.template_detail(path).filter(|_| style["solid"].is_null() && style["one_piece"].is_null());
-        let outline = detail == Some(bim_library::template::Detail::Outline);
-        let coarse = detail == Some(bim_library::template::Detail::Coarse);
+        let detail = self.view_detail(path).filter(|_| style["solid"].is_null() && style["one_piece"].is_null());
+        let whole = detail.map_or(crate::hatching::Whole::Parts, Into::into);
         // (every layer with bars switched off in the view: no signs of them)
         let off = style["bars"] == false || (switched(false).next().is_some() && switched(true).next().is_none());
         let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
@@ -474,7 +473,7 @@ impl App {
             CutKind::Plan { .. } => Default::default(),
         };
         let joints = self.document.view_presentation(path)["floor_names"] != "span";
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, solid, dots, one_piece, outline, coarse, looks, signs, bars })
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

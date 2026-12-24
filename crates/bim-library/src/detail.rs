@@ -20,8 +20,8 @@
 //! A library says the level its drawings show at ([`crate::Library::detail`]): at 200 what is cut
 //! through one of its materials is an outline alone, without a hatch.
 //!
-//! Not yet: a view or a phase does not choose a level of its own; objects are the same at every
-//! level; views per level drawn by hand.
+//! Not yet: a phase does not choose a level of its own; objects are the same at every level;
+//! views per level drawn by hand.
 
 use crate::buildup::BuildUp;
 use crate::lod::Lod;

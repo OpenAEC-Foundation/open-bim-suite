@@ -22,8 +22,34 @@ pub fn hatch(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64
 /// [`hatch`], with the looks a view gives its elements otherwise (`looks`, by element: the
 /// filters of a Revit view) over what they are made of.
 pub fn hatch_with(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>) {
-    hatch_as(cut, model, standard, scale, looks, false);
+    hatch_as(cut, model, standard, scale, looks, Whole::Parts);
 }
+
+/// How much of an element a cut through it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Whole {
+    /// Its outline, filled in one tone.
+    Plain,
+    /// One hatch, that of its main material, without the lines between its layers.
+    Main,
+    /// Its layers, each in the hatch of its material.
+    #[default]
+    Parts,
+}
+
+impl From<bim_library::template::Detail> for Whole {
+    fn from(detail: bim_library::template::Detail) -> Self {
+        use bim_library::template::Detail;
+        match detail {
+            Detail::Outline => Whole::Plain,
+            Detail::Coarse => Whole::Main,
+            Detail::Layers | Detail::Full => Whole::Parts,
+        }
+    }
+}
+
+/// The tone of what is cut where no more than its outline is shown.
+const OUTLINE_TONE: [u8; 3] = [208, 208, 208];
 
 /// The face each cut face of an element of several parts is hatched as: the one of its largest
 /// part, that reads as its main material. (Position in the cut's fills, for each of them.)
@@ -46,14 +72,20 @@ fn main_parts(cut: &Cut) -> Vec<usize> {
     cut.fills.iter().enumerate().map(|(k, fill)| fill.element.and_then(|e| main.get(&(fill.layer, e)).copied()).unwrap_or(k)).collect()
 }
 
-/// [`hatch_with`]; `coarse`: an element of several materials has one hatch, that of its main one,
-/// without the lines between its layers.
-pub fn hatch_as(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>, coarse: bool) {
+/// [`hatch_with`]; `whole`: how much it shows of an element whose own look says nothing of that.
+pub fn hatch_as(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>, whole: Whole) {
     let mut patterns = Vec::with_capacity(cut.fills.len());
-    let as_main: Option<Vec<Pattern>> = coarse.then(|| main_parts(cut).into_iter().map(|k| fill_pattern(model, &cut.fills[k], standard)).collect());
-    for (k, fill) in cut.fills.iter_mut().enumerate() {
-        let pattern = as_main.as_ref().map_or_else(|| fill_pattern(model, fill, standard), |all| all[k].clone()).at(scale);
-        let pattern = match fill.element.and_then(|e| looks?.get(&e)) {
+    let look_of = |fill: &Fill| fill.element.and_then(|e| looks?.get(&e));
+    let shows = |fill: &Fill| look_of(fill).and_then(|look| look.whole).unwrap_or(whole);
+    let main = if cut.fills.iter().any(|fill| shows(fill) == Whole::Main) { main_parts(cut) } else { Vec::new() };
+    let made: Vec<Pattern> = cut.fills.iter().enumerate().map(|(k, fill)| match shows(fill) {
+        Whole::Plain => Pattern { fill: Some(OUTLINE_TONE), line: OUTLINE_TONE, ..Pattern::default() },
+        Whole::Main => fill_pattern(model, &cut.fills[main[k]], standard),
+        Whole::Parts => fill_pattern(model, fill, standard),
+    }).collect();
+    for (fill, pattern) in cut.fills.iter_mut().zip(made) {
+        let pattern = pattern.at(scale);
+        let pattern = match look_of(fill) {
             Some(look) => look.apply(pattern),
             None => pattern,
         };
@@ -355,6 +387,8 @@ pub struct Look {
     pub surface: Option<[u8; 3]>,
     /// How transparent its surfaces are, in percent (0: as its material).
     pub transparency: u8,
+    /// How much of it a cut shows; none: as the drawing does.
+    pub whole: Option<Whole>,
 }
 
 impl Look {
@@ -377,6 +411,7 @@ impl Look {
             pens: [self.pens[0].or(under.pens[0]), self.pens[1].or(under.pens[1])],
             surface: self.surface.or(under.surface),
             transparency: if self.transparency > 0 { self.transparency } else { under.transparency },
+            whole: self.whole.or(under.whole),
         }
     }
 
@@ -667,6 +702,29 @@ mod tests {
         let other = Fill { element: Some(8), part: None, ..square(1.0, 0.1, 0) };
         let cut = Cut { fills: vec![square(0.0, 0.1, 0), square(0.1, 0.214, 1), square(0.314, 0.012, 2), other], ..Cut::default() };
         assert_eq!(main_parts(&cut), [1, 1, 1, 3]);
+    }
+
+    #[test]
+    fn an_element_shows_as_much_as_its_own_look_says_whatever_the_drawing_does() {
+        let mut model = model(vec![box_layer("Walls")]);
+        let material = |name: &str, kind| PartMaterial { name: name.into(), kind, pattern: None, face: None };
+        model.project.part_materials = vec![material("Brick", HatchKind::Brick), material("Insulation", HatchKind::Insulation), material("Concrete", HatchKind::Concrete)];
+        let square = |x: f32, wide: f32, part: u32, element: u64| Fill { layer: 0, element: Some(element), part: Some(part), loops: vec![vec![[x, 0.0], [x + wide, 0.0], [x + wide, 4.0], [x, 4.0]]], ..Fill::default() };
+        // two walls of three layers, apart
+        let fills: Vec<Fill> = [(0.0, 7), (9.0, 8)].into_iter().flat_map(|(x, e)| [square(x, 0.1, 0, e), square(x + 0.1, 0.14, 1, e), square(x + 0.24, 0.2, 2, e)]).collect();
+        let drawn = |whole: Whole, own: Option<Whole>| {
+            let mut cut = Cut { fills: fills.clone(), ..Cut::default() };
+            let looks = std::collections::HashMap::from([(8, Look { whole: own, ..Look::default() })]);
+            hatch_as(&mut cut, &model, DrawingStandard::Nen47, 20.0, Some(&looks), whole);
+            // how many different faces each of the two has
+            [7, 8].map(|e| {
+                let mut faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(e)).map(|f| f.look).collect();
+                faces.dedup();
+                faces.len()
+            })
+        };
+        assert_eq!((drawn(Whole::Parts, None), drawn(Whole::Main, None), drawn(Whole::Plain, None)), ([3, 3], [1, 1], [1, 1]));
+        assert_eq!((drawn(Whole::Parts, Some(Whole::Plain)), drawn(Whole::Plain, Some(Whole::Parts)), drawn(Whole::Main, Some(Whole::Parts))), ([3, 1], [1, 3], [1, 3]));
     }
 
     #[test]

@@ -11,7 +11,7 @@
 //!   the template says it; the view's own line weights stand over the template's.
 //! - **How much**: a template of outlines alone draws what is cut in one tone, without a line
 //!   between what touches; one of one hatch gives an element of several materials that of its
-//!   main one. Whether dimensions and levels are written is said by the uppermost
+//!   main one; a rule says that of its own elements, and the view stands over both. Whether dimensions and levels are written is said by the uppermost
 //!   template for one kind of drawing; the view's own switches stand over it.
 //! - A template for one kind of drawing gives the view that kind and its scale when it is picked.
 //!
@@ -50,6 +50,11 @@ impl App {
     /// The level of detail the template of view `path` asks for; `None` where it says nothing.
     pub fn template_detail(&self, path: &str) -> Option<bim_library::template::Detail> {
         self.view_pile(path).iter().find_map(|t| t.otherwise.detail)
+    }
+
+    /// How much of an element view `path` shows: as it says itself, else as its template does.
+    pub fn view_detail(&self, path: &str) -> Option<bim_library::template::Detail> {
+        crate::drawing::view_look::detail(self.document.view_presentation(path)).or_else(|| self.template_detail(path))
     }
 
     /// Writes with view `path` whether its template has dimensions and levels.
@@ -104,11 +109,14 @@ impl App {
         let Some(model) = self.model.as_ref().filter(|_| !pile.is_empty()) else { return (looks, out) };
         let deep = pile.iter().flat_map(|t| &t.rules).any(|rule| by_more_than_class(&rule.filter));
         let hatched = self.view_rules_at(path, scale).hatched;
+        // (how much a rule shows of its elements, where the view does not say that itself)
+        let own = crate::drawing::view_look::detail(self.document.view_presentation(path)).is_some();
+        let as_view: crate::hatching::Whole = self.view_detail(path).map_or_else(Default::default, Into::into);
         let width = |key: &Option<String>| key.as_deref().and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32) as f32);
         let drawn = |described: &Described| {
             let look = layered_look(&pile, described);
             let ink = |pen: &Option<String>| Ink { color: look.colour, width: width(pen) };
-            let drawn = Drawn { halftone: look.faint, color: look.colour, no_pattern: hatched && look.hatched == Some(false), cut_line: ink(&look.cut), seen_line: ink(&look.beyond), ..Drawn::default() };
+            let drawn = Drawn { halftone: look.faint, color: look.colour, no_pattern: hatched && look.hatched == Some(false), cut_line: ink(&look.cut), seen_line: ink(&look.beyond), whole: look.detail.filter(|_| !own).map(Into::into).filter(|whole| *whole != as_view), ..Drawn::default() };
             (look.hidden, drawn)
         };
         for layer in &model.layers {
