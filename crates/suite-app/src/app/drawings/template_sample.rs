@@ -93,6 +93,7 @@ impl App {
                     layers: shows.clone(),
                     units: units(&|id| out.contains(&id)),
                     halftone: units(&|id| looks.get(&id).is_some_and(|look| look.halftone)),
+                    laid: Vec::new(),
                     index: Some(index.clone()),
                     kind,
                     axes: Vec::new(),
