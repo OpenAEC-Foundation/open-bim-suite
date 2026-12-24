@@ -389,6 +389,31 @@ mod tests {
     }
 
     #[test]
+    fn the_planes_of_a_hip_roof_mitred_along_ridge_and_hips_have_nothing_in_common() {
+        let p = DVec2::new;
+        let angle = 30f64.to_radians();
+        let planes = crate::element::roof_planes(&[p(0.0, 0.0), p(10.0, 0.0), p(10.0, 6.0), p(0.0, 6.0)], &[angle; 4]).unwrap();
+        let mut m = Model::new(TileGrid::default());
+        let ids: Vec<ElementId> = planes.into_iter().map(|(outline, slope)| add(&mut m, Shape::Planar(PlanarDef {
+            form: PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: crate::SlabRole::Roof, slope },
+            thickness: 0.25, openings: Vec::new(), build_up: None,
+        }))).collect();
+        let pairs: Vec<_> = (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).collect();
+        let overlap = |m: &Model| pairs.iter().map(|(a, b)| common(m, ids[*a], ids[*b])).sum::<f64>();
+        assert!(overlap(&m) > 0.1, "unjoined they run through each other");
+        for (a, b) in &pairs {
+            // (the two triangles do not meet)
+            let _ = join(&mut m, ConnectionKind::Mitre, ids[*a], ids[*b], None);
+        }
+        assert!(overlap(&m) < 1e-6, "{}", overlap(&m));
+        // each still has its whole upper face: the outline at 30 degrees
+        for id in &ids {
+            let faces = m.evaluate(*id).unwrap();
+            assert!(faces.iter().all(|part| part.solid.check().is_ok()));
+        }
+    }
+
+    #[test]
     fn the_default_line_join_puts_the_slab_or_the_thicker_one_first() {
         let mut m = Model::new(TileGrid::default());
         let w = add(&mut m, wall());

@@ -6258,9 +6258,12 @@ pub mod sketch {
         assert_eq!(made.iter().map(|r| r.0).collect::<Vec<_>>(), [9.0, 9.0, 21.0, 21.0], "{:?}", app.modeller.refusal);
         assert!(made.iter().all(|r| r.1.is_some_and(|s| (s.angle.to_degrees() - 30.0).abs() < 1e-9)));
         assert!(app.modeller.sketch.is_none() && app.modeller.tool.is_none());
+        // the ridge and the four hips are mitres, so that no plane runs through another
+        let mitres = |app: &App| app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre)).count();
+        assert_eq!(mitres(&app), 5);
         // one step takes the whole roof back
         let _ = app.update(Message::Undo);
-        assert!(roofs(&app).is_empty());
+        assert!(roofs(&app).is_empty() && mitres(&app) == 0);
         // the short sides without a slope (H on the picked line), the long ones at 45: a gable roof
         let _ = app.update(Message::RoofTool("Roof"));
         app.place_message(PlaceMessage::Field(PlaceField::Sill, "45".into()));

@@ -3888,6 +3888,14 @@
     "IFCX schema": "Schema IFCX",
     "Visibility and look": "Visibilità e aspetto",
     "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Mostra a destra ciò che questa vista mostra e come: per tipo di elemento le linee, il colore e il tratteggio.",
-    "about the axis": "attorno all’asse"
+    "about the axis": "attorno all’asse",
+    "This project already has a linked editor open.": "Questo progetto ha già questo editor aperto.",
+    "Switch back to the original Modeller project and try again.": "Torna al progetto originale nel Modeller e riprova.",
+    "Open the editable model first.": "Apri prima il modello modificabile.",
+    "Finish the current model edit first.": "Termina prima la modifica in corso.",
+    "Reselect the original element or place a new one.": "Riseleziona l'elemento originale o posizionane uno nuovo.",
+    "Design updated": "Progetto aggiornato",
+    "Pick a wall or a point to place the frame": "Scegli un muro o un punto per il telaio",
+    "Pick the foot and then the ascent direction": "Scegli il piede e poi la direzione di salita"
   }
 }

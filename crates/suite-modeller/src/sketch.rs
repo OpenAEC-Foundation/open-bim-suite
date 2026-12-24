@@ -859,6 +859,20 @@ pub fn spline_segments(points: &[DVec2], closed: bool) -> Vec<Segment> {
 /// thickness.
 const CORNER: f64 = 1.0;
 
+/// Whether two outlines, both the same way round, lie on either side of an edge they share.
+fn beside(one: &[DVec2], other: &[DVec2]) -> bool {
+    let edges = |ring: &[DVec2]| -> Vec<(DVec2, DVec2)> { (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).collect() };
+    let others = edges(other);
+    edges(one).into_iter().any(|(a, b)| {
+        let Some(way) = (b - a).try_normalize() else { return false };
+        others.iter().any(|(c, d)| {
+            let (s, t) = ((*c - a).dot(way), (*d - a).dot(way));
+            // (the shared edge runs the other way in the one beside it)
+            way.perp_dot(*c - a).abs() <= MEET && way.perp_dot(*d - a).abs() <= MEET && t < s && s.min(a.distance(b)) - t.max(0.0) > MEET
+        })
+    })
+}
+
 /// Whether `line` runs between `a` and `b`, either way.
 fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
     (line.a.distance(a) <= MEET && line.b.distance(b) <= MEET) || (line.a.distance(b) <= MEET && line.b.distance(a) <= MEET)
@@ -1925,6 +1939,7 @@ pub impl App {
                             }
                         }
                     }
+                    self.mitre_roof(&made);
                     self.leave_sketch();
                     if let Some(first) = made.first() {
                         self.select_modelled(*first);
@@ -2358,6 +2373,33 @@ pub impl App {
             .push(self.sketch_slope_row(p, l))
             .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
         Some(container(bar.wrap()).padding([0, 2]).into())
+    }
+
+    /// Joins the planes `made` of one roof along the ridges and hips they share: each pair by a
+    /// mitre, so that none runs through another. A pair the kernel cannot join stays as it is.
+    fn mitre_roof(&mut self, made: &[ElementId]) {
+        let grid = self.modeller.model.grid;
+        let ring = |id: &ElementId| match self.modeller.model.get(*id)?.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => Some((*id, outline)),
+            _ => None,
+        };
+        let planes: Vec<(ElementId, Vec<DVec2>)> = made.iter().filter_map(ring).collect();
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let mut joined = false;
+        for (k, (a, ring)) in planes.iter().enumerate() {
+            for (b, other) in &planes[k + 1..] {
+                if !beside(ring, other) {
+                    continue;
+                }
+                let n = self.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Connection(_))).count() + 1;
+                let level = self.modeller.model.get(*a).and_then(|e| e.level.clone());
+                let mitre = bim_core::ConnectionDef::new(bim_core::ConnectionKind::Mitre, *a, *b);
+                joined |= self.modeller.model.add(bim_core::Element::in_project(&grid, format!("{word} {n}"), level, Shape::Connection(mitre))).is_ok();
+            }
+        }
+        if joined {
+            self.show_modelled();
+        }
     }
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.

@@ -721,7 +721,7 @@ impl Studio {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!curtain || app.system_group() == bim_library::SystemGroup::CurtainWall);
             let action=if curtain {
                 go(Message::SystemTool(bim_library::SystemGroup::CurtainWall, tool.label(l)))
-            } else if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
+            } else if tool == crate::app::modeller::ModelTool::Stair && super::design_studio::present("stair") {
                 Msg::DesignStudio("stair")
             } else {go(Message::ModelTool(Some((tool, tool.label(l)))))};
             list.push(Command::new(tool.id(), tool.label(l),action).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
@@ -789,7 +789,7 @@ impl Studio {
             let quick=go(Message::ModelTool(Some((frame, frame.label(l)))));
             list.push(Command::new("studio.quick-frame",l.text("Eenvoudig kozijn","Basic frame"),quick.clone()).icon(small(frame.icon()),large(frame.icon())).enabled(loaded));
             list.push(
-                Command::new("model.frame", l.text("Kozijn", "Frame"), if cfg!(windows){Msg::DesignStudio("frame")}else{quick})
+                Command::new("model.frame", l.text("Kozijn", "Frame"), if super::design_studio::present("frame") { Msg::DesignStudio("frame") } else { quick })
                     .icon(small(frame.icon()), large(frame.icon()))
                     .mode(on)
                     .enabled(loaded),

@@ -3888,6 +3888,14 @@
     "IFCX schema": "IFCX şeması",
     "Visibility and look": "Görünürlük ve görünüm",
     "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Bu görünümün neyi nasıl gösterdiğini sağda gösterir: öğe türü başına çizgileri, rengi ve taraması.",
-    "about the axis": "eksen etrafında"
+    "about the axis": "eksen etrafında",
+    "This project already has a linked editor open.": "Bu projede bu düzenleyici zaten açık.",
+    "Switch back to the original Modeller project and try again.": "Modeller'daki asıl projeye dönün ve yeniden deneyin.",
+    "Open the editable model first.": "Önce düzenlenebilir modeli açın.",
+    "Finish the current model edit first.": "Önce süren düzenlemeyi bitirin.",
+    "Reselect the original element or place a new one.": "Asıl öğeyi yeniden seçin veya yeni bir tane yerleştirin.",
+    "Design updated": "Tasarım güncellendi",
+    "Pick a wall or a point to place the frame": "Çerçeveyi yerleştirmek için bir duvar veya nokta seçin",
+    "Pick the foot and then the ascent direction": "Önce alt noktayı, sonra çıkış yönünü seçin"
   }
 }

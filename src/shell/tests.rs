@@ -1131,10 +1131,10 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
     assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
     assert!(on_ribbon.contains(&"studio.quick-frame") && on_ribbon.contains(&"studio.quick-stair"));
-    if cfg!(windows) {
-        assert!(matches!(studio.command("model.frame").message, Msg::DesignStudio("frame")));
-        assert!(matches!(studio.command("model.stair").message, Msg::DesignStudio("stair")));
-    }
+    // with no linked editors beside the program, as in a test, the buttons take the Modeller's own
+    // tools: never a message that something is missing
+    assert!(matches!(studio.command("model.frame").message, Msg::App(Message::ModelTool(Some(_)))));
+    assert!(matches!(studio.command("model.stair").message, Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
     assert!(matches!(studio.command("studio.quick-stair").message,
         Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
     // Quick place starts the last opening tool and a second press stops it.

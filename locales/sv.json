@@ -3888,6 +3888,14 @@
     "IFCX schema": "IFCX-schema",
     "Visibility and look": "Synlighet och utseende",
     "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch.": "Visar till höger vad vyn visar och hur: per elementslag dess linjer, färg och skraffering.",
-    "about the axis": "kring axeln"
+    "about the axis": "kring axeln",
+    "This project already has a linked editor open.": "Projektet har redan den här redigeraren öppen.",
+    "Switch back to the original Modeller project and try again.": "Gå tillbaka till det ursprungliga projektet i Modeller och försök igen.",
+    "Open the editable model first.": "Öppna först den redigerbara modellen.",
+    "Finish the current model edit first.": "Avsluta först den pågående redigeringen.",
+    "Reselect the original element or place a new one.": "Välj det ursprungliga elementet igen eller placera ett nytt.",
+    "Design updated": "Utformningen uppdaterad",
+    "Pick a wall or a point to place the frame": "Välj en vägg eller en punkt för karmen",
+    "Pick the foot and then the ascent direction": "Välj foten och sedan gångriktningen"
   }
 }
