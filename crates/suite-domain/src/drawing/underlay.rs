@@ -107,6 +107,139 @@ fn extent(lines: &[Segment2]) -> Option<([f64; 2], [f64; 2])> {
     lo[0].is_finite().then_some((lo, hi))
 }
 
+/// A point of an entity in the drawing (its units), through the blocks it is in.
+fn at(t: &DMat4, x: f64, y: f64, z: f64) -> DVec3 {
+    t.transform_point3(DVec3::new(x, y, z))
+}
+
+/// The lines through `points` (in the entity's own plane), closed back to the first or not.
+fn polyline(t: &DMat4, points: &[[f64; 3]], closed: bool) -> Vec<[DVec3; 2]> {
+    let n = points.len();
+    let ends = if closed && n > 2 { n } else { n.saturating_sub(1) };
+    (0..ends)
+        .map(|k| {
+            let (a, b) = (points[k], points[(k + 1) % n]);
+            [at(t, a[0], a[1], a[2]), at(t, b[0], b[1], b[2])]
+        })
+        .collect()
+}
+
+/// The points of an arc round `c` of radius `r` from angle `from` turning `sweep`
+/// (radians, counter-clockwise when positive) at height `z`.
+fn arc_points(c: [f64; 2], r: f64, from: f64, sweep: f64, z: f64) -> Vec<[f64; 3]> {
+    let pieces = ((sweep.abs() / TAU) * CIRCLE).ceil().max(1.0) as usize;
+    (0..=pieces)
+        .map(|k| {
+            let a = from + sweep * k as f64 / pieces as f64;
+            [c[0] + r * a.cos(), c[1] + r * a.sin(), z]
+        })
+        .collect()
+}
+
+/// The points from `p` to `q` (2D, at height `z`): straight, or round when `bulge` (the
+/// tangent of a quarter of its angle) is not 0, the last point left out.
+fn bulged(p: [f64; 2], q: [f64; 2], bulge: f64, z: f64) -> Vec<[f64; 3]> {
+    let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+    if bulge.abs() < 1e-9 || d < 1e-12 {
+        return vec![[p[0], p[1], z]];
+    }
+    let theta = 4.0 * bulge.atan();
+    let r = d / (2.0 * (theta / 2.0).sin()).abs();
+    let left = [-(q[1] - p[1]) / d, (q[0] - p[0]) / d];
+    let h = (d / 2.0) / (theta / 2.0).tan();
+    let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+    let c = [m[0] + left[0] * h, m[1] + left[1] * h];
+    let from = (p[1] - c[1]).atan2(p[0] - c[0]);
+    let mut points = arc_points(c, r, from, theta, z);
+    points.pop();
+    points
+}
+
+/// The object coordinate system of an entity with `normal`, as a matrix.
+fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
+    let n = DVec3::new(normal.x, normal.y, normal.z).normalize_or(DVec3::Z);
+    if (n - DVec3::Z).length() < 1e-9 {
+        return *t;
+    }
+    // the arbitrary axis algorithm
+    let x = if n.x.abs() < 1.0 / 64.0 && n.y.abs() < 1.0 / 64.0 { DVec3::Y.cross(n) } else { DVec3::Z.cross(n) }.normalize();
+    let y = n.cross(x).normalize();
+    *t * DMat4::from_cols(x.extend(0.0), y.extend(0.0), n.extend(0.0), DVec3::ZERO.extend(1.0))
+}
+
+/// The lines of an entity that is made of them (a line, a polyline, an arc, a circle, an ellipse),
+/// through `t`; none for any other kind.
+pub(crate) fn curves(entity: &EntityType, t: &DMat4) -> Option<Vec<[DVec3; 2]>> {
+    Some(match entity {
+        EntityType::Line(l) => vec![[at(t, l.start.x, l.start.y, l.start.z), at(t, l.end.x, l.end.y, l.end.z)]],
+        EntityType::LwPolyline(p) => {
+            let t = ocs(t, p.normal);
+            let n = p.vertices.len();
+            let mut points = Vec::new();
+            let ends = if p.is_closed { n } else { n.saturating_sub(1) };
+            for k in 0..ends {
+                let (v, w) = (&p.vertices[k], &p.vertices[(k + 1) % n]);
+                points.extend(bulged([v.location.x, v.location.y], [w.location.x, w.location.y], v.bulge, p.elevation));
+            }
+            if let Some(last) = p.vertices.get(if p.is_closed { 0 } else { n.wrapping_sub(1) }) {
+                points.push([last.location.x, last.location.y, p.elevation]);
+            }
+            polyline(&t, &points, false)
+        }
+        EntityType::Polyline2D(p) => {
+            let t = ocs(t, p.normal);
+            let n = p.vertices.len();
+            let closed = p.is_closed();
+            let mut points = Vec::new();
+            let ends = if closed { n } else { n.saturating_sub(1) };
+            for k in 0..ends {
+                let (v, w) = (&p.vertices[k], &p.vertices[(k + 1) % n]);
+                points.extend(bulged([v.location.x, v.location.y], [w.location.x, w.location.y], v.bulge, p.elevation));
+            }
+            if let Some(last) = p.vertices.get(if closed { 0 } else { n.wrapping_sub(1) }) {
+                points.push([last.location.x, last.location.y, p.elevation]);
+            }
+            polyline(&t, &points, false)
+        }
+        EntityType::Polyline(p) => {
+            let points: Vec<[f64; 3]> = p.vertices.iter().map(|v| [v.location.x, v.location.y, v.location.z]).collect();
+            polyline(t, &points, p.is_closed())
+        }
+        EntityType::Circle(c) => {
+            let t = ocs(t, c.normal);
+            let points = arc_points([c.center.x, c.center.y], c.radius, 0.0, TAU, c.center.z);
+            polyline(&t, &points, false)
+        }
+        EntityType::Arc(a) => {
+            let t = ocs(t, a.normal);
+            let mut sweep = a.end_angle - a.start_angle;
+            if sweep <= 0.0 {
+                sweep += TAU;
+            }
+            let points = arc_points([a.center.x, a.center.y], a.radius, a.start_angle, sweep, a.center.z);
+            polyline(&t, &points, false)
+        }
+        EntityType::Ellipse(e) => {
+            let (c, major) = (DVec3::new(e.center.x, e.center.y, e.center.z), DVec3::new(e.major_axis.x, e.major_axis.y, e.major_axis.z));
+            let normal = DVec3::new(e.normal.x, e.normal.y, e.normal.z).normalize_or(DVec3::Z);
+            let minor = normal.cross(major) * e.minor_axis_ratio;
+            let mut sweep = e.end_parameter - e.start_parameter;
+            if sweep <= 0.0 {
+                sweep += TAU;
+            }
+            let pieces = ((sweep / TAU) * CIRCLE).ceil().max(1.0) as usize;
+            let points: Vec<[f64; 3]> = (0..=pieces)
+                .map(|k| {
+                    let a = e.start_parameter + sweep * k as f64 / pieces as f64;
+                    (c + major * a.cos() + minor * a.sin()).to_array()
+                })
+                .collect();
+            polyline(t, &points, false)
+        }
+        _ => return None,
+    })
+}
+
 struct Reader<'a> {
     doc: &'a Document,
     out: Vec<Segment2>,
@@ -115,65 +248,6 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// A point of an entity in the drawing (its units), through the blocks it is in.
-    fn at(t: &DMat4, x: f64, y: f64, z: f64) -> [f64; 2] {
-        let p = t.transform_point3(DVec3::new(x, y, z));
-        [p.x, p.y]
-    }
-
-    /// The lines through `points` (in the entity's own plane), closed back to the first or not.
-    fn polyline(&mut self, t: &DMat4, points: &[[f64; 3]], closed: bool) {
-        let n = points.len();
-        let ends = if closed && n > 2 { n } else { n.saturating_sub(1) };
-        for k in 0..ends {
-            let (a, b) = (points[k], points[(k + 1) % n]);
-            self.out.push([Self::at(t, a[0], a[1], a[2]), Self::at(t, b[0], b[1], b[2])]);
-        }
-    }
-
-    /// The points of an arc round `c` of radius `r` from angle `from` turning `sweep`
-    /// (radians, counter-clockwise when positive) at height `z`.
-    fn arc_points(c: [f64; 2], r: f64, from: f64, sweep: f64, z: f64) -> Vec<[f64; 3]> {
-        let pieces = ((sweep.abs() / TAU) * CIRCLE).ceil().max(1.0) as usize;
-        (0..=pieces)
-            .map(|k| {
-                let a = from + sweep * k as f64 / pieces as f64;
-                [c[0] + r * a.cos(), c[1] + r * a.sin(), z]
-            })
-            .collect()
-    }
-
-    /// The points from `p` to `q` (2D, at height `z`): straight, or round when `bulge` (the
-    /// tangent of a quarter of its angle) is not 0, the last point left out.
-    fn bulged(p: [f64; 2], q: [f64; 2], bulge: f64, z: f64) -> Vec<[f64; 3]> {
-        let d = (q[0] - p[0]).hypot(q[1] - p[1]);
-        if bulge.abs() < 1e-9 || d < 1e-12 {
-            return vec![[p[0], p[1], z]];
-        }
-        let theta = 4.0 * bulge.atan();
-        let r = d / (2.0 * (theta / 2.0).sin()).abs();
-        let left = [-(q[1] - p[1]) / d, (q[0] - p[0]) / d];
-        let h = (d / 2.0) / (theta / 2.0).tan();
-        let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
-        let c = [m[0] + left[0] * h, m[1] + left[1] * h];
-        let from = (p[1] - c[1]).atan2(p[0] - c[0]);
-        let mut points = Self::arc_points(c, r, from, theta, z);
-        points.pop();
-        points
-    }
-
-    /// The object coordinate system of an entity with `normal`, as a matrix.
-    fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
-        let n = DVec3::new(normal.x, normal.y, normal.z).normalize_or(DVec3::Z);
-        if (n - DVec3::Z).length() < 1e-9 {
-            return *t;
-        }
-        // the arbitrary axis algorithm
-        let x = if n.x.abs() < 1.0 / 64.0 && n.y.abs() < 1.0 / 64.0 { DVec3::Y.cross(n) } else { DVec3::Z.cross(n) }.normalize();
-        let y = n.cross(x).normalize();
-        *t * DMat4::from_cols(x.extend(0.0), y.extend(0.0), n.extend(0.0), DVec3::ZERO.extend(1.0))
-    }
-
     fn entity(&mut self, entity: &EntityType, t: &DMat4, blocks: &mut BTreeSet<String>, depth: usize) {
         self.seen += 1;
         if self.seen > MAX_ENTITIES {
@@ -184,74 +258,13 @@ impl Reader<'_> {
         if common.invisible || off {
             return;
         }
-        match entity {
-            EntityType::Line(l) => self.out.push([Self::at(t, l.start.x, l.start.y, l.start.z), Self::at(t, l.end.x, l.end.y, l.end.z)]),
-            EntityType::LwPolyline(p) => {
-                let t = Self::ocs(t, p.normal);
-                let n = p.vertices.len();
-                let mut points = Vec::new();
-                let ends = if p.is_closed { n } else { n.saturating_sub(1) };
-                for k in 0..ends {
-                    let (v, w) = (&p.vertices[k], &p.vertices[(k + 1) % n]);
-                    points.extend(Self::bulged([v.location.x, v.location.y], [w.location.x, w.location.y], v.bulge, p.elevation));
-                }
-                if let Some(last) = p.vertices.get(if p.is_closed { 0 } else { n.wrapping_sub(1) }) {
-                    points.push([last.location.x, last.location.y, p.elevation]);
-                }
-                self.polyline(&t, &points, false);
-            }
-            EntityType::Polyline2D(p) => {
-                let t = Self::ocs(t, p.normal);
-                let n = p.vertices.len();
-                let closed = p.is_closed();
-                let mut points = Vec::new();
-                let ends = if closed { n } else { n.saturating_sub(1) };
-                for k in 0..ends {
-                    let (v, w) = (&p.vertices[k], &p.vertices[(k + 1) % n]);
-                    points.extend(Self::bulged([v.location.x, v.location.y], [w.location.x, w.location.y], v.bulge, p.elevation));
-                }
-                if let Some(last) = p.vertices.get(if closed { 0 } else { n.wrapping_sub(1) }) {
-                    points.push([last.location.x, last.location.y, p.elevation]);
-                }
-                self.polyline(&t, &points, false);
-            }
-            EntityType::Polyline(p) => {
-                let points: Vec<[f64; 3]> = p.vertices.iter().map(|v| [v.location.x, v.location.y, v.location.z]).collect();
-                self.polyline(t, &points, p.is_closed());
-            }
-            EntityType::Circle(c) => {
-                let t = Self::ocs(t, c.normal);
-                let points = Self::arc_points([c.center.x, c.center.y], c.radius, 0.0, TAU, c.center.z);
-                self.polyline(&t, &points, false);
-            }
-            EntityType::Arc(a) => {
-                let t = Self::ocs(t, a.normal);
-                let mut sweep = a.end_angle - a.start_angle;
-                if sweep <= 0.0 {
-                    sweep += TAU;
-                }
-                let points = Self::arc_points([a.center.x, a.center.y], a.radius, a.start_angle, sweep, a.center.z);
-                self.polyline(&t, &points, false);
-            }
-            EntityType::Ellipse(e) => {
-                let (c, major) = (DVec3::new(e.center.x, e.center.y, e.center.z), DVec3::new(e.major_axis.x, e.major_axis.y, e.major_axis.z));
-                let normal = DVec3::new(e.normal.x, e.normal.y, e.normal.z).normalize_or(DVec3::Z);
-                let minor = normal.cross(major) * e.minor_axis_ratio;
-                let mut sweep = e.end_parameter - e.start_parameter;
-                if sweep <= 0.0 {
-                    sweep += TAU;
-                }
-                let pieces = ((sweep / TAU) * CIRCLE).ceil().max(1.0) as usize;
-                let points: Vec<[f64; 3]> = (0..=pieces)
-                    .map(|k| {
-                        let a = e.start_parameter + sweep * k as f64 / pieces as f64;
-                        (c + major * a.cos() + minor * a.sin()).to_array()
-                    })
-                    .collect();
-                self.polyline(t, &points, false);
-            }
-            EntityType::Insert(insert) => self.insert(insert, t, blocks, depth),
-            _ => self.left_out += 1,
+        if let EntityType::Insert(insert) = entity {
+            self.insert(insert, t, blocks, depth);
+            return;
+        }
+        match curves(entity, t) {
+            Some(lines) => self.out.extend(lines.into_iter().map(|[a, b]| [[a.x, a.y], [b.x, b.y]])),
+            None => self.left_out += 1,
         }
     }
 
