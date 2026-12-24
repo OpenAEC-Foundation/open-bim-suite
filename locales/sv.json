@@ -3723,6 +3723,10 @@
     "{n} unused types and materials removed": "{n} oanvända typer och material borttagna",
     "Purge unused": "Rensa oanvänt",
     "Clean up": "Städa",
-    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Tar bort typer och material ur projektets bibliotek som inget använder. Det varje nytt projekt har blir kvar."
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Tar bort typer och material ur projektets bibliotek som inget använder. Det varje nytt projekt har blir kvar.",
+    "Winders per turn": "Svängsteg per sväng",
+    "Winders": "Svängsteg",
+    "Spiral": "Spiral",
+    "Clockwise": "Medurs"
   }
 }

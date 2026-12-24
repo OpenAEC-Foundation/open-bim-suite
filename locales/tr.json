@@ -3723,6 +3723,10 @@
     "{n} unused types and materials removed": "{n} kullanılmayan tür ve malzeme kaldırıldı",
     "Purge unused": "Kullanılmayanı temizle",
     "Clean up": "Temizle",
-    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Projede hiçbir şeyin kullanmadığı tür ve malzemeleri proje kitaplığından çıkarır. Her yeni projede olanlar kalır."
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Projede hiçbir şeyin kullanmadığı tür ve malzemeleri proje kitaplığından çıkarır. Her yeni projede olanlar kalır.",
+    "Winders per turn": "Dönüş başına dengeli basamak",
+    "Winders": "Dengeli basamaklar",
+    "Spiral": "Döner",
+    "Clockwise": "Saat yönünde"
   }
 }

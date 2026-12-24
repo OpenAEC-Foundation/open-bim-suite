@@ -1733,11 +1733,20 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
             // with a going given the stair is as long as its treads make it, along the way clicked;
             // with none it runs from click to click
             let (from, to) = (a.truncate(), b.truncate());
+            if s.spiral {
+                // round the first point, its foot the way of the second: as far round as its
+                // treads make it on the middle of their length, or once round with no going
+                let way = (to - from).try_normalize().unwrap_or(DVec2::X);
+                let walked = SPIRAL_EYE + s.width / 2.0;
+                let turn = if s.depth > 0.0 { s.depth * (risers - 1) as f64 / walked } else { std::f64::consts::TAU };
+                let shape = bim_core::StairShape::Spiral { centre: from, foot: from + way * (SPIRAL_EYE + s.width), width: s.width, turn: if s.mirrored { -turn } else { turn } };
+                return Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, risers, shape, railing: s.railing }, thickness: STAIR_WAIST, openings: Vec::new(), build_up: None });
+            }
             let end = match (to - from).try_normalize() {
                 Some(way) if s.depth > 0.0 => from + way * (s.depth * (risers - 1) as f64),
                 _ => to,
             };
-            let shape = bim_core::StairShape::Run { path: vec![from, end], width: s.width };
+            let shape = bim_core::StairShape::Run { path: vec![from, end], width: s.width, winders: s.winders };
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, risers, shape, railing: s.railing }, thickness: STAIR_WAIST, openings: Vec::new(), build_up: None })
         }
         ModelTool::Slab => {
@@ -1833,6 +1842,8 @@ pub impl App {
 
 /// How thick a stair is under its treads, as its tool makes it (metres).
 pub const STAIR_WAIST: f64 = 0.15;
+/// How far a spiral stair's treads stay from its centre: the radius of its newel (metres).
+pub const SPIRAL_EYE: f64 = 0.1;
 /// The highest a step of a stair is when its tool counts the steps (metres).
 pub const HIGHEST_RISER: f64 = 0.185;
 
@@ -2469,7 +2480,14 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
                     put("Height", m(*height));
                     put("Risers", risers.to_string());
                     put("Riser height", format!("{} mm", bim_library::millimetres(height / *risers as f64, bim_library::Lang::En)));
-                    if let bim_core::StairShape::Run { path, width } = shape {
+                    if let bim_core::StairShape::Spiral { centre, foot, width, turn } = shape {
+                        put("PredefinedType", "SPIRAL_STAIR".into());
+                        put("Width", m(*width));
+                        put("Turn", format!("{}°", (turn.abs().to_degrees() * 10.0).round() / 10.0));
+                        let walked = turn.abs() * (centre.distance(*foot) - width / 2.0);
+                        put("Going", format!("{} mm", bim_library::millimetres(walked / (*risers).max(2).saturating_sub(1) as f64, bim_library::Lang::En)));
+                    }
+                    if let bim_core::StairShape::Run { path, width, .. } = shape {
                         put("Width", m(*width));
                         if let ([a, b], true) = (&path[..], *risers > 1) {
                             put("Going", format!("{} mm", bim_library::millimetres(a.distance(*b) / (*risers - 1) as f64, bim_library::Lang::En)));

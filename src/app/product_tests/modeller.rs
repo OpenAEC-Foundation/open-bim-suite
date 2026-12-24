@@ -5933,7 +5933,7 @@ pub mod sketch {
         assert_eq!(made.len(), 1);
         let (base, height, risers, shape) = stair_of(&app, made[0]);
         assert_eq!((base, height, risers), (0.0, 3.0, 17));
-        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0)], width: 1.0 });
+        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0)], width: 1.0, winders: 0 });
         assert_eq!(app.modeller.model.evaluate(made[0]).unwrap().len(), 16);
         // with the strip's Railing on (as it starts) the next has balusters and handrails too
         app.place_message(PlaceMessage::Railing(true));
@@ -5949,7 +5949,7 @@ pub mod sketch {
         click(&mut app, 1.0, 5.0);
         click(&mut app, 1.0, 8.0);
         let (_, _, risers, shape) = stair_of(&app, stairs(&app)[1]);
-        assert_eq!((risers, shape), (13, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 5.0), DVec2::new(1.0, 8.0)], width: 1.0 }));
+        assert_eq!((risers, shape), (13, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 5.0), DVec2::new(1.0, 8.0)], width: 1.0, winders: 0 }));
         // its steps are typed in its properties, and it shows what they come to
         let second = stairs(&app)[1];
         app.set_model_tool(None);
@@ -5959,6 +5959,43 @@ pub mod sketch {
         let scene = app.model.as_ref().unwrap();
         let going: Vec<String> = scene.elements_with("Risers", "16").iter().flat_map(|e| scene.element_props(*e)).filter(|(k, _)| k == "Going" || k == "Riser height").map(|(_, v)| v).collect();
         assert_eq!(going, ["200 mm", "187.5 mm"]);
+    }
+
+    #[test]
+    fn a_spiral_stair_stands_round_the_first_click_and_mirrored_turns_the_other_way() {
+        use suite_modeller::element_props::ElementField as F;
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Stair, "Stair"))));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "3".into()));
+        app.place_message(PlaceMessage::Spiral(true));
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 2.0, 1.0);
+        let made = stairs(&app);
+        assert_eq!(made.len(), 1, "{:?}", app.modeller.refusal);
+        let turned = |app: &App| match stair_of(app, stairs(app)[0]).3 {
+            bim_core::StairShape::Spiral { centre, foot, width, turn } => (centre, foot, width, turn),
+            other => panic!("{other:?}"),
+        };
+        let (centre, foot, width, turn) = turned(&app);
+        assert!(centre.distance(DVec2::ONE) < 1e-9 && foot.distance(DVec2::new(2.1, 1.0)) < 1e-9 && width == 1.0);
+        // 16 treads of 250 mm on the middle of their length, 600 mm from the centre
+        assert!((turn - 4.0 / 0.6).abs() < 1e-9);
+        // its turn is typed, in one step to take back
+        app.set_model_tool(None);
+        app.select_modelled(made[0]);
+        app.keep_model_history();
+        let _ = app.update(Message::ElementField(F::Turn, "-270".into()));
+        assert!((turned(&app).3.to_degrees() + 270.0).abs() < 1e-9);
+        let _ = app.update(Message::Undo);
+        assert!((turned(&app).3 - turn).abs() < 1e-9);
+        // the next one drawn turns the other way
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Stair, "Stair"))));
+        app.place_message(PlaceMessage::Mirrored(true));
+        click(&mut app, 8.0, 1.0);
+        click(&mut app, 9.0, 1.0);
+        let last = *stairs(&app).last().unwrap();
+        assert!(matches!(stair_of(&app, last).3, bim_core::StairShape::Spiral { turn, .. } if turn < 0.0));
     }
 
     #[test]
@@ -6000,7 +6037,7 @@ pub mod sketch {
         let made = stairs(&app);
         assert_eq!(made.len(), 2, "{:?}", app.modeller.refusal);
         let (.., shape) = stair_of(&app, made[1]);
-        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(20.0, 0.0), DVec2::new(23.0, 0.0), DVec2::new(23.0, 3.0)], width: 1.0 });
+        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(20.0, 0.0), DVec2::new(23.0, 0.0), DVec2::new(23.0, 3.0)], width: 1.0, winders: 0 });
         assert_eq!(app.modeller.model.evaluate(made[1]).unwrap().len(), 16);
         // one step takes it back
         let _ = app.update(Message::Undo);

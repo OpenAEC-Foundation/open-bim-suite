@@ -214,7 +214,7 @@ fn a_door_holds_an_object_type_of_the_library_that_gives_its_size() {
 fn a_stair_holds_an_object_type_and_takes_its_width() {
     let mut app = model();
     let path = vec![DVec2::new(0.0, 0.0), DVec2::new(3.6, 0.0)];
-    let form = PlanarForm::Stair { base: 0.0, height: 2.8, risers: 16, shape: bim_core::element::StairShape::Run { path, width: 0.8 }, railing: false };
+    let form = PlanarForm::Stair { base: 0.0, height: 2.8, risers: 16, shape: bim_core::element::StairShape::Run { path, width: 0.8, winders: 0 }, railing: false };
     let id = app.add_element("Stair", None, Shape::Planar(PlanarDef { form, thickness: 0.15, openings: Vec::new(), build_up: None })).unwrap();
     app.select_modelled(id);
     let choices = app.type_choices(Language::English).expect("a selector for a stair");

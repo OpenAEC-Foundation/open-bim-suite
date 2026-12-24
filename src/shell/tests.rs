@@ -2517,7 +2517,7 @@ fn tab_routes_openings_and_stairs_to_their_own_editor() {
     let shape = Shape::Planar(PlanarDef {
         form: PlanarForm::Stair {
             base: 0., height: 3., risers: 16, railing: false,
-            shape: StairShape::Run { path: vec![glam::DVec2::ZERO, glam::DVec2::X * 4.], width: 1. },
+            shape: StairShape::Run { path: vec![glam::DVec2::ZERO, glam::DVec2::X * 4.], width: 1., winders: 0 },
         },
         thickness: 0.15, openings: vec![], build_up: None,
     });

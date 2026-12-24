@@ -275,6 +275,10 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
             }
             PlanarForm::Stair { base, shape, .. } => {
                 shape.points_mut().for_each(|q| *q = map.plan(*q));
+                // mirrored, a spiral stair turns the other way
+                if let (bim_core::StairShape::Spiral { turn, .. }, true) = (&mut *shape, map.flips()) {
+                    *turn = -*turn;
+                }
                 *base += map.lift();
             }
         },

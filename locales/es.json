@@ -3723,6 +3723,10 @@
     "{n} unused types and materials removed": "{n} tipos y materiales sin usar eliminados",
     "Purge unused": "Purgar lo no usado",
     "Clean up": "Limpiar",
-    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Quita de la biblioteca del proyecto los tipos y materiales que nada usa. Lo que tiene todo proyecto nuevo se queda."
+    "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.": "Quita de la biblioteca del proyecto los tipos y materiales que nada usa. Lo que tiene todo proyecto nuevo se queda.",
+    "Winders per turn": "Peldaños de abanico por giro",
+    "Winders": "Peldaños de abanico",
+    "Spiral": "Caracol",
+    "Clockwise": "Sentido horario"
   }
 }

@@ -2179,7 +2179,10 @@ pub impl App {
         let Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: lies, .. }, .. }) = &mut shape else { return };
         *lies = match drawn {
             Some(outline) => outline,
-            None => bim_core::StairShape::Run { path, width: self.modeller.placement.of(super::ModelTool::Stair).width },
+            None => {
+                let s = self.modeller.placement.of(super::ModelTool::Stair);
+                bim_core::StairShape::Run { path, width: s.width, winders: s.winders }
+            }
         };
         let name = self.placed_name(super::ModelTool::Stair, name);
         match self.add_element(name, level, shape) {

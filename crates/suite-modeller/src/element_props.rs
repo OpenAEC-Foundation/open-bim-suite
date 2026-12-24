@@ -295,7 +295,9 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, .. }, .. }), F::Height) => Some(*height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, .. }, .. }), F::Base) => Some(*base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { risers, .. }, .. }), F::Risers) => Some(*risers as f64),
-        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { width, .. }, .. }, .. }), F::Width) => Some(*width),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { width, .. } | bim_core::StairShape::Spiral { width, .. }, .. }, .. }), F::Width) => Some(*width),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Spiral { turn, .. }, .. }, .. }), F::Turn) => Some(turn.to_degrees()),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { path, winders, .. }, .. }, .. }), F::Winders) if path.len() > 2 => Some(*winders as f64),
         (Shape::Planar(p), F::Thickness) => Some(p.total_thickness()),
         (Shape::Planar(p), F::Along(i)) => opening(&p.openings, i).map(|o| o.along),
         (Shape::Planar(p), F::Sill(i)) => opening(&p.openings, i).map(|o| o.sill),
@@ -480,7 +482,9 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, .. }, .. }), F::Height) => set(height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, .. }, .. }), F::Base) => set(base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { risers, .. }, .. }), F::Risers) if v >= 2.0 && v.fract() == 0.0 && v <= 10_000.0 => *risers = v as usize,
-        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { width, .. }, .. }, .. }), F::Width) => set(width),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { width, .. } | bim_core::StairShape::Spiral { width, .. }, .. }, .. }), F::Width) => set(width),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Spiral { turn, .. }, .. }, .. }), F::Turn) if v.abs() >= 1.0 && v.abs() <= 3600.0 => *turn = v.to_radians(),
+        (Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::StairShape::Run { winders, .. }, .. }, .. }), F::Winders) if (0.0..=12.0).contains(&v) && v.fract() == 0.0 => *winders = v as usize,
         // a layered element is as thick as its type's layers
         (Shape::Planar(p), F::Thickness) if p.build_up.is_none() => set(&mut p.thickness),
         (Shape::Planar(p), F::Along(i)) => set(&mut p.openings.get_mut(i)?.along),
@@ -1817,9 +1821,10 @@ pub impl App {
             rows = rows.push(a11y::named(button(text(label).size(12)).on_press(Message::DesignatePiles), a11y::Role::Button, label));
         }
         let has = |f: F| value(&shape, f).is_some();
-        let fields: [(F, &str); 14] = [
+        let fields: [(F, &str); 15] = [
             (F::Height, l.text("Hoogte (m)", "Height (m)")),
             (F::Risers, l.text("Aantal optreden", "Risers")),
+            (F::Winders, l.text("Treden per bocht", "Winders per turn")),
             (F::Thickness, l.text("Dikte (m)", "Thickness (m)")),
             (F::Base, l.text("Basis (m)", "Base (m)")),
             (F::Width, l.text("Breedte (m)", "Width (m)")),

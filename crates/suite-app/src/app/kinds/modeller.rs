@@ -1166,6 +1166,8 @@ pub enum ElementField {
     GridUp(usize),
     /// How many steps a stair has.
     Risers,
+    /// How many treads turn round the inner corner at each turn of a stair (0: a landing).
+    Winders,
     /// Bend centre radius as a profile factor, or the branch / transition length in metres.
     BendFactor,
     FittingLength,
@@ -1720,6 +1722,10 @@ pub enum PlaceMessage {
     Round(bool),
     /// The Stair tool gives its stairs a railing, or none.
     Railing(bool),
+    /// The Stair tool draws a spiral stair round the first click, or a straight one; and it has
+    /// winders where its line turns, or a landing.
+    Spiral(bool),
+    Winders(bool),
     Chain(bool),
     /// The Wall tool draws a rectangle, or single walls.
     Rectangle(bool),
@@ -1936,7 +1942,12 @@ pub struct Settings {
     pub neck: bim_core::Neck,
     /// The Stair tool gives its stairs a railing.
     pub railing: bool,
-    /// The Door tool hangs its doors the other way: hinged at the end of their width.
+    /// The Stair tool draws a spiral stair.
+    pub spiral: bool,
+    /// How many treads turn at each corner of a stair (0: a landing).
+    pub winders: usize,
+    /// The Door tool hangs its doors the other way: hinged at the end of their width. The Stair
+    /// tool turns its spiral stairs to the right.
     pub mirrored: bool,
 }
 
@@ -1964,7 +1975,7 @@ impl Settings {
 
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, level_on: LevelOn::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, level_on: LevelOn::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, spiral: false, winders: 0, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;

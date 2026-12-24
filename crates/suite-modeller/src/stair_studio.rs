@@ -64,7 +64,7 @@ pub impl App {
             return None;
         };
         let PlanarForm::Stair {
-            shape: bim_core::StairShape::Run { path, width },
+            shape: bim_core::StairShape::Run { path, width, .. },
             height,
             risers,
             railing,

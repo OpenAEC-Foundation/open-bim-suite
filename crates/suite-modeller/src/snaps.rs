@@ -63,6 +63,7 @@ pub impl App {
                         let n = outline.len();
                         lines.extend((0..n).map(|k| (outline[k], outline[(k + 1) % n])));
                     }
+                    bim_core::StairShape::Spiral { centre, foot, .. } => lines.push((centre, foot)),
                 },
                 Shape::System(s) => lines.push((s.start, s.end)),
                 Shape::Point(_) | Shape::Connection(_) => {}
@@ -117,8 +118,12 @@ pub impl App {
                     rings.extend(band(start, end, -half, half).map(|r| (r, base, base + height)));
                 }
                 Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, shape, .. }, .. }) => match shape {
-                    bim_core::StairShape::Run { path, width } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0)).map(|r| (r, base, base + height))),
+                    bim_core::StairShape::Run { path, width, .. } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0)).map(|r| (r, base, base + height))),
                     bim_core::StairShape::Outline { outline, .. } => rings.push((outline, base, base + height)),
+                    bim_core::StairShape::Spiral { centre, foot, .. } => {
+                        let round = (0..32).map(|k| centre + glam::DVec2::from_angle(k as f64 * std::f64::consts::TAU / 32.0).rotate(foot - centre)).collect();
+                        rings.push((round, base, base + height));
+                    }
                 },
                 Shape::Planar(_) => {}
                 // a standing system: from the face of its innermost layer to that of its outermost

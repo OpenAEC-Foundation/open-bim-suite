@@ -31,7 +31,7 @@ const LISTED: usize = 500;
 const COMMANDS: [(&str, &[&str]); 9] = [
     ("model.level", &["levels"]),
     ("model.grid", &["x", "y", "lines", "past"]),
-    ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "to_level"]),
+    ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "spiral", "winders", "to_level"]),
     ("model.copy", &["elements", "by", "times", "levels"]),
     ("model.move", &["elements", "by"]),
     ("model.change", &["elements", "type", "width", "depth", "height", "to_level", "grade", "name"]),
@@ -495,6 +495,12 @@ pub impl App {
         s.sill = number(p, "sill")?.unwrap_or(s.sill);
         s.mirrored = flag(p, "mirrored")?;
         s.railing = p.get("railing").is_none_or(|r| r.as_bool() != Some(false));
+        s.spiral = flag(p, "spiral")?;
+        s.winders = match number(p, "winders")? {
+            None => 0,
+            Some(n) if (0.0..=12.0).contains(&n) && n.fract() == 0.0 => n as usize,
+            Some(_) => return Err("winders: a whole number from 0 to 12".into()),
+        };
         s.location = match word(p, "location")? {
             None | Some("centre" | "center") => LocationLine::Centre,
             Some("exterior" | "right") => LocationLine::Exterior,

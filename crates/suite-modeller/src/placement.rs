@@ -132,7 +132,14 @@ pub impl App {
                     },
                     PlanarForm::Stair { height, risers, ref shape, railing, .. } => {
                         let width = if let bim_core::StairShape::Run { width, .. } = shape { *width } else { of(ModelTool::Stair).width };
-                        (ModelTool::Stair, Settings { width, height: Some(height), sill: risers as f64, railing, ..of(ModelTool::Stair) })
+                        let (mut s, turned) = (of(ModelTool::Stair), if let bim_core::StairShape::Spiral { turn, width, .. } = shape { Some((*turn, *width)) } else { None });
+                        s.spiral = turned.is_some();
+                        if let Some((turn, width)) = turned {
+                            (s.mirrored, s.width) = (turn < 0.0, width);
+                        } else if let bim_core::StairShape::Run { winders, .. } = shape {
+                            (s.winders, s.width) = (*winders, width);
+                        }
+                        (ModelTool::Stair, Settings { height: Some(height), sill: risers as f64, railing, ..s })
                     }
                 }
             }
@@ -346,6 +353,9 @@ impl std::fmt::Display for Levelled {
         f.write_str(self.1)
     }
 }
+
+/// How many winders a turn of a stair gets when it is to have them.
+const WINDERS: usize = 3;
 
 /// The fields `tool` shows, with their labels.
 pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'static str)> {
@@ -577,6 +587,8 @@ pub impl App {
             // its usual size, but the height in a wall stays as typed
             PlaceMessage::CastIn(kind) => s = Settings { offset: s.offset, ..s.of_cast_in(kind) },
             PlaceMessage::Railing(on) => s.railing = on,
+            PlaceMessage::Spiral(on) => s.spiral = on,
+            PlaceMessage::Winders(on) => s.winders = if on { WINDERS } else { 0 },
             PlaceMessage::Mirrored(on) => s.mirrored = on,
             PlaceMessage::Round(on) => s.round = on,
             PlaceMessage::Role(role) => {
@@ -1120,7 +1132,14 @@ pub impl App {
             let sketch = button(text(l.text("Schets", "Sketch")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::StairSketch);
             let railed = s.railing;
             let railing = button(text(l.text("Leuning", "Railing")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(railed, st)).on_press(Message::Place(PlaceMessage::Railing(!railed)));
-            bar = bar.push(sketch).push(railing);
+            let toggle = |name: &'static str, on: bool, message: PlaceMessage| button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(message));
+            bar = bar.push(sketch).push(railing).push(toggle(l.text("Spiltrap", "Spiral"), s.spiral, PlaceMessage::Spiral(!s.spiral)));
+            // which way it turns, or what a drawn stair has where it turns
+            bar = if s.spiral {
+                bar.push(toggle(l.text("Rechtsom", "Clockwise"), s.mirrored, PlaceMessage::Mirrored(!s.mirrored)))
+            } else {
+                bar.push(toggle(l.text("Verdreven treden", "Winders"), s.winders > 0, PlaceMessage::Winders(s.winders == 0)))
+            };
         }
         if tool == ModelTool::Void {
             let round = s.round;

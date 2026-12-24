@@ -864,13 +864,27 @@ pub enum PlanarForm {
     },
 }
 
+fn none(count: &usize) -> bool {
+    *count == 0
+}
+
 /// Where the treads of a stair lie in plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StairShape {
     /// Along a line from its foot, `width` wide: a flight on every stretch of `path`, and a
-    /// landing (a tread as wide as the stair is) on every corner of it.
-    Run { path: Vec<DVec2>, width: f64 },
+    /// landing (a tread as wide as the stair is) on every corner of it, or that landing cut into
+    /// `winders` treads that turn round its inner corner.
+    Run {
+        path: Vec<DVec2>,
+        width: f64,
+        #[serde(default, skip_serializing_if = "none")]
+        winders: usize,
+    },
+    /// Round `centre`: `foot` is where the front of its lowest tread meets its outer edge, and it
+    /// turns `turn` radians on its way up (above zero: anticlockwise). Its treads are `width`
+    /// long, measured from the outer edge.
+    Spiral { centre: DVec2, foot: DVec2, width: f64, turn: f64 },
     /// Within an outline: the outline is cut into treads across the way it climbs, from `foot`
     /// to `head`. What of the outline lies before the foot or past the head is left out.
     Outline { outline: Vec<DVec2>, foot: DVec2, head: DVec2 },
@@ -882,6 +896,7 @@ impl StairShape {
         match self {
             StairShape::Run { path, .. } => Box::new(path.iter_mut()),
             StairShape::Outline { outline, foot, head } => Box::new(outline.iter_mut().chain([foot, head])),
+            StairShape::Spiral { centre, foot, .. } => Box::new([centre, foot].into_iter()),
         }
     }
 }
@@ -891,15 +906,33 @@ impl StairShape {
 pub const RAILING_HEIGHT: f64 = 0.9;
 pub const RAILING_SIZE: f64 = 0.04;
 
+/// The widest eye of a spiral stair that a newel fills, across (metres).
+const NEWEL: f64 = 0.4;
+
 /// The railing of a stair along a line: on both sides of every flight a baluster on the middle of
-/// every tread, and a handrail from each to the next. A landing and a stair in an outline have
-/// none.
+/// every tread, and a handrail from each to the next; of a spiral one the same along its outer
+/// edge. A landing, winders and a stair in an outline have none.
 pub fn stair_railing(base: f64, height: f64, risers: usize, shape: &StairShape) -> Result<Vec<Solid>, Refusal> {
-    let StairShape::Run { .. } = shape else { return Ok(Vec::new()) };
     let rise = height / risers.max(1) as f64;
     let inset = RAILING_SIZE;
     let bar = Profile::rectangle(RAILING_SIZE, RAILING_SIZE)?;
     let mut solids = Vec::new();
+    if let StairShape::Spiral { centre, foot, turn, .. } = shape {
+        let (treads, out) = (stair_treads(risers, shape)?.len(), *foot - *centre);
+        let out = out * (1.0 - inset / out.length());
+        let mut before: Option<DVec3> = None;
+        for k in 0..treads {
+            let at = *centre + DVec2::from_angle(turn * (k as f64 + 0.5) / treads as f64).rotate(out);
+            let low = at.extend(base + (k + 1) as f64 * rise);
+            let top = low + DVec3::Z * RAILING_HEIGHT;
+            solids.push(Solid::extrude(&bar, &Axes::new(low, DVec3::X, DVec3::Z)?, RAILING_HEIGHT)?);
+            if let Some(a) = before.replace(top) {
+                solids.push(Solid::extrude(&bar, &Axes::new(a, DVec3::Z, top - a)?, a.distance(top))?);
+            }
+        }
+        return Ok(solids);
+    }
+    let StairShape::Run { .. } = shape else { return Ok(Vec::new()) };
     // the tops of the balusters of the tread before, on its right and its left side
     let mut before: Option<([DVec3; 2], DVec2)> = None;
     for (ring, step, landing) in stair_steps(risers, shape)? {
@@ -951,7 +984,7 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
         ring
     };
     match shape {
-        StairShape::Run { path, width } => {
+        StairShape::Run { path, width, winders } => {
             if path.len() < 2 || !positive(*width) || path.iter().any(|p| !p.is_finite()) {
                 return Err(Refusal::NotPositive);
             }
@@ -970,7 +1003,7 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
                 runs.push((from, dir, length));
             }
             // the treads that are no landing, shared out by the flights' lengths, one each at least
-            let landings = flights - 1;
+            let landings = (flights - 1).saturating_mul((*winders).max(1));
             if treads < landings + flights {
                 return Err(Refusal::NotPositive);
             }
@@ -1003,11 +1036,57 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
                     let (end, corner) = (*from + *dir * *length, path[i + 1]);
                     let across = way.perp() * half;
                     let points = [end - left, end + left, next - across, next + across, corner + (*dir - way) * half, corner - (*dir - way) * half];
-                    step += 1;
-                    out.push((hull(&points), step, true));
+                    let whole = hull(&points);
+                    // winders: the landing cut by lines from its inner corner, each as far round
+                    // from the last as the next
+                    let bend = dir.perp_dot(way).atan2(dir.dot(way));
+                    let inner = if bend > 0.0 { (end + left + next + across) / 2.0 } else { (end - left + next - across) / 2.0 };
+                    // (out over the end of this flight, away from the inner corner)
+                    let out_there = if bend > 0.0 { -dir.perp() } else { dir.perp() };
+                    let n = (*winders).max(1);
+                    for k in 0..n {
+                        let mut ring = whole.clone();
+                        for (line, past) in [(k, true), (k + 1, false)] {
+                            if line > 0 && line < n {
+                                let ray = DVec2::from_angle(bend * line as f64 / n as f64).rotate(out_there);
+                                // (what lies further round is on the side the stair climbs to)
+                                ring = clip(&ring, inner, ray.perp() * bend.signum(), 0.0, past);
+                            }
+                        }
+                        if ring.len() < 3 {
+                            return Err(Refusal::NotPositive);
+                        }
+                        step += 1;
+                        out.push((ring, step, true));
+                    }
                 }
             }
             Ok(out)
+        }
+        StairShape::Spiral { centre, foot, width, turn } => {
+            let out = *foot - *centre;
+            let (outer, inner) = (out.length(), out.length() - width);
+            if !outer.is_finite() || !positive(*width) || inner < -LINEAR_TOLERANCE || !turn.is_finite() || turn.abs() < 1e-3 || turn.abs() > 20.0 * std::f64::consts::PI {
+                return Err(Refusal::NotPositive);
+            }
+            let each = turn / treads as f64;
+            if each.abs() >= std::f64::consts::PI {
+                return Err(Refusal::NotPositive);
+            }
+            let chords = (each.abs() / CHORD_TURN).ceil().max(1.0) as usize;
+            let on = |angle: f64, r: f64| *centre + DVec2::from_angle(angle).rotate(out) * (r / outer);
+            Ok((0..treads)
+                .map(|k| {
+                    let along = |i: usize| each * (k as f64 + i as f64 / chords as f64);
+                    let mut ring: Vec<DVec2> = (0..=chords).map(|i| on(along(i), outer)).collect();
+                    if inner <= LINEAR_TOLERANCE {
+                        ring.push(*centre);
+                    } else {
+                        ring.extend((0..=chords).rev().map(|i| on(along(i), inner)));
+                    }
+                    (ccw(ring), k + 1, false)
+                })
+                .collect())
         }
         StairShape::Outline { outline, foot, head } => {
             if outline.len() < 3 || outline.iter().chain([foot, head]).any(|p| !p.is_finite()) {
@@ -1094,6 +1173,13 @@ pub fn stair_solids(thickness: f64, base: f64, height: f64, risers: usize, shape
         let foot = (top - rise - thickness).max(0.0);
         let axes = Axes::new(DVec3::new(0.0, 0.0, base + foot), DVec3::X, DVec3::Z)?;
         solids.push(Solid::extrude(&Profile::new(ring, Vec::new())?, &axes, top - foot)?);
+    }
+    // the treads of a spiral stair with a small eye stand on a newel, up to its handrail
+    if let StairShape::Spiral { centre, foot, width, .. } = shape {
+        let eye = 2.0 * (centre.distance(*foot) - width);
+        if eye > LINEAR_TOLERANCE && eye <= NEWEL {
+            solids.push(Solid::extrude(&Profile::circle(eye)?, &Axes::new(centre.extend(base), DVec3::X, DVec3::Z)?, height + RAILING_HEIGHT)?);
+        }
     }
     Ok(solids)
 }
@@ -2005,7 +2091,7 @@ impl Shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => outline.first().map(|p| p.extend(*top)),
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, shape, .. }, .. }) => match shape {
                 StairShape::Run { path, .. } => path.first().map(|p| p.extend(*base)),
-                StairShape::Outline { foot, .. } => Some(foot.extend(*base)),
+                StairShape::Outline { foot, .. } | StairShape::Spiral { foot, .. } => Some(foot.extend(*base)),
             },
             Shape::System(s) => Some(s.start.extend(s.base)),
             Shape::Connection(_) => None,
@@ -2988,8 +3074,53 @@ mod tests {
     }
 
     #[test]
+    fn winders_turn_round_the_inner_corner_in_place_of_a_landing() {
+        let area = |ring: &[DVec2]| (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>() / 2.0;
+        // to the left and to the right
+        for y in [3.0, -3.0] {
+            let shape = |winders: usize| StairShape::Run { path: vec![DVec2::ZERO, DVec2::X * 3.0, DVec2::new(3.0, y)], width: 1.0, winders };
+            let treads = stair_treads(16, &shape(3)).unwrap();
+            assert_eq!(treads.iter().map(|t| t.1).collect::<Vec<_>>(), (1..=15).collect::<Vec<_>>());
+            let inner = DVec2::new(2.5, 0.5 * y.signum());
+            let (corner, straight): (Vec<_>, Vec<_>) = treads.iter().partition(|t| t.0.iter().any(|p| p.distance(inner) < 1e-9) && t.0.iter().all(|p| p.x > 2.5 - 1e-9 && p.y * y.signum() < 0.5 + 1e-9));
+            assert_eq!((corner.len(), straight.len()), (3, 12));
+            // together they are the landing, the middle one of them its outer corner
+            assert!((corner.iter().map(|t| area(&t.0)).sum::<f64>() - 1.0).abs() < 1e-9);
+            assert!(corner.iter().all(|t| area(&t.0) > 0.2));
+            assert!(corner[1].0.iter().any(|p| p.distance(DVec2::new(3.5, -0.5 * y.signum())) < 1e-9));
+            // they climb the way the stair does: the first lies against the first flight
+            assert!(corner[0].0.iter().filter(|p| (p.x - 2.5).abs() < 1e-9).count() >= 2);
+            // a file from before winders is a stair with a landing
+            assert_eq!(stair_treads(16, &shape(0)).unwrap(), stair_treads(16, &shape(1)).unwrap());
+            assert!(!serde_json::to_string(&shape(0)).unwrap().contains("winders"));
+        }
+    }
+
+    #[test]
+    fn a_spiral_stair_turns_round_its_newel() {
+        let shape = |turn: f64| StairShape::Spiral { centre: DVec2::ZERO, foot: DVec2::X, width: 0.9, turn };
+        let turn = 1.5 * std::f64::consts::PI;
+        let treads = stair_treads(16, &shape(turn)).unwrap();
+        assert_eq!(treads.len(), 15);
+        // each turns 18 degrees, from the foot on
+        let at = |ring: &[DVec2]| ring.iter().copied().sum::<DVec2>() / ring.len() as f64;
+        assert!((at(&treads[0].0).to_angle().to_degrees() - 9.0).abs() < 1e-6);
+        assert!((at(&treads[1].0).to_angle().to_degrees() - 27.0).abs() < 1e-6);
+        assert!(at(&stair_treads(16, &shape(-turn)).unwrap()[0].0).y < 0.0);
+        assert!(treads.iter().flat_map(|t| &t.0).all(|p| (0.1 - 1e-9..=1.0 + 1e-9).contains(&p.length())));
+        let stair = |railing: bool, width: f64| planar_solids(&PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers: 16, shape: StairShape::Spiral { centre: DVec2::ZERO, foot: DVec2::X, width, turn }, railing }, thickness: 0.05, openings: Vec::new(), build_up: None });
+        // its treads and its newel; a baluster on each and a handrail between them
+        assert_eq!(stair(false, 0.9).unwrap().len(), 15 + 1);
+        assert_eq!(stair(true, 0.9).unwrap().len(), 15 + 1 + 15 + 14);
+        assert!(stair(true, 0.9).unwrap().iter().all(|s| s.check().is_ok()));
+        // round a wide eye there is no newel, and treads longer than it is wide do not fit
+        assert_eq!(stair(false, 0.5).unwrap().len(), 15);
+        assert!(stair(false, 1.2).is_err());
+    }
+
+    #[test]
     fn a_stair_drawn_as_a_line_has_a_tread_on_every_step_but_the_last() {
-        let stair = |path: Vec<DVec2>, risers: usize| PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers, shape: StairShape::Run { path, width: 1.0 }, railing: false }, thickness: 0.15, openings: Vec::new(), build_up: None };
+        let stair = |path: Vec<DVec2>, risers: usize| PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers, shape: StairShape::Run { path, width: 1.0, winders: 0 }, railing: false }, thickness: 0.15, openings: Vec::new(), build_up: None };
         // 16 steps of 187.5 mm over 3.75 m: 15 treads of 250 mm
         let straight = stair(vec![DVec2::ZERO, DVec2::new(3.75, 0.0)], 16);
         let solids = planar_solids(&straight).unwrap();

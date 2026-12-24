@@ -509,8 +509,8 @@ pub(crate) fn object_retyped(library: &Library, e: &Element, id: &str, sill: boo
         }
         Shape::Planar(p) => match &p.form {
             // a stair in a run is as wide as the type; one in an outline is as its outline is
-            PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, .. }, railing } => Shape::Planar(PlanarDef {
-                form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0] }, railing: *railing },
+            PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, winders, .. }, railing } => Shape::Planar(PlanarDef {
+                form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0], winders: *winders }, railing: *railing },
                 ..p.clone()
             }),
             _ => e.shape.clone(),

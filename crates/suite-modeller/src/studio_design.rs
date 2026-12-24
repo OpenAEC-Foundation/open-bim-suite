@@ -270,7 +270,7 @@ pub fn apply(
         }
         (Shape::Planar(p), ModelTool::Stair) => {
             let PlanarForm::Stair {
-                shape: StairShape::Run { path, width },
+                shape: StairShape::Run { path, width, .. },
                 height,
                 risers,
                 railing,
