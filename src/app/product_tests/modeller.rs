@@ -6259,7 +6259,7 @@ pub mod sketch {
         assert!(made.iter().all(|r| r.1.is_some_and(|s| (s.angle.to_degrees() - 30.0).abs() < 1e-9)));
         assert!(app.modeller.sketch.is_none() && app.modeller.tool.is_none());
         // the ridge and the four hips are mitres, so that no plane runs through another
-        let mitres = |app: &App| app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre)).count();
+        let mitres = |app: &App| app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == bim_core::ConnectionKind::Mitre)).count();
         assert_eq!(mitres(&app), 5);
         // one step takes the whole roof back
         let _ = app.update(Message::Undo);
@@ -14324,7 +14324,7 @@ pub mod labels {
         // the leader pulled to a place of the view: it ends there, and goes along with the wall
         send(&mut app, C::Point([2.5, 0.75]));
         let ends = |app: &App| app.document.plan(&plan).unwrap().symbols.last().unwrap()[1];
-        assert!((DVec2::from(ends(&app)) - DVec2::new(2.5, 0.75)).length() < 1e-9, "{:?}", ends(&app));
+        assert!((glam::DVec2::from(ends(&app)) - glam::DVec2::new(2.5, 0.75)).length() < 1e-9, "{:?}", ends(&app));
         let before = app.document.view_labels(&plan)[0].clone();
         assert_eq!((before.leader, before.tip.is_some()), (Some(true), true));
         let _ = app.update(Message::Undo);
@@ -14686,7 +14686,7 @@ pub mod labels {
     fn labels_the_rules_place_keep_clear_of_a_text_and_of_the_figure_of_a_dimension() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
-        let path: Arc<str> = Arc::from(plan.as_str());
+        let path: Arc<str> = Arc::from(&plan[..]);
         assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
         app.tag_plans();
         let stood = |app: &App| -> Vec<(u64, glam::DVec2)> {
