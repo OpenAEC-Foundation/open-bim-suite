@@ -807,6 +807,36 @@ fn a_free_face_is_pushed_up_to_a_body_by_a_typed_height() {
 }
 
 #[test]
+fn a_wall_kept_flush_follows_the_other_one_and_is_let_go() {
+    use bim_core::{PlanarDef, PlanarForm, Shape};
+    let mut app = two_walls();
+    // the second in line with the first, further on
+    app.transform_elements(&[WALLS[1]], &suite_modeller::transform::Map::Shift(DVec3::new(6.0, -2.0, 0.0)), false);
+    app.keep_model_history();
+    app.select_modelled_all(&WALLS);
+    let _ = app.update(Message::TieSelected);
+    assert_eq!(app.modeller.model.get(WALLS[1]).unwrap().ties.len(), 1, "one way: across the walls");
+    app.select_modelled_all(&[WALLS[1], WALLS[0]]);
+    assert!(app.tie_wanted().is_none(), "the first would follow what follows it");
+    let across = |app: &App, k: usize| {
+        let e = app.modeller.model.get(WALLS[k]).unwrap();
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        start.to_array().map(|v| (v * 1000.0).round())
+    };
+    app.transform_elements(&[WALLS[0]], &suite_modeller::transform::Map::Shift(DVec3::new(1.0, 0.5, 0.0)), false);
+    app.keep_ties();
+    app.keep_model_history();
+    assert_eq!((across(&app, 0), across(&app, 1)), ([1000.0, 500.0], [6000.0, 500.0]));
+    let _ = app.update(Message::Undo);
+    assert_eq!((across(&app, 0), across(&app, 1)), ([0.0, 0.0], [6000.0, 0.0]), "both in one step");
+    app.select_modelled(WALLS[1]);
+    let _ = app.update(Message::Untie(WALLS[0]));
+    app.transform_elements(&[WALLS[0]], &suite_modeller::transform::Map::Shift(DVec3::new(0.0, 0.5, 0.0)), false);
+    app.keep_ties();
+    assert_eq!(across(&app, 1), [6000.0, 0.0]);
+}
+
+#[test]
 fn a_side_of_a_wall_shows_in_the_colour_of_its_finish_and_undo_takes_it_off() {
     use bim_core::paint::Side;
     let mut app = two_walls();

@@ -505,6 +505,10 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// The second element selected stays flush with the first; the one selected no longer
+    /// follows another.
+    TieSelected,
+    Untie(bim_core::ElementId),
     /// A side of the walls or slabs selected finished in a material, or left bare.
     PaintSide(bim_core::paint::Side, Option<String>),
     /// The building made of the free body selected.

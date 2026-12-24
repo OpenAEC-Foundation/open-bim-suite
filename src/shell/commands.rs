@@ -346,6 +346,10 @@ impl Studio {
             Command::new("model.join-planes", l.text("Vlakken", "Planes"), go(Message::JoinPlanes(l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_planars()),
+            // two elements with faces in one plane: the second follows the first
+            Command::new("model.keep-flush", l.text("Gelijk houden", "Keep flush"), go(Message::TieSelected))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.tie_wanted().is_some()),
             // three or more walls meeting at one point: one runs through, or all are mitred
             Command::new("model.walls-through", l.text("Eén loopt door", "One runs through"), go(Message::JoinWallsThrough(l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))

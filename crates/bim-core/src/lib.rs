@@ -53,6 +53,7 @@ pub mod silhouette;
 pub mod studio;
 pub mod solid;
 pub mod system;
+pub mod ties;
 pub mod tile;
 pub mod electric;
 pub mod tilt;
