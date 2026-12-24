@@ -65,11 +65,7 @@ impl App {
     pub fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
         let mut rules = self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale));
         // what its drawing template says of everything
-        let pile = self.view_pile(path);
-        let pen = |of: fn(&bim_library::template::Look) -> &Option<String>| pile.iter().find_map(|t| of(&t.otherwise).as_deref()).and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32));
-        rules.cut.width = pen(|look| &look.cut).unwrap_or(rules.cut.width);
-        rules.beyond.width = pen(|look| &look.beyond).unwrap_or(rules.beyond.width);
-        rules.hatched = pile.iter().find_map(|t| t.otherwise.hatched).unwrap_or(rules.hatched);
+        self.pile_rules(&self.view_pile(path), scale, &mut rules);
         let style = &self.document.view_presentation(path)["drawingStyle"];
         let width = |key: &str, default| style[key].as_f64().filter(|mm| (0.01..=5.0).contains(mm)).unwrap_or(default);
         rules.cut.width = width("cut_mm", rules.cut.width);
@@ -83,6 +79,14 @@ impl App {
             rules.grid.colour = Some([0, 96, 190]);
         }
         rules
+    }
+
+    /// Puts what the templates `pile` (the uppermost first) say of everything over `rules`.
+    pub(crate) fn pile_rules(&self, pile: &[&bim_library::template::ViewTemplate], scale: f64, rules: &mut Rules) {
+        let pen = |of: fn(&bim_library::template::Look) -> &Option<String>| pile.iter().find_map(|t| of(&t.otherwise).as_deref()).and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32));
+        rules.cut.width = pen(|look| &look.cut).unwrap_or(rules.cut.width);
+        rules.beyond.width = pen(|look| &look.beyond).unwrap_or(rules.beyond.width);
+        rules.hatched = pile.iter().find_map(|t| t.otherwise.hatched).unwrap_or(rules.hatched);
     }
 
     /// The scales view `path` is offered: those of its kind, the usual one first.

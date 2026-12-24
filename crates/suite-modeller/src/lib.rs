@@ -58,6 +58,7 @@ pub use type_follow::TypeFollowExt;
 pub mod type_glyph;
 pub mod type_marks;
 pub mod type_select;
+pub mod sample_building;
 pub use type_select::TypeSelectExt;
 pub mod dutch_cover;
 pub mod element_props;

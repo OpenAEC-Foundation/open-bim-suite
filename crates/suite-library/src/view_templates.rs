@@ -9,15 +9,14 @@
 //! A view template of the project is changed here: its name, scale and phase, whether dimensions
 //! and levels are written, the drawing set that annotates it, the detail and the hatching of
 //! what no rule takes, and per rule whether its elements show, faint or not, in what detail, and
-//! its place in the order. A sample wall is drawn as the template draws one, so a change is seen
-//! at once. A template of another library is taken into the project as a copy.
+//! its place in the order. A small sample building is drawn as the template draws it, in plan, in
+//! section or as the drawing it is for, so a change is seen at once. A template of another library is taken into the project as a copy.
 //!
 //! A rule is added (it is tried last, so it changes nothing until it is set and moved up) and
 //! the IFC classes it takes are typed between commas, with a property they must have: so bars of
 //! one diameter or kind get a colour of their own ("Diameter = 16", "Kind = stirrup").
 //!
-//! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
-//! of the Modeller that follows one.
+//! A pen and a colour are picked per rule, and a view of the Modeller follows a template.
 
 use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
@@ -325,17 +324,25 @@ pub impl App {
         let tick = |label: &'static str, on: bool, flag: Flag| checkbox(on).label(label).on_toggle(move |on| Message::ViewTemplate(ViewTemplateMessage::Set(flag.clone(), on))).size(14).text_size(12);
         // the details to pick from: as the scale gives, then each
         let details = |by_scale: &'static str| -> Vec<Choice<Option<Detail>>> { std::iter::once(Choice { value: None, label: by_scale.to_string() }).chain(Detail::ALL.map(|d| Choice { value: Some(d), label: detail_name(d, l).to_string() })).collect() };
-        // a sample wall as the template draws one: seen at once when a setting changes
-        let wall = template.look(&Described { class: "IfcWall".into(), ..Described::default() });
-        if let Some(sample) = library.buildups.iter().filter(|b| b.role == bim_library::Role::Wall).max_by_key(|b| b.layers.len()) {
-            pane = pane.push(caption(l.text("Voorbeeldwand, zoals deze template hem tekent", "Sample wall, as this template draws it")));
-            if wall.hidden {
-                pane = pane.push(line(l.text("niet getoond", "not shown").to_string()));
-            } else {
-                let detail = wall.detail.unwrap_or_else(|| bim_library::template::detail_at(template.scale));
-                pane = pane.push(crate::explorer_tab::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
-                pane = pane.push(line(format!("{} · {}", library.name(&sample.id, lang).unwrap_or_default(), template.level().name())));
-            }
+        // a small building as the template draws it: seen at once when a setting changes
+        let mut pile = library.template_pile(&template.key);
+        if pile.is_empty() {
+            pile.push(template);
+        }
+        let samples = self.template_samples(&pile);
+        if !samples.is_empty() {
+            pane = pane.push(caption(l.text("Voorbeeldgebouw, zoals deze template het tekent", "Sample building, as this template draws it")));
+        }
+        for sample in samples {
+            use bim_library::drawing::View;
+            let (name, height) = match sample.view {
+                View::CeilingPlan => (l.text("Plafondplattegrond", "Ceiling plan"), 190.0),
+                View::Section => (l.text("Doorsnede", "Section"), 130.0),
+                View::Elevation => (l.text("Aanzicht", "Elevation"), 130.0),
+                View::Plan | View::Model => (l.text("Plattegrond", "Floor plan"), 190.0),
+            };
+            let about = format!("{name} · 1:{}", sample.scale);
+            pane = pane.push(crate::app::drawings::template_sample::sample_canvas(sample, p.text, height)).push(line(about));
         }
         if project {
             let view = &self.view_template_view;

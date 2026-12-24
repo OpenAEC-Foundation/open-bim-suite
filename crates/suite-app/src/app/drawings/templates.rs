@@ -77,8 +77,14 @@ impl App {
     /// Whether the template of view `path` shows layer `name`; `None` without a template, or
     /// when it says nothing of it.
     pub fn template_shows(&self, path: &str, name: &str) -> Option<bool> {
+        Self::pile_shows(&self.view_pile(path), name)
+    }
+
+    /// Whether the templates `pile`, the uppermost first, show layer `name`; `None` when they
+    /// say nothing of it.
+    pub(crate) fn pile_shows(pile: &[&ViewTemplate], name: &str) -> Option<bool> {
         let class = class_of(name);
-        for template in self.view_pile(path) {
+        for template in pile {
             for rule in &template.rules {
                 let filter = &rule.filter;
                 if !filter.classes.is_empty() && !filter.classes.iter().any(|c| c.eq_ignore_ascii_case(class)) {
@@ -105,16 +111,22 @@ impl App {
     /// draws by itself, and which it leaves out though their layer is on.
     pub(crate) fn template_looks(&self, path: &str, scale: f64) -> (HashMap<u64, Drawn>, Vec<u64>) {
         let pile = self.view_pile(path);
+        let Some(model) = self.model.as_ref().filter(|_| !pile.is_empty()) else { return Default::default() };
+        let own = crate::drawing::view_look::detail(self.document.view_presentation(path));
+        let as_view = self.view_detail(path).map_or_else(Default::default, Into::into);
+        self.pile_looks(&pile, model, scale, self.view_rules_at(path, scale).hatched, own, as_view)
+    }
+
+    /// [`App::template_looks`] of the elements of `model` by the templates `pile`, the uppermost
+    /// first, in a drawing at 1 : `scale` that is `hatched` or not. `own`: how much the view says
+    /// itself it shows of an element, over what a rule says; `as_view`: how much it shows.
+    pub(crate) fn pile_looks(&self, pile: &[&ViewTemplate], model: &crate::model::Model, scale: f64, hatched: bool, own: Option<bim_library::template::Detail>, as_view: crate::hatching::Whole) -> (HashMap<u64, Drawn>, Vec<u64>) {
         let (mut looks, mut out) = (HashMap::new(), Vec::new());
-        let Some(model) = self.model.as_ref().filter(|_| !pile.is_empty()) else { return (looks, out) };
         let deep = pile.iter().flat_map(|t| &t.rules).any(|rule| by_more_than_class(&rule.filter));
-        let hatched = self.view_rules_at(path, scale).hatched;
-        // (how much a rule shows of its elements, where the view does not say that itself)
-        let own = crate::drawing::view_look::detail(self.document.view_presentation(path)).is_some();
-        let as_view: crate::hatching::Whole = self.view_detail(path).map_or_else(Default::default, Into::into);
+        let own = own.is_some();
         let width = |key: &Option<String>| key.as_deref().and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32) as f32);
         let drawn = |described: &Described| {
-            let look = layered_look(&pile, described);
+            let look = layered_look(pile, described);
             let ink = |pen: &Option<String>| Ink { color: look.colour, width: width(pen) };
             let drawn = Drawn { halftone: look.faint, color: look.colour, no_pattern: hatched && look.hatched == Some(false), cut_line: ink(&look.cut), seen_line: ink(&look.beyond), whole: look.detail.filter(|_| !own).map(Into::into).filter(|whole| *whole != as_view), ..Drawn::default() };
             (look.hidden, drawn)

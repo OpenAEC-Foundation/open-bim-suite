@@ -400,6 +400,8 @@ pub struct App {
     pub online: crate::app::kinds::library::online::OnlineView,
     pub drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView,
     pub view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView,
+    /// The sample building as the template shown there draws it.
+    pub template_samples: crate::app::drawings::template_sample::Drawn,
     /// The house style the project follows: how its sheets and documents look.
     pub house: bim_library::house::HouseStyle,
     pub house_view: crate::app::kinds::library::house::HouseView,
@@ -721,6 +723,7 @@ impl Default for App {
             online: crate::app::kinds::library::online::OnlineView::default(),
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
+            template_samples: Default::default(),
             house: crate::app::kinds::library::house::first_style(crate::app::kinds::library::house::kept_styles()),
             house_view: crate::app::kinds::library::house::HouseView::default(),
             house_styles: crate::app::kinds::library::house::kept_styles(),

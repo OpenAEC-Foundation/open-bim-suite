@@ -2607,6 +2607,44 @@ pub mod view_templates {
     }
 
     #[test]
+    fn a_change_of_a_template_shows_in_the_sample_building_beside_it() {
+        use bim_library::drawing::View;
+        use bim_library::template::Look;
+        let app = App::default();
+        let samples = |template: &bim_library::template::ViewTemplate| {
+            let on = template.on.as_deref().map_or(Vec::new(), |on| app.library.template_pile(on));
+            app.template_samples(&std::iter::once(template).chain(on).collect::<Vec<_>>())
+        };
+        // a floor plan is drawn for a floor plan's template, at its scale, with its walls hatched
+        let mut template = app.library.template_known("floor-plan-do-50").or_else(|| app.library.template_known("floor-plan-ov-100")).expect("a template of floor plans").clone();
+        let first = samples(&template);
+        let [plan] = &first[..] else { panic!("{} samples", first.len()) };
+        assert_eq!((plan.view, plan.scale), (View::Plan, f64::from(template.scale)));
+        assert!(!plan.cut.segments.is_empty() || !plan.cut.inked.is_empty());
+        assert!(plan.cut.fills.iter().any(|fill| fill.look.is_some()));
+        // the walls taken out: nothing of them is left
+        let walls = |sample: &crate::app::drawings::template_sample::Sample| sample.cut.fills.len();
+        let before = walls(plan);
+        template.add_rule(bim_library::Names::same("no walls"));
+        let rule = template.rules.last_mut().expect("the rule added");
+        rule.filter.classes = vec!["IfcWall".into()];
+        rule.look = Look { hidden: true, ..Look::default() };
+        let key = rule.key.clone();
+        while template.rules.first().is_some_and(|first| first.key != key) {
+            template.move_rule(&key, true);
+        }
+        let without = samples(&template);
+        assert!(walls(&without[0]) < before, "{} of {before}", walls(&without[0]));
+        // in halftone instead: drawn, but faint
+        template.rules[0].look = Look { faint: true, ..Look::default() };
+        let faint = samples(&template);
+        assert!(faint[0].cut.fills.iter().any(|fill| fill.faint) || !faint[0].cut.faint_segments.is_empty());
+        // one for every kind of drawing shows both
+        let general = app.library.template_known("general").expect("the general template").clone();
+        assert_eq!(samples(&general).iter().map(|s| s.view).collect::<Vec<_>>(), [View::Plan, View::Section]);
+    }
+
+    #[test]
     fn a_template_of_the_project_is_changed_and_one_of_a_library_is_copied() {
         use suite_library::{LibrariesMessage, Source};
         let mut app = App::default();
@@ -2650,7 +2688,7 @@ pub mod view_templates {
         assert!(t.check().is_ok());
         {
             let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.view_template_pane(p, l, &app.library));
-            assert!(pane.find("Sample wall, as this template draws it").is_ok() && pane.find("Remove the drawing template").is_ok() && pane.find("hatched where cut").is_ok() && pane.find("Copy to the project").is_err());
+            assert!(pane.find("Sample building, as this template draws it").is_ok() && pane.find("Remove the drawing template").is_ok() && pane.find("hatched where cut").is_ok() && pane.find("Copy to the project").is_err());
         }
         // a template of another library is not changed there, and is taken as a copy
         let _ = app.libraries_update(LibrariesMessage::Source(Source::General));

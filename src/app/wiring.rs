@@ -13,6 +13,7 @@ pub(crate) fn hooks() -> Hooks {
         add_pile_legend: App::add_pile_legend_impl,
         anchor_last_dimension: App::anchor_last_dimension_impl,
         hold_drawing: App::hold_drawing_impl,
+        sample_building: suite_modeller::sample_building::sample_building,
         label_says: App::label_says_impl,
         label_values: App::label_values_impl,
         place_label: App::place_label_impl,

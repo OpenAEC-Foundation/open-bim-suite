@@ -21,6 +21,8 @@ pub struct Hooks {
     pub anchor_last_dimension: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::hold_drawing`].
     pub hold_drawing: fn(&mut App, &str, &[ElementId]),
+    /// Provided by the Modeller; see [`sample_building`].
+    pub sample_building: fn(&bim_library::Library) -> crate::model::Model,
     /// Provided by the Modeller; see [`App::label_says`].
     pub label_says: fn(&App, ElementId, &str) -> String,
     /// Provided by the Modeller; see [`App::label_values`].
@@ -145,6 +147,11 @@ pub fn register(hooks: Hooks) {
 
 fn hooks() -> &'static Hooks {
     HOOKS.get().expect("the hooks of the core are not filled in: call `wiring::install` at start")
+}
+
+/// A small building to draw as a sample, of the types in `library`.
+pub fn sample_building(library: &bim_library::Library) -> crate::model::Model {
+    (hooks().sample_building)(library)
 }
 
 impl App {
