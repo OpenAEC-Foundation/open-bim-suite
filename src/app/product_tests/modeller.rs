@@ -14319,6 +14319,14 @@ pub mod labels {
         assert_eq!((label.leader, label.angle), (Some(false), Some(1.0)));
         let _ = app.update(Message::Undo);
         assert_eq!(app.document.view_labels(&plan)[0].angle, None, "one step back");
+        // the leader pulled to a place of the view: it ends there, and goes along with the wall
+        send(&mut app, C::Point([2.5, 0.75]));
+        let ends = |app: &App| app.document.plan(&plan).unwrap().symbols.last().unwrap()[1];
+        assert!((DVec2::from(ends(&app)) - DVec2::new(2.5, 0.75)).length() < 1e-9, "{:?}", ends(&app));
+        let before = app.document.view_labels(&plan)[0].clone();
+        assert_eq!((before.leader, before.tip.is_some()), (Some(true), true));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_labels(&plan)[0].tip, None, "one step back");
         // the height typed in the label makes the wall as high
         assert!(app.label_values(&plan, 0).iter().any(|(f, v)| *f == LabelField::Height && v.starts_with('3')));
         send(&mut app, C::Value(LabelField::Height, "3.4".into()));

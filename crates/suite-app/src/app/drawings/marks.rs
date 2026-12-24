@@ -732,6 +732,17 @@ impl App {
                 Some(MarkPick::Note(k)) if self.document.view_notes(view).and_then(|n| n.get(k)).map_or(self.document.label_of_text(view, k).is_some(), |n| !n.level) => Some(k),
                 _ => None,
             },
+            leads: match self.mark_pick {
+                Some(MarkPick::Note(k)) => self.document.label_of_text(view, k).and_then(|index| {
+                    let label = self.document.view_labels(view).get(index)?;
+                    let [x, y] = label.stands.0?;
+                    // (one of an element that was read has a leader too where it was moved clear)
+                    let has = label.leader.unwrap_or_else(|| label.nudge != [0.0, 0.0] && label.read.is_some() || self.document.label_types().iter().any(|t| t.name == label.ty && t.leader));
+                    let [dx, dy] = label.tip.unwrap_or_default();
+                    Some(Leads { text: k, label: index, end: has.then_some([x + dx, y + dy]) })
+                }),
+                _ => None,
+            },
             outlines: self.selected_outlines(view),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
@@ -1962,6 +1973,17 @@ pub struct ViewMarks {
     pub transforming: bool,
     /// The text or label picked that can be turned by its grip.
     pub turnable: Option<usize>,
+    /// The label picked, whose leader can be pulled by its grip.
+    pub leads: Option<Leads>,
+}
+
+/// The leader of a picked label: which text of the view it is, which label, and where its leader
+/// ends (model metres); none: it has no leader yet.
+#[derive(Debug, Clone, Copy)]
+pub struct Leads {
+    pub text: usize,
+    pub label: usize,
+    pub end: Option<[f64; 2]>,
 }
 
 /// The first point of a dimension being made, where the pointer snaps to now, a text being
@@ -1998,6 +2020,9 @@ pub struct MarksState {
     pub dimension_drag: Option<DimensionDrag>,
     /// The picked text being turned by its grip: which, and the way it has now (radians).
     pub note_turn: Option<(usize, f64)>,
+    /// The end of the picked label's leader being pulled: where it was taken, and where it is now
+    /// once it left that.
+    pub leader_drag: Option<(Point, Option<[f64; 2]>)>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -2331,6 +2356,20 @@ impl ViewMarks {
         let (at, [x, y]) = (self.px(screen, note.at)?, self.turn_arm(screen, note));
         let (s, c) = (angle.unwrap_or(note.angle) as f32).sin_cos();
         Some((k, Point::new(at.x + c * x + s * y, at.y - s * x + c * y)))
+    }
+
+    /// The grip the leader of the picked label is pulled by: on its end, or before the start of the
+    /// text of a label that has none, which a pull gives it one.
+    pub(crate) fn leader_grip(&self, screen: &Screen) -> Option<Point> {
+        let leads = self.leads.filter(|_| !self.busy() && !self.transforming && self.also.len() <= 1)?;
+        if let Some(end) = leads.end {
+            return self.px(screen, end);
+        }
+        let note = self.notes.get(leads.text)?;
+        let (at, r) = (self.px(screen, note.at)?, text_rect(note, self.note_font_size(screen, note)));
+        let (x, y) = (r.x - TURN_GRIP, -0.35 * self.note_font_size(screen, note));
+        let (s, c) = (note.angle as f32).sin_cos();
+        Some(Point::new(at.x + c * x + s * y, at.y - s * x + c * y))
     }
 
     /// Where that grip is from the point of `note` when it lies level (pixels, y down).
@@ -2884,6 +2923,12 @@ impl canvas::Program<Message> for ViewMarks {
                     state.note_turn = Some((k, self.turned_to(&screen, k, p)?));
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                if let (Some((pressed, to)), Some(p)) = (state.leader_drag.as_mut(), pointer) {
+                    if to.is_some() || pressed.distance(p) > DRAG {
+                        *to = self.at(&screen, p);
+                    }
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((_, _, u)), Some(p)) = (state.level_drag.as_mut(), pointer) {
                     *u = self.level_end_at(&screen, p)?;
                     return Some(canvas::Action::request_redraw().and_capture());
@@ -2953,6 +2998,11 @@ impl canvas::Program<Message> for ViewMarks {
                         state.dimension_drag = Some(DimensionDrag { dimension: k, grip, pressed: p, from, to: None });
                         return Some(canvas::Action::request_redraw().and_capture());
                     }
+                }
+                // the end of the picked label's leader: a drag takes it along
+                if self.leader_grip(&screen).is_some_and(|at| at.distance(p) <= GRIP) {
+                    state.leader_drag = Some((p, None));
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 // the grip of the picked text: a drag turns it about its point
                 if let Some((k, _)) = self.turn_grip(&screen, None).filter(|(_, at)| at.distance(p) <= GRIP) {
@@ -3133,6 +3183,12 @@ impl canvas::Program<Message> for ViewMarks {
                         (None, _) => canvas::Action::request_redraw(),
                     });
                 }
+                if let Some((_, to)) = state.leader_drag.take() {
+                    return Some(match (to, self.leads) {
+                        (Some(to), Some(leads)) => canvas::Action::publish(Message::ChangeLabel(self.view.clone(), leads.label, crate::app::LabelChange::Point(to))).and_capture(),
+                        _ => canvas::Action::request_redraw(),
+                    });
+                }
                 if let Some((k, angle)) = state.note_turn.take() {
                     return Some(if (self.notes.get(k)?.angle - angle).abs() < 1e-9 { canvas::Action::request_redraw() } else {
                         canvas::Action::publish(Message::TurnNote(self.view.clone(), k, angle)).and_capture()
@@ -3162,7 +3218,7 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.goes_through() && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.goes_through() && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
-                let text = (state.drag_to.take().is_some() && state.drag.take().is_some()) | state.note_turn.take().is_some();
+                let text = (state.drag_to.take().is_some() && state.drag.take().is_some()) | state.note_turn.take().is_some() | state.leader_drag.take().is_some();
                 if state.dimension_drag.take().is_some_and(|d| d.to.is_some()) || text { return Some(canvas::Action::request_redraw().and_capture()); }
                 if self.level_copying { return Some(canvas::Action::publish(Message::LevelCopyCancel).and_capture()); }
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
@@ -3462,6 +3518,17 @@ impl canvas::Program<Message> for ViewMarks {
                     frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
                 }
             }
+        }
+        // the grip on the end of the picked label's leader, and the leader as it is pulled
+        if let Some(grip) = self.leader_grip(&screen) {
+            let pulled = state.leader_drag.and_then(|(_, to)| self.px(&screen, to?));
+            if let (Some(to), Some(b)) = (pulled, self.leads.and_then(|leads| self.note_box(&screen, leads.text))) {
+                frame.stroke(&Path::line(b.center(), to), Stroke::default().with_color(Color { a: 0.6, ..p.accent }).with_width(1.0));
+            }
+            let at = pulled.unwrap_or(grip);
+            let square = Path::rectangle(Point::new(at.x - 4.0, at.y - 4.0), iced::Size::new(8.0, 8.0));
+            frame.fill(&square, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            frame.stroke(&square, Stroke::default().with_color(p.accent).with_width(1.5));
         }
         // the grip the picked text turns by, with its arm
         if let Some((k, grip)) = self.turn_grip(&screen, state.note_turn.map(|(_, angle)| angle)) {

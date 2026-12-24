@@ -502,6 +502,38 @@ pub mod tests {
     }
 
     #[test]
+    fn the_leader_of_a_picked_label_is_pulled_by_its_end_or_out_of_a_label_without_one() {
+        use crate::document::{LabelsSaid, Note, Stands};
+        let (mut app, plan) = plan_shown();
+        assert!(app.document.add_label(&plan, 7, "Profile"));
+        // the label stands at (4, 2), its element at (3, 1)
+        let say = |app: &mut App| app.document.add_label_tags(|_, _, labels| {
+            labels[0].stands = Stands(Some([3.0, 1.0]));
+            let note = Note { at: [4.0, 2.0], text: "HEA 200".into(), size: 0.0025, align: crate::document::Align::Center, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None };
+            LabelsSaid { notes: vec![note], lines: Vec::new(), whose: vec![(0, 0)] }
+        });
+        say(&mut app);
+        let grip = |app: &App| { let marks = layer(app); marks.leader_grip(&marks.screen(bounds())) };
+        let _ = app.update(Message::PickMark(None));
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        // without a leader: before the start of its text; pulled to a place, that is where it ends
+        let from = grip(&app).expect("a grip");
+        assert!(from.x < on_screen(&app, [4.0, 2.0]).x - 14.0);
+        let to = on_screen(&app, [2.0, 0.5]);
+        let sent = drag_to(&mut app, from, to).expect("a leader");
+        let Message::ChangeLabel(_, 0, crate::app::LabelChange::Point(at)) = sent else { panic!("{sent:?}") };
+        assert!((at[0] - 2.0).abs() < 0.02 && (at[1] - 0.5).abs() < 0.02, "{at:?}");
+        // with one: on its end, where that was pulled to from the element
+        let label = &mut app.document.view_labels_mut(&plan).unwrap()[0];
+        (label.leader, label.tip) = (Some(true), Some([-1.0, 0.5]));
+        assert!(grip(&app).unwrap().distance(on_screen(&app, [2.0, 1.5])) < 1.0);
+        // a click on it without a pull changes nothing
+        let at = grip(&app).unwrap();
+        assert!(drag_to(&mut app, at, at).is_none());
+    }
+
+    #[test]
     fn a_double_click_on_a_text_types_into_it_where_it_stands() {
         let (mut app, plan) = plan_shown();
         app.document.add_note(&plan, [2.0, 3.0], "Kitchen");

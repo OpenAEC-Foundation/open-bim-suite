@@ -170,6 +170,11 @@ pub struct Label {
     pub angle: Option<f64>,
     /// Whether it was given a leader (or had that taken off), when it was; else as its type has it.
     pub leader: Option<bool>,
+    /// Where its leader ends, from the place of its element (model metres), when it was pulled off
+    /// that; else it ends there.
+    pub tip: Option<[f64; 2]>,
+    /// Where its element stands on the view.
+    pub stands: Stands,
     /// What it said when its element was last seen: what a label whose element is gone keeps saying.
     pub last: String,
     /// The key of the rule of a drawing set that placed it; none: it was placed by hand.
@@ -177,6 +182,17 @@ pub struct Label {
     /// How far the rules moved it off its element's place so that it reads well (model metres),
     /// apart from `offset`, which is the user's own.
     pub nudge: [f64; 2],
+}
+
+/// Where the element of a label stood on its view when that was last said. It is worked out from
+/// the model, so it is not saved and two labels never differ by it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stands(pub Option<[f64; 2]>);
+
+impl PartialEq for Stands {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// How a view follows a drawing set: which set, and when its rules are applied.
@@ -257,6 +273,9 @@ impl Label {
         if let Some(l) = self.leader {
             v["leader"] = l.into();
         }
+        if let Some(tip) = self.tip {
+            v["tip"] = json!(tip);
+        }
         if let Some(rule) = &self.rule {
             v["rule"] = rule.clone().into();
         }
@@ -275,6 +294,8 @@ impl Label {
             offset: pair(v.get("offset")).unwrap_or([0.0, 0.0]),
             angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()),
             leader: v.get("leader").and_then(Value::as_bool),
+            tip: pair(v.get("tip")),
+            stands: Stands::default(),
             last: v.get("last").and_then(Value::as_str).unwrap_or_default().to_string(),
             rule: v.get("rule").and_then(Value::as_str).map(str::to_string),
             nudge: pair(v.get("nudge")).unwrap_or([0.0, 0.0]),
@@ -346,7 +367,7 @@ impl Document {
         if labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
             return false;
         }
-        labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: String::new(), rule: None, nudge: [0.0, 0.0] });
         true
     }
 
@@ -361,7 +382,7 @@ impl Document {
         if labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
             return false;
         }
-        labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: String::new(), rule: None, nudge: [0.0, 0.0] });
         true
     }
 
@@ -538,6 +559,7 @@ mod tests {
             l.offset = [0.5, -0.25];
             l.angle = Some(1.5);
             l.leader = Some(true);
+            l.tip = Some([0.2, 0.1]);
             l.last = "HEA 200 S235".into();
         }
         doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, frame: Frame::Hexagon, leader: true, place: Place::Left });

@@ -19,7 +19,7 @@
 use crate::edit::edit_points;
 use crate::app::App;
 use crate::dim_refs::{DimRefsExt, Plane};
-use crate::document::{Align, Label, LabelField, LabelType, LabelsSaid, Note, ReadElement};
+use crate::document::{Align, Label, LabelField, LabelType, LabelsSaid, Note, ReadElement, Stands};
 use crate::model::Model;
 use bim_core::{Element, ElementId, Shape};
 use bim_library::annotate::{Frame, Place};
@@ -435,14 +435,16 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     let corners: Vec<DVec2> = frame_corners(ty.frame, half_w, half_h).into_iter().map(|c| at + turn * c.x + up * (c.y - level)).collect();
     lines.extend((0..corners.len()).map(|k| [corners[k].to_array(), corners[(k + 1) % corners.len()].to_array()]));
     if label.leader.unwrap_or(ty.leader) && !gone {
-        // from the edge of its frame, or of its text when it has none, to the element's place
+        // from the edge of its frame, or of its text when it has none, to the element's place, or
+        // to where its end was pulled from there
+        let end = place + label.tip.map_or(DVec2::ZERO, DVec2::from);
         let middle = at - up * level;
         let edge = if corners.is_empty() {
             frame_corners(Frame::Rectangle, half_w, half_h).into_iter().map(|c| middle + turn * c.x + up * c.y).collect()
         } else {
             corners
         };
-        lines.extend(leaves_at(&edge, middle, place).map(|start| [start.to_array(), place.to_array()]));
+        lines.extend(leaves_at(&edge, middle, end).map(|start| [start.to_array(), end.to_array()]));
     }
     (Some(note), lines)
 }
@@ -667,8 +669,14 @@ pub impl App {
             C::Leader(leader) => {
                 self.set_label_leader(view, index, leader);
             }
+            C::Point(at) => {
+                self.change_label(view, index, |l| {
+                    let Some(from) = l.stands.0 else { return };
+                    (l.leader, l.tip) = (Some(true), Some([at[0] - from[0], at[1] - from[1]]));
+                });
+            }
             C::Home => {
-                self.change_label(view, index, |l| (l.offset, l.angle) = ([0.0, 0.0], None));
+                self.change_label(view, index, |l| (l.offset, l.angle, l.tip) = ([0.0, 0.0], None, None));
             }
             C::Typing(field, text) => self.label_typed = Some((view.into(), index, field, text)),
             C::Value(field, text) => {
@@ -1045,6 +1053,7 @@ pub impl App {
                         text = [LabelField::Name, LabelField::Class].into_iter().find_map(|f| read_field_value(&props, size, f)).unwrap_or_default();
                     }
                     label.last.clone_from(&text);
+                    label.stands = Stands(Some(middle.to_array()));
                     of_read.push((index, text, middle, along));
                     continue;
                 }
@@ -1054,6 +1063,7 @@ pub impl App {
                     label.last.clone_from(t);
                 }
                 let anchor = element.and_then(|e| seen.place(&e.shape_in_project(&grid)));
+                label.stands = Stands(anchor.map(|(at, _)| at.to_array()));
                 let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
                 if note.is_some() {
                     whose.push((notes.len(), index));
@@ -1203,7 +1213,7 @@ mod tests {
     }
 
     fn label() -> Label {
-        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
+        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
     }
 
     #[test]
@@ -1231,6 +1241,10 @@ mod tests {
         assert!((at[0] - 1.0).abs() < 1e-9 && (at[1] - (0.5 + 100.0 * (GAP + 2.0 * NOTE_HEIGHT))).abs() < 1e-9, "{at:?}");
         assert_eq!(lines.len(), 5, "four sides of the frame and the leader");
         assert_eq!(lines[4][1], [0.0, 0.0], "the leader ends on the element");
+        // its end pulled off that: it goes along with the element from there
+        moved.tip = Some([-0.4, 0.1]);
+        let (_, lines) = draw_label(&moved, &ty(true, false, false), Some("D1".into()), Some((DVec2::new(3.0, 2.0), None)), 100.0, DVec2::ZERO);
+        assert!((DVec2::from(lines[4][1]) - DVec2::new(2.6, 2.1)).length() < 1e-9, "{:?}", lines[4]);
     }
 
     #[test]

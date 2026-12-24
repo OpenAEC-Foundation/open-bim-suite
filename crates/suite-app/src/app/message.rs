@@ -9,6 +9,8 @@ pub enum LabelChange {
     Turn(Option<f64>),
     /// With or without a leader; none: as its type has it.
     Leader(Option<bool>),
+    /// With a leader that ends at this place of the view (model metres).
+    Point([f64; 2]),
     /// Back where its type puts it.
     Home,
     /// A value of its element, while it is typed and when it is given.
