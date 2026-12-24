@@ -1280,7 +1280,9 @@ pub impl App {
     fn set_join_kind(&mut self, kind: ConnectionKind) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
-        if c.kind == ConnectionKind::Cut || std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind) {
+        // (a bend of another make is the same kind of join, made otherwise)
+        let other_make = matches!((&c.kind, &kind), (ConnectionKind::Bend(now), ConnectionKind::Bend(to)) if now.make != to.make && now.radius == to.radius);
+        if c.kind == ConnectionKind::Cut || !other_make && std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind) {
             return;
         }
         let mut changed = e.clone();
@@ -1305,6 +1307,8 @@ pub impl App {
         let kind = match (kind, c.kind) {
             (ConnectionKind::Cap(cap), ConnectionKind::Cap(on)) => ConnectionKind::Cap(bim_core::join::Cap { at_end: on.at_end, ..cap }),
             (ConnectionKind::Cap(_), _) | (_, ConnectionKind::Cap(_)) => return,
+            // (nor does one of a bend say how it is made)
+            (ConnectionKind::Bend(bend), ConnectionKind::Bend(now)) => ConnectionKind::Bend(bim_core::join::Bend { make: now.make, ..bend }),
             (kind, _) => kind,
         };
         let made = ConnectionDef { kind, line, stiffness, ..c.clone() };
@@ -2105,7 +2109,21 @@ pub impl App {
                     }
                     rows=rows.push(options).push(self.join_type_picker(p,l,c));
                     match c.kind {
-                        ConnectionKind::Bend(_)=>rows.push(field(l.text("Radiusfactor","Radius factor"),F::BendFactor)),
+                        ConnectionKind::Bend(bend)=>{
+                            use bim_core::join::BendMake;
+                            let makes=BendMake::ALL.iter().fold(row![].spacing(4),|makes,make|{
+                                let label=match make {
+                                    BendMake::Smooth=>l.text("Vloeiend","Smooth"),
+                                    BendMake::Segments=>l.text("Segmenten","Segments"),
+                                    BendMake::Mitre=>l.text("Verstek","Mitre"),
+                                };
+                                let on=bend.make==*make;
+                                makes.push(a11y::named(button(text(label).size(12)).padding([3,10])
+                                    .style(move |_,s| if on {p.primary_button(s)} else {p.row_button(s)})
+                                    .on_press(Message::JoinKind(ConnectionKind::Bend(bim_core::join::Bend{make:*make,..bend}))),a11y::Role::Button,label))
+                            });
+                            rows.push(makes).push(field(l.text("Radiusfactor","Radius factor"),F::BendFactor))
+                        }
                         ConnectionKind::Tee(_)|ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
                         _=>rows
                     }

@@ -483,7 +483,7 @@ fn processor_timings(model: &Model) {
         println!("processor, {what}: {:.1} ms ({n})", t.elapsed().as_secs_f64() * 1000.0);
     };
     let layers = vec![true; model.layers.len()];
-    let (low, high) = (model.bounds.min, model.bounds.max);
+    let (low, high) = (Vec3::from(model.bounds.min), Vec3::from(model.bounds.max));
     let middle = (low + high) / 2.0;
     // a storey and a half up, or halfway a lower model
     let at = (low.z + 4.5).min(middle.z);

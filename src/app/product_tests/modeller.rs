@@ -10509,6 +10509,15 @@ pub mod services_more2 {
         let Shape::Linear(l) = app.modeller.model.get(made).unwrap().shape_in_project(&grid) else { panic!("a run") };
         assert!((l.start.y - 0.2).abs() < 1e-6 && (l.end.x - 5.8).abs() < 1e-6, "{l:?}");
         assert_eq!(app.modeller.model.get(made).unwrap().service, Some(Service::ColdWater));
+        // the bend of the first is made of straight pieces, in one step
+        let bend = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.primary == first || c.secondary == first)).unwrap().id;
+        let make = |app: &App| match &app.modeller.model.get(bend).unwrap().shape { Shape::Connection(c) => match c.kind { ConnectionKind::Bend(b) => b, _ => panic!("a bend") }, _ => panic!("a join") };
+        app.select_modelled(bend);
+        let round = make(&app);
+        let _ = app.update(Message::JoinKind(ConnectionKind::Bend(bim_core::join::Bend { make: bim_core::join::BendMake::Segments, ..round })));
+        assert_eq!((make(&app).make, app.modeller.refusal), (bim_core::join::BendMake::Segments, None));
+        let _ = app.update(Message::Undo);
+        assert_eq!(make(&app), round);
         // it is a system of its own: the name stays with the first
         assert_eq!(app.modeller.systems.len(), 2);
         assert!(app.modeller.model.named_system_of(first).is_some() && app.modeller.model.named_system_of(made).is_none());
@@ -11556,7 +11565,7 @@ pub mod structure_more3 {
             p.lines.push([[0.0, 0.0], [10.0, 0.0]]);
             for (i, text) in ["Legenda", "Type", "Symbool", "Schacht [mm]", "Aantal", "Lengte [m]", "Punt [m NAP]", "Kop [m NAP]",
                 "T1", "300 × 300", "2", "4,00", "+0,50", "+4,50", "Paalnummers 01 t/m 02. Toelichting"].into_iter().enumerate() {
-                p.notes.push(Note { at: [1000.0, 1000.0-i as f64*0.4], text: text.into(), size: NOTE_HEIGHT, angle: 0.0,
+                p.notes.push(Note { rule: None, at: [1000.0, 1000.0-i as f64*0.4], text: text.into(), size: NOTE_HEIGHT, angle: 0.0,
                     align: Align::Left, level: false, face: Default::default(), ty: None });
             }
             (vec![], vec![])
@@ -13998,7 +14007,9 @@ pub mod labels {
 
     #[test]
     fn a_drawing_set_gives_a_section_level_marks_floor_thicknesses_and_storey_heights() {
+        use super::modeller_lib::modelling;
         use crate::document::AnnotateMode;
+        use bim_core::{PlanarDef, PlanarForm, Shape};
         let mut app = modelling();
         let slab = |top: f64, thick: f64| {
             let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();

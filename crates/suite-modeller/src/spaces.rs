@@ -1067,7 +1067,7 @@ mod tests {
         let holds = |outer: &[DVec2], other: &[DVec2]| signed_area(other) < signed_area(outer) && other.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0));
         (0..found.len())
             .filter(|&k| {
-                let inner = &found[k].1;
+                let (ring, inner) = &found[k];
                 let within: Vec<usize> = (0..found.len()).filter(|&j| j != k && holds(ring, &found[j].0)).collect();
                 // those lying in another of them are counted with it
                 let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(&found[i].0, &found[j].0)));

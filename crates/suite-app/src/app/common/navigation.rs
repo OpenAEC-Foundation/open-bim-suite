@@ -419,8 +419,6 @@ pub struct PivotMark {
     pub fixed: bool,
 }
 
-/// How long an arm of the pivot mark is (logical pixels) when it lies across the view.
-pub(crate) const ARM: f32 = 30.0;
 /// Project a small tripod in model space. Its radius is measured in logical pixels
 /// at the anchor depth. Projecting the endpoints preserves foreshortening.
 fn tripod(matrix: glam::Mat4, at: Vec3, size: iced::Size, radius: f32) -> Option<(Point, [(Point, Color, f32); 3])> {

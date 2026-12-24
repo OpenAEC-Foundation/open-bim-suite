@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// What a view cuts through.
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::app) enum CutKind {
+pub enum CutKind {
     Section(crate::document::CutPlane),
     /// Nothing: the model from a corner, as this isometric view sees it.
     Isometric(Box<crate::document::SectionView>),

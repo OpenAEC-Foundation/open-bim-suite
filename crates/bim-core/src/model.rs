@@ -2377,6 +2377,35 @@ mod tests {
     }
 
     #[test]
+    fn a_bend_is_round_of_straight_pieces_or_one_sharp_corner() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        add(&mut m, duct(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
+        let bend = m.update_joins("Fitting", None).0[0];
+        let section = m.get(a).map(|e| match &e.shape { Shape::Linear(l) => l.profile.profile().unwrap().area(), _ => panic!("a duct") }).unwrap();
+        let mut volumes = Vec::new();
+        for (make, sides) in [(join::BendMake::Smooth, 6), (join::BendMake::Segments, 4), (join::BendMake::Mitre, 2)] {
+            let mut e = m.get(bend).unwrap().clone();
+            e.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(join::Bend { make, ..join::Bend::of(crate::LinearRole::Duct) }), ..match e.shape { Shape::Connection(c) => c, _ => panic!("a bend") } });
+            m.replace(e.clone()).unwrap();
+            assert_eq!(serde_json::from_value::<Element>(serde_json::to_value(&e).unwrap()).unwrap(), e);
+            // the runs stop where they did: at the width of the duct from the corner
+            assert!((m.evaluate(a).unwrap()[0].solid.bounds().1.x - 3.6).abs() < 1e-9);
+            let parts = m.evaluate(bend).unwrap();
+            assert_eq!((parts.len(), parts[0].solid.check()), (1, Ok(())), "{make:?}");
+            // two ends, and four sides outside and inside for each straight piece
+            assert_eq!(parts[0].solid.faces.len(), 2 + 8 * sides, "{make:?}");
+            volumes.push(parts[0].solid.volume() / section);
+        }
+        // a mitre is as long as the two legs of the corner, the round one as its arc
+        assert!((volumes[2] - 0.8).abs() < 1e-6, "{volumes:?}");
+        assert!(volumes[0] < volumes[1] && volumes[1] < volumes[2] && (volumes[0] - 0.4 * std::f64::consts::FRAC_PI_2).abs() < 0.01, "{volumes:?}");
+        // and reaches the outer corner of the two ducts
+        let (_, hi) = m.evaluate(bend).unwrap()[0].solid.bounds();
+        assert!((hi.x - 4.2).abs() < 1e-9, "{hi}");
+    }
+
+    #[test]
     fn a_cap_closes_an_open_end_until_a_run_meets_it() {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
@@ -2726,8 +2755,8 @@ mod tests {
         assert_eq!(
             connections_of_all(&m, &ids),
             [
-                "Bend(Bend { radius: 1.0, role: Duct }) 5 4",
-                "Bend(Bend { radius: 1.0, role: Pipe }) 9 8",
+                "Bend(Bend { radius: 1.0, role: Duct, make: Smooth }) 5 4",
+                "Bend(Bend { radius: 1.0, role: Pipe, make: Smooth }) 9 8",
                 "Butt 0 1",
                 "Butt 0 12",
                 "Butt 1 3",

@@ -317,7 +317,7 @@ impl App {
 
     /// What cutting a view takes (see `precut`): what it cuts through and what it leaves out or
     /// draws in halftone; `None` for a path that is no view.
-    pub(crate) fn cut_job(&mut self, path: &str) -> Option<crate::app::precut::CutJob> {
+    pub fn cut_job(&mut self, path: &str) -> Option<crate::app::precut::CutJob> {
         use crate::app::precut::{CutJob, CutKind};
         let model = self.model.clone()?;
         let data = self.document.view_presentation(path);

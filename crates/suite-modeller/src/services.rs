@@ -95,15 +95,21 @@ pub impl App {
         }
     }
 
-    /// The fitting connection `c` is made with by the type of its runs: a bend of the radius
-    /// that type has, or the sharpest the kernel makes where the type has a sharper one. None
+    /// The fitting connection `c` is made with by the type of its runs: a bend of the make and the
+    /// radius that type has, or the sharpest the kernel makes where the type has a sharper one. None
     /// when its runs are of no type of the library, or the fitting is that already.
     fn fitting_of_type(&self, c: &bim_core::ConnectionDef) -> Option<bim_core::ConnectionKind> {
         let bim_core::ConnectionKind::Bend(bend) = c.kind else { return None };
         // (a bend has the profile of its first run, so that one's type goes first)
         let fittings = c.members().find_map(|id| self.library.service_type(self.modeller.model.get(id)?.service_type.as_deref()?))?.fittings;
         let radius = fittings.radius.max(0.5);
-        (radius != bend.radius).then_some(bim_core::ConnectionKind::Bend(bim_core::join::Bend { radius, ..bend }))
+        let make = match fittings.bend {
+            bim_library::service::BendStyle::Elbow | bim_library::service::BendStyle::Bent => bim_core::join::BendMake::Smooth,
+            bim_library::service::BendStyle::Segmented => bim_core::join::BendMake::Segments,
+            bim_library::service::BendStyle::Mitre => bim_core::join::BendMake::Mitre,
+        };
+        let of_type = bim_core::join::Bend { radius, make, ..bend };
+        (of_type != bend).then_some(bim_core::ConnectionKind::Bend(of_type))
     }
 
     /// Makes fitting `id` as the type of its runs has it, where there is room for that; else it

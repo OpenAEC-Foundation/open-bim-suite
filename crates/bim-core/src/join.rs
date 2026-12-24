@@ -220,12 +220,58 @@ pub struct Bend {
     pub radius: f64,
     /// What the runs are, and so what the fitting is.
     pub role: crate::element::LinearRole,
+    /// How its body goes round the turn.
+    #[serde(default, skip_serializing_if = "BendMake::is_smooth")]
+    pub make: BendMake,
+}
+
+/// How the body of a bend goes round its turn. Each keeps to the same arc, so the runs stop at
+/// the same place whichever it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BendMake {
+    /// Round, as an elbow or a run that is bent itself.
+    #[default]
+    Smooth,
+    /// Of straight pieces, each turned at most [`GORE`] from the one before it.
+    Segments,
+    /// Of two straight pieces that meet in one sharp corner.
+    Mitre,
+}
+
+impl BendMake {
+    pub const ALL: [BendMake; 3] = [BendMake::Smooth, BendMake::Segments, BendMake::Mitre];
+
+    fn is_smooth(&self) -> bool {
+        *self == BendMake::Smooth
+    }
+
+    /// The sections of a body that turns by `turn`: how far round each lies, and how many times
+    /// farther from the axis of the turn its points lie than those of the profile. Between two of
+    /// them the body is straight: the seams of straight pieces lie halfway each turn, and are
+    /// larger than the profile as they are cut at a slant.
+    fn sections(self, turn: f64) -> Vec<(f64, f64)> {
+        let pieces = |most: f64| ((turn / most - 1e-9).ceil() as usize).max(1);
+        let seams = match self {
+            BendMake::Smooth => {
+                let steps = pieces(BEND_STEP);
+                return (0..=steps).map(|s| (turn * s as f64 / steps as f64, 1.0)).collect();
+            }
+            BendMake::Segments => pieces(GORE),
+            BendMake::Mitre => 1,
+        };
+        let each = turn / seams as f64;
+        let mut all = vec![(0.0, 1.0)];
+        all.extend((0..seams).map(|s| (each * (s as f64 + 0.5), 1.0 / (each / 2.0).cos())));
+        all.push((turn, 1.0));
+        all
+    }
 }
 
 impl Bend {
     /// A bend with a centre-line radius of once the profile's size.
     pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { radius: 1.0, role }
+        Self { radius: 1.0, role, make: BendMake::Smooth }
     }
 }
 
@@ -295,6 +341,10 @@ pub(crate) fn cap(run: &Member, c: &Cap) -> Result<JoinResult, Refusal> {
 
 /// The most a bend turns from one section of its body to the next (radians): 15°.
 pub const BEND_STEP: f64 = std::f64::consts::PI / 12.0;
+
+/// The most one straight piece of a segmented bend is turned from the piece before it (radians):
+/// 30°, so three seams in a quarter turn.
+pub const GORE: f64 = std::f64::consts::PI / 6.0;
 
 /// A fin plate's sizes (metres). Editable geometric defaults, not a checked structural design.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -952,18 +1002,18 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
     let centre = t0 + inward * radius;
     // the profile keeps the side it shows in the first member: its frame runs with the member
     let with = e0 == MemberEnd::End;
-    let solid = revolved(&first.profile, &Axes { origin: t0, ..first.axes }, with, centre, axis, turn)?;
+    let solid = revolved(&first.profile, &Axes { origin: t0, ..first.axes }, with, centre, axis, &b.make.sections(turn))?;
     result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
     Ok(())
 }
 
-/// `profile` in the frame `at` turned by `turn` round the line through `centre` along `axis`:
-/// one closed body with a flat section every [`BEND_STEP`] or less. `with`: the turn sets off
+/// `profile` in the frame `at` turned round the line through `centre` along `axis`: one closed
+/// body with a flat section at each of `at_turns` (see [`BendMake::sections`]). `with`: the turn sets off
 /// along the frame's `z`, else against it. What of the profile lies on the axis stays where it
 /// is, so a bend whose inner side is a sharp corner closes there; a profile that reaches past the
 /// axis is refused.
-fn revolved(profile: &Profile, at: &Axes, with: bool, centre: DVec3, axis: DVec3, turn: f64) -> Result<Solid, Refusal> {
-    let steps = ((turn / BEND_STEP).ceil() as usize).max(1);
+fn revolved(profile: &Profile, at: &Axes, with: bool, centre: DVec3, axis: DVec3, at_turns: &[(f64, f64)]) -> Result<Solid, Refusal> {
+    let steps = at_turns.len() - 1;
     let outwards = (at.origin - centre).try_normalize().ok_or(Refusal::Degenerate)?;
     let mut positions: Vec<DVec3> = Vec::new();
     // per ring of the profile and per section, the number of each of its points
@@ -987,7 +1037,8 @@ fn revolved(profile: &Profile, at: &Axes, with: bool, centre: DVec3, axis: DVec3
                     continue;
                 }
                 section.push(positions.len() as u32);
-                positions.push(centre + glam::DQuat::from_axis_angle(axis, turn * s as f64 / steps as f64) * from);
+                let (turn, farther) = at_turns[s];
+                positions.push(centre + glam::DQuat::from_axis_angle(axis, turn) * (from + outwards * (out * (farther - 1.0))));
             }
         }
         rings.push(sections);
