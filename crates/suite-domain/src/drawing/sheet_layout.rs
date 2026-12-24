@@ -102,8 +102,14 @@ pub fn overlap(a: ([f64; 2], [f64; 2]), b: ([f64; 2], [f64; 2])) -> bool {
     (0..2).all(|k| a.0[k] < b.1[k] - 1e-9 && b.0[k] < a.1[k] - 1e-9)
 }
 
-/// Where `item` at 1 : `scale` lies clear of the boxes `taken` on the paper and within the area,
-/// as near its middle as can be: beside one of them or at an edge. `None` when there is no room.
+/// How much of a box on the paper lies over another (square metres).
+fn covered(a: ([f64; 2], [f64; 2]), b: ([f64; 2], [f64; 2])) -> f64 {
+    (0..2).map(|k| (a.1[k].min(b.1[k]) - a.0[k].max(b.0[k])).max(0.0)).product()
+}
+
+/// Where `item` at 1 : `scale` lies within the area and clear of the boxes `taken` on the paper, as
+/// near its middle as can be: beside one of them or at an edge. Where it cannot lie clear, it
+/// covers as little of them as it can. `None` when it is too large for the area.
 pub fn free(item: &Item, scale: f64, (lo, hi): ([f64; 2], [f64; 2]), taken: &[([f64; 2], [f64; 2])]) -> Option<[f64; 2]> {
     let size = item.size(scale);
     let middle: [f64; 2] = std::array::from_fn(|k| (lo[k] + hi[k] - size[k]) / 2.0);
@@ -116,9 +122,10 @@ pub fn free(item: &Item, scale: f64, (lo, hi): ([f64; 2], [f64; 2]), taken: &[([
     across
         .iter()
         .flat_map(|&x| up.iter().map(move |&y| [x, y]))
-        .filter(|c| !taken.iter().any(|t| overlap((*c, [c[0] + size[0], c[1] + size[1]]), *t)))
-        .min_by(|a, b| far(a).total_cmp(&far(b)))
-        .map(|corner| item.place(scale, corner))
+        .map(|c| (taken.iter().map(|t| covered((c, [c[0] + size[0], c[1] + size[1]]), *t)).sum::<f64>(), c))
+        // (less than a square millimetre covers nothing)
+        .min_by(|(a, p), (b, q)| if (a - b).abs() < 1e-6 { far(p).total_cmp(&far(q)) } else { a.total_cmp(b) })
+        .map(|(_, corner)| item.place(scale, corner))
 }
 
 /// The places of the items at 1 : `scale` within the area, or `None` when they do not fit.
@@ -235,7 +242,9 @@ mod tests {
         while let Some(at) = free(&item, 100.0, a3, &taken) {
             let there = item.room(100.0, at);
             assert!((0..2).all(|k| there.0[k] >= a3.0[k] - 1e-9 && there.1[k] <= a3.1[k] + 1e-9), "{there:?}");
-            assert!(!taken.iter().any(|t| overlap(*t, there)), "{taken:?} {there:?}");
+            if taken.iter().any(|t| overlap(*t, there)) {
+                break;
+            }
             taken.push(there);
             assert!(taken.len() < 40);
         }
@@ -244,6 +253,10 @@ mod tests {
         let middle = (taken[0].0[0] + taken[0].1[0]) / 2.0;
         assert!((middle - (a3.0[0] + a3.1[0]) / 2.0).abs() < 1e-9);
         assert_eq!(free(&item, 10.0, a3, &[]), None, "too large for the paper");
+        // one in the middle that leaves no room beside it: the next covers less than all of it
+        let first = item.room(40.0, free(&item, 40.0, a3, &[]).unwrap());
+        let next = item.room(40.0, free(&item, 40.0, a3, &[first]).unwrap());
+        assert!(overlap(first, next) && covered(first, next) < 0.6 * covered(first, first), "{first:?} {next:?}");
     }
 
     #[test]

@@ -718,11 +718,23 @@ pub mod tests {
         let _ = app.update(Message::NewPlan(level));
         let second = Arc::<str>::from(app.document.plans()[1].path.as_str());
         let _ = app.update(Message::OpenDocSheet(sheet.clone()));
+        let frames = |app: &App| {
+            let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            let ((lo0, hi0, _), (lo1, hi1, _)) = (drawing.frame(0), drawing.frame(1));
+            ((lo0, hi0), (lo1, hi1))
+        };
+        // the one in the middle leaves no room for another at 1:50: that goes to a corner
         let _ = app.update(Message::PlaceOnSheet(sheet.clone(), second.clone()));
-        // it does not go over the one that lies in the middle
-        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
-        let ((lo0, hi0, _), (lo1, hi1, _)) = (drawing.frame(0), drawing.frame(1));
-        assert!(!crate::sheet_layout::overlap((lo0, hi0), (lo1, hi1)), "{lo0:?} {hi0:?} {lo1:?} {hi1:?}");
+        let (first, next) = frames(&app);
+        assert!((0..2).all(|k| (first.0[k] - next.0[k]).abs() > 0.03), "{first:?} {next:?}");
+        // beside one at the left there is room
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.sheet(&sheet).unwrap().views.len(), 1);
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.11, 0.15]));
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), second.clone()));
+        let (first, next) = frames(&app);
+        assert!(!crate::sheet_layout::overlap(first, next), "{first:?} {next:?}");
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.21, 0.15]));
         let _ = app.update(Message::MoveOnSheet(sheet.clone(), 1, [0.21, 0.15]));
         let _ = app.update(Message::SetScale(sheet.clone(), 0, 200.0));
         // both in the middle, on top of each other; arranged they stand side by side at 1:50
