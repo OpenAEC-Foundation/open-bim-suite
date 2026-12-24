@@ -337,12 +337,52 @@ pub struct Tee {
     /// fitting's branch.
     pub length: f64,
     pub role: crate::element::LinearRole,
+    /// How the branch leaves the run it ends on. A branch that is not square to that run leaves
+    /// it as it comes, whatever this says.
+    #[serde(default, skip_serializing_if = "TeeMake::is_straight")]
+    pub make: TeeMake,
+    /// A branch that leans along the run does so against its direction, not with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned: bool,
 }
 
+/// How the branch of a tee leaves the run it ends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeeMake {
+    /// Square to it, of one size.
+    #[default]
+    Straight,
+    /// The same, on a collar set on the run.
+    Saddle,
+    /// Widening to one side, as far as the branch is long.
+    Shoe,
+    /// Widening all round, half as far as the branch is long.
+    Cone,
+    /// At 45° to it, up to where the branch's own run begins.
+    Wye,
+}
+
+impl TeeMake {
+    pub const ALL: [TeeMake; 5] = [TeeMake::Straight, TeeMake::Saddle, TeeMake::Shoe, TeeMake::Cone, TeeMake::Wye];
+
+    fn is_straight(&self) -> bool {
+        *self == TeeMake::Straight
+    }
+
+    /// Whether it looks one way along the run, so that it can be turned to the other.
+    pub fn leans(self) -> bool {
+        matches!(self, TeeMake::Shoe | TeeMake::Wye)
+    }
+}
+
+/// How far the collar of a saddle reaches past the branch, and how thick it is (metres).
+const COLLAR: (f64, f64) = (0.03, 0.003);
+
 impl Tee {
-    /// A tee whose branch is 100 mm long.
+    /// A tee whose branch is 100 mm long and leaves the run straight.
     pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { length: 0.1, role }
+        Self { length: 0.1, role, make: TeeMake::Straight, turned: false }
     }
 }
 
@@ -1134,6 +1174,13 @@ fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Res
     }
     let (which, face) = butt(first, second)?;
     let (_, into) = second.end_of(which);
+    if t.make != TeeMake::Straight && into.dot(-face.normal) > 1.0 - 1e-9 {
+        if t.length >= second.length - crate::LINEAR_TOLERANCE {
+            return Err(Refusal::TooShortForFitting);
+        }
+        result.trims.push((1, which, Plane { point: face.point - face.normal * t.length, normal: face.normal }));
+        return branch(first, second, t, (which, face.point), result);
+    }
     if let ([_], [bore]) = (first.profile.holes(), second.profile.holes()) {
         // through the one wall: from the axis of the first to past its face
         let (_, axis, n) = butt_frame(first, second)?;
@@ -1164,6 +1211,105 @@ fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Res
         MemberEnd::Start => Solid::sweep_between(&second.profile, &second.axes, inner, outer),
         MemberEnd::End => Solid::sweep_between(&second.profile, &second.axes, outer, inner),
     }?;
+    result.parts.push(PartSolid { class: t.role.fitting_class(), solid, material: None });
+    Ok(())
+}
+
+/// The branch of a tee that is not straight, square to `first`, from its face (`at`) to where the
+/// second's `end` stops, and the hole in the first under it.
+fn branch(first: &Member, second: &Member, t: &Tee, (end, at): (MemberEnd, DVec3), result: &mut JoinResult) -> Result<(), Refusal> {
+    let (q, out) = second.end_of(end);
+    let middle = q + out * (at - q).dot(out);
+    let along = if t.turned { -first.axes.z } else { first.axes.z };
+    let across = out.cross(along);
+    // how far the middle of the branch lies beside the middle of the run, and how wide that is
+    let beside = (middle - at).dot(across);
+    let side = DVec2::new(across.dot(first.axes.x), across.dot(first.axes.y));
+    let width = |ring: &[DVec2]| ring.iter().map(|p| p.dot(side).abs()).fold(0.0, f64::max);
+    let radius = first.radius();
+    let rim = first.profile.outer();
+    let round = rim.len() >= 8 && rim.iter().all(|p| (p.length() - radius).abs() < radius * 1e-5);
+    // how far the face of a round run lies below its top, at a place across it
+    let below = |v: f64| if round { radius - (radius * radius - (v + beside).powi(2)).max(0.0).sqrt() } else { 0.0 };
+    // a ring of the branch's profile, round to the left as seen from its run: along and across
+    let flat = |ring: &[DVec2]| -> Vec<DVec2> {
+        let mut ring: Vec<DVec2> = ring.iter().map(|q| second.axes.x * q.x + second.axes.y * q.y).map(|d| DVec2::new(d.dot(along), d.dot(across))).collect();
+        if (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>() < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    // the same ring where it stands on the run, no wider than `limit` allows
+    let foot = |ring: &[DVec2], limit: f64| -> Vec<DVec2> {
+        let far = ring.iter().fold(DVec2::splat(1e-9), |far, p| far.max(p.abs()));
+        let grown = |p: DVec2, by: f64| {
+            let wide = p + p / far * by;
+            let most = limit.max((p.y + beside).abs());
+            DVec2::new(wide.x, (wide.y + beside).clamp(-most, most) - beside)
+        };
+        ring.iter()
+            .map(|&p| match t.make {
+                TeeMake::Straight => p,
+                TeeMake::Saddle => grown(p, COLLAR.0),
+                TeeMake::Cone => grown(p, t.length / 2.0),
+                TeeMake::Shoe => p + DVec2::X * (t.length * (p.x / far.x).max(0.0)),
+                TeeMake::Wye => p + DVec2::X * (t.length + below(p.y)),
+            })
+            .collect()
+    };
+    let outer = flat(second.profile.outer());
+    let base = foot(&outer, width(rim));
+    // it has to stand on the run
+    let start = (middle - first.start()).dot(first.axes.z);
+    let reach = base.iter().map(|p| start + along.dot(first.axes.z) * p.x);
+    if reach.clone().fold(f64::INFINITY, f64::min) < -crate::LINEAR_TOLERANCE || reach.fold(f64::NEG_INFINITY, f64::max) > first.length + crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    // each ring from the run to the end of the branch: its places, and how high they lie
+    type Section = Vec<(DVec2, f64)>;
+    let on_run = |ring: &[DVec2], height: f64| -> Section { ring.iter().map(|&p| (p, height - below(p.y))).collect() };
+    let level = |ring: &[DVec2], height: f64| -> Section { ring.iter().map(|&p| (p, height)).collect() };
+    let collar = COLLAR.1.min(t.length / 2.0);
+    let mut rings: Vec<Vec<Section>> = vec![if t.make == TeeMake::Saddle {
+        vec![on_run(&base, 0.0), on_run(&base, collar), on_run(&outer, collar), level(&outer, t.length)]
+    } else {
+        vec![on_run(&base, 0.0), level(&outer, t.length)]
+    }];
+    for hole in second.profile.holes() {
+        let hole = flat(hole);
+        // (the collar of a saddle lies round the branch only)
+        let inner = if t.make == TeeMake::Saddle { hole.clone() } else { foot(&hole, first.profile.holes().first().map_or(f64::INFINITY, |h| width(h))) };
+        if let ([_], [_]) = (first.profile.holes(), second.profile.holes()) {
+            // through the one wall: from the axis of the first to past its face
+            let axes = Axes::new(middle, along, out)?;
+            let depth = (at - first.start()).dot(out);
+            let (from, to) = (Plane { point: middle - out * depth, normal: -out }, Plane { point: middle + out * (t.length / 2.0), normal: out });
+            result.removals.push((0, Solid::sweep_between(&Profile::new(inner.clone(), Vec::new())?, &axes, from, to)?));
+        }
+        rings.push(vec![on_run(&inner, 0.0), level(&hole, t.length)]);
+    }
+    let mut positions: Vec<DVec3> = Vec::new();
+    let mut faces = vec![Face { rings: Vec::new() }, Face { rings: Vec::new() }];
+    for (k, mut sections) in rings.into_iter().enumerate() {
+        if k > 0 {
+            // a hole runs round the other way
+            sections.iter_mut().for_each(|s| s.reverse());
+        }
+        let (first, n) = (positions.len() as u32, sections[0].len() as u32);
+        let top = first + n * (sections.len() as u32 - 1);
+        faces[0].rings.push((first..first + n).rev().collect());
+        faces[1].rings.push((top..top + n).collect());
+        for section in 0..sections.len() as u32 - 1 {
+            for i in 0..n {
+                let (a, b) = (first + n * section + i, first + n * section + (i + 1) % n);
+                faces.push(Face { rings: vec![vec![a, b, b + n]] });
+                faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+            }
+        }
+        positions.extend(sections.iter().flatten().map(|(p, height)| middle + along * p.x + across * p.y + out * *height));
+    }
+    let solid = Solid { positions, faces };
+    solid.check()?;
     result.parts.push(PartSolid { class: t.role.fitting_class(), solid, material: None });
     Ok(())
 }

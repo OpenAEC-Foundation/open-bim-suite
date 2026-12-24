@@ -2,7 +2,6 @@
 //! and thickness) that meet at the same angle and in the same way.
 
 use crate::app::{App, Message};
-use crate::ext::modeller::*;
 use crate::edit::edit_points;
 use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, Shape};
 use glam::DVec3;

@@ -2431,6 +2431,63 @@ mod tests {
     }
 
     #[test]
+    fn a_tee_leaves_its_run_straight_on_a_collar_widening_or_at_a_slant() {
+        use join::{Tee, TeeMake};
+        let made = |m: &mut Model, joint: ElementId, tee: Tee| {
+            let mut e = m.get(joint).unwrap().clone();
+            let Shape::Connection(c) = e.shape else { panic!("a tee") };
+            e.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(tee), ..c });
+            m.replace(e.clone())?;
+            assert_eq!(serde_json::from_value::<Element>(serde_json::to_value(&e).unwrap()).unwrap(), e);
+            m.evaluate(joint)
+        };
+        // a duct 0.4 wide, and one like it from the middle of its side at y = −0.2
+        let mut m = Model::new(TileGrid::default());
+        let main = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let branch = add(&mut m, duct(DVec3::new(2.0, 0.0, 2.6), DVec3::new(2.0, -2.0, 2.6)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        let straight = m.evaluate(main).unwrap()[0].solid.volume();
+        let of = |make, turned| Tee { make, turned, ..Tee::of(crate::LinearRole::Duct) };
+        for (tee, from, to) in [
+            (of(TeeMake::Straight, false), 1.8, 2.2),
+            (of(TeeMake::Saddle, false), 1.77, 2.23),
+            (of(TeeMake::Shoe, false), 1.8, 2.3),
+            (of(TeeMake::Shoe, true), 1.7, 2.2),
+            (of(TeeMake::Cone, false), 1.75, 2.25),
+            (of(TeeMake::Wye, false), 1.8, 2.3),
+            (of(TeeMake::Wye, true), 1.7, 2.2),
+        ] {
+            let parts = made(&mut m, joint, tee).unwrap();
+            let (lo, hi) = parts[0].solid.bounds();
+            assert_eq!((parts.len(), parts[0].class, parts[0].solid.check()), (1, "IfcDuctFitting", Ok(())), "{tee:?}");
+            // from the side of the one to the end of the other, no higher than the duct it is on
+            assert!((lo - DVec3::new(from, -0.3, 2.5)).length() < 1e-6 && (hi - DVec3::new(to, -0.2, 2.7)).length() < 1e-6, "{tee:?} {lo} {hi}");
+            assert!((m.evaluate(branch).unwrap()[0].solid.bounds().1.y + 0.3).abs() < 1e-9);
+            // what widens has a wider hole under it, the rest one as wide as the branch
+            let left = m.evaluate(main).unwrap()[0].solid.volume();
+            assert_eq!(left < straight - 1e-7, matches!(tee.make, TeeMake::Shoe | TeeMake::Cone), "{tee:?} {left} {straight}");
+        }
+        // on the end of the run there is no room to lean over it
+        let mut m = Model::new(TileGrid::default());
+        add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        add(&mut m, duct(DVec3::new(3.75, 0.0, 2.6), DVec3::new(3.75, -2.0, 2.6)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        assert!(made(&mut m, joint, of(TeeMake::Wye, false)).is_err() && made(&mut m, joint, of(TeeMake::Wye, true)).is_ok());
+
+        // on a round pipe each stands on its round face
+        let mut m = Model::new(TileGrid::default());
+        add(&mut m, pipe(DVec3::new(0.0, 0.0, 1.0), DVec3::new(4.0, 0.0, 1.0)));
+        add(&mut m, pipe(DVec3::new(2.0, 0.0, 1.0), DVec3::new(2.0, 0.0, 3.0)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        for make in TeeMake::ALL {
+            let parts = made(&mut m, joint, Tee { make, ..Tee::of(crate::LinearRole::Pipe) }).unwrap();
+            let (lo, _) = parts[0].solid.bounds();
+            assert_eq!((parts.len(), parts[0].solid.check()), (1, Ok(())), "{make:?}");
+            assert!(lo.z < 1.02 && lo.z > 1.0 - 1e-6, "{make:?} {lo}");
+        }
+    }
+
+    #[test]
     fn a_bend_is_round_of_straight_pieces_or_one_sharp_corner() {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
@@ -2860,7 +2917,7 @@ mod tests {
                 "Butt 1 3",
                 "Butt 11 9",
                 "Mitre 2 1",
-                "Tee(Tee { length: 0.1, role: Duct }) 4 6",
+                "Tee(Tee { length: 0.1, role: Duct, make: Straight, turned: false }) 4 6",
                 "Transition(Transition { length: 0.3, role: Duct }) 7 5",
             ]
         );

@@ -2105,7 +2105,9 @@ pub impl App {
                     rows.push(self.join_type_picker(p, l, c)).push(field(l.text("Lengte (m)", "Fitting length (m)"), F::FittingLength))
                 } else if let Some(base)=linear.filter(|k|k.is_service()) {
                     let role=base.service_role();
-                    let mut options=row![choice(l.text("T-stuk","Tee"), ConnectionKind::Tee(bim_core::join::Tee::of(role)))].spacing(4);
+                    let tee = ConnectionKind::Tee(bim_core::join::Tee::of(role));
+                    let tee = self.fitting_of_type(&ConnectionDef { kind: tee, ..c.clone() }).unwrap_or(tee);
+                    let mut options=row![choice(l.text("T-stuk","Tee"), tee)].spacing(4);
                     if c.others.is_empty() {
                         // a bend as the type of the runs has it
                         let bend = ConnectionKind::Bend(bim_core::join::Bend::of(role));
@@ -2144,7 +2146,30 @@ pub impl App {
                             });
                             rows.push(makes).push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength))
                         }
-                        ConnectionKind::Tee(_)|ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
+                        ConnectionKind::Tee(made)=>{
+                            use bim_core::join::{Tee,TeeMake};
+                            let button_of=|label:&'static str,on:bool,to:Tee|a11y::named(button(text(label).size(12)).padding([3,10])
+                                .style(move |_,s| if on {p.primary_button(s)} else {p.row_button(s)})
+                                .on_press(Message::JoinKind(ConnectionKind::Tee(to))),a11y::Role::Button,label);
+                            for makes in TeeMake::ALL.chunks(3) {
+                                rows=rows.push(makes.iter().fold(row![].spacing(4),|line,make|{
+                                    let label=match make {
+                                        TeeMake::Straight=>l.text("Recht","Straight"),
+                                        TeeMake::Saddle=>l.text("Zadel","Saddle"),
+                                        TeeMake::Shoe=>l.text("Schoen","Shoe"),
+                                        TeeMake::Cone=>l.text("Conisch","Conical"),
+                                        TeeMake::Wye=>l.text("Y 45°","Wye 45°"),
+                                    };
+                                    line.push(button_of(label,made.make==*make,Tee{make:*make,..made}))
+                                }));
+                            }
+                            // which way along the run it leans
+                            if made.make.leans() {
+                                rows=rows.push(button_of(l.text("Andere kant op","The other way"),made.turned,Tee{turned:!made.turned,..made}));
+                            }
+                            rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength))
+                        }
+                        ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
                         _=>rows
                     }
                 } else {

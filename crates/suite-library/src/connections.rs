@@ -55,7 +55,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Splice { thickness, margin, bolt, hole, rows } => ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, follows_profile: false, weld: EndPlate::default().weld }),
         Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length, weld: BasePlate::default().weld }),
         Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, ..Bend::of(bim_core::LinearRole::of_library(role)) }),
-        Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: bim_core::LinearRole::of_library(role) }),
+        Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, ..Tee::of(bim_core::LinearRole::of_library(role)) }),
         Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, ..Transition::of(bim_core::LinearRole::of_library(role)) }),
         // (a type says nothing of which end it closes: a cap stays on the end it is on)
         Recipe::Cap { length, role } => ConnectionKind::Cap(Cap { length, ..Cap::of(bim_core::LinearRole::of_library(role)) }),
@@ -79,7 +79,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, .. }) => Recipe::Splice { thickness, margin, bolt, hole, rows },
         ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length, .. }) => Recipe::BasePlate { thickness, margin, grout, bolt, hole, length },
         ConnectionKind::Bend(Bend { radius, role, .. }) => Recipe::Bend { radius, role: role.library_role()? },
-        ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
+        ConnectionKind::Tee(Tee { length, role, .. }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role, .. }) => Recipe::Transition { length, role: role.library_role()? },
         ConnectionKind::Cap(Cap { length, role, .. }) => Recipe::Cap { length, role: role.library_role()? },
         // (the library has no gusset plates yet: one keeps the sizes it was made with; a connector

@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::edit::{edit_points, with_points};
 use crate::ext::modeller::*;
 use crate::grips::{half_width, has_grips};
+use crate::GroupsExt;
 use bim_core::{ConnectionDef, ConnectionKind, ElementId, Refusal, Shape};
 use glam::{DVec2, DVec3};
 

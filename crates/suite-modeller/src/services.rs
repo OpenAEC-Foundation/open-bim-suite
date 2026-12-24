@@ -106,7 +106,8 @@ pub impl App {
     /// goes from the one line to the other.
     fn offset_runs(&mut self) {
         self.modeller.refusal = None;
-        let (Some(role), [a, b]) = (self.selected_beside(), self.selected_modelled()[..]) else {
+        let chosen = self.selected_modelled();
+        let (Some(role), &[a, b]) = (self.selected_beside(), &chosen[..]) else {
             self.modeller.refusal = Some(bim_core::Refusal::NotLinear);
             return;
         };
@@ -115,13 +116,30 @@ pub impl App {
         self.put_join(word, bim_core::ConnectionDef::new(kind, a, b));
     }
 
-    /// The fitting connection `c` is made with by the type of its runs: a bend of the make and the
-    /// radius that type has, or the sharpest the kernel makes where the type has a sharper one. None
+    /// The fitting connection `c` is made with by the type of its runs: a tee of the make that type
+    /// has, or a bend of its make and radius, or the sharpest the kernel makes where the type has a
+    /// sharper one. None
     /// when its runs are of no type of the library, or the fitting is that already.
     fn fitting_of_type(&self, c: &bim_core::ConnectionDef) -> Option<bim_core::ConnectionKind> {
-        let bim_core::ConnectionKind::Bend(bend) = c.kind else { return None };
-        // (a bend has the profile of its first run, so that one's type goes first)
-        let fittings = c.members().find_map(|id| self.library.service_type(self.modeller.model.get(id)?.service_type.as_deref()?))?.fittings;
+        // (a bend has the profile of its first run, so that one's type goes first; a tee that of the
+        // run that ends on the other)
+        let of = |id: ElementId| self.library.service_type(self.modeller.model.get(id)?.service_type.as_deref()?);
+        let bend = match c.kind {
+            bim_core::ConnectionKind::Bend(bend) => bend,
+            bim_core::ConnectionKind::Tee(tee) => {
+                use bim_library::service::TeeStyle;
+                let make = match of(c.secondary).or_else(|| of(c.primary))?.fittings.tee {
+                    TeeStyle::Tee => bim_core::join::TeeMake::Straight,
+                    TeeStyle::Saddle => bim_core::join::TeeMake::Saddle,
+                    TeeStyle::Wye => bim_core::join::TeeMake::Wye,
+                    TeeStyle::Shoe => bim_core::join::TeeMake::Shoe,
+                    TeeStyle::Cone => bim_core::join::TeeMake::Cone,
+                };
+                return (make != tee.make).then_some(bim_core::ConnectionKind::Tee(bim_core::join::Tee { make, ..tee }));
+            }
+            _ => return None,
+        };
+        let fittings = c.members().find_map(of)?.fittings;
         let radius = fittings.radius.max(0.5);
         let make = match fittings.bend {
             bim_library::service::BendStyle::Elbow | bim_library::service::BendStyle::Bent => bim_core::join::BendMake::Smooth,

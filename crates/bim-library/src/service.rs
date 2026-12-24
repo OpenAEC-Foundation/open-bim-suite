@@ -204,16 +204,22 @@ pub enum TeeStyle {
     Saddle,
     /// A branch under 45 degrees.
     Wye,
+    /// A branch that widens to one side where it leaves the run.
+    Shoe,
+    /// A branch that widens all round where it leaves the run.
+    Cone,
 }
 
 impl TeeStyle {
-    pub const ALL: [TeeStyle; 3] = [TeeStyle::Tee, TeeStyle::Saddle, TeeStyle::Wye];
+    pub const ALL: [TeeStyle; 5] = [TeeStyle::Tee, TeeStyle::Saddle, TeeStyle::Wye, TeeStyle::Shoe, TeeStyle::Cone];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
             TeeStyle::Tee => pick(lang, "T-stuk", "tee"),
             TeeStyle::Saddle => pick(lang, "zadelstuk", "saddle"),
             TeeStyle::Wye => pick(lang, "Y-stuk 45°", "wye 45°"),
+            TeeStyle::Shoe => pick(lang, "schoenstuk", "shoe tap"),
+            TeeStyle::Cone => pick(lang, "conische aftakking", "conical tap"),
         }
     }
 }
