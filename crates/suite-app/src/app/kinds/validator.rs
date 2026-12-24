@@ -283,6 +283,8 @@ pub struct State {
     pub checking: bool,
     pub show_check_settings: bool,
     pub finding_group: Option<(Option<String>, String)>,
+    /// How high the list of models over the tabs was dragged; none: as many rows as it needs.
+    pub models_height: Option<f32>,
     pub finding_page: usize,
     pub clash_cut: Option<crate::section::SectionBox>,
     pub clashing: bool,
@@ -423,6 +425,7 @@ impl Default for State {
             checking: false,
             show_check_settings: true,
             finding_group: None,
+            models_height: None,
             finding_page: 0,
             clash_cut: None,
             clashing: false,
@@ -687,6 +690,11 @@ pub enum Event {
     MatrixColumnPick(Option<usize>),
     /// The picked column one place to the left (-1) or right (1).
     MatrixColumnMove(i32),
+    /// The head of a column dragged so many places, its edge to this width.
+    MatrixColumnDrop(usize, i32),
+    MatrixColumnSize(usize, f32),
+    /// How high the list of models is, dragged; none: as many rows as it needs.
+    ModelsHeight(Option<f32>),
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),

@@ -13,6 +13,7 @@ pub use commands::CommandsExt;
 pub mod optimizer;
 pub use optimizer::OptimizerExt;
 mod events;
+pub mod grip;
 mod issue_list;
 pub use issue_list::IssueListExt;
 mod report_jobs;

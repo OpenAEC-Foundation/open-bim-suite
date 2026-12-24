@@ -1355,6 +1355,21 @@ pub impl App {
                     }
                 }
             }
+            Event::MatrixColumnDrop(k, by) => {
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.move_matrix_column(k, by);
+                }
+            }
+            Event::MatrixColumnSize(k, width) => {
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.set_matrix_width(k, width.round());
+                }
+                // the field of the column picked says it with it
+                if self.collab.matrix_column == Some(k) {
+                    return self.collab_handle(Event::MatrixColumnPick(Some(k)));
+                }
+            }
+            Event::ModelsHeight(height) => self.collab.models_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_HEIGHT)),
             Event::MatrixColumnWidth(typed) => {
                 self.collab.matrix_column_width = typed.clone();
                 if let (Some(k), Ok(width)) = (self.collab.matrix_column, typed.trim().replace(',', ".").parse::<f32>()) {

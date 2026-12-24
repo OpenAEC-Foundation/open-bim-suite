@@ -94,6 +94,15 @@ fn spec_tone(status: ValidationStatus, severity: Severity) -> Option<Tone> {
 pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
     fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
+        if self.collab.models_height.is_none() {
+            return self.collab_body_in(look, l, None);
+        }
+        // a height dragged for the list of models leaves room for the tabs, however low the window
+        iced::widget::responsive(move |size| self.collab_body_in(look, l, Some(size.height))).into()
+    }
+
+    /// The panel in a height of `room` (pixels), where that is known.
+    fn collab_body_in(&self, look: Look, l: Language, room: Option<f32>) -> Element<'_, Message> {
         let p = self.theme.palette();
         let state = &self.collab;
         let tab = |which: Tab, label: String| {
@@ -148,11 +157,30 @@ pub impl App {
             .align_y(Alignment::Center);
             rows = rows.push(line);
         }
-        // many models: their list scrolls in a few rows, so the tabs under it stay in view
-        models = if self.models.len() > 6 { models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128)) } else { models.push(rows) };
+        // many models: their list scrolls in a few rows, so the tabs under it stay in view; the
+        // edge under it is dragged for more or fewer
+        const FEW: f32 = 128.0;
+        let height = match (state.models_height, self.models.len()) {
+            (Some(height), n) if n > 0 => Some(height.min(room.unwrap_or(f32::MAX) * 0.6).max(super::grip::LEAST_HEIGHT)),
+            (_, n) if n > 6 => Some(FEW),
+            _ => None,
+        };
+        models = match height {
+            Some(height) => models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height)),
+            None => models.push(rows),
+        };
+        let edge: Element<'_, Message> = if self.models.is_empty() {
+            w::divider(look).into()
+        } else {
+            let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(self.models.len() as f32 * 22.0), line: p.border }).width(Length::Fill).height(9);
+            let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
+            iced::widget::tooltip(named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), container(w::secondary(look, says)).padding([4, 8]).style(move |_| container::Style { background: Some(iced::Background::Color(p.surface)), border: iced::Border { color: p.border, width: 1.0, radius: 4.0.into() }, ..Default::default() }), iced::widget::tooltip::Position::Bottom)
+                .delay(std::time::Duration::from_millis(600))
+                .into()
+        };
         let mut body = column![
             models,
-            w::divider(look),
+            edge,
             tabs,
             w::divider(look),
         ]
@@ -1282,14 +1310,17 @@ pub impl App {
             // a column is picked by its number to move it or change its width
             let p = self.theme.palette();
             let layout = rules.matrix_layout();
-            let mut head = row![Space::new().width(Length::Fill)].spacing(2);
-            for &(k, width) in &layout {
+            let mut head = row![Space::new().width(Length::Fill)].spacing(super::grip::COLUMN_GAP);
+            for (at, &(k, width)) in layout.iter().enumerate() {
                 let picked = state.matrix_column == Some(k);
                 let label = format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name);
-                head = head.push(named(
+                let pick = named(
                     button(container(text((k + 1).to_string()).size(12)).width(Length::Fill).center_x(Length::Fill)).width(width).padding([2, 0]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::MatrixColumnPick(if picked { None } else { Some(k) }))),
                     Node::new(Role::ToggleButton, label).selected(picked),
-                ));
+                );
+                // dragged it goes to another place, by its edge to another width
+                let drag = iced::widget::canvas(super::grip::ColumnHead { column: k, at, widths: layout.iter().map(|c| c.1).collect() }).width(Length::Fill).height(Length::Fill);
+                head = head.push(iced::widget::stack![pick, drag]);
             }
             let mut grid = column![head].spacing(4);
             for (i, a) in rules.disciplines.iter().enumerate() {

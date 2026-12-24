@@ -498,6 +498,13 @@ pub mod panel {
         assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 48.5);
         let _ = app.collab_update(Event::MatrixColumnWidth("900".into()));
         assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 120.0);
+        // dragged by its head two places on and back, by its edge to a width; the field follows
+        let _ = app.collab_update(Event::MatrixColumnDrop(n - 1, 1));
+        assert_eq!(names(&app)[1], before[n - 1]);
+        let _ = app.collab_update(Event::MatrixColumnDrop(n - 1, -5));
+        assert_eq!(names(&app), moved);
+        let _ = app.collab_update(Event::MatrixColumnSize(n - 1, 71.6));
+        assert_eq!((app.collab.rules().unwrap().matrix_layout()[0].1, app.collab.matrix_column_width.as_str()), (72.0, "72"));
         // the pairs ticked stay with their disciplines, whatever the columns do
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
@@ -521,6 +528,37 @@ pub mod panel {
         let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
         assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
         assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+    }
+
+    #[test]
+    fn the_list_of_models_scrolls_over_the_tabs_and_its_edge_is_dragged_and_let_back() {
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let entry = |name: &str| {
+            let mut model = two_blocks();
+            model.path = std::path::PathBuf::from(name);
+            crate::app::ModelEntry::new(Arc::new(model), 0)
+        };
+        app.models = (1..=9).map(|k| entry(&format!("model-{k}.ifc"))).collect();
+        // where the tab of the issues comes in a panel so high
+        let tab = |app: &App, height: f32| {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, height), app.collab_body(look, Language::English));
+            ui.find("Issues").expect("the tab is in view").bounds().y
+        };
+        let usual = tab(&app, 900.0);
+        assert!(usual < 220.0, "nine models take the room of six: {usual}");
+        let _ = app.collab_update(Event::ModelsHeight(Some(300.0)));
+        assert!((tab(&app, 900.0) - usual - (300.0 - 128.0)).abs() < 2.0);
+        // in a low window the tabs keep their room
+        assert!(tab(&app, 300.0) < 260.0);
+        let _ = app.collab_update(Event::ModelsHeight(Some(-40.0)));
+        assert_eq!(app.collab.models_height, Some(suite_validator::panel::grip::LEAST_HEIGHT));
+        let _ = app.collab_update(Event::ModelsHeight(None));
+        assert!((tab(&app, 900.0) - usual).abs() < 0.5, "back as it was");
+        // with a few models the list is as high as they need
+        app.models.truncate(2);
+        assert!(tab(&app, 900.0) < usual);
     }
 
     #[test]
