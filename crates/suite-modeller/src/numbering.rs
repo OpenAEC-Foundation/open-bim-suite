@@ -16,7 +16,6 @@
 use crate::app::kinds::modeller::explorer::ExplorerMessage;
 use crate::app::kinds::modeller::numbering::{NumberField, NumberingMessage, NumberingPreview, NumberingUi};
 use crate::app::{App, Message, FONT_BOLD};
-use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::numbering::{doubles, Along, Digits, Field, Item, Part, Place, Rule, Target};
 use bim_core::{Element, ElementId};

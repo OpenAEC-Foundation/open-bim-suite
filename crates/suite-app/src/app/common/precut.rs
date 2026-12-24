@@ -21,7 +21,7 @@ pub enum CutKind {
 }
 
 /// All a cut of a view needs, taken from the app so that it can be made on another thread.
-pub(crate) struct CutJob {
+pub struct CutJob {
     pub model: Arc<Model>,
     pub layers: Vec<bool>,
     /// The units (see [`ExplodeIndex`]) the view leaves out, and those it draws in halftone.

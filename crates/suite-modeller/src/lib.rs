@@ -2201,7 +2201,7 @@ mod bar_tests {
 /// cannot be made).
 fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Vec<Shown>> {
     // the colour the user gave the system of building services it is of
-    let system = model.named_system_of(element.id).and_then(|s| s.colour).map(|c| c.map(|v| f32::from(v) / 255.0));
+    let of_system = model.named_system_of(element.id).and_then(|s| s.colour).map(|c| c.map(|v| f32::from(v) / 255.0));
     let grid = model.grid;
     let mut parts = model.evaluate(element.id).ok()?;
     if parts.is_empty() {
@@ -2265,7 +2265,7 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
             None => own.filter(|_| part.class == element.class()),
         };
         // of a service: in its colour, so the systems are told apart
-        let plain = system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
+        let plain = of_system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
         let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
         shown.colours.extend(std::iter::repeat_n([colour[0], colour[1], colour[2], 255], mesh.positions.len()));
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
