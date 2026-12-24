@@ -45,7 +45,9 @@ struct VertexIn {
 
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // where the triangle covers the pixel, never past its edge: a face the cut does not reach
+    // would show a line of pixels there
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) @interpolate(flat) flags: u32,
@@ -309,7 +311,8 @@ fn fs_point(in: VertexOut) -> @location(0) vec4<f32> {
 
 struct FaceOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // (as in VertexOut: a body beside the face of the cut would count once there)
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) @interpolate(flat) face: u32,
 };
 
