@@ -1219,6 +1219,34 @@ pub mod panel {
     }
 
     #[test]
+    fn issues_are_saved_in_the_ifcx_file_of_their_model_and_opened_from_it() {
+        let dir = std::env::temp_dir().join(format!("o3v-issues-ifcx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("house.ifcx");
+        let model = r#"{"header":{"ifcxVersion":"ifcx_alpha"},"imports":[],"schemas":{},"data":[{"path":"w","attributes":{"bsi::ifc::prop::Name":"Wall"}}]}"#;
+        std::fs::write(&file, model).unwrap();
+        let (duct, door) = (Topic::new("Duct", "an"), Topic::new("Door", "an"));
+        let mut app = App::default();
+        app.collab.issues.topics = vec![duct.clone()];
+        let _ = app.collab_update(Event::SaveIssuesTo(Some(file.clone())));
+        assert!(!app.collab.issues_changed, "{:?}", app.collab.notice.as_ref().map(|n| &n.1));
+        assert!(std::fs::read_to_string(&file).unwrap().contains(r#"{"path":"w","attributes":{"bsi::ifc::prop::Name":"Wall"}}"#), "the model stays");
+        // an issue sent into the same file comes beside those that are there
+        app.collab.issues.topics = vec![duct.clone(), door.clone()];
+        let _ = app.collab_update(Event::Topic(Some(door.guid.clone())));
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(file.clone())));
+        let mut other = App::default();
+        let _ = other.collab_update(Event::Opened(File::Bcf, Some(file)));
+        assert_eq!(other.collab.issues.topics.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Duct", "Door"]);
+        // what is no IFCX file is not written over
+        let broken = dir.join("broken.ifcx");
+        std::fs::write(&broken, "no json").unwrap();
+        let _ = app.collab_update(Event::SaveIssuesTo(Some(broken.clone())));
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "no json");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn issues_are_sorted_and_grouped_and_those_ticked_are_saved_and_sent_together() {
         use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
         let mut app = App::default();

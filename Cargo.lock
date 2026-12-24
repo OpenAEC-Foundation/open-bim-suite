@@ -398,9 +398,11 @@ dependencies = [
 name = "bim-bcf"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "roxmltree 0.20.0",
  "serde",
+ "serde_json",
  "uuid",
  "zip 2.6.1",
 ]
@@ -6925,6 +6927,7 @@ name = "suite-validator"
 version = "0.1.0"
 dependencies = [
  "bim-bcf",
+ "bim-library",
  "bim-validator-core",
  "easy-ext",
  "glam 0.30.10",

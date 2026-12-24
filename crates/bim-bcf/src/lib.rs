@@ -1,5 +1,6 @@
 //! Native BCF 2.1 interoperability.
 pub mod issues;
+pub mod nodes;
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 use std::{

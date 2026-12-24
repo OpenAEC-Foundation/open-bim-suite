@@ -103,7 +103,7 @@ pub impl App {
         }
         if let Some(path) = issues {
             let _ = self.collab_update(Event::IssuesFromChecks);
-            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
+            super::update::write_issues(&self.collab.issues, self.collab.bcf3, path, false, overwrite)?;
             lines.push(format!("{} issues in {}", self.collab.issues.topics.len(), path.display()));
         }
         Ok((lines, failed))

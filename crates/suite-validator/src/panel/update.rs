@@ -1,6 +1,32 @@
 use crate::ext::validator::*;
 use super::*;
 
+/// Writes the issues to `path`: a BCF archive, or by its name an IFCX file. An IFCX file that is
+/// there (that of the model) keeps all it holds but its issues; with `beside` those stay too, and
+/// only the issues given are taken in with them. Without `replace` nothing that is there is written
+/// to.
+pub fn write_issues(issues: &Issues, three: bool, path: &std::path::Path, beside: bool, replace: bool) -> Result<(), String> {
+    use std::io::Write as _;
+    let said = |e: std::io::Error| format!("{}: {e}", path.display());
+    let bytes = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        let there = if path.is_file() { Some(std::fs::read_to_string(path).map_err(said)?) } else { None };
+        let mut all = match &there {
+            Some(text) if beside => Issues::read_ifcx(text)?,
+            _ => Issues::default(),
+        };
+        let issues = if all.topics.is_empty() {
+            issues
+        } else {
+            all.merge(issues.clone());
+            &all
+        };
+        issues.write_ifcx(there.as_deref(), &[bim_library::schema::import()])?.into_bytes()
+    } else {
+        issues.write_as(three)?
+    };
+    crate::export::write_file(path, replace, |out| out.write_all(&bytes)).map_err(said)
+}
+
 #[easy_ext::ext(ValidatorUpdateExt)]
 pub impl App {
     fn collab_update(&mut self, event: Event) -> Task<Message> {
@@ -114,7 +140,7 @@ pub impl App {
             }
             Event::Open(kind) => {
                 let (name, extensions): (&str, &[&str]) = match kind {
-                    File::Bcf => ("BCF", &["bcfzip", "bcf"]),
+                    File::Bcf => ("BCF, IFCX", &["bcfzip", "bcf", "ifcx"]),
                     File::Ids => ("IDS", &["ids"]),
                     File::Rules => ("Rule set", &["json"]),
                 };
@@ -122,7 +148,7 @@ pub impl App {
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter(&name, &extensions), false, move |path| Message::Collab(Event::Opened(kind, path)));
             }
             Event::Opened(_, None) => {}
-            Event::Opened(File::Bcf, Some(path)) => match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| Issues::read(&bytes)) {
+            Event::Opened(File::Bcf, Some(path)) => match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| Issues::read_any(&bytes)) {
                 Ok(issues) => {
                     self.collab_clear_markup();
                     let before = self.collab.issues.clone();
@@ -188,7 +214,7 @@ pub impl App {
             Event::SaveIssues => {
                 let at = self.collab.issues_path.clone();
                 let make = move || {
-                    let dialog = rfd::AsyncFileDialog::new().add_filter("BCF", &["bcfzip"]).set_file_name("issues.bcfzip");
+                    let dialog = rfd::AsyncFileDialog::new().add_filter("BCF", &["bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name("issues.bcfzip");
                     match at.as_ref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
                         Some((folder, name)) => dialog.set_directory(folder).set_file_name(name.to_string_lossy()),
                         None => dialog,
@@ -216,7 +242,7 @@ pub impl App {
                 let chosen = self.collab.issues_chosen();
                 let title = self.collab.issues.topics.iter().find(|t| chosen.first() == Some(&t.guid)).map(|t| t.title.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>()).unwrap_or_default();
                 let name = if chosen.len() > 1 { format!("issues-{}.bcf", chosen.len()) } else { format!("issue-{title}.bcf") };
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SaveSelectionTo(path)));
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SaveSelectionTo(path)));
             }
             Event::SaveSelectionTo(Some(path)) => {
                 let chosen = self.collab.issues_chosen();
@@ -224,7 +250,7 @@ pub impl App {
                 if out.topics.is_empty() {
                     self.collab_note(Tone::Error, l.text("Vink eerst issues aan of kies er een in de lijst.", "Tick issues or pick one in the list first."));
                 } else {
-                    match out.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                    match write_issues(&out, self.collab.bcf3, &path, true, true) {
                         Ok(()) => self.collab_note(Tone::Success, format!("{} {} ({} issues)", l.text("Opgeslagen:", "Saved:"), path.display(), out.topics.len())),
                         Err(e) => self.collab_note(Tone::Error, e),
                     }
@@ -237,13 +263,13 @@ pub impl App {
             Event::Send => {
                 let party: String = self.collab.party.trim().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
                 let name = format!("issues-{}{}.bcf", if party.is_empty() { String::new() } else { format!("{party}-") }, &bim_bcf::issues::now()[..10]);
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SendTo(path)));
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SendTo(path)));
             }
             Event::SendTo(Some(path)) => {
                 // what was ticked goes as it was ticked, closed or not
                 let (open_only, ticked) = (self.collab.send_open, self.collab.issues_ticked());
                 let out = self.collab.issues.only(|t| if ticked.is_empty() { !open_only || !closed(&t.status) } else { ticked.contains(&t.guid) });
-                match out.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                match write_issues(&out, self.collab.bcf3, &path, true, true) {
                     Ok(()) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         self.collab_note(Tone::Success, format!("{} {} ({} issues)", l.text("Verstuurd als", "Sent as"), path.display(), out.topics.len()));
@@ -252,7 +278,7 @@ pub impl App {
                     Err(e) => self.collab_note(Tone::Error, e),
                 }
             }
-            Event::SaveIssuesTo(Some(path)) => match self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+            Event::SaveIssuesTo(Some(path)) => match write_issues(&self.collab.issues, self.collab.bcf3, &path, false, true) {
                 Ok(()) => {
                     self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display()));
                     self.collab.issues_path = Some(path);
