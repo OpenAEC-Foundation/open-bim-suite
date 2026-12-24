@@ -50,6 +50,21 @@ api file.save '{"path": "wall.ifcx"}'
 Lengths are metres and angles degrees, x east, y north, z up. Files are in the work folder
 (`--folder`); no command reaches one outside it.
 
+## As a service
+
+Every release has an image for amd64 and arm64, with the number of the release as its tag. It is the
+program of the release as it is, and keeps nothing: the work folder is `/tmp`, which goes with the
+container, so the file system can be read-only.
+
+```sh
+docker run --rm --read-only --tmpfs /tmp --memory 1g --cpus 2 -p 127.0.0.1:8765:8765 \
+  -e API_KEY_SHA256="$API_KEY_SHA256" ghcr.io/openaec-foundation/open-bim-headless:<release>
+```
+
+A request under `/v1` holds at most 2 MB, two are done at a time, and one that takes too long ends.
+A larger file goes in with `PUT /files/<path>` ([headless.md](headless.md)). The service only
+calculates and reads: what it makes is in its answer or under `/files`, and nowhere else.
+
 ## The commands most asked for
 
 | Command | What |
