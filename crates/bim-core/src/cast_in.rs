@@ -256,7 +256,7 @@ impl Model {
     /// what a ray misses need not be made. `None` for one whose reach its definition does not say
     /// at once.
     fn roughly(&self, e: &Element) -> Option<(DVec3, DVec3)> {
-        if e.fitted.is_some() || e.surface.is_some() || e.studio.is_some() || e.under.is_some() {
+        if e.fitted.is_some() || e.surface.is_some() || e.studio.is_some() || e.under.is_some() || e.on.is_some() {
             return None;
         }
         let (plan, low, high, room): (Vec<DVec2>, f64, f64, f64) = match &e.shape {

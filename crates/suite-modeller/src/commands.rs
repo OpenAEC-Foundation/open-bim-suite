@@ -733,13 +733,14 @@ pub impl App {
             let pairs: Vec<(ElementId, ElementId)> = sources.iter().map(|e| e.id).zip(of.iter().copied()).collect();
             let now = |id: ElementId| pairs.iter().find(|(was, _)| *was == id).map(|(_, new)| *new);
             for (e, id) in sources.iter().zip(of) {
-                if e.cast_in.is_none() && e.under.is_none() && e.void.is_none_or(|v| v.around.is_none()) {
+                if e.cast_in.is_none() && e.under.is_none() && e.on.is_none() && e.void.is_none_or(|v| v.around.is_none()) {
                     continue;
                 }
                 let Some(mut copy) = self.modeller.model.get(*id).cloned() else { continue };
                 if let Some(c) = &mut copy.cast_in { c.host = now(c.host).unwrap_or(c.host); }
                 if let Some(v) = &mut copy.void { v.around = v.around.and_then(now); }
                 copy.under = copy.under.map(|u| now(u).unwrap_or(u));
+                copy.on = copy.on.map(|u| now(u).unwrap_or(u));
                 self.modeller.model.replace(copy).map_err(|r| r.to_string())?;
             }
             if !self.modeller.model.groups().is_empty() {

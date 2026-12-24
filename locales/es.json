@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Longitud del hueco (m)",
     "Shaft through all floors": "Hueco por todos los forjados",
     "Foot from the level (m)": "Base desde el nivel (m)",
-    "Goes through floors": "Atraviesa forjados"
+    "Goes through floors": "Atraviesa forjados",
+    "Foot on": "Base sobre",
+    "Let go of the foot": "Soltar la base",
+    "Foot on the floor or roof below": "Base sobre el forjado o la cubierta inferior"
   }
 }

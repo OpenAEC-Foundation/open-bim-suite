@@ -118,6 +118,8 @@ pub enum Message {
     /// The selected wall reaches up to the underside of the roof or floor above it (true), or
     /// stops being held to it.
     AttachTop(bool),
+    /// The selected wall stands on the floor or roof below it, or is let go of it.
+    AttachBase(bool),
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
     ViewDiscipline(Option<bim_library::drawing::Discipline>),

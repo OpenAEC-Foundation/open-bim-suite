@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Długość szachtu (m)",
     "Shaft through all floors": "Szacht przez wszystkie stropy",
     "Foot from the level (m)": "Spód od poziomu (m)",
-    "Goes through floors": "Przechodzi przez stropy"
+    "Goes through floors": "Przechodzi przez stropy",
+    "Foot on": "Spód na",
+    "Let go of the foot": "Odłącz spód",
+    "Foot on the floor or roof below": "Spód na stropie lub dachu poniżej"
   }
 }

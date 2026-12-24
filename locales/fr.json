@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Longueur de la gaine (m)",
     "Shaft through all floors": "Gaine à travers tous les planchers",
     "Foot from the level (m)": "Pied depuis le niveau (m)",
-    "Goes through floors": "Traverse des planchers"
+    "Goes through floors": "Traverse des planchers",
+    "Foot on": "Pied sur",
+    "Let go of the foot": "Détacher le pied",
+    "Foot on the floor or roof below": "Pied sur le plancher ou le toit en dessous"
   }
 }

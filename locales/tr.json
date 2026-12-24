@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Şaftın uzunluğu (m)",
     "Shaft through all floors": "Tüm döşemelerden geçen şaft",
     "Foot from the level (m)": "Kottan alt kenar (m)",
-    "Goes through floors": "Geçtiği döşemeler"
+    "Goes through floors": "Geçtiği döşemeler",
+    "Foot on": "Alt kenar şunun üstünde",
+    "Let go of the foot": "Alt kenarı bırak",
+    "Foot on the floor or roof below": "Alt kenar alttaki döşeme veya çatının üstünde"
   }
 }

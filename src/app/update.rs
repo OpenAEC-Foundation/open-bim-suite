@@ -377,6 +377,7 @@ pub impl App {
             Message::JoinAlike => self.join_all_alike(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
+            Message::AttachBase(on) => self.attach_base(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
             Message::ResetOpeningFraming(index) => self.reset_opening_framing(index),
             Message::AddBreak => self.add_break(),

@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Lunghezza del cavedio (m)",
     "Shaft through all floors": "Cavedio attraverso tutti i solai",
     "Foot from the level (m)": "Base dal livello (m)",
-    "Goes through floors": "Attraversa solai"
+    "Goes through floors": "Attraversa solai",
+    "Foot on": "Base su",
+    "Let go of the foot": "Stacca la base",
+    "Foot on the floor or roof below": "Base sul solaio o tetto sottostante"
   }
 }

@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Comprimento da courette (m)",
     "Shaft through all floors": "Courette por todas as lajes",
     "Foot from the level (m)": "Base a partir do nível (m)",
-    "Goes through floors": "Atravessa lajes"
+    "Goes through floors": "Atravessa lajes",
+    "Foot on": "Base sobre",
+    "Let go of the foot": "Soltar a base",
+    "Foot on the floor or roof below": "Base sobre a laje ou cobertura abaixo"
   }
 }

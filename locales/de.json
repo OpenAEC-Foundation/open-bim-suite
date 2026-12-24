@@ -3760,6 +3760,9 @@
     "Length of the shaft (m)": "Länge des Schachts (m)",
     "Shaft through all floors": "Schacht durch alle Decken",
     "Foot from the level (m)": "Unterkante ab Ebene (m)",
-    "Goes through floors": "Geht durch Decken"
+    "Goes through floors": "Geht durch Decken",
+    "Foot on": "Unterkante auf",
+    "Let go of the foot": "Unterkante lösen",
+    "Foot on the floor or roof below": "Unterkante auf Decke oder Dach darunter"
   }
 }

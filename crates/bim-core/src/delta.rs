@@ -92,7 +92,7 @@ impl Model {
         let mut boxes: Vec<(DVec3, DVec3)> = Vec::new();
         // a wall up to a roof or a floor that changed (or went) is made again
         let changed_ids: BTreeSet<ElementId> = changed.iter().flat_map(|(a, b)| [a.map(|e| e.id), b.map(|e| e.id)]).flatten().collect();
-        touched.extend(self.iter().filter(|e| e.under.is_some_and(|u| changed_ids.contains(&u))).map(|e| e.id));
+        touched.extend(self.iter().filter(|e| e.under.into_iter().chain(e.on).any(|u| changed_ids.contains(&u))).map(|e| e.id));
         for (now, was) in &changed {
             for (e, model) in [(now, self), (was, before)] {
                 let Some(e) = e else { continue };

@@ -14060,6 +14060,33 @@ pub mod labels {
     }
 
     #[test]
+    fn a_wall_is_put_on_the_floor_below_from_the_pane_and_let_go_in_one_step_each() {
+        let mut app = super::modeller_lib::modelling();
+        app.modeller.in_modeller = true;
+        let form = bim_core::element::PlanarForm::Slab { outline: vec![glam::DVec2::new(-1.0, -1.0), glam::DVec2::new(5.0, -1.0), glam::DVec2::new(5.0, 3.0), glam::DVec2::new(-1.0, 3.0)], holes: Vec::new(), top: -0.5, bulges: Vec::new(), role: Default::default(), slope: None };
+        let floor = app.add_element("Floor", None, bim_core::Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        let wall = app.add_element("Wall", None, plain_wall((0.0, 1.0), (4.0, 1.0))).unwrap();
+        app.keep_model_history();
+        app.select_modelled(wall);
+        let state = |app: &App| {
+            let e = app.modeller.model.get(wall).unwrap();
+            let bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { base, height, .. }, .. }) = &e.shape else { panic!() };
+            (e.on, (base * 1000.0).round() / 1000.0, (height * 1000.0).round() / 1000.0)
+        };
+        assert_eq!(state(&app), (None, 0.0, 3.0));
+        let _ = app.update(crate::app::Message::AttachBase(true));
+        assert_eq!(state(&app), (Some(floor), -0.5, 3.5), "down to the floor, its top where it was");
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Let go of the foot").is_ok());
+        drop(ui);
+        let _ = app.update(crate::app::Message::AttachBase(false));
+        assert_eq!(state(&app), (None, -0.5, 3.5));
+        let _ = app.update(crate::app::Message::Undo);
+        let _ = app.update(crate::app::Message::Undo);
+        assert_eq!(state(&app), (None, 0.0, 3.0));
+    }
+
+    #[test]
     fn applying_a_drawing_set_labels_what_its_rules_speak_of_and_marks_it() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();

@@ -1234,6 +1234,29 @@ pub impl App {
         self.change_element(e);
     }
 
+    /// The selected wall stands on the highest floor or roof below it (made longer down to it where
+    /// it stood over it), or is let go of it; one step.
+    fn attach_base(&mut self, on: bool) {
+        let Some(mut e) = self.defined().cloned() else { return };
+        if !on {
+            if e.on.take().is_some() {
+                self.change_element(e);
+            }
+            return;
+        }
+        let Some((below, low)) = self.modeller.model.slab_below(&e) else { return };
+        e.on = Some(below);
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, base, .. }, openings, .. }) = &mut e.shape {
+            let down = *base - low;
+            if down > 0.0 {
+                (*base, *height) = (low, *height + down);
+                // what is in it stays where it is
+                openings.iter_mut().for_each(|o| o.sill += down);
+            }
+        }
+        self.change_element(e);
+    }
+
     /// Adds a door (with no sill) or a window in the middle of the selected wall or timber frame,
     /// if it fits.
     fn add_opening(&mut self, door: bool) {
@@ -1896,6 +1919,21 @@ pub impl App {
                 }
                 None if self.modeller.model.slab_above(e).is_some() => {
                     rows = rows.push(press(l.text("Bovenkant tot dak of vloer erboven", "Top up to the roof or floor above"), Message::AttachTop(true)));
+                }
+                None => {}
+            }
+        }
+        // and down to the floor or roof it stands on
+        if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+            match e.on.and_then(|id| self.modeller.model.get(id)) {
+                Some(below) => {
+                    rows = rows
+                        .push(prop_row(p, l.text("Onderkant op", "Foot on").to_string(), below.name.clone()))
+                        .push(press(l.text("Onderkant losmaken", "Let go of the foot"), Message::AttachBase(false)));
+                }
+                None if self.modeller.model.slab_below(e).is_some() => {
+                    rows = rows.push(press(l.text("Onderkant op vloer of dak eronder", "Foot on the floor or roof below"), Message::AttachBase(true)));
                 }
                 None => {}
             }
