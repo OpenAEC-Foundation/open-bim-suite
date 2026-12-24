@@ -773,6 +773,28 @@ pub mod dim_refs {
         assert!((section_dimension(&app, &section, 0).length() - 3.6).abs() < 1e-9);
     }
 
+    #[test]
+    fn a_dimension_in_an_elevation_holds_on_follows_and_moves_the_wall() {
+        let (mut app, _) = dimensioned();
+        app.make_elevations(["North", "East", "South", "West"]);
+        // from the east looking west: u runs north, as y does
+        let east = app.document.sections().iter().find(|s| s.name == "East").unwrap().clone();
+        assert_eq!(east.kind, crate::document::SectionKind::Elevation);
+        let path: Arc<str> = Arc::from(east.path.as_str());
+        let u = |y: f64| y - east.from[1];
+        let _ = app.update(Message::AddDimension(path.clone(), [u(0.0), 1.0], [u(3.0), 1.0]));
+        let d = section_dimension(&app, &path, 0);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.element)), [Some(1), Some(2)]);
+        assert!((d.length() - 3.0).abs() < 1e-9, "{d:?}");
+        // the wall moved: the dimension follows
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        assert!((section_dimension(&app, &path, 0).length() - 4.0).abs() < 1e-9);
+        // a length typed: the wall moves
+        assert!(app.set_dimension_length(&path, 0, 3.6));
+        let (p, _) = edit_points(&app.modeller.model.get(ElementId(2)).unwrap().shape_in_project(&app.modeller.model.grid));
+        assert!((p[0].y - 3.6).abs() < 1e-9, "{p:?}");
+    }
+
     /// The two walls with a section along x = 2 from y = -1 to y = 5 (looking west), made as the
     /// section tool makes it, and the floor plan open again: the plan's and the section's names.
     fn plan_with_section() -> (App, Arc<str>, Arc<str>) {
@@ -9817,7 +9839,7 @@ pub mod modeller_lib {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
         let offered = app.tool_types(Language::English).unwrap().0;
-        for wanted in ["pile.precast-320x320", "pile.in-situ-round-500"] {
+        for wanted in ["pile.precast-320x320", "pile.in-situ-round-500", "pile.steel-tube-273x10", "pile.screw-410"] {
             assert!(offered.iter().any(|(id, _)| id.as_deref() == Some(wanted)), "{wanted} in {offered:?}");
         }
         let _ = app.update(Message::Place(PlaceMessage::Kind(Some("pile.precast-320x320".into()))));
@@ -9853,7 +9875,7 @@ pub mod modeller_lib {
         let level = app.document.levels()[0].path.clone();
         let legend = app.add_pile_legend(&level, "Legend").unwrap();
         let fills = |app: &App| app.document.plan(&legend).unwrap().symbol_fills.len();
-        assert_eq!(fills(&app), 0, "each a cross by its size");
+        assert_eq!(fills(&app), 1, "a cross by its size, and the quarter of a cast pile");
         for (id, symbol) in [("pile.precast-320x320", PileSymbol::Solid), ("pile.in-situ-round-500", PileSymbol::Hourglass)] {
             let _ = app.update(Message::Profile(ProfileMessage::Pick(id.into())));
             let _ = app.update(Message::Profile(ProfileMessage::Symbol(Some(symbol))));
@@ -9870,7 +9892,50 @@ pub mod modeller_lib {
         let file = bim_library::ifcx::file(&app.library, "a", "b", "2026-01-01T00:00:00Z");
         assert_eq!(bim_library::ifcx::read(&file).unwrap().linear_type("pile.in-situ-round-500").unwrap().symbol, Some(PileSymbol::Hourglass));
         let _ = app.update(Message::Undo);
-        assert_eq!((app.library.linear_type("pile.in-situ-round-500").unwrap().symbol, fills(&app)), (None, 1), "one step");
+        assert_eq!((app.library.linear_type("pile.in-situ-round-500").unwrap().symbol, fills(&app)), (Some(PileSymbol::Quarter), 2), "one step");
+        // how it is made names it, here and on the legend
+        let _ = app.update(Message::Profile(ProfileMessage::PileKind(Some(bim_library::PileKind::Bored))));
+        let text: String = app.document.plan(&legend).unwrap().tags.iter().map(|n| n.text.clone() + "\n").collect();
+        assert!(text.contains("Bored pile 500"), "{text}");
+    }
+
+    #[test]
+    fn a_pile_plan_goes_on_a_sheet_with_its_grids_symbols_numbers_and_dimensions() {
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        for (name, start, end) in [("1", [0.0, -2.0], [0.0, 8.0]), ("2", [5.4, -2.0], [5.4, 8.0]), ("A", [-2.0, 0.0], [8.0, 0.0]), ("B", [-2.0, 6.0], [8.0, 6.0])] {
+            app.modeller.model.insert_grid(bim_core::GridDef { name: name.into(), start: start.into(), end: end.into(), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
+        }
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (id, x) in [("pile.steel-tube-273x10", 0.0), ("pile.screw-410", 5.4)] {
+            let _ = app.update(Message::Place(PlaceMessage::Kind(Some(id.into()))));
+            for y in [0.0, 6.0] {
+                click(&mut app, x, y);
+            }
+        }
+        app.set_model_tool(None);
+        app.show_modelled();
+        let level = app.document.levels()[0].path.clone();
+        app.new_plan_of(&level, crate::document::PlanKind::StructuralUp, "Pile plan");
+        let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::StructuralUp).map(|p| Arc::from(p.path.as_str())).expect("the pile plan");
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        app.new_sheet("Piles");
+        let sheet: Arc<str> = Arc::from(app.document.sheets()[0].path.as_str());
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), plan.clone()));
+        let drawn = app.sheet_drawing(&crate::app::drawings::sheet_export::SheetRef::Doc(sheet.to_string())).expect("the sheet as it is exported");
+        let texts: Vec<&str> = drawn.texts.iter().map(|t| t.text.as_str()).collect();
+        for grid in ["1", "2", "A", "B"] {
+            assert!(texts.contains(&grid), "grid {grid}: {texts:?}");
+        }
+        for number in 1..=4 {
+            assert!(texts.iter().any(|t| t.trim() == number.to_string() || t.lines().any(|l| l.trim() == number.to_string())), "pile {number}: {texts:?}");
+        }
+        // the distances between the piles, and the marks of the two types: half a shaft filled for
+        // each of the two screwed piles
+        let lengths: Vec<i64> = app.document.plan(&plan).unwrap().dimensions.iter().flat_map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>()).collect();
+        assert!(lengths.contains(&5400) && lengths.contains(&6000), "{lengths:?}");
+        assert!(!drawn.dimensions.is_empty() || drawn.texts.iter().any(|t| t.text.contains("5400")), "the dimensions go along");
+        assert!(drawn.polygons.len() >= 2, "{} filled marks", drawn.polygons.len());
     }
 
     #[test]

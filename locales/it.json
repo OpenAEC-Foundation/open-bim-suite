@@ -3878,6 +3878,8 @@
     "Bbl, existing building": "Bbl, edificio esistente",
     "Meets the least sizes of an existing building": "Rispetta le misure minime di un edificio esistente",
     "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuovo richiede di più. Altezza libera e corrimano non sono verificati.",
-    "Multiple models": "Più modelli"
+    "Multiple models": "Più modelli",
+    "Kind of pile": "Tipo di palo",
+    "By its material and shaft": "Secondo materiale e fusto"
   }
 }

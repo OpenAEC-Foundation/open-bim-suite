@@ -545,7 +545,7 @@ fn select_inner<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
         Some((opened, closed)) => control.on_open(opened).on_close(closed),
         None => control,
     };
-    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), choices, selected, on_select)
+    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), None, choices, selected, on_select)
 }
 
 // ---------- Choices ----------

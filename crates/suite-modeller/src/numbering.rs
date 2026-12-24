@@ -23,7 +23,8 @@ use bim_core::numbering::{doubles, Along, Digits, Field, Item, Part, Place, Rule
 use bim_core::{Element, ElementId};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use iced::widget::{checkbox, column, container, pick_list, row, text, text_input, Column};
+use iced::widget::{checkbox, column, container, row, text, text_input, Column};
+use openaec_ui::design::a11y::menu::pick_list;
 use iced::{Center, Element as Widget, Fill, Length};
 use openaec_ui::design::a11y;
 use openaec_ui::design::a11y::action::button;

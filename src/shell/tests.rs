@@ -257,10 +257,14 @@ fn desktop_only_file_opens_a_dialog_with_the_download_link() {
 }
 
 fn accessibility(studio: &Studio) -> Collect {
+    accessibility_at(studio, 1600.0)
+}
+
+fn accessibility_at(studio: &Studio, width: f32) -> Collect {
     let mut element = studio.view();
     let mut tree = Tree::new(&element);
     let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(fonts::BODY, iced::Pixels(12.0)));
-    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(1600.0, 900.0));
+    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 900.0));
     let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
     let mut collect = Collect::default();
     element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
@@ -2625,6 +2629,27 @@ fn the_numbering_is_a_window_of_its_own() {
     use crate::app::kinds::modeller::{explorer::ExplorerMessage, numbering::NumberingMessage};
     let _ = studio.update(Msg::App(Message::Explorer(ExplorerMessage::Numbering(NumberingMessage::Close))));
     assert!(studio.dialog.is_none());
+}
+
+/// In a window of the usual width the snaps of the Modeller have a line of their own: beside them
+/// there was no room left for the message, the number selected and the version.
+#[test]
+fn the_status_bar_keeps_room_for_its_message_beside_the_snaps() {
+    use openaec_ui::design::{a11y::Role, shell::STATUSBAR};
+    let mut studio = modeller();
+    for (width, lines) in [(1280.0, 2.0), (1600.0, 2.0), (2200.0, 1.0)] {
+        studio.width = width;
+        assert_eq!(studio.status_height(width), lines * STATUSBAR, "{width}");
+        let found = accessibility_at(&studio, width);
+        let bar = found.nodes.iter().find(|f| f.node.role == Role::Status).expect("status bar");
+        assert!(bar.bounds.width > 600.0, "{width}: {:?}", bar.bounds);
+        let snap = found.nodes.iter().find(|f| f.node.role == Role::CheckBox && f.node.name == "Ortho").expect("Ortho");
+        assert_eq!(snap.bounds.y > bar.bounds.y + bar.bounds.height, lines == 2.0, "{width}");
+        assert!(snap.bounds.y + snap.bounds.height <= 900.0, "{width}: {:?}", snap.bounds);
+    }
+    // the other tools have no snaps, and one line
+    studio.set_product(Product::Viewer);
+    assert_eq!(studio.status_height(1280.0), STATUSBAR);
 }
 
 /// Groups that do not fit fold up into one button: that has the group's name too, for a screen

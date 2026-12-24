@@ -438,7 +438,7 @@ pub impl App {
             rows = rows.push(
                 iced::widget::row![
                     text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                    iced::widget::pick_list(options, picked, |o: crate::placement::Served| Message::NetworkService(o.0)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
+                    openaec_ui::design::a11y::menu::pick_list(options, picked, |o: crate::placement::Served| Message::NetworkService(o.0)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
                 ]
                 .spacing(8)
                 .align_y(iced::Center),

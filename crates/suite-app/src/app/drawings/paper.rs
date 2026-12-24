@@ -1128,7 +1128,7 @@ impl App {
             let names: Vec<String> = self.document.view_title_types().iter().map(|t| t.name.clone()).collect();
             let held = (self.document.placed_view_has_title(view) && self.document.placed_caption(view).is_none()).then(|| self.document.view_title_type_of(view).name.clone());
             let sheet: Arc<str> = Arc::from(path.as_str());
-            let pick = iced::widget::pick_list(names, held, move |name| Message::SetTitleType(sheet.clone(), i, name)).placeholder(l.text("Geen type", "No type")).text_size(12).padding([2, 6]).width(Fill);
+            let pick = openaec_ui::design::a11y::menu::pick_list(names, held, move |name| Message::SetTitleType(sheet.clone(), i, name)).placeholder(l.text("Geen type", "No type")).text_size(12).padding([2, 6]).width(Fill);
             rows = rows.push(text(label).size(12).color(p.text_secondary)).push(openaec_ui::design::a11y::named(pick, openaec_ui::design::a11y::Role::ComboBox, label));
         }
         Some(container(rows).padding([2, 8]).into())

@@ -3878,6 +3878,8 @@
     "Bbl, existing building": "Bbl, mevcut bina",
     "Meets the least sizes of an existing building": "Mevcut bir binanın en küçük ölçülerini karşılar",
     "A new building asks more. Headroom and handrail are not checked.": "Yeni bina daha fazlasını ister. Baş yüksekliği ve korkuluk kontrol edilmez.",
-    "Multiple models": "Birden çok model"
+    "Multiple models": "Birden çok model",
+    "Kind of pile": "Kazık türü",
+    "By its material and shaft": "Malzemesine ve gövdesine göre"
   }
 }

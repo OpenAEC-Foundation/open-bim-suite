@@ -788,7 +788,7 @@ impl App {
             let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
             let chosen = if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() };
             rows = rows.push(hint(l.text("Labeltype", "Label type")));
-            rows = rows.push(iced::widget::pick_list(types, Some(chosen.clone()), Message::LabelType).text_size(12).padding([3, 6]));
+            rows = rows.push(openaec_ui::design::a11y::menu::pick_list(types, Some(chosen.clone()), Message::LabelType).text_size(12).padding([3, 6]));
             rows = rows.push(self.label_type_rows(&chosen, p, l));
             rows = rows.push(hint(if all {
                 l.text("Klik een element: alle elementen van die soort in deze weergave krijgen een label. Esc stopt.", "Click an element: every element of its kind in this view gets a label. Esc stops.")
@@ -1004,7 +1004,7 @@ impl App {
         let mine = names.iter().find(|n| **n == label.ty).cloned();
         let by_type = path.clone();
         let mut rows = iced::widget::Column::new().spacing(6).push(hint(l.text("Label", "Label"))).push(
-            iced::widget::pick_list(names, mine, move |name| Message::ChangeLabel(by_type.clone(), index, C::Type(name))).text_size(12),
+            openaec_ui::design::a11y::menu::pick_list(names, mine, move |name| Message::ChangeLabel(by_type.clone(), index, C::Type(name))).text_size(12),
         );
         rows = rows.push(self.label_type_rows(&label.ty, p, l));
         for (field, value) in self.label_values(view, index) {

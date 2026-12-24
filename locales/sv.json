@@ -3878,6 +3878,8 @@
     "Bbl, existing building": "Bbl, befintlig byggnad",
     "Meets the least sizes of an existing building": "Uppfyller minsta måtten för en befintlig byggnad",
     "A new building asks more. Headroom and handrail are not checked.": "En ny byggnad kräver mer. Fri höjd och ledstång kontrolleras inte.",
-    "Multiple models": "Flera modeller"
+    "Multiple models": "Flera modeller",
+    "Kind of pile": "Påltyp",
+    "By its material and shaft": "Efter material och skaft"
   }
 }

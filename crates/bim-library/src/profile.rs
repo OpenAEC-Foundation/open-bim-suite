@@ -676,6 +676,36 @@ impl PileSymbol {
     }
 }
 
+/// How a pile is made where its material and shaft do not say it: it names the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PileKind {
+    /// A steel tube, driven.
+    SteelTube,
+    /// Screwed into the ground, its shaft cast as the tube comes out.
+    Screw,
+    /// Cast in a bored hole.
+    Bored,
+}
+
+impl PileKind {
+    pub const ALL: [Self; 3] = [Self::SteelTube, Self::Screw, Self::Bored];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::SteelTube => ["Stalen buispaal", "Steel tube pile", "Stahlrohrpfahl", "Pieu tubulaire en acier"],
+            Self::Screw => ["Schroefpaal", "Screw pile", "Schraubpfahl", "Pieu vissé"],
+            Self::Bored => ["Boorpaal", "Bored pile", "Bohrpfahl", "Pieu foré"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+}
+
 /// A linear type: a role, a material and a profile; a steel designation when it is a profile of
 /// the steel table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -700,17 +730,20 @@ pub struct LinearType {
     /// What a pile of it is drawn with on a pile plan and in its legend; none: a mark by its size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<PileSymbol>,
+    /// How a pile of it is made; none: as its material and its shaft say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pile: Option<PileKind>,
 }
 
 impl LinearType {
     pub fn new(id: &str, role: LinearRole, material: &str, profile: ProfileShape) -> Self {
-        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None }
+        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None, pile: None }
     }
 
     /// A type of `role` of the steel profile `designation`, of steel.
     pub fn steel(id: &str, role: LinearRole, designation: &str) -> Option<Self> {
         let p = steel(designation)?;
-        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None })
+        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None, pile: None })
     }
 
     /// Checks it against `materials`: an id, a known material, a profile that checks.
@@ -733,6 +766,16 @@ impl LinearType {
         }
         if let Some(designation) = &self.designation {
             return designation.clone();
+        }
+        if let Some(kind) = self.pile.filter(|_| self.role == LinearRole::Pile) {
+            let mm = |v: f64| crate::millimetres(v, lang);
+            let (s, round) = (self.profile.size(), self.profile.round());
+            let size = match self.profile {
+                ProfileShape::Chs { d, t } => format!("{}x{}", mm(d), mm(t)),
+                _ if round => mm(s.x),
+                _ => format!("{}x{}", mm(s.x), mm(s.y)),
+            };
+            return format!("{} {size}", kind.label(lang));
         }
         let material = materials.iter().find(|m| m.key == self.material).map_or(self.material.as_str(), |m| m.name(lang));
         let mut chars = material.chars();
@@ -762,7 +805,19 @@ pub fn starter() -> Vec<LinearType> {
     // piles: square ones that are driven and round ones cast in the ground, by their size alone
     // (what one bears is calculated, not looked up here)
     let driven = [220, 250, 290, 320, 350, 380, 400, 450].map(|w| LinearType::new(&format!("pile.precast-{w}x{w}"), Pile, "precast-concrete", rect(w as f64 / 1000.0, w as f64 / 1000.0)));
-    let cast = [300, 400, 500, 600].map(|d| LinearType::new(&format!("pile.in-situ-round-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 }));
+    let cast = [300, 400, 500, 600].map(|d| LinearType::new(&format!("pile.in-situ-round-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 })).map(|t| LinearType { symbol: Some(PileSymbol::Quarter), ..t });
+    // steel tubes that are driven (their outside and their wall in millimetres) and piles that
+    // are screwed in, each with a mark of its own on the pile plan
+    let tubes = [(168.3, 8.0), (219.1, 10.0), (273.0, 10.0), (323.9, 10.0), (406.4, 12.5)].map(|(d, t)| LinearType {
+        symbol: Some(PileSymbol::Open),
+        pile: Some(PileKind::SteelTube),
+        ..LinearType::new(&format!("pile.steel-tube-{d}x{t}"), Pile, "steel", ProfileShape::Chs { d: d / 1000.0, t: t / 1000.0 })
+    });
+    let screwed = [360, 410, 460].map(|d| LinearType {
+        symbol: Some(PileSymbol::Half),
+        pile: Some(PileKind::Screw),
+        ..LinearType::new(&format!("pile.screw-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 })
+    });
     let mut types = vec![
         LinearType::new("column.concrete-300x300", Column, "concrete", rect(0.3, 0.3)),
         LinearType::new("column.concrete-round-300", Column, "concrete", ProfileShape::Circle { diameter: 0.3 }),
@@ -796,7 +851,7 @@ pub fn starter() -> Vec<LinearType> {
         LinearType::new("beam.precast-inverted-t-600x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.6, web: 0.3, left: 0.15, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-ring-570x1030", Beam, "concrete", ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 }),
     ];
-    types.extend(driven.into_iter().chain(cast));
+    types.extend(driven.into_iter().chain(cast).chain(tubes).chain(screwed));
     types
 }
 
@@ -1035,6 +1090,10 @@ mod tests {
         assert_eq!(name("column.concrete-round-300", Lang::De), "Beton rund 300");
         assert_eq!(name("skirting.timber-12x70", Lang::En), "Timber 12x70");
         assert_eq!((name("pile.precast-320x320", Lang::Nl), name("pile.in-situ-round-500", Lang::En)), ("Prefab beton 320x320".to_string(), "Concrete, cast in situ round 500".to_string()));
+        assert_eq!((name("pile.steel-tube-219.1x10", Lang::Nl), name("pile.steel-tube-273x10", Lang::En), name("pile.screw-410", Lang::Nl)), ("Stalen buispaal 219,1x10".to_string(), "Steel tube pile 273x10".to_string(), "Schroefpaal 410".to_string()));
+        // piles made another way have another mark on the pile plan; the driven ones go by size
+        let mark = |id: &str| types.iter().find(|t| t.id == id).unwrap().symbol;
+        assert_eq!(["pile.precast-320x320", "pile.in-situ-round-500", "pile.steel-tube-273x10", "pile.screw-410"].map(mark), [None, Some(PileSymbol::Quarter), Some(PileSymbol::Open), Some(PileSymbol::Half)]);
         let hea = LinearType::steel("column.hea-200", LinearRole::Column, "HEA 200").unwrap();
         assert_eq!(hea.rule_name(&materials, Lang::Fr), "HEA 200");
         assert_eq!(hea.material, "steel");

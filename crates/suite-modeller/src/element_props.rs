@@ -180,7 +180,7 @@ impl std::fmt::Display for SortChoice {
 /// A row that says a sort of reinforcement and picks another.
 fn sort_row<'a>(p: crate::theme::Palette, l: Language, label: &'static str, now: Option<bim_core::reinforcement::BarSort>, message: impl Fn(bim_core::reinforcement::BarSort) -> Message + 'a) -> Widget<'a, Message> {
     let choices = bim_core::reinforcement::BarSort::ALL.map(|sort| SortChoice(sort, l)).to_vec();
-    let pick = iced::widget::pick_list(choices, now.map(|sort| SortChoice(sort, l)), move |c| message(c.0)).placeholder(l.text("Kies", "Pick")).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3));
+    let pick = openaec_ui::design::a11y::menu::pick_list(choices, now.map(|sort| SortChoice(sort, l)), move |c| message(c.0)).placeholder(l.text("Kies", "Pick")).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3));
     row![text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)), pick].spacing(6).align_y(iced::Center).into()
 }
 

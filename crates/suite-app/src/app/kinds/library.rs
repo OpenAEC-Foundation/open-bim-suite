@@ -1444,6 +1444,8 @@ pub enum ProfileMessage {
     FireRating(String),
     /// What a pile of it is drawn with on a pile plan; none: a mark by its size.
     Symbol(Option<bim_library::PileSymbol>),
+    /// How a pile of it is made, which names it; none: as its material and its shaft say.
+    PileKind(Option<bim_library::PileKind>),
     Role(LinearRole),
     /// The material, by its key.
     Material(String),

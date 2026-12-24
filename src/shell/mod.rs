@@ -65,6 +65,10 @@ const RECENT: usize = 8;
 /// scrolls sideways and folds away, and a side panel takes the place of the 3D view.
 const COMPACT_WIDTH: f32 = 720.0;
 
+/// From this width on the message, the version, the snaps and the angles of the Modeller fit on
+/// one line of the status bar.
+const STATUS_ONE_LINE: f32 = 1800.0;
+
 /// The viewport palette for a theme: the 3D background and grid of the nearest viewport theme.
 pub(crate) fn viewport_kind(theme: ThemeId) -> ThemeKind {
     match theme {
@@ -562,6 +566,13 @@ impl Studio {
     /// A phone or a narrow window: see [`COMPACT_WIDTH`].
     fn compact(&self) -> bool {
         self.width <= COMPACT_WIDTH
+    }
+
+    /// The height of the status bar in a window of `width`: the Modeller's snaps and angles take
+    /// a line of their own where they would push the message and the version off the first.
+    pub(crate) fn status_height(&self, width: f32) -> f32 {
+        let line = openaec_ui::design::shell::STATUSBAR;
+        if self.product() == Product::Modeller && width > COMPACT_WIDTH && width < STATUS_ONE_LINE { 2.0 * line } else { line }
     }
 
     /// Whether the side panel shows: from the preferences, or in the compact layout the one panel

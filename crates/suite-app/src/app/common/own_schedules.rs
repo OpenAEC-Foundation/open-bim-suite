@@ -7,7 +7,8 @@ use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT, O
 use crate::document::PlanKind;
 use crate::model::Schedule;
 use crate::theme::Palette;
-use iced::widget::{column, pick_list, row, text, text_input, Column, Row};
+use iced::widget::{column, row, text, text_input, Column, Row};
+use openaec_ui::design::a11y::menu::pick_list;
 use iced::{Center, Element, Fill, Task};
 use openaec_ui::design::a11y::{self, action::button, Role};
 use openaec_ui::Language;

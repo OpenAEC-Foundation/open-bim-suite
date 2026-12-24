@@ -3878,6 +3878,8 @@
     "Bbl, existing building": "Bbl, Bestandsbau",
     "Meets the least sizes of an existing building": "Erfüllt die Mindestmaße für Bestandsbauten",
     "A new building asks more. Headroom and handrail are not checked.": "Ein Neubau verlangt mehr. Durchgangshöhe und Handlauf werden nicht geprüft.",
-    "Multiple models": "Mehrere Modelle"
+    "Multiple models": "Mehrere Modelle",
+    "Kind of pile": "Pfahlart",
+    "By its material and shaft": "Nach Material und Schaft"
   }
 }

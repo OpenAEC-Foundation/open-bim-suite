@@ -22,6 +22,7 @@ pub(super) type Handler<'a, M> = Box<dyn Fn(Rectangle, &mut dyn Operation) -> Op
 pub(crate) fn attach<'a, T, M, L>(
     content: impl Into<Element<'a, M>>,
     label: String,
+    hint: Option<String>,
     options: L,
     selected: Option<T>,
     on_select: Rc<dyn Fn(T) -> M + 'a>,
@@ -34,6 +35,9 @@ where
     let mut node = Node::new(Role::ComboBox, label);
     if let Some(v) = &selected {
         node = node.value(v.to_string());
+    } else if let Some(hint) = hint {
+        // what an empty list says: it names the list where nothing else does
+        node = node.value(hint);
     }
     let menu: Handler<'a, M> = Box::new(move |bounds, operation| {
         let items: &[T] = options.borrow();
@@ -71,6 +75,7 @@ pub struct Pick<'a, T: ToString + PartialEq + Clone + 'a, M> {
     selected: Option<T>,
     on_select: Rc<dyn Fn(T) -> M + 'a>,
     name: String,
+    hint: Option<String>,
 }
 
 pub fn pick_list<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
@@ -88,6 +93,7 @@ pub fn pick_list<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
         selected,
         on_select,
         name: String::new(),
+        hint: None,
     }
 }
 
@@ -105,8 +111,9 @@ impl<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a> Pick<'a, T, M> {
         self
     }
     pub fn placeholder(mut self, label: impl Into<String>) -> Self {
-        self.name = label.into();
-        self.widget = self.widget.placeholder(self.name.clone());
+        let hint = label.into();
+        self.widget = self.widget.placeholder(hint.clone());
+        self.hint = Some(hint);
         self
     }
     pub fn label(mut self, name: impl Into<String>) -> Self {
@@ -122,6 +129,7 @@ impl<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a> From<Pick<'a, T, M
         attach(
             pick.widget,
             pick.name,
+            pick.hint,
             pick.options,
             pick.selected,
             pick.on_select,

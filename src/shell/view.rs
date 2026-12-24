@@ -41,7 +41,14 @@ impl Studio {
                 Some(full) => iced::widget::tooltip(bar, iced::widget::container(iced::widget::text(full).size(look.text.label).font(fonts::BODY).color(look.color.text)).padding([4, 8]).max_width(560).style(move |_| w::panel_style(look)), iced::widget::tooltip::Position::Top).gap(4).into(),
                 None => bar,
             };
-            row![bar, self.snap_switches(look), self.mcp_lamp(look)].into()
+            if self.status_height(self.width) > openaec_ui::design::shell::STATUSBAR {
+                // (narrower still, the wheel brings the last ones into view)
+                let hidden = iced::widget::scrollable::Direction::Horizontal(iced::widget::scrollable::Scrollbar::hidden());
+                let snaps = container(iced::widget::scrollable(self.snap_switches(look)).direction(hidden)).width(Length::Fill).style(move |_| container::Style { background: Some(c.statusbar.into()), ..Default::default() });
+                column![row![bar, self.mcp_lamp(look)], snaps].into()
+            } else {
+                row![bar, self.snap_switches(look), self.mcp_lamp(look)].into()
+            }
         } };
         let screen = column![
             self.title_bar(look),

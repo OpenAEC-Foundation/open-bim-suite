@@ -5,7 +5,8 @@ use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::paint::{Finishes, Paint, Side};
 use bim_core::{Element, Part};
-use iced::widget::{column, pick_list, row, text};
+use iced::widget::{column, row, text};
+use openaec_ui::design::a11y::menu::pick_list;
 use iced::{Center, Element as Widget, Length};
 use openaec_ui::Language;
 

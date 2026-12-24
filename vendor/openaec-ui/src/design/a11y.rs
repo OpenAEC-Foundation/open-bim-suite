@@ -224,12 +224,27 @@ pub struct Collect {
     pub nodes: Vec<Found>,
     /// Bounds of focusable controls without a name.
     pub unnamed: Vec<Rectangle>,
+    /// The texts passed so far: a list without a name takes the one beside it.
+    captions: Vec<(Rectangle, String)>,
 }
 
 impl Collect {
     /// The nodes with a name, as "Rol: naam".
     pub fn summary(&self) -> Vec<String> {
         self.nodes.iter().filter(|f| !f.node.name.is_empty()).map(|f| format!("{:?}: {}", f.node.role, f.node.name)).collect()
+    }
+
+    /// The text that a reader takes for the name of the control at `bounds`: the nearest to its
+    /// left on the same row, or else the one right above it.
+    fn caption(&self, bounds: Rectangle) -> Option<&str> {
+        let left = |r: &Rectangle| bounds.x - (r.x + r.width);
+        let above = |r: &Rectangle| bounds.y - (r.y + r.height);
+        let row = |r: &Rectangle| (bounds.y..=bounds.y + bounds.height).contains(&r.center_y()) && (-1.0..=40.0).contains(&left(r));
+        let over = |r: &Rectangle| (-1.0..=12.0).contains(&above(r)) && r.x < bounds.x + bounds.width && r.x + r.width > bounds.x;
+        let nearest = |fits: &dyn Fn(&Rectangle) -> bool, gap: &dyn Fn(&Rectangle) -> f32| {
+            self.captions.iter().filter(|(r, _)| fits(r)).min_by(|a, b| gap(&a.0).total_cmp(&gap(&b.0))).map(|(_, text)| text.as_str())
+        };
+        nearest(&row, &left).or_else(|| nearest(&over, &above))
     }
 
     fn names(&self, bounds: Rectangle) -> bool {
@@ -240,6 +255,10 @@ impl Collect {
 
 impl Operation for Collect {
     fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+        let caption = text.trim().trim_end_matches(':');
+        if caption.chars().any(char::is_alphabetic) {
+            self.captions.push((bounds, caption.to_owned()));
+        }
         if let Some(item) = self.nodes.last_mut() {
             if item.node.role == Role::Button && item.node.name.is_empty() && item.bounds.contains(bounds.center()) {
                 item.node.name = text.trim().to_owned();
@@ -275,6 +294,13 @@ impl Operation for Collect {
                         item.node.name.clone_from(&label.node.name);
                     }
                 }
+                if item.node.name.is_empty() {
+                    if let Some(caption) = self.caption(bounds) {
+                        item.node.name = caption.to_owned();
+                    } else if let (None, Some(hint)) = (info.selected, &item.node.value) {
+                        item.node.name.clone_from(hint);
+                    }
+                }
                 item.menu = Some(*info);
                 self.nodes.push(item);
             }
@@ -306,6 +332,24 @@ mod tests {
         let mut found = Collect::default();
         element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut found);
         found
+    }
+
+    #[test]
+    fn a_list_without_a_name_takes_the_text_beside_or_above_it() {
+        let list = || menu::pick_list(vec!["Ja", "Nee"], Some("Ja"), |_| ()).width(100);
+        let names = |element: Element<'static, ()>| collect(element).nodes.into_iter().filter(|f| f.menu.is_some()).map(|f| f.node.name).collect::<Vec<_>>();
+        // each list of two rows has the text of its own row
+        let rows = column![iced::widget::row![text("Basisniveau").width(120), list()].spacing(8), iced::widget::row![text("Bovenkant:").width(120), list()].spacing(8)].spacing(4);
+        assert_eq!(names(rows.into()), ["Basisniveau", "Bovenkant"]);
+        // a text right above
+        assert_eq!(names(column![text("Fase"), list()].spacing(4).into()), ["Fase"]);
+        // a name of its own goes first, a text far off is none
+        assert_eq!(names(iced::widget::row![text("mm"), list().label("Eenheid")].into()), ["Eenheid"]);
+        assert_eq!(names(column![text("Ver weg"), iced::widget::Space::new().height(60), list()].into()), [""]);
+        // the hint of an empty list names it only where no text does
+        let empty = || menu::pick_list(vec!["Ja", "Nee"], None, |_| ()).placeholder("Kies").width(100);
+        assert_eq!(names(iced::widget::row![text("Soort"), empty()].into()), ["Soort"]);
+        assert_eq!(names(empty().into()), ["Kies"]);
     }
 
     #[test]
