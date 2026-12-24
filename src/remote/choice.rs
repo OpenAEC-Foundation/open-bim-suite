@@ -278,6 +278,7 @@ mod tests {
         for (command, args) in [
             ("save_file", json!({ "path": text(&read.join("a.ifcx")) })),
             ("screenshot", json!({ "save_to": "../x.png" })),
+            ("preview", json!({ "save_to": "../x.png" })),
             ("open_file", json!({ "path": text(&root.join("c.ifc")) })),
             ("open_file", json!({ "paths": ["a.ifc", "../../c.ifc"] })),
             ("optimize_ifc", json!({ "path": "a.ifc", "output": text(&read.join("small.ifc")) })),

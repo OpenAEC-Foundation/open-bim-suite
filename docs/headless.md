@@ -71,6 +71,7 @@ suite-cli commands --search clash        # those that fit, with what they take
 suite-cli commands --json                # everything, for programs
 suite-cli run --in house.ifcx --cmd 'model.add={"kind":"wall","level":"Ground","at":[[0,0],[8,0]]}' --out wall.ifcx
 suite-cli run --script steps.txt --out house.ifcx
+suite-cli run --in house.ifcx --cmd 'document.preview={"save_to":"house.png"}'
 suite-cli send app.screenshot '{"save_to":"view.png"}'   # in the open app
 suite-cli mcp                            # the MCP server for an AI agent
 suite-cli serve --in house.ifcx          # this API; serve --app is that of the open app
@@ -93,5 +94,5 @@ the OpenAEC launcher is there, `launcher/agents.json` beside that folder goes fi
 
 ## Without a graphics card
 
-Modelling, drawings and files need no graphics adapter. A picture (`app.screenshot`) does; on Linux
+Modelling, drawings and files need no graphics adapter. A picture (`document.preview`) does; on Linux
 Mesa's software renderer will do (`mesa-vulkan-drivers`).

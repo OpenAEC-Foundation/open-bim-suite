@@ -76,7 +76,7 @@ calculates and reads: what it makes is in its answer or under `/files`, and nowh
 | `collab_check`, `collab_clashes`, `collab_takeoff` | The checks, the clash tests and the quantities of the open model. |
 | `model.add`, `model.change`, `model.list` and the other `model.*` | Making and changing a model. |
 | `drawings`, `export_sheets` | Views on sheets, and the sheets as PDF, DXF or DWG. |
-| `app.screenshot` | A picture of the model; this one needs a graphics adapter. |
+| `document.preview` | A picture of the project: the drawing or sheet that is open, else the model; this one needs a graphics adapter. |
 
 `GET /v1/tools` has them all, with their input. Over MCP, `suite_command_search` finds them: without
 input it gives only the names, with `search` the commands that fit (the best first, at most `max`,

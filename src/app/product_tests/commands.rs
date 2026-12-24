@@ -225,6 +225,9 @@ fn the_whole_project_is_built_once_more_and_a_picture_waits_for_it() {
     assert!(rx.try_recv().is_err() && app.crew.waiting.len() == 1);
     play(&mut app);
     assert!(app.crew.waiting.is_empty() && app.remote.pending_shots.len() == 1);
+    // a preview is a picture of the project alone
+    let (call, _rx) = crate::remote::RemoteCall::new("preview", serde_json::Value::Null);
+    assert_eq!((call.cmd.as_str(), &call.args["area"]), ("screenshot", &json!("viewport")));
     assert!(ask(&mut app, "show", json!({ "agents": 0 })).unwrap_err().contains("agents"));
     assert!(ask(&mut app, "show", json!({ "film": "x.avi" })).unwrap_err().contains(".mp4"));
     assert!(!app.crew.busy());

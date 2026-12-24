@@ -81,11 +81,12 @@ pub enum Names {
 }
 
 /// The names the Blueprint gives to what every app can do, and the command behind each.
-const COMMAND_NAMES: [(&str, &str); 11] = [
+const COMMAND_NAMES: [(&str, &str); 12] = [
     ("file.new", "new_project"),
     ("file.open", "open_file"),
     ("file.save", "save_file"),
     ("document.inspect", "get_state"),
+    ("document.preview", "preview"),
     ("app.screenshot", "screenshot"),
     ("app.show", "show"),
     ("app.folders", "folders"),
@@ -241,7 +242,7 @@ pub fn is_command(id: &str) -> bool {
 
 /// Other words people use for a command, which are in neither its name nor its explanation. Only a
 /// search reads them.
-const KEYWORDS: [(&str, &str); 54] = [
+const KEYWORDS: [(&str, &str); 55] = [
     ("model.level", "storey floor height elevation"),
     ("model.grid", "axis axes bay stramien"),
     ("model.add", "create draw build wall slab column beam roof door window stair pile footing duct pipe"),
@@ -255,6 +256,7 @@ const KEYWORDS: [(&str, &str); 54] = [
     ("file.open", "load import read"),
     ("file.save", "write export store ifc"),
     ("document.inspect", "status summary info"),
+    ("document.preview", "picture image render thumbnail result"),
     ("app.screenshot", "picture image render photo"),
     ("app.show", "film video movie record"),
     ("app.folders", "directory permission allowed"),
@@ -466,6 +468,13 @@ pub fn tools() -> Vec<Value> {
             "overwrite": { "type": "boolean", "description": "Replace the save_to file when it exists (default false)" }
         }), &[], false);
     screenshot["annotations"]["destructiveHint"] = json!(true);
+    let mut preview = tool("preview", "A PNG image of the project itself, with nothing of the window round it: the drawing or sheet that is open (open_drawing), else the model in 3D as the camera sees it (view.set, view.fit). Works without a window too.",
+        json!({
+            "max_size": { "type": "integer", "description": "Longest side in pixels (default 1600)" },
+            "save_to": { "type": "string", "description": "Also write the PNG to this .png path (absolute, or relative to the work folder)" },
+            "overwrite": { "type": "boolean", "description": "Replace the save_to file when it exists (default false)" }
+        }), &[], false);
+    preview["annotations"]["destructiveHint"] = json!(true);
     let paging = |mut properties: Value, default: u32, max: u32| {
         properties["offset"] = json!({ "type": "integer", "description": "Skip this many (default 0)" });
         properties["limit"] = json!({ "type": "integer", "description": format!("At most this many (default {default}, at most {max})") });
@@ -477,6 +486,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "path": { "type": "string", "description": "Path of the file: absolute, or relative to the work folder (OPENAEC_MAP) when there is one" }, "paths": { "type": "array", "items": { "type": "string" }, "description": "Several files at once, instead of path: all are read and shown together (much faster than one call per file)" }, "add": { "type": "boolean", "description": "Add beside the models open (as Add does), instead of opening in their place" } }), &[], false),
         save,
         screenshot,
+        preview,
         tool("folders", "The folders an AI agent may open files from and write in, as the user chose them (empty: every folder), and the work folder a path that is not absolute is taken from.", json!({}), &[], true),
         tool("list_layers", "The model's layers (Revit categories, SketchUp tags, glTF materials, OBJ groups) with index, visibility, triangle and element counts and colour, a page at a time (total and truncated tell whether there are more).",
             paging(json!({ "filter": { "type": "string", "description": "Only layers whose name contains this" } }), 100, 200), &[], true),
@@ -1527,6 +1537,7 @@ mod tests {
         let all = all["names"].as_array().unwrap();
         assert_eq!(all.len(), tools().len() - 1 + model_commands().len());
         assert!(all.iter().all(|c| { let n = c.as_str().unwrap(); n.starts_with("model.") || plain_command(n).is_some() }));
+        assert_eq!((plain_command("document.preview").as_deref(), all.iter().any(|c| c == "document.preview")), (Some("preview"), true));
         // what a client is shown before it does anything stays small
         let shown = json!(tool_list(Names::Commands)).to_string().len() + INSTRUCTIONS.len() + MODELLING.len();
         assert!(shown < 8000, "{shown}");
