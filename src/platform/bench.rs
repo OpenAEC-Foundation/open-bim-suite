@@ -786,6 +786,141 @@ mod tests {
         [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
     }
 
+    /// A facade with a window in it, and thousands of boxes in the building behind.
+    fn building() -> Arc<Model> {
+        let mut layer = Layer { name: "Building".into(), ..Layer::default() };
+        let mut block = |low: [f32; 3], high: [f32; 3], id: u64| {
+            let first = layer.indices.len() as u32;
+            for side in 0..6 {
+                let (axis, up) = (side / 2, side % 2 == 1);
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let base = layer.vertex_count() as u32;
+                for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
+                    let mut p = [0.0f32; 3];
+                    p[axis] = if up { high[axis] } else { low[axis] };
+                    p[u] = if a { high[u] } else { low[u] };
+                    p[v] = if b { high[v] } else { low[v] };
+                    layer.positions.extend(p);
+                    let mut n = [0.0f32; 3];
+                    n[axis] = if up { 1.0 } else { -1.0 };
+                    layer.normals.extend(n);
+                    layer.colors.get_or_insert_default().push([(40 + id * 37 % 200) as u8, (40 + id * 91 % 200) as u8, 90, 255]);
+                }
+                layer.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
+            }
+            layer.elements.push((id, first, layer.indices.len() as u32 - first));
+        };
+        // the facade round a window of 4 by 4 m
+        for (k, (low, high)) in [([0.0, 0.0, 0.0], [13.0, 0.3, 20.0]), ([17.0, 0.0, 0.0], [30.0, 0.3, 20.0]), ([13.0, 0.0, 0.0], [17.0, 0.3, 8.0]), ([13.0, 0.0, 12.0], [17.0, 0.3, 20.0])].into_iter().enumerate() {
+            block(low, high, k as u64 + 1);
+        }
+        for k in 0..6000u64 {
+            let (x, y, z) = ((k % 30) as f32, 3.0 + (k / 600) as f32 * 2.0, (k / 30 % 20) as f32);
+            block([x + 0.2, y, z + 0.2], [x + 0.8, y + 0.6, z + 0.8], k + 10);
+        }
+        Arc::new(Model::new("building".into(), "Test", vec![layer]))
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn leaving_out_what_a_facade_hides_changes_no_pixel_and_what_a_window_shows_stays() {
+        let model = building();
+        let index = Arc::new(ExplodeIndex::new(&model));
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+        let (w, h) = (800u32, 600u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut pipeline = ScenePipeline::new(&device, format);
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, w as f32 / h as f32);
+        let p = ThemeKind::Light.palette();
+        let units = Arc::new(unit_state(&[], &[]));
+        let looks: Arc<Vec<[f32; 4]>> = Arc::default();
+        let mut frame = |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool| {
+            let primitive = ScenePrimitive {
+                model: Some(model.clone()),
+                visible: vec![true],
+                camera,
+                settings: RenderSettings {
+                    covered: false,
+                    mode: RenderMode::SolidEdges,
+                    grid: false,
+                    background: srgb3(p.viewport),
+                    grid_minor: srgb4(p.grid_minor),
+                    grid_major: srgb4(p.grid_major),
+                    model_matrix: glam::Mat4::IDENTITY,
+                    section: None,
+                    plane: None,
+                    caps: false,
+                    grids: false,
+                    ambient: false,
+                    sun: None,
+                    point_size: 2.5,
+                    cloud_depth: false,
+                    cloud_color: Default::default(),
+                    bounds: None,
+                },
+                explode: Some(index.clone()),
+                offsets: units.clone(),
+                looks: looks.clone(),
+                structural_selected: Arc::default(),
+                structural_hovered: Arc::default(),
+                structural_shown: None,
+                datum: None,
+                overlay: Default::default(),
+                patterns: Default::default(),
+                faces: Default::default(),
+                caps: Default::default(),
+                moving,
+            };
+            let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(w as f32, h as f32));
+            primitive.prepare(&mut pipeline, &device, &queue, &bounds, &Viewport::with_physical_size(iced::Size::new(w, h), 1.0));
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            primitive.render(&pipeline, &mut encoder, &view, &iced::Rectangle { x: 0, y: 0, width: w, height: h });
+            queue.submit([encoder.finish()]);
+            // (waits for the frame, so its answers are there for the next)
+            (read_target(&device, &queue, &target, (w, h)).expect("read back"), pipeline.drawn_and_hidden())
+        };
+        let mut turned = camera;
+        for step in 0..6 {
+            turned.yaw = camera.yaw + step as f32 * 0.12;
+            let (whole, counts) = frame(turned, &units, false);
+            assert_eq!(counts.1, 0, "another view at rest: nothing is known of it yet");
+            let (mut less, mut left) = frame(turned, &units, false);
+            for _ in 0..2 {
+                (less, left) = frame(turned, &units, false);
+            }
+            assert!(left.1 * 3 > left.0, "a good part lies behind the facade: {left:?}");
+            assert!(whole == less, "step {step}: the picture changed ({left:?})");
+        }
+        // hiding the facade shows the building behind it in that same frame
+        let mut flags = vec![0u8; index.len()];
+        for k in 0..4 {
+            flags[index.unit(0, k * 24)] = UNIT_HIDDEN;
+        }
+        let (_, open) = frame(turned, &Arc::new(unit_state(&[], &flags)), false);
+        assert_eq!(open.1, 0);
+        // and turning on leaves parts out while it moves
+        for step in 0..6 {
+            turned.yaw += step as f32 * 0.01;
+            frame(turned, &units, true);
+        }
+        assert!(frame(turned, &units, true).1 .1 > 0);
+    }
+
     #[test]
     #[ignore = "needs a GPU"]
     fn hidden_unit_is_not_drawn() {

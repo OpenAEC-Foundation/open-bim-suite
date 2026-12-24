@@ -840,6 +840,11 @@ impl ScenePipeline {
         }
     }
 
+    /// How many parts of the model the last frame drew, and how many it left out as hidden.
+    pub fn drawn_and_hidden(&self) -> (usize, usize) {
+        (self.parts.len(), self.behind.len())
+    }
+
     /// The textures a frame of `size` is drawn in; `sun`: with one for the shadows of the sun (it
     /// is kept once it is there).
     fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), sun: bool) {
