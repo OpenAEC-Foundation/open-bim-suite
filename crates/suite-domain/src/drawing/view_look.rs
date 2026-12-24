@@ -43,10 +43,70 @@ pub enum Field {
     CaptionBold,
     /// The faces of an isometric view in tone.
     Shade,
+    /// How it draws the elements of an IFC class, over what its template says of them.
+    Class(String, ClassPart),
+}
+
+/// Something of how a view draws the elements of one class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassPart {
+    /// The width of its lines cut and of those seen beyond (millimetres of paper).
+    Cut,
+    Beyond,
+    Colour,
+    /// Said `on` or `off`; empty: as the view does.
+    Hatched,
+    Faint,
+}
+
+impl ClassPart {
+    fn key(self) -> &'static str {
+        match self {
+            ClassPart::Cut => "cut_mm",
+            ClassPart::Beyond => "beyond_mm",
+            ClassPart::Colour => "colour",
+            ClassPart::Hatched => "hatched",
+            ClassPart::Faint => "faint",
+        }
+    }
+}
+
+/// Where a view keeps how it draws the elements of a class.
+pub const CLASSES: &str = "class_looks";
+
+/// How a view draws the elements of one class: what is none is as its template or its kind of
+/// drawing has it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClassLook {
+    pub cut: Option<f32>,
+    pub beyond: Option<f32>,
+    pub colour: Option<[u8; 3]>,
+    pub hatched: Option<bool>,
+    pub faint: Option<bool>,
+}
+
+impl ClassLook {
+    /// Those of a view with presentation `shown`, by class.
+    pub fn all(shown: &Value) -> std::collections::BTreeMap<String, ClassLook> {
+        let width = |v: &Value| v.as_f64().filter(|mm| (0.01..=5.0).contains(mm)).map(|mm| mm as f32);
+        let read = |v: &Value| ClassLook { cut: width(&v["cut_mm"]), beyond: width(&v["beyond_mm"]), colour: serde_json::from_value(v["colour"].clone()).ok(), hatched: v["hatched"].as_bool(), faint: v["faint"].as_bool() };
+        shown[CLASSES].as_object().into_iter().flatten().map(|(class, v)| (class.clone(), read(v))).filter(|(_, look)| *look != ClassLook::default()).collect()
+    }
+
+    /// Draws an element that way, over how `look` has it.
+    pub fn put(&self, look: &mut crate::drawing::hatching::Look) {
+        if self.colour.is_some() {
+            (look.color, look.cut_line.color, look.seen_line.color) = (self.colour, self.colour, self.colour);
+        }
+        look.cut_line.width = self.cut.or(look.cut_line.width);
+        look.seen_line.width = self.beyond.or(look.seen_line.width);
+        look.no_pattern = self.hatched.map_or(look.no_pattern, |on| !on);
+        look.halftone = self.faint.unwrap_or(look.halftone);
+    }
 }
 
 /// The keys of a view's presentation these fields are kept under.
-pub const KEYS: [&str; 9] = ["drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade"];
+pub const KEYS: [&str; 10] = [CLASSES, "drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade"];
 
 /// Where a view keeps what its drawing template says of its dimensions and levels.
 pub const BY_TEMPLATE: &str = "template_writes";
@@ -98,6 +158,14 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::CaptionItalic => flag(caption["italic"] == true),
         Field::CaptionBold => flag(caption["bold"] == true),
         Field::Shade => flag(shown["shade"].is_object() || shown["shade"] == true),
+        Field::Class(class, part) => {
+            let v = &shown[CLASSES][class][part.key()];
+            match part {
+                ClassPart::Cut | ClassPart::Beyond => plain(v),
+                ClassPart::Colour => hex(v),
+                ClassPart::Hatched | ClassPart::Faint => v.as_bool().map_or("", |on| if on { "on" } else { "off" }).to_string(),
+            }
+        }
     }
 }
 
@@ -168,6 +236,28 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
         Field::Separator => (&["caption", "separator"], text.into()),
         Field::CaptionItalic => (&["caption", "italic"], on.into()),
         Field::CaptionBold => (&["caption", "bold"], on.into()),
+        Field::Class(class, part) => {
+            let v = match part {
+                ClassPart::Cut | ClassPart::Beyond => width()?,
+                ClassPart::Colour => colour()?,
+                ClassPart::Hatched | ClassPart::Faint => match text {
+                    "" => Value::Null,
+                    "on" => true.into(),
+                    "off" => false.into(),
+                    _ => return None,
+                },
+            };
+            let mut out = shown.clone();
+            set(&mut out, &[CLASSES, class, part.key()], v);
+            // a class of which nothing is said is not kept
+            if out[CLASSES][class].as_object().is_some_and(|o| o.is_empty()) {
+                set(&mut out, &[CLASSES, class], Value::Null);
+            }
+            if out[CLASSES].as_object().is_some_and(|o| o.is_empty()) {
+                set(&mut out, &[CLASSES], Value::Null);
+            }
+            return Some(out);
+        }
         Field::Shade => (&["shade"], if on { json!({"depth": 1.0}) } else { Value::Null }),
     };
     let mut out = shown.clone();
@@ -225,6 +315,30 @@ mod tests {
         for (field, text) in [(Field::Cut, "wide"), (Field::Cut, "9"), (Field::Solid, "grey"), (Field::Heads, "left"), (Field::CaptionSize, "4")] {
             assert_eq!(retyped(&shown, &field, text, &[]), None, "{field:?}");
         }
+    }
+
+    #[test]
+    fn a_class_is_given_a_look_of_its_own_and_loses_it_when_nothing_is_said() {
+        let wall = |part| Field::Class("IfcWall".into(), part);
+        let mut shown = json!({"grids": false});
+        for (part, text) in [(ClassPart::Cut, "0.7"), (ClassPart::Beyond, "0.13"), (ClassPart::Colour, "#ff0000"), (ClassPart::Hatched, "off"), (ClassPart::Faint, "on")] {
+            shown = retyped(&shown, &wall(part), text, &[]).unwrap_or_else(|| panic!("{part:?}"));
+            assert_eq!(typed(&shown, &wall(part)), text, "{part:?}");
+        }
+        assert_eq!(retyped(&shown, &wall(ClassPart::Faint), "perhaps", &[]), None);
+        let looks = ClassLook::all(&shown);
+        assert_eq!(looks.len(), 1);
+        let look = looks["IfcWall"];
+        assert_eq!(look, ClassLook { cut: Some(0.7), beyond: Some(0.13), colour: Some([255, 0, 0]), hatched: Some(false), faint: Some(true) });
+        // it stands over what a template or a filter says, and leaves the rest
+        let mut drawn = crate::drawing::hatching::Look { halftone: true, transparency: 30, ..Default::default() };
+        ClassLook { faint: Some(false), cut: Some(0.7), ..ClassLook::default() }.put(&mut drawn);
+        assert_eq!((drawn.halftone, drawn.cut_line.width, drawn.cut_line.color, drawn.transparency), (false, Some(0.7), None, 30));
+        // emptied, nothing of it is kept
+        for part in [ClassPart::Cut, ClassPart::Beyond, ClassPart::Colour, ClassPart::Hatched, ClassPart::Faint] {
+            shown = retyped(&shown, &wall(part), "", &[]).unwrap();
+        }
+        assert_eq!(shown, json!({"grids": false}));
     }
 
     #[test]

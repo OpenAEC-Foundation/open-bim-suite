@@ -489,7 +489,16 @@ impl App {
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             let cropped: Vec<String> = then.views.iter().filter(|v| self.document.view_marks(&v.path).is_some_and(|(_, crop)| crop != v.crop)).map(|v| v.path.clone()).collect();
             let followed: Vec<(String, Option<String>)> = then.views.iter().map(|v| (v.path.clone(), self.view_template_of(&v.path).map(str::to_string))).collect();
+            // what is cut is drawn otherwise in a view whose look or colour scheme goes back
+            const DRAWN_BY: [&str; 4] = ["drawingStyle", crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend"];
+            let shown = |app: &Self, view: &str| DRAWN_BY.map(|key| app.document.view_presentation(view)[key].clone());
+            let looked: Vec<_> = then.views.iter().map(|v| (v.path.clone(), shown(self, &v.path))).collect();
             self.document.set_annotations(then);
+            for (view, before) in looked {
+                if shown(self, &view) != before {
+                    self.cut_again(&view);
+                }
+            }
             // a view that follows another template again shows other things
             for (view, before) in followed {
                 if self.view_template_of(&view) != before.as_deref() {

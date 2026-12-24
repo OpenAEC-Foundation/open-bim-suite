@@ -31,7 +31,7 @@ fn by_more_than_class(filter: &Filter) -> bool {
 }
 
 /// The class of what layer `name` holds: "house.ifc / IfcCurtainWall › IfcPlate" holds plates.
-fn class_of(name: &str) -> &str {
+pub(crate) fn class_of(name: &str) -> &str {
     let own = name.rsplit(" / ").next().unwrap_or(name);
     crate::app::layer_group(own).1
 }

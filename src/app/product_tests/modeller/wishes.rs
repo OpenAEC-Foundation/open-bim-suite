@@ -1092,6 +1092,31 @@ fn a_view_is_given_a_look_of_its_own_a_step_at_a_time() {
 }
 
 #[test]
+fn a_view_draws_the_elements_of_one_class_its_own_way() {
+    use crate::drawing::view_look::{ClassPart, Field};
+    let (mut app, plan, _) = drawn_plan();
+    app.cut_view(&plan);
+    let wall = |part| Field::Class("IfcWall".into(), part);
+    let looks = |app: &mut App| app.cut_job(&plan).unwrap().looks.map(|l| l.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    assert!(looks(&mut app).iter().all(|l| l.cut_line.width != Some(0.9)));
+    // the class is picked in the pane, which then has its fields
+    let _ = app.update(Message::ViewLookClass("IfcWall".into()));
+    let _ = app.look_rows(&plan, app.theme.palette(), English);
+    for (part, typed) in [(ClassPart::Cut, "0."), (ClassPart::Cut, "0.9"), (ClassPart::Colour, "#ff0000"), (ClassPart::Hatched, "off")] {
+        let _ = app.update(Message::ViewLook(plan.clone(), wall(part), typed.into()));
+    }
+    let now = looks(&mut app);
+    let walls = now.iter().filter(|l| l.cut_line.width == Some(0.9)).count();
+    assert_eq!(walls, 2, "both walls: {now:?}");
+    assert!(now.iter().filter(|l| l.cut_line.width == Some(0.9)).all(|l| l.color == Some([255, 0, 0]) && l.no_pattern));
+    // each field is a step
+    for _ in 0..3 {
+        let _ = app.update(Message::Undo);
+    }
+    assert!(looks(&mut app).iter().all(|l| l.cut_line.width != Some(0.9) && !l.no_pattern));
+}
+
+#[test]
 fn an_empty_view_and_the_lap_table_are_made_opened_and_placed_on_a_sheet() {
     let (mut app, _, _) = drawn_plan();
     let _ = app.update(Message::NewEmptyView("Legend", true));

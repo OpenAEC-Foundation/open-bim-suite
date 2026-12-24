@@ -375,6 +375,24 @@ impl App {
             }
             looks = Some(Arc::new(templated));
         }
+        // what the view says itself of a class stands over both
+        let own = crate::drawing::view_look::ClassLook::all(self.document.view_presentation(path));
+        if !own.is_empty() {
+            let mut all = looks.as_deref().cloned().unwrap_or_default();
+            let mut seen = std::collections::HashSet::new();
+            for layer in &model.layers {
+                let own = own.get(crate::app::drawings::templates::class_of(&layer.name));
+                for &(id, _, _) in &layer.elements {
+                    // (an element on two layers is drawn as on its own one, the first)
+                    if seen.insert(id) {
+                        if let Some(own) = own {
+                            own.put(all.entry(id).or_default());
+                        }
+                    }
+                }
+            }
+            looks = Some(Arc::new(all));
+        }
         if let (false, Some(index)) = (left_out.is_empty(), self.explode_index.as_deref()) {
             let left_out: std::collections::HashSet<u64> = left_out.into_iter().collect();
             units.resize(index.len().max(units.len()), false);

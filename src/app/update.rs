@@ -1144,6 +1144,7 @@ pub impl App {
             Message::MakeDetail => self.make_detail(),
             Message::NewEmptyView(name, laps) => self.new_empty_view(name, laps),
             Message::ViewLook(view, field, typed) => self.set_view_look(&view, field, typed),
+            Message::ViewLookClass(class) => self.modeller.look_class = Some(class).filter(|c| !c.is_empty()),
             Message::DimensionSize(size, typed) => self.type_dimension_size(size, typed),
             Message::FigureShift(view, k, figure, typed) => self.type_figure_shift(&view, k, figure, typed),
             Message::PlacedTyped(sheet, k, up, typed) => self.type_placed(&sheet, k, up, typed),

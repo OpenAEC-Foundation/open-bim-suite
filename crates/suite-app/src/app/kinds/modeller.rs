@@ -213,6 +213,8 @@ pub struct Modeller {
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
+    /// The class whose look in the view shown is set in the right pane.
+    pub look_class: Option<String>,
     /// What is being typed for a size of the picked dimension's type.
     pub dimension_typed: Option<(crate::app::drawings::view_looks::DimensionSize, String)>,
     /// What is being typed for the place of a view on a sheet: across or up.

@@ -322,6 +322,8 @@ pub enum Message {
     NewEmptyView(&'static str, bool),
     /// Typed or switched for how a view looks (its path).
     ViewLook(Arc<str>, crate::drawing::view_look::Field, String),
+    /// The class of elements whose look in a view is set; empty: none.
+    ViewLookClass(String),
     /// Typed for a size of the type of the picked dimension (millimetres on paper).
     DimensionSize(crate::app::drawings::view_looks::DimensionSize, String),
     /// Typed for how far a figure of a dimension of a view (the dimension, the figure) stands
