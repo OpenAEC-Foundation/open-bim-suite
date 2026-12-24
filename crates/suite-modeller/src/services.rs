@@ -6,7 +6,7 @@ use crate::ext::modeller::*;
 use crate::app::{prop_row, App, Message};
 use crate::selection::Pickable;
 use crate::theme::Palette;
-use bim_core::{Connector, Element, Shape};
+use bim_core::{Connector, Element, ElementId, Shape};
 use iced::widget::{button, text, Column};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
@@ -50,6 +50,73 @@ pub impl App {
         self.sel.extend(runs);
         self.selection_changed();
         self.status=crate::app::Status::Loaded(format!("{count} {} · {n} {}",l.text("open uiteinden","open ends"),l.text("trajecten","runs")));
+    }
+
+    /// The selected runs of a building service.
+    fn selected_runs(&self) -> Vec<ElementId> {
+        let is_run = |id: &ElementId| self.modeller.model.get(*id).and_then(Element::linear_kind).is_some_and(bim_core::LinearKind::is_service);
+        self.selected_modelled().into_iter().filter(is_run).collect()
+    }
+
+    /// Whether a run is selected that has an open end.
+    fn selected_open_runs(&self) -> bool {
+        self.selected_runs().into_iter().any(|id| !self.modeller.model.open_service_ends(id).is_empty())
+    }
+
+    /// Closes every open end of the selected runs with a cap. A run too short for one keeps its
+    /// open end, and the pane says so.
+    fn cap_open_ends(&mut self) {
+        use bim_core::{join::Cap, ConnectionDef, ConnectionKind};
+        self.modeller.refusal = None;
+        let mut added = Vec::new();
+        for id in self.selected_runs() {
+            let model = &mut self.modeller.model;
+            let Some(run) = model.get(id).cloned() else { continue };
+            let Shape::Linear(line) = run.shape_in_project(&model.grid) else { continue };
+            for open in model.open_service_ends(id) {
+                let cap = Cap { at_end: open.distance(line.end) < open.distance(line.start), ..Cap::of(line.role) };
+                let shape = Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(cap), id, id));
+                let mut e = Element::in_project(&model.grid, "", run.level.clone(), shape);
+                e.service = run.service;
+                match model.add(e) {
+                    Ok(cap) => added.push(cap),
+                    Err(refusal) => self.modeller.refusal = Some(refusal),
+                }
+            }
+        }
+        if !added.is_empty() {
+            let selected = self.selected_modelled();
+            self.name_fittings(added);
+            self.show_modelled();
+            self.select_modelled_all(&selected);
+        }
+    }
+
+    /// The fitting connection `c` is made with by the type of its runs: a bend of the radius
+    /// that type has, or the sharpest the kernel makes where the type has a sharper one. None
+    /// when its runs are of no type of the library, or the fitting is that already.
+    fn fitting_of_type(&self, c: &bim_core::ConnectionDef) -> Option<bim_core::ConnectionKind> {
+        let bim_core::ConnectionKind::Bend(bend) = c.kind else { return None };
+        // (a bend has the profile of its first run, so that one's type goes first)
+        let fittings = c.members().find_map(|id| self.library.service_type(self.modeller.model.get(id)?.service_type.as_deref()?))?.fittings;
+        let radius = fittings.radius.max(0.5);
+        (radius != bend.radius).then_some(bim_core::ConnectionKind::Bend(bim_core::join::Bend { radius, ..bend }))
+    }
+
+    /// Makes fitting `id` as the type of its runs has it, where there is room for that; else it
+    /// stays as it is.
+    fn fit_to_type(&mut self, id: ElementId) {
+        let Some(e) = self.modeller.model.get(id).cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        let Some(kind) = self.fitting_of_type(c) else { return };
+        let members: Vec<ElementId> = c.members().collect();
+        let mut typed = e.clone();
+        typed.shape = Shape::Connection(bim_core::ConnectionDef { kind, ..c.clone() });
+        let model = &mut self.modeller.model;
+        if model.replace(typed).is_ok() && members.iter().any(|m| model.evaluate(*m).is_err()) {
+            // two bends that fit apart can take all of a short run between them
+            let _ = model.replace(e);
+        }
     }
 
     /// The service the runs of `tool` are drawn in, when the strip has one of its kind.
@@ -186,6 +253,10 @@ pub impl App {
             rows = rows.push(prop_row(p,l.text("Open uiteinden","Open ends").to_string(),open.len().to_string()));
             for (i,pt) in open.iter().enumerate() {
                 rows=rows.push(prop_row(p,format!("XYZ {} (m)",i+1),format!("{:.3}, {:.3}, {:.3}",pt.x,pt.y,pt.z)));
+            }
+            if !open.is_empty() {
+                let label = l.text("Eindkap plaatsen", "Cap open ends");
+                rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::CapOpenEnds), a11y::Role::Button, label));
             }
         }
         let network = model.network(e.id);

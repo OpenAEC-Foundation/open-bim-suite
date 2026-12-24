@@ -245,6 +245,54 @@ impl Tee {
     }
 }
 
+/// A cap on an open end of a run of a building service (metres). It is a connection of the one
+/// run, which it closes within the run's own length.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cap {
+    /// How much of the run's end the fitting is.
+    pub length: f64,
+    /// Whether it closes the end of the run; else its start.
+    pub at_end: bool,
+    pub role: crate::element::LinearRole,
+}
+
+impl Cap {
+    /// A cap 20 mm long on the run's end.
+    pub fn of(role: crate::element::LinearRole) -> Self {
+        Self { length: 0.02, at_end: true, role }
+    }
+
+    /// The end of the run it closes.
+    pub fn end(&self) -> MemberEnd {
+        if self.at_end { MemberEnd::End } else { MemberEnd::Start }
+    }
+}
+
+/// What cap `c` does to `run`: the run stops short by the length of the cap, which fills the
+/// outline of its profile from there to its end.
+pub(crate) fn cap(run: &Member, c: &Cap) -> Result<JoinResult, Refusal> {
+    if !(c.length.is_finite() && c.length > crate::LINEAR_TOLERANCE) {
+        return Err(Refusal::NotPositive);
+    }
+    if c.length >= run.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let which = c.end();
+    let (at, into) = run.end_of(which);
+    let stop = Plane { point: at + into * c.length, normal: -into };
+    // (the cap ends where the run does: its other plane looks the other way)
+    let inner = Plane { point: stop.point, normal: into };
+    let filled = Profile::new(run.profile.outer().to_vec(), Vec::new())?;
+    let solid = match which {
+        MemberEnd::Start => Solid::sweep_between(&filled, &run.axes, run.square_end(which), inner),
+        MemberEnd::End => Solid::sweep_between(&filled, &run.axes, inner, run.square_end(which)),
+    }?;
+    let mut result = JoinResult::default();
+    result.trims.push((0, which, stop));
+    result.parts.push(PartSolid { class: c.role.fitting_class(), solid, material: None });
+    Ok(result)
+}
+
 /// The most one piece of a bend turns (radians): 15°.
 pub const BEND_STEP: f64 = std::f64::consts::PI / 12.0;
 

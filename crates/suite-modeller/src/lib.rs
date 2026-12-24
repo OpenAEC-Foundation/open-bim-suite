@@ -1187,7 +1187,15 @@ pub impl App {
     fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
-        // Number each kind separately, including multiple fittings added at once.
+        for id in &added {
+            self.fit_to_type(*id);
+        }
+        self.name_fittings(added);
+    }
+
+    /// Names the fittings `added` for what they are, each kind numbered separately, also when
+    /// several are added at once.
+    fn name_fittings(&mut self, added: Vec<ElementId>) {
         if added.is_empty() { return; }
         let mut used: std::collections::HashSet<_> = self.modeller.model.iter()
             .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind.is_fitting()))
@@ -1303,7 +1311,7 @@ pub impl App {
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
             ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
-            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Joint(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Cap(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Joint(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {

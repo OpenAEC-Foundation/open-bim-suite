@@ -30,7 +30,7 @@ use crate::{Category, Shelf};
 use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
-use bim_core::join::{BasePlate, Bend, EndPlate, FinPlate, Tee, Transition};
+use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::{Lang, Library, LibraryError};
@@ -55,6 +55,8 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: bim_core::LinearRole::of_library(role) }),
         Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: bim_core::LinearRole::of_library(role) }),
+        // (a type says nothing of which end it closes: a cap stays on the end it is on)
+        Recipe::Cap { length, role } => ConnectionKind::Cap(Cap { length, ..Cap::of(bim_core::LinearRole::of_library(role)) }),
         // (a type of the library says nothing of welds: its plate is welded as the kernel's own)
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
@@ -77,6 +79,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: role.library_role()? },
         ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: role.library_role()? },
+        ConnectionKind::Cap(Cap { length, role, .. }) => Recipe::Cap { length, role: role.library_role()? },
         // (the library has no gusset plates yet: one keeps the sizes it was made with; a connector
         // is of the catalogue, see `bim_library::joint`)
         ConnectionKind::Apart | ConnectionKind::Gusset(_) | ConnectionKind::Joint(_) => return None,
@@ -124,13 +127,16 @@ pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
     library.connection_types.iter().filter(|t| t.between == Between::Members)
 }
 
-/// The types of `library` a join that does `now` can be of: the fittings for a join that is one
-/// (a bend, a tee or a transition between service runs), the others for every other join of
-/// two members.
+/// The types of `library` a join that does `now` can be of: the caps for a cap, which has one
+/// member; the other fittings for a join that is one (a bend, a tee or a transition between
+/// service runs), the others for every other join of two members.
 pub fn for_join<'a>(library: &'a Library, now: &ConnectionKind) -> impl Iterator<Item = &'a ConnectionType> {
-    let fitting = now.is_fitting();
-    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting)
+    let cap = |meeting: Option<bim_library::meeting::Meeting>| meeting == Some(bim_library::meeting::Meeting::Cap);
+    let (fitting, capped) = (now.is_fitting(), cap(now.meeting()));
+    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting && cap(t.recipe.meeting()) == capped)
 }
+
+
 
 /// The type of `library` a join that does `kind` is of: the first between two members with
 /// that recipe, sizes and all.
@@ -196,7 +202,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
         (Recipe::FinPlate { gap, .. }, Field::Gap) => (Some(gap), None),
         (Recipe::BasePlate { grout, .. }, Field::Grout) => (Some(grout), None),
         (Recipe::BasePlate { length, .. }, Field::Length) => (Some(length), None),
-        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. }, Field::Length) => (Some(length), None),
         (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. } | Recipe::Splice { bolt, .. } | Recipe::BasePlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
         (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. } | Recipe::Splice { hole, .. } | Recipe::BasePlate { hole, .. }, Field::Hole) => (Some(hole), None),
         (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. } | Recipe::Splice { rows, .. }, Field::Rows) => (None, Some(rows)),
@@ -242,7 +248,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Length, l.text("Ankerlengte (mm)", "Anchor length (mm)"), mm(length)),
         ],
         Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
-        Recipe::Transition { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
+        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
         Recipe::Bend { radius, .. } => vec![(Field::Radius, l.text("Straal (× profiel)", "Radius (× profile)"), radius.to_string())],
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -509,6 +515,11 @@ mod tests {
         assert_eq!(id(&ConnectionKind::Bend(Bend::of(Run::Duct))).as_deref(), Some("services.bend.duct"));
         assert_eq!(id(&ConnectionKind::Tee(Tee::of(Run::Pipe))).as_deref(), Some("services.tee.pipe"));
         assert_eq!(id(&ConnectionKind::Transition(Transition::of(Run::CableTray))).as_deref(), Some("services.transition.cable-tray"));
+        // a cap is of its type whichever end it closes, and is offered caps only
+        let start = ConnectionKind::Cap(Cap { at_end: false, ..Cap::of(Run::Duct) });
+        assert_eq!(id(&start).as_deref(), Some("services.cap.duct"));
+        assert!(for_join(&library, &start).count() == 3 && for_join(&library, &start).all(|t| matches!(t.recipe, Recipe::Cap { .. })));
+
         // a splice that follows no profile, whatever its plate's flag: the kernel's splice has no use for it
         assert_eq!(recipe(&ConnectionKind::Splice(EndPlate::default())).map(|r| kind(&r)), Some(ConnectionKind::Splice(EndPlate::default())));
         // a join of service runs lists the fittings; a join of members lists none

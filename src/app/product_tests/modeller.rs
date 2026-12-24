@@ -10117,8 +10117,8 @@ pub mod services_more2 {
     #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use crate::app::{App};
-    use bim_core::{Shape};
+    use crate::app::{App, Message};
+    use bim_core::{ConnectionDef, ConnectionKind, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -10164,6 +10164,66 @@ pub mod services_more2 {
         app.select_network();
         assert_eq!(app.selected_modelled().len(), 7, "a radiator, four pipes and two bends");
         assert_eq!(PointRole::Radiator.class(), "IfcSpaceHeater");
+    }
+
+    #[test]
+    fn a_bend_has_the_radius_of_the_type_of_its_runs() {
+        let mut app = modelling();
+        // a type with a bend of its own radius
+        let mut series = app.library.service_types_of(bim_library::service::Carrier::Pipe).next().unwrap().clone();
+        series.id = "service.pipe.long".into();
+        series.fittings.radius = 2.5;
+        app.library.add_service_type(series).unwrap();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let radii = |app: &App| -> Vec<f64> {
+            app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => Some(b.radius), _ => None }).collect()
+        };
+        for (x, y) in [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0], "a pipe of no type has the kernel's own bend");
+        app.modeller.points.clear();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("service.pipe.long".into()))));
+        for (x, y) in [(0.0, 10.0), (3.0, 10.0), (3.0, 13.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0, 2.5]);
+    }
+
+    #[test]
+    fn the_open_ends_of_a_run_are_capped_in_one_step() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let run = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(run);
+        let caps = |app: &App| -> Vec<(String, Option<Service>)> {
+            app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(_), .. }))).map(|e| (e.name.clone(), e.service)).collect()
+        };
+        assert!(app.selected_open_runs());
+        let _ = app.update(Message::CapOpenEnds);
+        assert_eq!(caps(&app), [("Cap 1".to_string(), Some(Service::ColdWater)), ("Cap 2".to_string(), Some(Service::ColdWater))]);
+        assert!(app.modeller.model.open_service_ends(run).is_empty() && !app.selected_open_runs());
+        assert_eq!(app.selected_modelled(), [run], "the run stays selected");
+        // a cap says what it is and takes a type of the library, on the end it is on
+        let cap = app.modeller.model.iter().find(|e| e.name == "Cap 1").unwrap().id;
+        app.select_modelled(cap);
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), openaec_ui::Language::Dutch).expect("the definition");
+        assert!(iced_test::simulator(pane).find("Lengte (m)").is_ok());
+        let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::FittingLength, "0,05".into()));
+        let kind = |app: &App| match &app.modeller.model.get(cap).unwrap().shape { Shape::Connection(c) => c.kind, _ => panic!("a connection") };
+        let ConnectionKind::Cap(typed) = kind(&app) else { panic!("a cap") };
+        assert_eq!(typed.length, 0.05);
+        let _ = app.update(Message::JoinType("services.cap.pipe".into()));
+        assert_eq!(kind(&app), ConnectionKind::Cap(bim_core::join::Cap { length: 0.02, ..typed }));
+        for _ in 0..3 {
+            let _ = app.update(Message::Undo);
+        }
+        assert!(caps(&app).is_empty(), "both caps are one step");
     }
 
     #[test]

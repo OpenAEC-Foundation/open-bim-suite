@@ -728,6 +728,8 @@ impl Studio {
                 .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_modelled().is_empty()));
             list.push(Command::new("mep.open",l.text("Open uiteinden","Open ends"),Msg::OpenRuns)
                 .icon(small("draw.line"),large("draw.line")).enabled(loaded));
+            list.push(Command::new("mep.cap",l.text("Eindkap","Cap ends"),go(Message::CapOpenEnds))
+                .icon(small("draw.line"),large("draw.line")).enabled(app.selected_open_runs()));
         }
         // the one linear tool, started as the kind of each command
         for preset in crate::app::modeller::ModelTool::LINEAR {

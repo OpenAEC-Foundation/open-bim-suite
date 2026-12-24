@@ -120,8 +120,8 @@ pub struct Modeller {
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
     pub join_word: &'static str,
-    /// The words fittings made automatically are named with: a bend, a tee, a transition.
-    pub fitting_words: [&'static str; 3],
+    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap.
+    pub fitting_words: [&'static str; bim_library::meeting::Meeting::FITTINGS.len()],
     /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
     pub top_word: &'static str,
     /// What the pile schedule and its columns are called, in the interface language (see

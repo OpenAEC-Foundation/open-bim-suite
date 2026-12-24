@@ -1463,6 +1463,9 @@ pub enum ConnectionKind {
     /// Two runs of a building service in one line with different profiles: a fitting goes from
     /// the one into the other (see [`crate::join::Transition`]).
     Transition(crate::join::Transition),
+    /// A cap on an open end of a run of a building service (see [`crate::join::Cap`]). It has the
+    /// one run as its primary and its secondary.
+    Cap(crate::join::Cap),
     /// The two are not joined where they meet: two building systems that would meet at a corner
     /// or a T junction are each made as they are alone, and two linear members get no join.
     Apart,
@@ -1497,6 +1500,7 @@ impl ConnectionKind {
             ConnectionKind::Bend(_) => Some(Meeting::Bend),
             ConnectionKind::Tee(_) => Some(Meeting::Tee),
             ConnectionKind::Transition(_) => Some(Meeting::Transition),
+            ConnectionKind::Cap(_) => Some(Meeting::Cap),
             _ => None,
         }
     }
@@ -1904,6 +1908,7 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(c), .. }) => c.role.fitting_class(),
             // the filled joint between two walls
             Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",
