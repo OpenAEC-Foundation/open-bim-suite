@@ -9456,6 +9456,52 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
+        use crate::app::kinds::library::objects::{Field, ObjectMessage};
+        use bim_core::{PointRole, Service};
+        use bim_library::object::Side;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let first = app.modeller.model.iter().last().unwrap().id;
+        let connectors = |app: &App, id| -> Vec<(DVec3, Option<Service>)> { app.modeller.model.connectors(id).into_iter().map(|(c, _)| (c.at, c.service)).collect() };
+        let at_only = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9, "{found:?}");
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.0, 2.6));
+        // one of its own takes the place of that one, on the side and of the service picked
+        let send = |app: &mut App, message: ObjectMessage| drop(app.update(Message::Object(message)));
+        send(&mut app, ObjectMessage::Pick("object.luminaire".into()));
+        send(&mut app, ObjectMessage::AddConnector);
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.3, 2.56));
+        send(&mut app, ObjectMessage::ConnectorSide(0, Side::Left));
+        send(&mut app, ObjectMessage::ConnectorService(0, Some(Service::Data)));
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "100".into()));
+        let near = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9 && found[0].1 == Some(Service::Data), "{found:?}");
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // outside the side it is on it is not taken
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "900".into()));
+        assert!(app.object_view.refused.is_some());
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // a cable to a pipe: the service does not go along
+        send(&mut app, ObjectMessage::ConnectorRole(0, bim_library::LinearRole::Pipe));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service, None);
+        // one step takes the change of the type and of its elements back
+        let _ = app.update(Message::Undo);
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service.as_deref(), Some("data"));
+        // the next one placed has it at once
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 6.0, 3.0);
+        let second = app.modeller.model.iter().last().unwrap().id;
+        assert_ne!(first, second);
+        near(connectors(&app, second), DVec3::new(5.7, 3.1, 2.56));
+    }
+
+    #[test]
     fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         use bim_core::PointRole;

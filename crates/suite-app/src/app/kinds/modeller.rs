@@ -1809,6 +1809,25 @@ impl LevelOn {
     }
 }
 
+/// The name of a service in the interface language.
+pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
+    use bim_core::Service as S;
+    match service {
+        S::SupplyAir => l.text("Toevoerlucht", "Supply air"),
+        S::ReturnAir => l.text("Retourlucht", "Return air"),
+        S::ExhaustAir => l.text("Afvoerlucht", "Exhaust air"),
+        S::HeatingSupply => l.text("Verwarming aanvoer", "Heating supply"),
+        S::HeatingReturn => l.text("Verwarming retour", "Heating return"),
+        S::ColdWater => l.text("Koud water", "Cold water"),
+        S::HotWater => l.text("Warm water", "Hot water"),
+        S::Waste => l.text("Vuilwater", "Waste water"),
+        S::RainWater => l.text("Hemelwater", "Rain water"),
+        S::Gas => l.text("Gas", "Gas"),
+        S::Power => l.text("Elektra", "Power"),
+        S::Data => l.text("Data", "Data"),
+    }
+}
+
 /// A kind of appliance in the strip, named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Appliance(pub bim_core::PointRole, pub &'static str);

@@ -338,8 +338,8 @@ impl Model {
         }
         element.rehome(&self.grid);
         let previous = &self.elements[&element.id];
-        if previous.shape != element.shape && (previous.linear_kind().is_some_and(LinearKind::is_service)
-            || matches!(&previous.shape, Shape::Point(p) if !p.connectors().is_empty())) {
+        if (previous.shape != element.shape || previous.type_connectors != element.type_connectors)
+            && (previous.linear_kind().is_some_and(LinearKind::is_service) || !previous.connectors().is_empty()) {
             return self.edit_connected(vec![element], &[]).map(|_| ());
         }
         // An imported branch often ends on the physical face. Keep that reference
@@ -445,9 +445,8 @@ impl Model {
     /// service when the connector has none; a run or a connector of no service takes any).
     pub fn connectors(&self, id: ElementId) -> Vec<(crate::element::Connector, Option<ElementId>)> {
         let Some(e) = self.get(id) else { return Vec::new() };
-        let Shape::Point(p) = &e.shape else { return Vec::new() };
         let offset = self.grid.origin(e.tile);
-        p.connectors()
+        e.connectors()
             .into_iter()
             .map(|mut c| {
                 c.at += offset;
@@ -485,8 +484,8 @@ impl Model {
         for other in self.iter() {
             if other.id == id { continue; }
             if ends.is_empty() { break; }
-            if let Shape::Point(p) = &other.shape {
-                for port in p.connectors() {
+            if matches!(other.shape, Shape::Point(_)) {
+                for port in other.connectors() {
                     if LinearKind::of_service(port.role) == Some(kind) && serves(run.service, port.service.or(other.service)) {
                         let at = port.at + self.grid.origin(other.tile);
                         ends.retain(|pt| pt.distance(at) >= TOUCH);
@@ -1204,7 +1203,7 @@ impl Model {
             // a door or a window: its frame, and its leaf or its pane of glass
             Shape::Point(p) => Ok(match element.studio.as_deref() {
                 Some(frame @ crate::studio::StudioDesign::Frame{..}) if p.opening.is_some()=>frame.frame_solids(p)?,
-                _=>opening_solids(p)?,
+                _=>opening_solids(p, &element.type_connectors)?,
             }
                 .into_iter()
                 .map(|(solid, glass)| if glass { Part { class: "IfcPlate", tile: element.tile, solid, material: Some("glass".into()) } } else { part(solid) })
@@ -2632,6 +2631,44 @@ mod tests {
         let turned = PointDef { at: DVec3::ZERO, rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
         let c = turned.connectors();
         assert!((c[0].at - DVec3::new(0.0, -0.5, 0.06)).length() < 1e-9 && (c[0].out - DVec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn the_connectors_of_its_type_go_before_those_of_the_role_and_the_run_follows_them() {
+        use crate::element::{PointRole, Service};
+        use bim_library::object::{Side, TypeConnector};
+        for service in Service::ALL {
+            assert_eq!((serde_json::to_value(service).unwrap(), Service::of_key(service.key())), (service.key().into(), Some(service)));
+        }
+        let mut m = Model::default();
+        let own = TypeConnector { side: Side::Right, at: [0.0, 0.5], role: bim_library::LinearRole::Pipe, service: Some("heating_supply".into()), size: 0.02 };
+        let radiator = PointDef { at: DVec3::new(2.0, 1.0, 0.0), rotation: 0.0, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
+        let plain = Element::in_project(&m.grid, "Radiator", None, Shape::Point(radiator));
+        assert!(serde_json::to_value(&plain).unwrap().get("type_connectors").is_none(), "written only where it has them");
+        let id = m.add(Element { type_connectors: vec![own.clone()], ..plain }).unwrap();
+        let found = m.connectors(id);
+        assert_eq!(found.len(), 1, "in place of the two a radiator has");
+        assert!(found[0].0.at.distance(DVec3::new(2.5, 1.0, 0.5)) < 1e-9 && found[0].0.service == Some(Service::HeatingSupply));
+        // its box and the one stub
+        assert_eq!(m.evaluate(id).unwrap().len(), 2);
+        let profile = ProfileDef::Catalogue { designation: "Ø20".into(), shape: bim_library::ProfileShape::Chs { d: 0.02, t: 0.002 } };
+        let line = LinearDef { start: DVec3::new(2.5, 1.0, 0.5), end: DVec3::new(6.0, 1.0, 0.5), profile, roll: 0.0, role: crate::LinearRole::Pipe };
+        let mut run = Element::in_project(&m.grid, "Pipe", None, Shape::Linear(line));
+        run.service = Some(Service::HeatingSupply);
+        let run = m.add(run).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        // the type has it lower now: the element takes that, and the end of the run goes along
+        let lower = Element { type_connectors: vec![TypeConnector { at: [0.0, 0.1], ..own }], ..m.get(id).unwrap().clone() };
+        m.replace(lower.clone()).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        assert!(m.member(run).unwrap().start.distance(DVec3::new(2.5, 1.0, 0.1)) < 1e-9);
+        // a type that takes no pipe there is refused while the run is on it
+        let duct = TypeConnector { role: bim_library::LinearRole::Duct, service: None, ..lower.type_connectors[0].clone() };
+        assert_eq!(m.replace(Element { type_connectors: vec![duct], ..lower.clone() }), Err(Refusal::NotTouching));
+        assert_eq!(m.get(id).unwrap(), &lower);
+        // moved, it keeps them
+        let moved = lower.reshaped(&m.grid, lower.shape_in_project(&m.grid));
+        assert_eq!(moved.type_connectors, lower.type_connectors);
     }
 
     /// The connections of `m` as (kind, primary, secondary), by the order the elements were added.

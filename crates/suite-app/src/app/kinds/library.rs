@@ -767,8 +767,8 @@ pub enum CodeMessage {
 pub mod objects {
 use crate::app::kinds::library::base::Shelf;
 use bim_library::lod::Lod;
-use bim_library::object::ObjectGroup;
-use bim_library::Lang;
+use bim_library::object::{ObjectGroup, Side};
+use bim_library::{Lang, LinearRole};
 
 /// Which object the right pane shows, why the last change was refused, and what is typed in a
 /// field that does not hold together yet.
@@ -807,6 +807,17 @@ pub enum ObjectMessage {
     /// A property more, to be named.
     AddProperty,
     RemoveProperty(usize),
+    /// A connector for the building services more.
+    AddConnector,
+    RemoveConnector(usize),
+    /// The side the connector at this place is on.
+    ConnectorSide(usize, Side),
+    /// The kind of run it takes.
+    ConnectorRole(usize, LinearRole),
+    /// The service it is of, or that of its object (none).
+    ConnectorService(usize, Option<bim_core::Service>),
+    /// The elements of the picked object type are made as it is now.
+    Follow,
 }
 
 /// A field of an object that is typed into.
@@ -822,6 +833,9 @@ pub enum Field {
     Property(usize),
     /// The value of its property at this place.
     Value(usize),
+    /// Of its connector at this place: where it is on its side (0, 1) or its diameter (2), in
+    /// millimetres.
+    Connector(usize, usize),
 }
 
 /// A level to pick: "LOD 300".

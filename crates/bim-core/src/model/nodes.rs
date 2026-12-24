@@ -268,11 +268,11 @@ impl Model {
                     }
                 }
                 (Shape::Point(a), Shape::Point(b))
-                    if a != b && !a.connectors().is_empty() =>
+                    if (a != b || old.type_connectors != element.type_connectors) && !old.connectors().is_empty() =>
                 {
                     // Translation alone is insufficient when the type changes
                     // the equipment dimensions or a port turns with the body.
-                    let new_ports = b.connectors();
+                    let new_ports = b.connectors_as(&element.type_connectors);
                     for (i,(old,run)) in self.connectors(id).into_iter().enumerate() {
                         let Some(run) = run else { continue };
                         let port = new_ports.get(i).filter(|p| p.role == old.role

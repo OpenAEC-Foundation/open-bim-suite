@@ -237,6 +237,93 @@ impl ObjectGroup {
     }
 }
 
+/// A side of the box an object takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Left,
+    Right,
+    Front,
+    Back,
+    Top,
+    Bottom,
+}
+
+impl Side {
+    pub const ALL: [Side; 6] = [Side::Left, Side::Right, Side::Front, Side::Back, Side::Top, Side::Bottom];
+
+    /// Its name in Dutch and in English.
+    pub fn name(self) -> (&'static str, &'static str) {
+        match self {
+            Side::Left => ("links", "left"),
+            Side::Right => ("rechts", "right"),
+            Side::Front => ("voor", "front"),
+            Side::Back => ("achter", "back"),
+            Side::Top => ("boven", "top"),
+            Side::Bottom => ("onder", "bottom"),
+        }
+    }
+
+    /// How far a place on it may lie each way (see [`TypeConnector::at`]) on a box of `size`.
+    fn reach(self, [width, depth, height]: [f64; 3]) -> [(f64, f64); 2] {
+        let (across, along, up) = ((-width / 2.0, width / 2.0), (-depth / 2.0, depth / 2.0), (0.0, height));
+        match self {
+            Side::Left | Side::Right => [along, up],
+            Side::Front | Side::Back => [across, up],
+            Side::Top | Side::Bottom => [across, along],
+        }
+    }
+}
+
+/// Where a run of a building service connects to the objects of a type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeConnector {
+    pub side: Side,
+    /// Its place on that side, in metres. On an upright side: from the middle of the side (to the
+    /// right on the front and the back, to the back on the left and the right), and above the
+    /// underside. On the top and the bottom: from the middle, to the right and to the back.
+    pub at: [f64; 2],
+    /// The kind of run it takes: a duct, a pipe or a cable tray.
+    pub role: crate::LinearRole,
+    /// The service it is of, by its key ("heating_supply"); with none that of the object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// Its diameter, in metres.
+    pub size: f64,
+}
+
+impl TypeConnector {
+    /// The kinds of run a connector can take.
+    pub const ROLES: [crate::LinearRole; 3] = [crate::LinearRole::Duct, crate::LinearRole::Pipe, crate::LinearRole::CableTray];
+
+    /// Where it is on an object of `size`, from the middle of the object's underside (to the
+    /// right, to the back, up), and the way a run leaves it.
+    pub fn placed(&self, size: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        let ([width, depth, height], [a, b]) = (size, self.at);
+        match self.side {
+            Side::Left => ([-width / 2.0, a, b], [-1.0, 0.0, 0.0]),
+            Side::Right => ([width / 2.0, a, b], [1.0, 0.0, 0.0]),
+            Side::Front => ([a, -depth / 2.0, b], [0.0, -1.0, 0.0]),
+            Side::Back => ([a, depth / 2.0, b], [0.0, 1.0, 0.0]),
+            Side::Top => ([a, b, height], [0.0, 0.0, 1.0]),
+            Side::Bottom => ([a, b, 0.0], [0.0, 0.0, -1.0]),
+        }
+    }
+
+    /// The same connector on another side of an object of `size`, as near to its place as that
+    /// side allows.
+    pub fn on(&self, side: Side, size: [f64; 3]) -> Self {
+        let [a, b] = side.reach(size);
+        Self { side, at: [self.at[0].clamp(a.0, a.1), self.at[1].clamp(b.0, b.1)], ..self.clone() }
+    }
+
+    fn holds(&self, size: [f64; 3]) -> bool {
+        let within = |v: f64, (lo, hi): (f64, f64)| v.is_finite() && v > lo - 1e-9 && v < hi + 1e-9;
+        let [a, b] = self.side.reach(size);
+        within(self.at[0], a) && within(self.at[1], b)
+    }
+}
+
 /// An object type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ObjectType {
@@ -270,6 +357,10 @@ pub struct ObjectType {
     /// its fire rating; what is none follows from its code.
     #[serde(default, skip_serializing_if = "crate::ils::Delivery::is_empty")]
     pub delivery: crate::ils::Delivery,
+    /// Where the runs of the building services connect to it. None of its own: as is usual for
+    /// what it is placed as (a radiator, a boiler).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<TypeConnector>,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -279,7 +370,7 @@ fn is_zero(value: &f64) -> bool {
 impl ObjectType {
     /// An object of `group` at LOD 200: generic, of about `size`.
     pub fn new(id: &str, group: ObjectGroup, names: Names, size: [f64; 3]) -> Self {
-        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default() }
+        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new() }
     }
 
     pub fn name(&self, lang: Lang) -> &str {
@@ -303,7 +394,7 @@ impl ObjectType {
 
     /// Whether it holds together: an id, a name in every language, a box of positive sizes no
     /// larger than a building part (50 m), a mounting height that is a number, a code that is
-    /// one, an IFC class that is one.
+    /// one, an IFC class that is one, connectors for the services on its sides.
     pub fn check(&self) -> Result<(), LibraryError> {
         if self.id.trim().is_empty() {
             return Err(LibraryError::NoKey);
@@ -325,6 +416,15 @@ impl ObjectType {
         }
         if self.class.as_ref().is_some_and(|class| !class.starts_with("Ifc") || class.len() < 5 || !class.chars().all(|c| c.is_ascii_alphanumeric())) {
             return bad("an IFC class");
+        }
+        if self.connectors.iter().any(|c| !TypeConnector::ROLES.contains(&c.role)) {
+            return bad("connectors for ducts, pipes or cable trays");
+        }
+        if self.connectors.iter().any(|c| !c.holds(self.size)) {
+            return bad("its connectors on its sides");
+        }
+        if self.connectors.iter().any(|c| !(c.size.is_finite() && c.size > 0.0)) {
+            return bad("connectors of a diameter above zero");
         }
         Ok(())
     }
@@ -431,6 +531,24 @@ mod tests {
         let generic = &starter()[0];
         let own = node(generic)["attributes"][OBJECT_TYPE].clone();
         assert!(own.get("class").is_none() && own.get("code").is_none() && own.get("properties").is_none() && own.get("base").is_none());
+    }
+
+    #[test]
+    fn a_connector_lies_on_a_side_of_the_object() {
+        let mut unit = ObjectType::new("unit", ObjectGroup::HeatEmitter, Names::new("unit", "unit", "unit", "unit"), [1.0, 0.2, 0.6]);
+        assert!(node(&unit)["attributes"][OBJECT_TYPE].get("connectors").is_none(), "written only where it has them");
+        let c = TypeConnector { side: Side::Right, at: [0.05, 0.4], role: crate::LinearRole::Pipe, service: Some("heating_supply".into()), size: 0.015 };
+        assert_eq!(c.placed(unit.size), ([0.5, 0.05, 0.4], [1.0, 0.0, 0.0]));
+        // on the top the second one is a depth, and there is less of it
+        let top = c.on(Side::Top, unit.size);
+        assert_eq!((top.at, top.placed(unit.size)), ([0.05, 0.1], ([0.05, 0.1, 0.6], [0.0, 0.0, 1.0])));
+        unit.connectors = vec![c.clone(), top];
+        unit.check().unwrap();
+        assert_eq!(serde_json::from_value::<ObjectType>(node(&unit)["attributes"][OBJECT_TYPE].clone()).unwrap(), unit);
+        let refused = |c: TypeConnector| ObjectType { connectors: vec![c], ..unit.clone() }.check().is_err();
+        assert!(refused(TypeConnector { at: [0.05, 0.7], ..c.clone() }), "above the object");
+        assert!(refused(TypeConnector { size: 0.0, ..c.clone() }));
+        assert!(refused(TypeConnector { role: crate::LinearRole::Beam, ..c }));
     }
 
     #[test]

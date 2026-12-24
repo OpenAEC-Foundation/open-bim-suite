@@ -808,6 +808,7 @@ pub impl App {
             element.service = self.tool_service(ModelTool::Appliance);
             // of the type picked, where it is the size of that type
             element.object_type = settings.kind.clone().filter(|id| self.library.object_type(id).is_some_and(|t| crate::placement::takes_object(role, t) && DVec3::from_array(t.size).abs_diff_eq(size, 1e-6)));
+            element.type_connectors = crate::type_select::connectors_of(&self.library, element.object_type.as_deref());
             ids.push(next.add(element).map_err(|r| format!("Point {}: {}", i+1, r.reason()))?.0);
         }
         self.modeller.model = next;
@@ -1137,6 +1138,7 @@ pub impl App {
         }
         if let Some((tool,_)) = self.modeller.tool.filter(|_| matches!(element.shape,Shape::Point(_))) {
             element.object_type = self.modeller.placement.of(tool).kind.filter(|id|self.library.object_type(id).is_some());
+            element.type_connectors = crate::type_select::connectors_of(&self.library, element.object_type.as_deref());
         }
         if element.void_form().is_some() {
             let s = self.modeller.placement.of(ModelTool::Void);

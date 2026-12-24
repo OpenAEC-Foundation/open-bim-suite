@@ -267,7 +267,7 @@ impl std::fmt::Display for Served {
     }
 }
 
-pub use crate::app::kinds::modeller::placement::{Appliance, CastInChoice};
+pub use crate::app::kinds::modeller::placement::{service_label, Appliance, CastInChoice};
 
 /// The name of a kind of cast-in item in the interface language.
 pub fn cast_in_label(kind: bim_core::CastInKind, l: Language) -> &'static str {
@@ -325,24 +325,6 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
     of == Some(t.group) || t.ifc().0 == role.class()
 }
 
-/// The name of a service in the interface language.
-pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
-    use bim_core::Service as S;
-    match service {
-        S::SupplyAir => l.text("Toevoerlucht", "Supply air"),
-        S::ReturnAir => l.text("Retourlucht", "Return air"),
-        S::ExhaustAir => l.text("Afvoerlucht", "Exhaust air"),
-        S::HeatingSupply => l.text("Verwarming aanvoer", "Heating supply"),
-        S::HeatingReturn => l.text("Verwarming retour", "Heating return"),
-        S::ColdWater => l.text("Koud water", "Cold water"),
-        S::HotWater => l.text("Warm water", "Hot water"),
-        S::Waste => l.text("Vuilwater", "Waste water"),
-        S::RainWater => l.text("Hemelwater", "Rain water"),
-        S::Gas => l.text("Gas", "Gas"),
-        S::Power => l.text("Elektra", "Power"),
-        S::Data => l.text("Data", "Data"),
-    }
-}
 
 /// A location line in the strip, named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]

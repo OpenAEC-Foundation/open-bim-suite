@@ -15,6 +15,7 @@ use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
 use bim_library::meeting::Meeting;
+use bim_library::object::TypeConnector;
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -510,6 +511,28 @@ impl Service {
         Service::Power,
         Service::Data,
     ];
+
+    /// Its key: what a file and a type of the library hold it by.
+    pub fn key(self) -> &'static str {
+        match self {
+            Service::SupplyAir => "supply_air",
+            Service::ReturnAir => "return_air",
+            Service::ExhaustAir => "exhaust_air",
+            Service::HeatingSupply => "heating_supply",
+            Service::HeatingReturn => "heating_return",
+            Service::ColdWater => "cold_water",
+            Service::HotWater => "hot_water",
+            Service::Waste => "waste",
+            Service::RainWater => "rain_water",
+            Service::Gas => "gas",
+            Service::Power => "power",
+            Service::Data => "data",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Service> {
+        Service::ALL.into_iter().find(|s| s.key() == key)
+    }
 
     /// The role of the runs that carry it.
     pub fn role(self) -> LinearRole {
@@ -1735,6 +1758,9 @@ pub struct Element {
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_type: Option<String>,
+    /// The connectors of its object type, where that has its own (see [`Element::connectors`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_connectors: Vec<TypeConnector>,
     /// The roof or floor whose underside a wall reaches up to: what of the wall lies above it,
     /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1783,7 +1809,16 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
+    }
+
+    /// Where the runs of the building services connect to it, in the frame of its tile: the
+    /// connectors of its object type, else those of its role. None on what is no point element.
+    pub fn connectors(&self) -> Vec<Connector> {
+        match &self.shape {
+            Shape::Point(p) => p.connectors_as(&self.type_connectors),
+            _ => Vec::new(),
+        }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
@@ -1804,7 +1839,7 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
@@ -2126,11 +2161,26 @@ impl PointDef {
     /// Its connectors: where the runs of the building services connect to it, by its role. A
     /// door, a window or an object has none.
     pub fn connectors(&self) -> Vec<Connector> {
+        self.connectors_as(&[])
+    }
+
+    /// Its connectors when its type has `own` ones; with none, those of its role.
+    pub fn connectors_as(&self, own: &[TypeConnector]) -> Vec<Connector> {
         if self.opening.is_some() {
             return Vec::new();
         }
         let (sin, cos) = self.rotation.sin_cos();
         let turned = |v: DVec3| DVec3::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos, v.z);
+        if !own.is_empty() {
+            return own
+                .iter()
+                .map(|c| {
+                    let (at, out) = c.placed(self.size.to_array());
+                    let service = c.service.as_deref().and_then(Service::of_key);
+                    Connector { at: self.at + turned(DVec3::from_array(at)), out: turned(DVec3::from_array(out)), role: LinearRole::of_library(c.role), service, size: c.size }
+                })
+                .collect();
+        }
         self.role
             .connections()
             .iter()
@@ -2146,8 +2196,8 @@ impl PointDef {
 }
 
 /// The stubs of a point element's connectors: a short round piece standing out of it at each.
-fn stub_solids(p: &PointDef) -> Vec<Solid> {
-    p.connectors()
+fn stub_solids(p: &PointDef, own: &[TypeConnector]) -> Vec<Solid> {
+    p.connectors_as(own)
         .into_iter()
         .filter_map(|c| {
             let across = if c.out.z.abs() > 0.5 { DVec3::X } else { DVec3::Z };
@@ -2163,12 +2213,13 @@ pub const FRAME_DEPTH: f64 = 0.09;
 pub const PANE: f64 = 0.02;
 
 /// The solids of a door or a window: its frame (a door has none under its leaf) and what fills
-/// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block.
-pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
+/// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block, and
+/// so is an object, with its connectors (`own`: those of its type, see [`PointDef::connectors_as`]).
+pub fn opening_solids(p: &PointDef, own: &[TypeConnector]) -> Result<Vec<(Solid, bool)>, Refusal> {
     let (w, h, f) = (p.size.x, p.size.z, FRAME_WIDTH);
     let Some(kind) = p.opening.filter(|k| *k != OpeningKind::Void && w > 3.0 * f && h > 3.0 * f) else {
         // a block, and the stubs of its connectors when it is an appliance
-        return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p)).map(|solid| (solid, false)).collect());
+        return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p, own)).map(|solid| (solid, false)).collect());
     };
     let depth = p.size.y.max(FRAME_DEPTH);
     let (sin, cos) = p.rotation.sin_cos();
