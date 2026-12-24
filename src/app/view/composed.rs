@@ -477,7 +477,7 @@ pub impl App {
                 let places: Vec<Choice> = places.into_iter().map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).collect();
                 let now = self.colour_legend_place(&path);
                 let now = places.iter().find(|c| c.key == now).cloned();
-                let picked = pick_list(places, now, |c: Choice| Message::ViewField(ViewField::ColourLegend, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                let picked = openaec_ui::design::a11y::menu::pick_list(places, now, |c: Choice| Message::ViewField(ViewField::ColourLegend, c.key)).label(l.text("Legenda", "Legend")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Legenda", "Legend"), picked.into()));
             }
             rows = self.drawing_set_rows(rows, &path, false, p, l);

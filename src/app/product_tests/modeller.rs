@@ -683,7 +683,7 @@ pub mod dim_refs {
         let clicked = ([1.02, 1.0], [3.98, 1.0]);
         let measured = |choice: R| {
             let (mut app, section) = sectioned(&[]);
-            app.modeller.model.insert_grid(bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.1), end: glam::DVec2::new(7.0, 0.1), z_offsets: [0.0; 2], locked: false }).unwrap();
+            app.modeller.model.insert_grid(bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.1), end: glam::DVec2::new(7.0, 0.1), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
             app.modeller.dimension_reference = choice;
             let _ = app.update(Message::AddDimension(section.clone(), clicked.0, clicked.1));
             (app, section)
@@ -705,7 +705,7 @@ pub mod dim_refs {
         let (mut app, section) = measured(R::Grids);
         let d = section_dimension(&app, &section, 0);
         assert!((d.from[0] - 1.1).abs() < 1e-9 && d.anchors[0].is_some_and(|a| a.grid) && d.anchors[1].is_none(), "{d:?}");
-        app.modeller.model.set_grid(0, bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.5), end: glam::DVec2::new(7.0, 0.5), z_offsets: [0.0; 2], locked: false }).unwrap();
+        app.modeller.model.set_grid(0, bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.5), end: glam::DVec2::new(7.0, 0.5), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
         app.follow_dimensions();
         assert!((section_dimension(&app, &section, 0).from[0] - 1.5).abs() < 1e-9, "it follows the line");
     }
