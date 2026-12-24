@@ -505,6 +505,8 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// The building made of the free body selected.
+    Massing(crate::app::kinds::modeller::massing::MassMessage),
     /// The drains the slab selected falls to.
     Falls(crate::app::kinds::modeller::falls::FallMessage),
     /// The door, the window or the opening selected goes to the wall clicked next.

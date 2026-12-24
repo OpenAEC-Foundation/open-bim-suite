@@ -3794,6 +3794,13 @@
     "Fall (%)": "Pendenza (%)",
     "Level underside": "Intradosso piano",
     "Graphics card": "Scheda grafica",
-    "This computer has a faster one: {name}. It is not used now.": "Questo computer ne ha una più veloce: {name}. Ora non è usata."
+    "This computer has a faster one: {name}. It is not used now.": "Questo computer ne ha una più veloce: {name}. Ora non è usata.",
+    "Mass study": "Studio volumetrico",
+    "Gross floor area": "Superficie lorda di piano",
+    "Facade area": "Superficie di facciata",
+    "A floor on every level": "Un solaio a ogni livello",
+    "Outer walls per storey": "Pareti esterne per piano",
+    "Keep the body": "Mantieni il volume",
+    "Make a building of it": "Farne un edificio"
   }
 }

@@ -3794,6 +3794,13 @@
     "Fall (%)": "Gefälle (%)",
     "Level underside": "Ebene Unterseite",
     "Graphics card": "Grafikkarte",
-    "This computer has a faster one: {name}. It is not used now.": "Dieser Computer hat eine schnellere: {name}. Sie wird jetzt nicht benutzt."
+    "This computer has a faster one: {name}. It is not used now.": "Dieser Computer hat eine schnellere: {name}. Sie wird jetzt nicht benutzt.",
+    "Mass study": "Massenstudie",
+    "Gross floor area": "Bruttogeschossfläche",
+    "Facade area": "Fassadenfläche",
+    "A floor on every level": "Eine Decke auf jeder Ebene",
+    "Outer walls per storey": "Außenwände je Geschoss",
+    "Keep the body": "Körper behalten",
+    "Make a building of it": "Daraus ein Gebäude machen"
   }
 }

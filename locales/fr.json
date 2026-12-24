@@ -3794,6 +3794,13 @@
     "Fall (%)": "Pente (%)",
     "Level underside": "Sous-face plane",
     "Graphics card": "Carte graphique",
-    "This computer has a faster one: {name}. It is not used now.": "Cet ordinateur en a une plus rapide : {name}. Elle n'est pas utilisée."
+    "This computer has a faster one: {name}. It is not used now.": "Cet ordinateur en a une plus rapide : {name}. Elle n'est pas utilisée.",
+    "Mass study": "Étude de masse",
+    "Gross floor area": "Surface brute de plancher",
+    "Facade area": "Surface de façade",
+    "A floor on every level": "Un plancher à chaque niveau",
+    "Outer walls per storey": "Murs extérieurs par étage",
+    "Keep the body": "Garder le volume",
+    "Make a building of it": "En faire un bâtiment"
   }
 }

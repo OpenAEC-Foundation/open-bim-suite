@@ -111,6 +111,8 @@ pub struct Modeller {
     /// The slab the clicks place drains in, and the fall being typed.
     pub draining: Option<bim_core::ElementId>,
     pub fall_typed: Option<String>,
+    /// What a mass is made into.
+    pub massing: crate::app::kinds::modeller::massing::MassOptions,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -2979,6 +2981,50 @@ pub enum CircuitMessage {
     Select(u16),
     /// Makes the schedule of the circuits of the board selected.
     Schedule,
+}
+}
+
+pub mod massing {
+/// What is made of a mass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MassPart {
+    Floors,
+    Walls,
+    Roofs,
+    /// The body itself stays.
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MassOptions {
+    pub floors: bool,
+    pub walls: bool,
+    pub roofs: bool,
+    pub keep: bool,
+}
+
+impl Default for MassOptions {
+    fn default() -> Self {
+        Self { floors: true, walls: true, roofs: true, keep: false }
+    }
+}
+
+impl MassOptions {
+    pub fn set(&mut self, part: MassPart, on: bool) {
+        *match part {
+            MassPart::Floors => &mut self.floors,
+            MassPart::Walls => &mut self.walls,
+            MassPart::Roofs => &mut self.roofs,
+            MassPart::Keep => &mut self.keep,
+        } = on;
+    }
+}
+
+/// The building made of a free body.
+#[derive(Debug, Clone, Copy)]
+pub enum MassMessage {
+    Part(MassPart, bool),
+    Make,
 }
 }
 

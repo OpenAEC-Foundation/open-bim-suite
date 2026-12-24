@@ -807,6 +807,37 @@ fn a_free_face_is_pushed_up_to_a_body_by_a_typed_height() {
 }
 
 #[test]
+fn a_mass_becomes_floors_walls_and_a_roof_in_one_step() {
+    use crate::app::kinds::modeller::massing::{MassMessage, MassPart};
+    use bim_core::{LinearDef, PlanarDef, PlanarForm, Shape, SlabRole};
+    use glam::DVec2;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let outer = vec![DVec2::new(-5.0, -3.0), DVec2::new(5.0, -3.0), DVec2::new(5.0, 3.0), DVec2::new(-5.0, 3.0)];
+    let profile = bim_core::profile::ProfileDef::Polygon { outer, holes: Vec::new() };
+    let base = app.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min).min(0.0);
+    let body = |top: f64| Shape::Linear(LinearDef { start: DVec3::new(20.0, 20.0, base), end: DVec3::new(20.0, 20.0, base + top), profile: profile.clone(), roll: 0.0, role: Default::default() });
+    let mass = app.add_element("Free body", None, body(2.5)).unwrap();
+    app.keep_model_history();
+    app.select_modelled(mass);
+    assert!(app.mass_rows(app.modeller.model.get(mass).unwrap(), app.theme.palette(), English).is_some());
+    let count = app.modeller.model.iter().count();
+    let _ = app.update(Message::Massing(MassMessage::Part(MassPart::Keep, false)));
+    let _ = app.update(Message::Massing(MassMessage::Make));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    assert!(app.modeller.model.get(mass).is_none(), "the body made way");
+    assert_eq!(app.modeller.model.iter().count(), count - 1 + 6);
+    let slabs: Vec<SlabRole> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, build_up: Some(_), .. }) => Some(*role), _ => None }).collect();
+    assert!(slabs.contains(&SlabRole::Floor) && slabs.contains(&SlabRole::Roof), "each of a type of the library: {slabs:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.get(mass).is_some());
+    assert_eq!(app.modeller.model.iter().count(), count);
+    // a beam or a small part is no mass
+    let small = app.add_element("Free body", None, body(0.5)).unwrap();
+    assert!(app.mass_rows(app.modeller.model.get(small).unwrap(), app.theme.palette(), English).is_none());
+}
+
+#[test]
 fn the_mouse_drags_the_grip_at_an_end_of_the_level_picked() {
     use iced::mouse;
     use iced::widget::canvas::Program;

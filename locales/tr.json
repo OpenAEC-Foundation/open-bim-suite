@@ -3794,6 +3794,13 @@
     "Fall (%)": "Eğim (%)",
     "Level underside": "Düz alt yüz",
     "Graphics card": "Ekran kartı",
-    "This computer has a faster one: {name}. It is not used now.": "Bu bilgisayarda daha hızlısı var: {name}. Şu an kullanılmıyor."
+    "This computer has a faster one: {name}. It is not used now.": "Bu bilgisayarda daha hızlısı var: {name}. Şu an kullanılmıyor.",
+    "Mass study": "Kütle çalışması",
+    "Gross floor area": "Brüt kat alanı",
+    "Facade area": "Cephe alanı",
+    "A floor on every level": "Her kotta bir döşeme",
+    "Outer walls per storey": "Kat başına dış duvarlar",
+    "Keep the body": "Kütleyi koru",
+    "Make a building of it": "Bundan bir bina yap"
   }
 }

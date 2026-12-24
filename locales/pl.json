@@ -3794,6 +3794,13 @@
     "Fall (%)": "Spadek (%)",
     "Level underside": "Płaski spód",
     "Graphics card": "Karta graficzna",
-    "This computer has a faster one: {name}. It is not used now.": "Ten komputer ma szybszą: {name}. Nie jest teraz używana."
+    "This computer has a faster one: {name}. It is not used now.": "Ten komputer ma szybszą: {name}. Nie jest teraz używana.",
+    "Mass study": "Studium bryły",
+    "Gross floor area": "Powierzchnia brutto kondygnacji",
+    "Facade area": "Powierzchnia elewacji",
+    "A floor on every level": "Strop na każdym poziomie",
+    "Outer walls per storey": "Ściany zewnętrzne na kondygnację",
+    "Keep the body": "Zachowaj bryłę",
+    "Make a building of it": "Zrób z tego budynek"
   }
 }

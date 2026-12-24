@@ -1987,6 +1987,9 @@ pub impl App {
         if let Some(falls) = crate::falls::FallsExt::fall_rows(self, e, p, l) {
             rows = rows.push(falls);
         }
+        if let Some(mass) = crate::massing::MassingExt::mass_rows(self, e, p, l) {
+            rows = rows.push(mass);
+        }
         // a door, a window or an opening: into another wall
         if crate::openings::OpeningsExt::walled_opening(self).is_some() {
             let (label, on) = if self.modeller.rehosting.is_some() { (l.text("Klik op de wand", "Click the wall"), true) } else { (l.text("Naar andere wand", "To another wall"), false) };
