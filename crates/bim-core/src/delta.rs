@@ -93,6 +93,8 @@ impl Model {
         // a wall up to a roof or a floor that changed (or went) is made again
         let changed_ids: BTreeSet<ElementId> = changed.iter().flat_map(|(a, b)| [a.map(|e| e.id), b.map(|e| e.id)]).flatten().collect();
         touched.extend(self.iter().filter(|e| e.under.into_iter().chain(e.on).any(|u| changed_ids.contains(&u))).map(|e| e.id));
+        // what is on a circuit says of which board and what that circuit is called
+        touched.extend(self.iter().filter(|e| e.electric.as_ref().and_then(|x| x.on).is_some_and(|(board, _)| changed_ids.contains(&board))).map(|e| e.id));
         for (now, was) in &changed {
             for (e, model) in [(now, self), (was, before)] {
                 let Some(e) = e else { continue };
