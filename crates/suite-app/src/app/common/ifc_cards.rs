@@ -122,6 +122,8 @@ pub enum CardEvent {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Board {
     pub cards: Vec<Open>,
+    /// How often the view was opened at a node: each time it shows all its cards again.
+    shows: u32,
 }
 
 impl Board {
@@ -174,6 +176,7 @@ impl Board {
     /// `node` in the middle with its neighbours, what arrives at it on the left and what it
     /// leaves for on the right.
     pub fn show_around(&mut self, s: &Structure, node: u32) {
+        self.shows = self.shows.wrapping_add(1);
         self.cards.retain(|c| c.pinned);
         self.bind(s);
         let free_x = self.cards.iter().filter(|c| c.card.is_some()).map(|c| c.at[0] + WIDTH + GAP_X).fold(0.0f32, f32::max);
@@ -350,8 +353,9 @@ pub struct IfcCards<'a> {
 /// How the view is looked at, and what a drag moves.
 #[derive(Debug, Clone, Copy)]
 pub struct CardsState {
-    offset: Vector,
-    scale: f32,
+    /// Where the view was put by hand; until then it shows all cards, and does so again when it
+    /// is opened at another node (`Board::shows`).
+    held: Option<(u32, Vector, f32)>,
     drag: Option<Drag>,
 }
 
@@ -366,14 +370,35 @@ enum Drag {
 
 impl Default for CardsState {
     fn default() -> Self {
-        Self { offset: Vector::new(300.0, 40.0), scale: 1.0, drag: None }
+        Self { held: None, drag: None }
+    }
+}
+
+impl Board {
+    /// How far the board is moved and enlarged on a view of this size, in which all its cards
+    /// show: no larger than they are, and not so small that they cannot be read.
+    fn fitted(&self, size: Size) -> (Vector, f32) {
+        const EDGE: f32 = 24.0;
+        let Some([x0, y0, x1, y1]) = self.extent() else { return (Vector::new(300.0, 40.0), 1.0) };
+        let room = [(size.width - 2.0 * EDGE).max(1.0), (size.height - 2.0 * EDGE).max(1.0)];
+        let scale = (room[0] / (x1 - x0)).min(room[1] / (y1 - y0)).clamp(0.5, 1.0);
+        // in the middle from left to right, and from the top down
+        (Vector::new(size.width / 2.0 - (x0 + x1) / 2.0 * scale, EDGE - y0 * scale), scale)
     }
 }
 
 impl CardsState {
-    fn board(&self, p: Point) -> [f32; 2] {
-        [(p.x - self.offset.x) / self.scale, (p.y - self.offset.y) / self.scale]
+    fn view(&self, board: &Board, size: Size) -> (Vector, f32) {
+        match self.held {
+            Some((shows, offset, scale)) if shows == board.shows => (offset, scale),
+            _ => board.fitted(size),
+        }
     }
+}
+
+/// The place on the board under a point of the view.
+fn on_board((offset, scale): (Vector, f32), p: Point) -> [f32; 2] {
+    [(p.x - offset.x) / scale, (p.y - offset.y) / scale]
 }
 
 impl canvas::Program<Message> for IfcCards<'_> {
@@ -387,15 +412,18 @@ impl canvas::Program<Message> for IfcCards<'_> {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 50.0,
                 };
-                let scale = (state.scale * 1.15f32.powf(steps)).clamp(0.15, 3.0);
-                let k = scale / state.scale;
-                state.offset = Vector::new(at.x - (at.x - state.offset.x) * k, at.y - (at.y - state.offset.y) * k);
-                state.scale = scale;
+                let (offset, was) = state.view(self.board, bounds.size());
+                let scale = (was * 1.15f32.powf(steps)).clamp(0.15, 3.0);
+                let k = scale / was;
+                state.held = Some((self.board.shows, Vector::new(at.x - (at.x - offset.x) * k, at.y - (at.y - offset.y) * k), scale));
                 Some(canvas::Action::request_redraw().and_capture())
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left | mouse::Button::Middle)) => {
                 let at = cursor.position_in(bounds)?;
-                let p = state.board(at);
+                // from here on it stays where it is: a card that moves does not move the view
+                let view = state.view(self.board, bounds.size());
+                state.held = Some((self.board.shows, view.0, view.1));
+                let p = on_board(view, at);
                 state.drag = Some(match self.board.hit(p) {
                     Some(Hit::Head(node)) => {
                         let corner = self.board.at(node).map_or([0.0; 2], |c| c.at);
@@ -415,12 +443,13 @@ impl canvas::Program<Message> for IfcCards<'_> {
                 let at = cursor.position_in(bounds)?;
                 match state.drag? {
                     Drag::View(from) => {
-                        state.offset = state.offset + (at - from);
+                        let (offset, scale) = state.view(self.board, bounds.size());
+                        state.held = Some((self.board.shows, offset + (at - from), scale));
                         state.drag = Some(Drag::View(at));
                         Some(canvas::Action::request_redraw().and_capture())
                     }
                     Drag::Card(node, held, _) => {
-                        let p = state.board(at);
+                        let p = on_board(state.view(self.board, bounds.size()), at);
                         state.drag = Some(Drag::Card(node, held, true));
                         Some(canvas::Action::publish(Message::IfcCards(CardEvent::Move(node, [p[0] - held[0], p[1] - held[1]]))).and_capture())
                     }
@@ -440,8 +469,8 @@ impl canvas::Program<Message> for IfcCards<'_> {
         let _timed = crate::frame_log::canvas("IfcCards");
         let mut frame = Frame::new(renderer, bounds.size());
         let (p, l) = (self.palette, self.language);
-        let scale = state.scale;
-        let screen = |q: [f32; 2]| Point::new(q[0] * scale + state.offset.x, q[1] * scale + state.offset.y);
+        let (offset, scale) = state.view(self.board, bounds.size());
+        let screen = |q: [f32; 2]| Point::new(q[0] * scale + offset.x, q[1] * scale + offset.y);
         // the wires under the cards, each with the relation it stands for at its middle
         for (from, to, relation) in self.board.wires() {
             let (a, b) = (screen(from), screen(to));
@@ -514,7 +543,7 @@ impl canvas::Program<Message> for IfcCards<'_> {
     fn mouse_interaction(&self, state: &CardsState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         match (state.drag, cursor.position_in(bounds)) {
             (Some(_), _) => mouse::Interaction::Grabbing,
-            (None, Some(at)) => match self.board.hit(state.board(at)) {
+            (None, Some(at)) => match self.board.hit(on_board(state.view(self.board, bounds.size()), at)) {
                 Some(Hit::Head(_)) => mouse::Interaction::Grab,
                 Some(_) => mouse::Interaction::Pointer,
                 None => mouse::Interaction::default(),
@@ -574,6 +603,26 @@ mod tests {
         // a second click does not open it twice
         board.apply(&s, &CardEvent::Open { from, to });
         assert_eq!(board.cards.len(), 5);
+    }
+
+    #[test]
+    fn the_view_opens_with_all_its_cards_in_it_and_stays_where_it_is_put() {
+        let s = small();
+        let mut board = Board::default();
+        board.show_around(&s, s.index["#4"]);
+        assert!(board.cards.len() > 1);
+        for size in [Size::new(900.0, 700.0), Size::new(1600.0, 900.0)] {
+            let (offset, scale) = CardsState::default().view(&board, size);
+            let [x0, y0, x1, _] = board.extent().unwrap();
+            let at = |x: f32, y: f32| (x * scale + offset.x, y * scale + offset.y);
+            assert!(at(x0, y0).0 >= 0.0 && at(x0, y0).1 >= 0.0 && at(x1, y0).0 <= size.width, "{:?} {:?}", at(x0, y0), at(x1, y0));
+        }
+        // put by hand it stays, until it is opened at another node
+        let size = Size::new(900.0, 700.0);
+        let held = CardsState { held: Some((board.shows, Vector::new(-50.0, 7.0), 2.0)), drag: None };
+        assert_eq!(held.view(&board, size), (Vector::new(-50.0, 7.0), 2.0));
+        board.show_around(&s, s.index["#3"]);
+        assert_eq!(held.view(&board, size), board.fitted(size));
     }
 
     #[test]

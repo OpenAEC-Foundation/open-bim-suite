@@ -128,6 +128,19 @@ On the integrated graphics of the same laptop (`O3V_BENCH_GPU=low`, 30 frames), 
 and zoom 31 fps for the whole model (p95 34 to 40 ms), and 44, 42 and 41 fps with the cut. That is above the 30 fps
 aimed at on average, but not yet in every frame.
 
-Opening the same project from its file until the first picture took 13.0 s and takes 6.2 s: the volume of a body is
+Opening the same project from its file until the first picture took 13.0 s and takes 6.2 to 7.4 s: the volume of a body is
 worked out from its triangles once, a joint between two elements is made once and kept, the layers are made beside each
 other, and the tables of bars use the bars already counted.
+
+## Zooming a sheet
+
+The heaviest sheet of the same project (a plan of a whole storey, with 55 grid lines and its dimensions) zooming by itself,
+debug build, while another program was being compiled on the same computer:
+
+| | Frames a second | Cut lines (ms) | Other drawing (ms) | Letters (ms) |
+|---|---|---|---|---|
+| made again at every step (`O3V_PLAIN=1`) | 4 to 6 | 121 to 227 | 9 to 19 | 0.4 to 5.5 |
+| kept while it moves | 50 to 57 | 1.2 to 1.3 | 2.9 to 3.2 | 0.3 |
+
+Measured with `O3V_FRAME_LOG=zoom` and the sheet open. Wheel steps sent through the remote control show fewer frames:
+each of them builds the window once more to find what lies under the point, which a real wheel does not.
