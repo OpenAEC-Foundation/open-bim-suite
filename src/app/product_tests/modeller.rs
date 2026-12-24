@@ -10202,6 +10202,51 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn runs_are_drawn_by_their_side_and_at_the_height_of_their_top_or_bottom() {
+        use suite_modeller::placement::{LevelOn, LocationLine, PlaceField};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        app.place_message(PlaceMessage::Location(LocationLine::Exterior));
+        app.place_message(PlaceMessage::LevelOn(LevelOn::Bottom));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "2.5".into()));
+        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0)] {
+            click(&mut app, x, y);
+        }
+        let runs = |app: &App| -> Vec<(DVec3, DVec3)> {
+            let model = &app.modeller.model;
+            model.iter().filter_map(|e| match e.shape_in_project(&model.grid) { Shape::Linear(l) => Some((l.start, l.end)), _ => None }).collect()
+        };
+        let near = |a: DVec3, x: f64, y: f64, z: f64| assert!(a.distance(DVec3::new(x, y, z)) < 1e-6, "{a} for {x} {y} {z}");
+        // 400 × 200, its right side on the line and its underside at 2.5
+        let made = runs(&app);
+        assert_eq!(made.len(), 2, "no riser between them");
+        near(made[0].0, 0.0, 0.2, 2.6);
+        near(made[0].1, 9.8, 0.2, 2.6);
+        near(made[1].0, 9.8, 0.2, 2.6);
+        near(made[1].1, 9.8, 8.0, 2.6);
+        let fittings = |app: &App| app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => c.kind.meeting().map(bim_library::meeting::Meeting::english), _ => None }).collect::<Vec<_>>();
+        assert_eq!(fittings(&app), ["bend"]);
+        // straight on in a smaller size: on the axis of the one before, with a transition
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
+        app.place_message(PlaceMessage::Field(PlaceField::Depth, "0.1".into()));
+        click(&mut app, 10.0, 16.0);
+        let made = runs(&app);
+        near(made[2].0, 9.8, 8.0, 2.6);
+        near(made[2].1, 9.8, 16.0, 2.6);
+        assert_eq!(fittings(&app), ["bend", "transition"]);
+        // a new run that starts on another keeps to that point; one that starts free has its
+        // own underside at the height
+        app.modeller.points.clear();
+        click(&mut app, 20.0, 0.0);
+        click(&mut app, 20.0, 5.0);
+        near(runs(&app)[3].0, 19.9, 0.0, 2.55);
+        app.modeller.points.clear();
+        click(&mut app, 9.8, 16.0);
+        click(&mut app, 14.0, 16.0);
+        near(runs(&app)[4].0, 9.8, 16.0, 2.6);
+    }
+
+    #[test]
     fn a_bend_has_the_radius_of_the_type_of_its_runs() {
         let mut app = modelling();
         // a type with a bend of its own radius

@@ -987,9 +987,10 @@ pub impl App {
 
     /// The next point of `tool`, already snapped: with its last point the element is placed.
     fn model_point(&mut self, tool: ModelTool, name: &'static str, level: Option<String>, p: DVec3) {
-        // the first point of a new run has no last segment to count the angles from
+        // the first point of a new run has no last segment to count the angles from, or to meet
         if self.modeller.points.is_empty() {
             self.modeller.last_heading = None;
+            self.modeller.placement.last_wall = None;
         }
         self.modeller.axis_hold = None;
         self.modeller.length_typed.clear();
@@ -1001,9 +1002,11 @@ pub impl App {
         let (a, b) = (self.modeller.points[0], *self.modeller.points.last().unwrap());
         let heading = (b - a).truncate().try_normalize().map(|d| d.y.atan2(d.x).to_degrees());
         let shape = self.shape_for(tool, a, b);
-        // a wall on a face, chained: the last one's end goes to where the axes cross
-        let joined = match (&shape, self.modeller.placement.last_wall.filter(|_| tool == ModelTool::Wall && self.modeller.points.len() > 1)) {
-            (Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }), Some(last)) => Some((last, *start)),
+        // a wall on a face or a run on its side, chained: the last one's end goes to where the
+        // axes cross
+        let joined = match (&shape, self.modeller.placement.last_wall.filter(|_| self.modeller.points.len() > 1)) {
+            (Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }), Some(last)) if tool == ModelTool::Wall => Some((last, *start)),
+            (Shape::Linear(run), Some(last)) => self.chained_run().filter(|(_, end, _)| end.distance(run.start.truncate()) > 1e-6).map(|_| (last, run.start.truncate())),
             _ => None,
         };
         self.modeller.points.clear();
@@ -1038,7 +1041,8 @@ pub impl App {
             }
         }
         match added {
-            Ok(_) if tool.service().is_some() => {
+            Ok(id) if tool.service().is_some() => {
+                self.modeller.placement.last_wall = None;
                 self.modeller.placement.risen(tool, a.truncate().distance(b.truncate()) < 1e-6, rise);
                 // a run that ended on a connector is done: the chain stops there
                 let ended = to_connectors.iter().any(|r| matches!(r, Shape::Linear(l) if (l.start - b).truncate().length() < 1e-6));
@@ -1046,6 +1050,7 @@ pub impl App {
                     let _ = self.add_element_served(name, connector_level.clone(), None, service, riser);
                 }
                 if self.modeller.placement.chain && !ended {
+                    self.modeller.placement.last_wall = Some(id);
                     self.modeller.points = vec![b];
                     self.modeller.last_heading = heading.or(self.modeller.last_heading);
                 }
@@ -1670,7 +1675,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                 // its rise takes its end up (a slope; a riser when both clicks are one point) and
                 // a kind that falls drops as it runs: 1 in `sill`
                 Reference::Centre => {
-                    let up = DVec3::Z * (z + s.height.unwrap_or(SERVICE_HEIGHT) - a.z);
+                    let up = DVec3::Z * (z + s.height.unwrap_or(SERVICE_HEIGHT) - s.level_on.above_axis(&profile) - a.z);
                     let fall = if kind.takes_fall() && s.sill > 0.0 { a.truncate().distance(b.truncate()) / s.sill } else { 0.0 };
                     (a + up, b + up + DVec3::Z * (s.offset - fall))
                 }
@@ -1751,25 +1756,33 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
 #[easy_ext::ext(ModellerExt3)]
 pub impl App {
     /// What the tool places from `a` to `b` (scene coordinates, as clicked) with the strip's type
-    /// and sizes: a wall on its location line, a beam with the side picked on the line.
+    /// and sizes: a wall on its location line, a beam or a run with the side picked on the line.
     fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
         let (z, storey, _) = self.work_plane();
         let s = self.modeller.placement.of(tool);
         let (a, b) = match tool {
             ModelTool::Wall => self.wall_axis(a, b, &s),
-            ModelTool::Linear(kind) if reference(kind) == Reference::Top => self.beam_axis(a, b, &s),
+            ModelTool::Linear(kind) if reference(kind) == Reference::Top => self.beam_axis(kind, a, b, &s),
+            ModelTool::Linear(kind) if reference(kind) == Reference::Centre => self.run_axis(kind, a, b, &s),
             _ => (a, b),
         };
-        tool_shape(tool, a, b, z, storey, &s, &self.library)
+        match (tool_shape(tool, a, b, z, storey, &s, &self.library), tool) {
+            (Shape::Linear(run), ModelTool::Linear(kind)) if reference(kind) == Reference::Centre => Shape::Linear(self.on_axis_before(kind, run, &s)),
+            (shape, _) => shape,
+        }
     }
 
-    /// Moves the end of wall `id` to `to` (in plan), if the kernel can make it so.
+    /// Moves the end of wall or run `id` to `to` (in plan), if the kernel can make it so. A run
+    /// keeps the height its end is at.
     fn move_wall_end(&mut self, id: ElementId, to: DVec2) {
         let Some(e) = self.modeller.model.get(id).cloned() else { return };
         let grid = self.modeller.model.grid;
         let mut shape = e.shape_in_project(&grid);
         if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { end, .. }, .. }) = &mut shape {
             *end = to;
+        }
+        if let Shape::Linear(run) = &mut shape {
+            run.end = to.extend(run.end.z);
         }
         let mut moved = e.reshaped(&grid, shape);
         moved.id = id;

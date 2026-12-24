@@ -36,7 +36,7 @@ use iced::widget::{button, container, text, text_input, Row};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 
-pub use crate::app::kinds::modeller::placement::LocationLine;
+pub use crate::app::kinds::modeller::placement::{LevelOn, LocationLine};
 
 pub use crate::app::kinds::modeller::placement::Settings;
 
@@ -355,6 +355,16 @@ impl std::fmt::Display for Located {
 }
 
 
+/// What of a run lies at the height typed, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Levelled(LevelOn, &'static str);
+
+impl std::fmt::Display for Levelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
 /// The fields `tool` shows, with their labels.
 pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'static str)> {
     use PlaceField as F;
@@ -372,7 +382,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
                 let mut rows = if kind.is_round(round) { vec![(F::Width, l.text("Diameter", "Diameter"))] } else { vec![width, (F::Depth, l.text("Hoogte", "Height"))] };
-                rows.extend([(F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))]);
+                rows.extend([(F::Height, l.text("Hoogte boven niveau", "Height above level")), (F::Offset, l.text("Stijging", "Rise"))]);
                 rows.extend(kind.takes_fall().then(|| (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))));
                 rows
             }
@@ -577,6 +587,7 @@ pub impl App {
                 });
             }
             PlaceMessage::Location(location) => s.location = location,
+            PlaceMessage::LevelOn(level_on) => s.level_on = level_on,
             PlaceMessage::Grade(grade) => s.grade = grade,
             PlaceMessage::Linear(kind, round) => return self.linear_tool(kind, round, false),
             PlaceMessage::Service(service) => s.service = service,
@@ -782,20 +793,97 @@ pub impl App {
         }
     }
 
-    /// The axis of the beam the Beam tool places on the line from `a` to `b` (scene coordinates):
-    /// moved so the side picked lies on the line. Its width is its profile's, turned as placed.
-    fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    /// How far from the line from `a` to `b` (scene coordinates) the axis of an element of `kind`
+    /// lies, so that the side picked lies on the line. Its width is its profile's, turned as
+    /// placed.
+    fn side_shift(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> DVec3 {
         let d = (b - a).truncate();
         if s.location == LocationLine::Centre || d.length() <= 0.0 {
-            return (a, b);
+            return DVec3::ZERO;
         }
-        let Shape::Linear(beam) = crate::tool_shape(ModelTool::Linear(bim_core::LinearKind::Beam), a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
-        let width = beam.profile.profile().map_or(s.width, |p| {
+        let Shape::Linear(l) = crate::tool_shape(ModelTool::Linear(kind), a, b, 0.0, 0.0, s, &self.library) else { return DVec3::ZERO };
+        let width = l.profile.profile().map_or(s.width, |p| {
             let (lo, hi) = p.outer().iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
             hi - lo
         });
-        let left = d.normalize().perp().extend(0.0) * s.location.shift(width);
+        d.normalize().perp().extend(0.0) * s.location.shift(width)
+    }
+
+    /// The axis of the beam (or another element of `kind`) its tool places on the line from `a`
+    /// to `b` (scene coordinates): moved so the side picked lies on the line.
+    fn beam_axis(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+        let left = self.side_shift(kind, a, b, s);
         (a + left, b + left)
+    }
+
+    /// The axis of the run its tool places on the line from `a` to `b` (scene coordinates): moved
+    /// so the side picked lies on the line. A run that starts or ends on another run or on a
+    /// connector is not moved, as it would miss it. One chained to the run before starts where
+    /// the two axes cross; where they do not (it goes straight on in another size, or comes from
+    /// a riser) it goes on from that one's end.
+    fn run_axis(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+        let last = self.chained_run();
+        if s.location == LocationLine::Centre && last.is_none_or(|(_, end, _)| end.distance(a.truncate()) < 1e-6) {
+            return (a, b);
+        }
+        let Some(way) = (b - a).truncate().try_normalize() else {
+            // a riser stands on the end of the run before it
+            return last.map_or((a, b), |(_, end, _)| (end.extend(a.z), end.extend(b.z)));
+        };
+        let onto = self.meets_run(kind, b);
+        let left = if onto || (last.is_none() && self.meets_run(kind, a)) { DVec3::ZERO } else { self.side_shift(kind, a, b, s) };
+        let (from, to) = (a + left, b + left);
+        let Some((start, end, open)) = last else { return (from, to) };
+        // (not where only a long way on two lines that run nearly the same way would cross)
+        let near = 4.0 * left.length().max(end.distance(a.truncate())) + 1e-6;
+        let corner = crate::grips::crossing(start, end, from.truncate(), to.truncate())
+            .filter(|x| open && x.distance(end) <= near && (*x - start).dot(end - start) > 0.0 && (to.truncate() - *x).dot(way) > 0.0);
+        match corner {
+            Some(x) => (x.extend(from.z), to),
+            None if onto => (end.extend(from.z), to),
+            None => (end.extend(from.z), to + (way.perp() * (end - from.truncate()).dot(way.perp())).extend(0.0)),
+        }
+    }
+
+    /// The axis (in plan) of the run placed last while chaining, if there is one, and whether
+    /// nothing is joined to its end.
+    fn chained_run(&self) -> Option<(DVec2, DVec2, bool)> {
+        let id = self.modeller.placement.last_wall.filter(|_| !self.modeller.points.is_empty())?;
+        let model = &self.modeller.model;
+        match model.get(id).filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service))?.shape_in_project(&model.grid) {
+            Shape::Linear(l) => Some((l.start.truncate(), l.end.truncate(), model.open_service_ends(id).iter().any(|p| p.distance(l.end) < 1e-6))),
+            _ => None,
+        }
+    }
+
+    /// Whether `p` lies, seen from above, on a run of `kind` or on an open connector a run of it
+    /// lands on. The run placed last while chaining does not count.
+    fn meets_run(&self, kind: bim_core::LinearKind, p: DVec3) -> bool {
+        use crate::services::ModellerServicesExt;
+        let flat = |q: DVec3| q.truncate().extend(0.0);
+        let (model, last) = (&self.modeller.model, self.modeller.placement.last_wall);
+        let on_run = model.iter().filter(|e| e.linear_kind() == Some(kind) && Some(e.id) != last).any(|e| match e.shape_in_project(&model.grid) {
+            Shape::Linear(l) => bim_core::join::to_segment(flat(p), flat(l.start), flat(l.end)) < 1e-3,
+            _ => false,
+        });
+        on_run || self.open_connectors(ModelTool::Linear(kind)).iter().any(|c| flat(c.at).distance(flat(p)) < 1e-3)
+    }
+
+    /// `run`, whose top or bottom is what its height was typed for, at the height of the run it
+    /// goes on from when that one's top or bottom is at the same height: the two are of another
+    /// size, and what joins them lies on one axis.
+    fn on_axis_before(&self, kind: bim_core::LinearKind, run: bim_core::LinearDef, s: &Settings) -> bim_core::LinearDef {
+        if s.level_on == LevelOn::Centre {
+            return run;
+        }
+        let model = &self.modeller.model;
+        let level = run.start.z + s.level_on.above_axis(&run.profile);
+        let before = model.iter().filter(|e| e.linear_kind() == Some(kind)).find_map(|e| {
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { return None };
+            [l.start, l.end].into_iter().find(|p| p.truncate().distance(run.start.truncate()) < 1e-3 && (p.z + s.level_on.above_axis(&l.profile) - level).abs() < 1e-6)
+        });
+        let up = DVec3::Z * before.map_or(0.0, |p| p.z - run.start.z);
+        bim_core::LinearDef { start: run.start + up, end: run.end + up, ..run }
     }
 
     /// The axis of the wall the Wall tool places on the line from `a` to `b` (scene coordinates):
@@ -1032,11 +1120,17 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Served| Message::Place(PlaceMessage::Service(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Systeem", "System")), pick));
         }
-        if tool == ModelTool::Wall || tool.linear_kind().is_some_and(|k| reference(k) == Reference::Top) {
+        if tool == ModelTool::Wall || tool.linear_kind().is_some_and(|k| !reference(k).plumb()) {
             let options: Vec<Located> = LocationLine::ALL.iter().map(|&k| Located(k, k.label(tool, l))).collect();
             let picked = options.iter().find(|o| o.0 == s.location).copied();
             let name = if tool == ModelTool::Wall { l.text("Locatielijn", "Location line") } else { l.text("Uitlijning", "Alignment") };
             bar = bar.push(label(name)).push(pick_list(options, picked, |o: Located| Message::Place(PlaceMessage::Location(o.0))).text_size(12).padding([2, 6]).width(120));
+        }
+        if tool.linear_kind().is_some_and(|k| reference(k) == Reference::Centre) {
+            let options: Vec<Levelled> = LevelOn::ALL.iter().map(|&k| Levelled(k, k.label(l))).collect();
+            let picked = options.iter().find(|o| o.0 == s.level_on).copied();
+            let pick = pick_list(options, picked, |o: Levelled| Message::Place(PlaceMessage::LevelOn(o.0))).text_size(12).padding([2, 6]).width(100);
+            bar = bar.push(pair(label(l.text("Hoogte van", "Height of")), pick));
         }
         if tool == ModelTool::Stair && !linked {
             // its sketch: an outline and the line it climbs along, or that line alone with landings

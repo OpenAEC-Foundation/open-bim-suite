@@ -567,7 +567,7 @@ pub impl App {
                     let (mut a, mut b) = (from.truncate().extend(z), to.truncate().extend(z));
                     match tool {
                         ModelTool::Wall => (a, b) = self.wall_axis(a, b, &s),
-                        ModelTool::Linear(kind) if reference(kind) == Reference::Top => (a, b) = self.beam_axis(a, b, &s),
+                        ModelTool::Linear(kind) if reference(kind) == Reference::Top => (a, b) = self.beam_axis(kind, a, b, &s),
                         _ => {}
                     }
                     let mut shape = crate::tool_shape(tool, a, b, z, storey, &s, &self.library);
