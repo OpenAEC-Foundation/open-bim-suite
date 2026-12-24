@@ -432,6 +432,12 @@ pub impl App {
                 let now = of_choices.iter().find(|c| (c.key == "areas") == (of == crate::drawing::colour_fill::Of::Areas)).cloned();
                 let picked = pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Kleurschema van", "Colour scheme of"), picked.into()));
+                let places = [("beside", l.text("Naast de tekening", "Beside the drawing")), ("own", l.text("Eigen weergave", "View of its own")), ("none", l.text("Geen", "None"))];
+                let places: Vec<Choice> = places.into_iter().map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).collect();
+                let now = self.colour_legend_place(&path);
+                let now = places.iter().find(|c| c.key == now).cloned();
+                let picked = pick_list(places, now, |c: Choice| Message::ViewField(ViewField::ColourLegend, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, l.text("Legenda", "Legend"), picked.into()));
             }
             rows = self.drawing_set_rows(rows, &path, false, p, l);
         } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {

@@ -26,6 +26,8 @@ pub enum ViewField {
     ColourScheme,
     /// What the scheme colours: `areas` or anything else for the rooms.
     ColourSchemeOf,
+    /// Where its legend stands: `beside` the drawing, in a view of its `own`, or `none`.
+    ColourLegend,
     /// How an element drawing shows its bars: `lines`, or `thick` as they are.
     BarLook,
     /// What it colours them by: `diameter`, `kind`, or nothing.
@@ -62,6 +64,7 @@ impl App {
             ViewField::Scale => self.document.view_scale(path).map_or(String::new(), |s| s.to_string()),
             ViewField::ColourScheme => self.document.colour_scheme(path).map_or(String::new(), |s| s.by),
             ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
+            ViewField::ColourLegend => self.colour_legend_place(path).to_string(),
             ViewField::BarLook => if self.bars_as_lines(path) { "lines" } else { "thick" }.to_string(),
             ViewField::BarColours => self.document.view_presentation(path)["bar_colours"].as_str().unwrap_or_default().to_string(),
             ViewField::MemberNames => self.document.view_presentation(path)["member_names"].as_str().unwrap_or_default().to_string(),
@@ -80,6 +83,7 @@ impl App {
         match field {
             ViewField::ColourScheme => return self.set_view_colour_by(&path, &typed),
             ViewField::ColourSchemeOf => return self.set_view_colour_of(&path, typed == "areas"),
+            ViewField::ColourLegend => return self.set_colour_legend_place(&path, &typed),
             ViewField::BarLook => return self.set_bar_look(&path, "bar_look", &typed),
             ViewField::BarColours => return self.set_bar_look(&path, "bar_colours", &typed),
             ViewField::MemberNames => {
@@ -117,7 +121,7 @@ impl App {
                 }
                 false
             }
-            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames => false,
+            ViewField::ColourScheme | ViewField::ColourSchemeOf | ViewField::ColourLegend | ViewField::BarLook | ViewField::BarColours | ViewField::MemberNames | ViewField::FloorNames => false,
         };
         if drawn_again {
             self.view_changed(&path);
