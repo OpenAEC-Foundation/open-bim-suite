@@ -12,7 +12,7 @@ use crate::app::{prop_row, App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
-use bim_core::{ConnectionDef, ConnectionKind, Element, Opening, PlanarDef, ProfileDef, Shape};
+use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, Opening, PlanarDef, ProfileDef, Shape};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
 use iced::widget::{column, container, row, text, text_input};
@@ -560,6 +560,10 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if let ElementField::Asked(k) = field {
+            let Some(name) = self.document.parameters_of(e.class()).nth(k) else { return String::new() };
+            return e.facts.iter().find(|(n, _)| n == name).map_or(String::new(), |(_, value)| value.clone());
+        }
         if field == ElementField::Beside {
             return format!("{:.0}", self.modeller.beside.unwrap_or(crate::services::BESIDE) * 1000.0);
         }
@@ -661,6 +665,9 @@ pub impl App {
         }
         if let (ElementField::Joint(param), true) = (field, self.selected_modelled().len() > 1) {
             return self.type_on_connectors(param, typed);
+        }
+        if let ElementField::Asked(k) = field {
+            return self.answer(k, typed);
         }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
@@ -1636,7 +1643,13 @@ pub impl App {
     fn change_facts(&mut self, change: crate::app::kinds::modeller::element_props::FactChange) {
         use crate::app::kinds::modeller::element_props::FactChange as C;
         let Some(mut e) = self.defined().cloned() else { return };
+        if let C::Ask(name, on) = &change {
+            let class = e.class();
+            self.document.ask(class, name, *on);
+            return;
+        }
         let more: &[&str] = match change {
+            C::Ask(..) => &[],
             C::Add => &[""],
             C::Planning => &["PlannedStart", "PlannedFinish"],
             C::Costs => &["Cost"],
@@ -1659,6 +1672,62 @@ pub impl App {
         }
     }
 
+    /// Every element selected of one kind, with that kind; none when they are of several.
+    fn asked_selection(&self) -> Option<(&'static str, Vec<&Element>)> {
+        let selected: Vec<&Element> = self.selected_modelled().into_iter().filter_map(|id| self.modeller.model.get(id)).collect();
+        let class = selected.first()?.class();
+        selected.iter().all(|e| e.class() == class).then_some((class, selected))
+    }
+
+    /// Lets every element selected say `typed` of the property at `k` the project asks of them.
+    fn answer(&mut self, k: usize, typed: String) {
+        let Some((class, selected)) = self.asked_selection() else { return };
+        let Some(name) = self.document.parameters_of(class).nth(k).map(str::to_string) else { return };
+        let ids: Vec<ElementId> = selected.iter().map(|e| e.id).collect();
+        let changed: Vec<Element> = (selected.into_iter())
+            .filter_map(|e| {
+                let mut now = e.clone();
+                match now.facts.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, value)) => *value = typed.clone(),
+                    None if typed.is_empty() => {}
+                    None => now.facts.push((name.clone(), typed.clone())),
+                }
+                (now != *e).then_some(now)
+            })
+            .collect();
+        if !changed.is_empty() {
+            match self.modeller.model.edit_connected(changed, &[]) {
+                Ok(_) => {
+                    self.show_modelled();
+                    crate::groups::GroupsExt::select_modelled_group(self, &ids);
+                }
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+        }
+        self.modeller.typing = Some((ids[0], ElementField::Asked(k), typed));
+    }
+
+    /// What the project asks of the kind of the elements selected, to be filled in for all of
+    /// them at once.
+    fn asked_rows(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let (class, selected) = self.asked_selection().filter(|_| self.annotates)?;
+        let names: Vec<String> = self.document.parameters_of(class).map(str::to_string).collect();
+        if names.is_empty() {
+            return None;
+        }
+        let mut rows = column![].spacing(5);
+        for (k, name) in names.into_iter().enumerate() {
+            let field = ElementField::Asked(k);
+            let shown = self.element_field_text(selected[0], field);
+            let alike = selected.iter().all(|e| self.element_field_text(e, field) == shown);
+            let typing = matches!(&self.modeller.typing, Some((_, f, _)) if *f == field);
+            let (shown, hint) = if alike || typing { (shown, l.text("Waarde", "Value")) } else { (String::new(), l.text("Verschillend", "Various")) };
+            let input = crate::app::common::view_props::said_field(text_input(hint, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), &name, &shown);
+            rows = rows.push(row![text(name).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+        }
+        Some(rows.into())
+    }
+
     /// The properties the user gave the element: a name and what it says a row, and what adds one.
     fn fact_rows(&self, e: &Element, p: Palette, l: Language) -> iced::widget::Column<'static, Message> {
         use crate::app::kinds::modeller::element_props::FactChange as C;
@@ -1673,6 +1742,13 @@ pub impl App {
         for k in 0..e.facts.len() {
             let off = a11y::named(button(text("×").size(12)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(Message::Facts(C::Remove(k))), a11y::Role::Button, l.text("Eigenschap weghalen", "Remove the property"));
             rows = rows.push(row![input(k, true), input(k, false), off].spacing(4).align_y(iced::Alignment::Center));
+            // one property for all of a kind
+            let name = e.facts[k].0.trim().to_string();
+            if !name.is_empty() {
+                let on = self.document.asks(e.class(), &name);
+                let kind = crate::browser::class_label(e.class(), l).to_lowercase();
+                rows = rows.push(iced::widget::checkbox(on).label(l.text("Vragen van alle {kind}", "Ask of all {kind}").replace("{kind}", &kind)).on_toggle(move |on| Message::Facts(C::Ask(name.clone(), on))).size(14).text_size(11));
+            }
         }
         rows.push(row![act(l.text("+ Eigenschap", "+ Property"), C::Add), act(l.text("+ Planning", "+ Planning"), C::Planning), act(l.text("+ Kosten", "+ Costs"), C::Costs)].spacing(4).wrap())
     }

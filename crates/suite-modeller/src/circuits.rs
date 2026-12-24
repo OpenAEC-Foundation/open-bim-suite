@@ -7,7 +7,7 @@ use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, COUNT};
 use crate::element_props::number;
 use crate::ext::modeller::*;
 use crate::theme::Palette;
-use bim_core::electric::{Circuit, Electric};
+use bim_core::electric::{Cable, Circuit, Electric};
 use bim_core::{Element, ElementId, PointDef, PointRole, Shape};
 use iced::widget::{column, row, text, text_input};
 use iced::{Center, Element as Widget, Length, Task};
@@ -22,6 +22,17 @@ fn role_of(e: &Element) -> Option<PointRole> {
         Shape::Point(PointDef { opening: None, role, .. }) => Some(*role),
         _ => None,
     }
+}
+
+/// Whether `e` is a run of cable tray or conduit.
+fn is_tray(e: &Element) -> bool {
+    e.linear_kind() == Some(bim_core::LinearKind::CableTray)
+}
+
+/// The part of tray `e` its cables take.
+fn filled(e: &Element) -> Option<f64> {
+    let Shape::Linear(l) = &e.shape else { return None };
+    bim_core::electric::filled(&l.profile, &e.electric.as_ref()?.cables)
 }
 
 /// `e` with its electric side changed; one that says nothing any more has none.
@@ -52,6 +63,12 @@ pub fn properties(model: &bim_core::Model, e: &Element) -> Vec<(&'static str, St
             all.push(("CircuitName", circuit.name.clone()));
         }
         all.push(("Breaker", format!("{} A", figure(circuit.amps))));
+    }
+    if !said.cables.is_empty() {
+        all.push(("Cables", Cable::write(&said.cables)));
+        if let Some(part) = filled(e) {
+            all.push(("CableFill", format!("{:.0} %", part * 100.0)));
+        }
     }
     if !said.circuits.is_empty() {
         all.push(("Circuits", said.circuits.len().to_string()));
@@ -132,6 +149,12 @@ pub impl App {
                     self.change_powered(|x| x.watts = watts);
                 }
             }
+            CircuitField::Cables => {
+                if let Some(cables) = Cable::read(&typed) {
+                    let of: Vec<ElementId> = self.selected_trays().iter().map(|e| e.id).collect();
+                    self.change_electric(&of, |x| x.cables = cables.clone());
+                }
+            }
             CircuitField::Name(number) => self.change_board(|x| x.circuits.iter_mut().filter(|c| c.number == number).for_each(|c| c.name = typed.clone())),
             CircuitField::Amps(of) => {
                 if let Some(amps) = number(&typed).filter(|a| a.is_finite() && *a > 0.0) {
@@ -141,9 +164,19 @@ pub impl App {
         }
     }
 
+    /// The runs of cable tray selected.
+    fn selected_trays(&self) -> Vec<&Element> {
+        self.selected_modelled().into_iter().filter_map(|id| self.modeller.model.get(id)).filter(|e| is_tray(e)).collect()
+    }
+
     /// Changes the electric side of every appliance selected: one step.
     fn change_powered(&mut self, change: impl Fn(&mut Electric)) {
-        let changed: Vec<Element> = self.powered_selection().into_iter().map(|e| (e, with(e, &change))).filter(|(was, now)| *was != now).map(|(_, now)| now).collect();
+        let of: Vec<ElementId> = self.powered_selection().iter().map(|e| e.id).collect();
+        self.change_electric(&of, change);
+    }
+
+    fn change_electric(&mut self, of: &[ElementId], change: impl Fn(&mut Electric)) {
+        let changed: Vec<Element> = of.iter().filter_map(|id| self.modeller.model.get(*id)).map(|e| (e, with(e, &change))).filter(|(was, now)| *was != now).map(|(_, now)| now).collect();
         if changed.is_empty() {
             return;
         }
@@ -248,6 +281,19 @@ pub impl App {
                 rows = rows.push(text(says).size(11).color(if used > 1.0 { crate::theme::hex(0xDC2626) } else { p.text_muted }));
             }
             rows = rows.push(row![press(l.text("+ Groep", "+ Circuit").into(), false, CircuitMessage::Add), press(l.text("Groepenstaat maken", "Make circuit schedule").into(), false, CircuitMessage::Schedule)].spacing(4).wrap());
+            return Some(rows.into());
+        }
+        let trays = self.selected_trays();
+        if let Some(first) = trays.first() {
+            let cables = |e: &Element| e.electric.as_ref().map(|x| x.cables.clone()).unwrap_or_default();
+            let now = cables(first);
+            let alike = trays.iter().all(|e| cables(e) == now);
+            let title = l.text("Kabels (aantal x mm)", "Cables (number x mm)");
+            let value = shown(CircuitField::Cables, if alike { Cable::write(&now) } else { String::new() });
+            let mut rows = column![row![label(title), iced::widget::container(typing(CircuitField::Cables, value, "3x12, 1x20")).width(Length::FillPortion(3))].spacing(8).align_y(Center)].spacing(5);
+            if let Some(part) = trays.iter().filter_map(|e| filled(e)).reduce(f64::max).filter(|_| !now.is_empty() || !alike) {
+                rows = rows.push(text(format!("{} {:.0}%", l.text("Vulling", "Filled"), part * 100.0)).size(11).color(if part > 1.0 { crate::theme::hex(0xDC2626) } else { p.text_muted }));
+            }
             return Some(rows.into());
         }
         let selected = self.powered_selection();

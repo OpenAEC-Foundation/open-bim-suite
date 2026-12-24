@@ -3780,6 +3780,9 @@
     "Circuit schedule": "Gruppförteckning",
     "Make circuit schedule": "Skapa gruppförteckning",
     "+ Circuit": "+ Grupp",
-    "Place a distribution board first to put this on a circuit.": "Placera först en elcentral för att lägga detta på en grupp."
+    "Place a distribution board first to put this on a circuit.": "Placera först en elcentral för att lägga detta på en grupp.",
+    "Ask of all {kind}": "Begär av alla {kind}",
+    "Asked by the project": "Begärt av projektet",
+    "Cables (number x mm)": "Kablar (antal x mm)"
   }
 }

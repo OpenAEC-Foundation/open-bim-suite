@@ -441,6 +441,10 @@ pub impl App {
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
         }
+        // what the project asks of their kind
+        if let Some(rows) = self.asked_rows(p, l) {
+            content = content.push(section(l.text("Gevraagd door het project", "Asked by the project"))).push(rows).push(rule::horizontal(1));
+        }
         // the circuit that feeds them, or the circuits of a board
         if let Some(rows) = self.circuit_rows(p, l) {
             content = content.push(section(l.text("Elektra", "Electrical"))).push(rows).push(rule::horizontal(1));

@@ -3780,6 +3780,9 @@
     "Circuit schedule": "Zestawienie obwodów",
     "Make circuit schedule": "Utwórz zestawienie obwodów",
     "+ Circuit": "+ Obwód",
-    "Place a distribution board first to put this on a circuit.": "Najpierw umieść rozdzielnicę, aby przypisać to do obwodu."
+    "Place a distribution board first to put this on a circuit.": "Najpierw umieść rozdzielnicę, aby przypisać to do obwodu.",
+    "Ask of all {kind}": "Wymagaj od wszystkich: {kind}",
+    "Asked by the project": "Wymagane przez projekt",
+    "Cables (number x mm)": "Kable (liczba x mm)"
   }
 }

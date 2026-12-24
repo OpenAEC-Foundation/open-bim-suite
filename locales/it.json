@@ -3780,6 +3780,9 @@
     "Circuit schedule": "Elenco circuiti",
     "Make circuit schedule": "Crea elenco circuiti",
     "+ Circuit": "+ Circuito",
-    "Place a distribution board first to put this on a circuit.": "Posiziona prima un quadro elettrico per assegnare questo a un circuito."
+    "Place a distribution board first to put this on a circuit.": "Posiziona prima un quadro elettrico per assegnare questo a un circuito.",
+    "Ask of all {kind}": "Chiedi a tutti i {kind}",
+    "Asked by the project": "Richiesto dal progetto",
+    "Cables (number x mm)": "Cavi (numero x mm)"
   }
 }

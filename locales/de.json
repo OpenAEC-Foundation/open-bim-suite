@@ -3780,6 +3780,9 @@
     "Circuit schedule": "Stromkreisliste",
     "Make circuit schedule": "Stromkreisliste erstellen",
     "+ Circuit": "+ Stromkreis",
-    "Place a distribution board first to put this on a circuit.": "Setzen Sie zuerst einen Verteiler, um dies einem Stromkreis zuzuordnen."
+    "Place a distribution board first to put this on a circuit.": "Setzen Sie zuerst einen Verteiler, um dies einem Stromkreis zuzuordnen.",
+    "Ask of all {kind}": "Von allen {kind} verlangen",
+    "Asked by the project": "Vom Projekt verlangt",
+    "Cables (number x mm)": "Kabel (Anzahl x mm)"
   }
 }

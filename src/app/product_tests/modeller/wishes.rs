@@ -1209,6 +1209,31 @@ fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs(
 }
 
 #[test]
+fn a_property_asked_of_a_kind_is_filled_in_for_all_selected_at_once() {
+    use suite_app::app::kinds::modeller::element_props::{ElementField, FactChange};
+    let mut app = two_walls();
+    app.keep_model_history();
+    app.select_modelled(WALLS[0]);
+    let _ = app.update(Message::Facts(FactChange::Add));
+    let _ = app.update(Message::ElementField(ElementField::FactName(0), "Supplier".into()));
+    let _ = app.update(Message::Facts(FactChange::Ask("Supplier".into(), true)));
+    // both walls, one of which has not that property yet
+    app.sel.clear();
+    app.select_modelled_group(&WALLS);
+    assert!(app.asked_rows(app.theme.palette(), openaec_ui::Language::English).is_some());
+    for typed in ["N", "No", "North"] {
+        let _ = app.update(Message::ElementField(ElementField::Asked(0), typed.into()));
+    }
+    let said = |app: &App| WALLS.map(|id| app.modeller.model.get(id).unwrap().facts.iter().find(|f| f.0 == "Supplier").map(|f| f.1.clone()));
+    assert_eq!(said(&app), [Some("North".to_string()), Some("North".to_string())]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(said(&app), [Some(String::new()), None], "one step for both");
+    // asked no more: also a step
+    let _ = app.update(Message::Undo);
+    assert!(!app.document.asks("IfcWall", "Supplier"));
+}
+
+#[test]
 fn a_project_saved_into_its_file_keeps_what_another_program_wrote_there() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("walls.ifcx");

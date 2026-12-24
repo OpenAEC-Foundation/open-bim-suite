@@ -3780,6 +3780,9 @@
     "Circuit schedule": "Devre listesi",
     "Make circuit schedule": "Devre listesi oluştur",
     "+ Circuit": "+ Devre",
-    "Place a distribution board first to put this on a circuit.": "Bunu bir devreye bağlamak için önce bir dağıtım panosu yerleştirin."
+    "Place a distribution board first to put this on a circuit.": "Bunu bir devreye bağlamak için önce bir dağıtım panosu yerleştirin.",
+    "Ask of all {kind}": "Tüm {kind} için iste",
+    "Asked by the project": "Projenin istedikleri",
+    "Cables (number x mm)": "Kablolar (adet x mm)"
   }
 }

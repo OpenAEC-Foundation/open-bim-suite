@@ -23,6 +23,48 @@ pub struct Electric {
     /// The circuits of a board, in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub circuits: Vec<Circuit>,
+    /// The cables that lie in a cable tray.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cables: Vec<Cable>,
+}
+
+/// So many cables of one diameter (metres).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cable {
+    pub count: u32,
+    pub diameter: f64,
+}
+
+impl Cable {
+    /// The cables `text` names, their diameters in millimetres: `3x12, 20` is three of 12 and
+    /// one of 20. `None` where it cannot be read.
+    pub fn read(text: &str) -> Option<Vec<Cable>> {
+        text.split([',', ';', '+'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let (count, diameter) = part.split_once(['x', 'X', '×', '*']).map_or((Some(1), part), |(n, d)| (n.trim().parse().ok(), d));
+                let diameter: f64 = diameter.trim().parse().ok()?;
+                (count? > 0 && diameter > 0.0 && diameter.is_finite()).then_some(Cable { count: count?, diameter: diameter / 1000.0 })
+            })
+            .collect()
+    }
+
+    pub fn write(cables: &[Cable]) -> String {
+        cables.iter().map(|c| format!("{}x{}", c.count, (c.diameter * 1e5).round() / 100.0)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The area (m²) they take together, each its own circle.
+    pub fn area(cables: &[Cable]) -> f64 {
+        cables.iter().map(|c| f64::from(c.count) * std::f64::consts::PI / 4.0 * c.diameter * c.diameter).sum()
+    }
+}
+
+/// The part of the tray or the conduit with section `profile` that `cables` take.
+pub fn filled(profile: &crate::ProfileDef, cables: &[Cable]) -> Option<f64> {
+    let outer = profile.profile().ok()?.outer().to_vec();
+    let room = crate::profile::Profile::new(outer, Vec::new()).ok()?.area();
+    (room > 0.0).then(|| Cable::area(cables) / room)
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -99,6 +141,18 @@ mod tests {
     use crate::element::PointDef;
     use crate::{Element, TileGrid};
     use glam::DVec3;
+
+    #[test]
+    fn cables_fill_a_tray() {
+        let cables = Cable::read("3x12, 20").unwrap();
+        assert_eq!(cables, [Cable { count: 3, diameter: 0.012 }, Cable { count: 1, diameter: 0.02 }]);
+        assert_eq!(Cable::write(&cables), "3x12, 1x20");
+        assert_eq!(Cable::read(""), Some(Vec::new()));
+        assert!(["x", "3x", "0x12", "3x-1", "a"].iter().all(|t| Cable::read(t).is_none()));
+        let tray = crate::ProfileDef::Rectangle { width: 0.1, height: 0.06 };
+        let area = std::f64::consts::PI / 4.0 * (3.0 * 0.012f64.powi(2) + 0.02f64.powi(2));
+        assert!((filled(&tray, &cables).unwrap() - area / 0.006).abs() < 1e-9);
+    }
 
     #[test]
     fn a_circuit_carries_what_is_on_it() {

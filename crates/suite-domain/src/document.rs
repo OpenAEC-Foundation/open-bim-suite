@@ -16,6 +16,7 @@ mod labels;
 mod levels;
 mod notes;
 pub mod own_schedule;
+pub mod parameters;
 pub mod phases;
 mod sheets;
 
@@ -75,6 +76,8 @@ pub struct Document {
     pub project_address: String,
     /// The phases it is built in, the first first; none: it has not said any.
     phases: Vec<String>,
+    /// The properties it asks of every element of a kind.
+    parameters: Vec<parameters::Parameter>,
     /// How dimensions look; a dimension names one by its place here.
     dimension_styles: DimensionStyles,
     /// The kinds of label the document has made (see [`LabelType::defaults`] for those it has anyway).

@@ -1074,7 +1074,7 @@ pub enum LevelDatum {
 }
 
 /// What becomes of the properties the user gives an element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FactChange {
     /// One more, to be named.
     Add,
@@ -1083,6 +1083,8 @@ pub enum FactChange {
     /// What it costs.
     Costs,
     Remove(usize),
+    /// The project asks this property of every element of the kind, or no more.
+    Ask(String, bool),
 }
 
 /// A value of a modelled element typed in the right pane.
@@ -1157,6 +1159,9 @@ pub enum ElementField {
     /// A property the user gave the element, by its place among them: its name, and what it says.
     FactName(usize),
     FactValue(usize),
+    /// What the elements selected say of a property the project asks of their kind, by its place
+    /// among those.
+    Asked(usize),
     /// The name of the system of building services the element is part of, and its colour as six
     /// hexadecimal digits; empty: those of its service.
     SystemName,
@@ -2948,6 +2953,8 @@ pub enum CircuitField {
     Watts,
     Name(u16),
     Amps(u16),
+    /// What lies in a cable tray.
+    Cables,
 }
 
 #[derive(Debug, Clone)]
