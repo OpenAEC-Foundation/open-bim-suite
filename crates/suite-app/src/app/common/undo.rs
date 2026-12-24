@@ -228,7 +228,7 @@ impl App {
 
     /// A move being made in edit mode or with a grip: the model changes at every move of the
     /// cursor, and is one step once it is put down.
-    pub(crate) fn moving(&self) -> bool {
+    pub fn moving(&self) -> bool {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
     }
 

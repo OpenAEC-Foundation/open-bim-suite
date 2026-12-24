@@ -430,6 +430,69 @@ pub mod dim_refs {
         assert!(!app.set_dimension_length(&plan, 1, 5.0));
     }
 
+    /// Where wall `id` lies across the plan.
+    fn y_of(app: &App, id: u64) -> f64 {
+        edit_points(&app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid)).0[0].y
+    }
+
+    #[test]
+    fn a_dimension_that_divides_equally_keeps_the_wall_between_in_the_middle() {
+        let (mut app, plan) = dimensioned();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 0.0, 8.0);
+        click(&mut app, 6.0, 8.0);
+        app.set_model_tool(None);
+        let _ = app.update(Message::InsertDimensionReference(plan.clone(), 0, [2.0, 8.0]));
+        assert_eq!(dimension(&app, &plan).references().filter(|(_, a)| a.is_some()).count(), 3);
+        app.keep_model_history();
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, true));
+        assert!((y_of(&app, 2) - 4.0).abs() < 1e-9, "{}", y_of(&app, 2));
+        let says = |app: &App| {
+            let d = dimension(app, &plan);
+            let style = app.document.dimension_style(0).clone();
+            d.intervals().map(|(_, [a, b])| style.figure(d.interval_value(a, b, &style))).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&app), ["EQ", "EQ"]);
+        // one step back: the wall and the dimension as they were
+        let _ = app.update(Message::Undo);
+        assert!((y_of(&app, 2) - 3.0).abs() < 1e-9 && dimension(&app, &plan).keep().is_none());
+        let _ = app.update(Message::Redo);
+        assert!((y_of(&app, 2) - 4.0).abs() < 1e-9 && says(&app) == ["EQ", "EQ"]);
+        // the wall at its end moved: the one between follows, in that step
+        app.select_modelled(ElementId(3));
+        app.transform_elements(&[ElementId(3)], &Map::Shift(DVec3::Y * 2.0), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 2) - 5.0).abs() < 1e-9);
+        assert_eq!(app.selected_modelled(), [ElementId(3)], "what was selected still is");
+        let _ = app.update(Message::Undo);
+        assert_eq!([2, 3].map(|id| y_of(&app, id).round()), [4.0, 8.0]);
+    }
+
+    #[test]
+    fn a_locked_dimension_keeps_two_walls_as_far_apart_whichever_moves() {
+        let (mut app, plan) = dimensioned();
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, false));
+        for (moved, by, at) in [(1, 1.0, [1.0, 4.0]), (2, -0.5, [0.5, 3.5])] {
+            app.transform_elements(&[ElementId(moved)], &Map::Shift(DVec3::Y * by), false);
+            let _ = app.update(Message::ToggleGrid);
+            assert!([1, 2].map(|id| y_of(&app, id)).iter().zip(at).all(|(a, b)| (a - b).abs() < 1e-9), "{at:?}");
+            assert!(!dimension(&app, &plan).broken());
+        }
+        // along the walls nothing is kept
+        app.transform_elements(&[ElementId(1)], &Map::Shift(DVec3::X), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 2) - 3.5).abs() < 1e-9);
+        // a length typed is what it is locked at from then on
+        assert!(app.set_dimension_length(&plan, 0, 4.0));
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 1) - 0.5).abs() < 1e-9 && (y_of(&app, 2) - 4.5).abs() < 1e-9);
+        // unlocked it only measures
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, false));
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::Y), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 1) - 0.5).abs() < 1e-9);
+    }
+
     /// The two walls with their floor plan open in its tab (no dimension yet): the plan's name.
     pub(super) fn plan_open() -> (App, Arc<str>) {
         let (mut app, _) = dimensioned();

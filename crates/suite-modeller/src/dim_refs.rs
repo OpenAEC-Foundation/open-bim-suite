@@ -17,6 +17,10 @@
 //! - **Driving.** A length typed for the picked dimension moves the element its last end holds
 //!   on to (the one picked last), along the dimension, until the dimension has that length; when
 //!   only its first end holds on to an element, that one moves. The other end stays.
+//! - **Keeping.** A dimension set to divide equally moves what lies between its ends until all
+//!   its stretches are as long as each other; a locked one keeps its stretches: what one of its
+//!   points holds on to takes the others along. A grid line, and an end that holds on to nothing,
+//!   stay where they are. Where that cannot be, the dimension shows red.
 //! - **Plans and sections.** A floor plan's dimensions are in the model's x and y. A section's or
 //!   an elevation's are in its u (along its line from its start) and v (up): an end holds on to
 //!   an element by its place there, and a length typed moves the element along u or up.
@@ -26,7 +30,7 @@ use crate::edit::edit_points;
 use crate::transform::Map;
 use crate::app::{App, Message};
 use crate::app::kinds::modeller::base::DimensionReference;
-use crate::document::Anchor;
+use crate::document::{Anchor, Keep};
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3};
@@ -348,6 +352,8 @@ pub impl App {
         let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return };
         let points: Vec<_> = d.references().map(|(q, _)| if on { self.hold_reference(view, q) } else { (q, None) }).collect();
         let Some(d) = self.document.dimension_mut(view, index) else { return };
+        // (loose from the model it has nothing to move)
+        d.lock(false);
         for (i, (at, anchor)) in points.into_iter().enumerate() {
             if let Some((q, held)) = d.reference_mut(i) {
                 (*q, *held) = (at, anchor);
@@ -482,6 +488,81 @@ pub impl App {
         }
     }
 
+    /// Dimension `index` of `view` divides equally, or is locked (`equal` false), from now on;
+    /// what it already is, it is no longer.
+    fn toggle_keep(&mut self, view: &str, index: usize, equal: bool) {
+        let Some(d) = self.document.dimension_mut(view, index) else { return };
+        match (equal, d.keep().cloned()) {
+            (true, Some(Keep::Equal)) => { d.divide_equally(false); }
+            (true, _) => { d.divide_equally(true); }
+            (false, now) => d.lock(!matches!(now, Some(Keep::Locked(_)))),
+        }
+        self.keep_dimensions();
+    }
+
+    /// Moves what the dimensions hold on to until each keeps what it is to keep. A dimension can
+    /// move what another one keeps: a few rounds settle those, and what does not settle shows red.
+    fn keep_dimensions(&mut self) {
+        const ROUNDS: usize = 4;
+        let views: Vec<String> = self.document.plans().iter().map(|p| p.path.clone()).chain(self.document.sections().iter().map(|s| s.path.clone())).collect();
+        let mut kept: Vec<(String, usize)> = Vec::new();
+        for view in views {
+            let Some((dimensions, _)) = self.document.view_marks(&view) else { continue };
+            kept.extend(dimensions.iter().enumerate().filter(|(_, d)| d.keep().is_some()).map(|(k, _)| (view.clone(), k)));
+        }
+        if kept.is_empty() {
+            return;
+        }
+        let (picked, mark, refusal) = (self.selected_modelled(), self.mark_pick, self.modeller.refusal);
+        let mut any = false;
+        for _ in 0..ROUNDS {
+            let mut moved = false;
+            for (view, k) in &kept {
+                for (element, step) in self.kept_steps(view, *k) {
+                    moved |= !self.transform_elements(&[element], &Map::Shift(step), false).is_empty();
+                }
+            }
+            any |= moved;
+            if !moved {
+                break;
+            }
+        }
+        for (view, k) in &kept {
+            if let Some(d) = self.document.dimension_mut(view, *k).filter(|d| !d.broken()) {
+                d.lock_again();
+            }
+        }
+        if any {
+            if picked.is_empty() {
+                self.sel.clear();
+                self.selection_changed();
+            } else {
+                self.select_modelled_all(&picked);
+            }
+            self.mark_pick = mark;
+            self.modeller.refusal = refusal;
+        }
+    }
+
+    /// The elements that have to move for dimension `index` of `view` to keep what it is to
+    /// keep, and how far.
+    fn kept_steps(&self, view: &str, index: usize) -> Vec<(ElementId, DVec3)> {
+        let Some(plane) = self.dimension_plane(view) else { return Vec::new() };
+        let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return Vec::new() };
+        let held: Vec<Option<ElementId>> = d.references().map(|(_, a)| a.filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element))).collect();
+        let moves = d.kept_moves(&|i| held[i].is_none());
+        // an element a point that stays holds on to stays with it
+        let stays: Vec<ElementId> = held.iter().enumerate().filter(|(i, _)| !moves.iter().any(|(m, _)| m == i)).filter_map(|(_, e)| *e).collect();
+        let axis = DVec2::from_array(d.axis());
+        let mut steps: Vec<(ElementId, DVec3)> = Vec::new();
+        for (i, by) in moves {
+            if let Some(e) = held[i].filter(|e| !stays.contains(e) && !steps.iter().any(|(o, _)| o == e)) {
+                steps.push((e, plane.lift(axis * by)));
+            }
+        }
+        steps
+    }
+
     /// Gives dimension `index` of view `view` the length `length` (metres): the element its last
     /// end holds on to moves along the dimension (else the one its first end holds on to). False
     /// when it holds on to nothing that is, or the length is not above zero.
@@ -497,11 +578,15 @@ pub impl App {
         let grow = length - d.length();
         let held = |end: usize| d.anchors[end].filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element));
         // the last end moves away from the first; the first away from the last
-        let (element, step) = match (held(1), held(0)) {
-            (Some(e), other) if other != Some(e) => (e, along * grow),
-            (None, Some(e)) => (e, -along * grow),
+        let (element, step, end) = match (held(1), held(0)) {
+            (Some(e), other) if other != Some(e) => (e, along * grow, 1),
+            (None, Some(e)) => (e, -along * grow, 0),
             _ => return false,
         };
+        // (a locked one is locked at the length typed)
+        if let Some(d) = self.document.dimension_mut(view, index) {
+            d.lock_length(end, length);
+        }
         self.modeller.refusal = None;
         self.transform_elements(&[element], &Map::Shift(plane.lift(step)), false);
         self.modeller.refusal.is_none()

@@ -3710,6 +3710,9 @@
     "click the element that has the type · Esc: stop": "klicka elementet som har typen · Esc: sluta",
     "click the elements that get this type · Esc: stop": "klicka elementen som får typen · Esc: sluta",
     "that element has no type": "det elementet har ingen typ",
-    "that element is of another sort": "det elementet är av ett annat slag"
+    "that element is of another sort": "det elementet är av ett annat slag",
+    "Divide equally (EQ)": "Dela lika (EQ)",
+    "Locked: the dimension stays": "Låst: måttet består",
+    "The elements cannot follow this dimension.": "Elementen kan inte följa det här måttet."
   }
 }

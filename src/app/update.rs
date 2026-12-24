@@ -42,6 +42,10 @@ pub impl App {
             self.keep_view_layers();
         }
         steps.done("views");
+        // the elements that dimensions keep in their place go with what moved, in the same step
+        if self.modeller.touched && !shown && !self.moving() {
+            self.keep_dimensions();
+        }
         // a step that changed the modelled elements can be taken back
         self.keep_model_history();
         steps.done("history");
@@ -1211,6 +1215,7 @@ pub impl App {
                 self.document.move_dimension_reference(&view, index, reference, at, anchor);
             }
             Message::HoldDimension(view, index, on) => self.hold_dimension(&view, index, on),
+            Message::KeepDimension(view, index, equal) => self.toggle_keep(&view, index, equal),
             Message::DimensionLook(edit) => self.edit_dimension_look(edit),
             Message::DimensionTypeName(name) => self.modeller.dimension_type_name = Some(name),
             Message::DimensionTypeNameApply => self.apply_dimension_type_name(),

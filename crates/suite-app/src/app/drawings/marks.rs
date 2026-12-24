@@ -1163,6 +1163,23 @@ impl App {
                 }).size(11));
                 controls = controls.push(button(text(if held { l.text("Losmaken", "Release") } else { l.text("Vastmaken aan het model", "Fix to the model") }).size(12))
                     .on_press(Message::HoldDimension(path.clone(), index, !held)));
+                // what it keeps as it is: the elements it holds on to move for it
+                if held {
+                    use crate::document::Keep;
+                    let (equal, locked) = (dimension.keep() == Some(&Keep::Equal), matches!(dimension.keep(), Some(Keep::Locked(_))));
+                    let check = |on: bool, label: &'static str, equal: bool| {
+                        use openaec_ui::design::a11y::{node, Node, Role};
+                        let path = path.clone();
+                        node(iced::widget::checkbox(on).label(label).size(14).text_size(12).on_toggle(move |_| Message::KeepDimension(path.clone(), index, equal)), Node::new(Role::CheckBox, label).checked(on))
+                    };
+                    if dimension.references().count() > 2 {
+                        controls = controls.push(check(equal, l.text("Gelijk verdelen (EQ)", "Divide equally (EQ)"), true));
+                    }
+                    controls = controls.push(check(locked, l.text("Vergrendeld: de maat blijft", "Locked: the dimension stays"), false));
+                    if dimension.broken() {
+                        controls = controls.push(text(l.text("De elementen kunnen deze maat niet volgen.", "The elements cannot follow this dimension.")).size(11));
+                    }
+                }
             }
             let choices: Vec<_> = dimension.references().enumerate().map(|(i, (at, _))| ReferenceChoice(i, at)).collect();
             if choices.len() > 2 {
@@ -2997,7 +3014,7 @@ impl canvas::Program<Message> for ViewMarks {
         for (k, d) in self.dimensions.iter().enumerate() {
             let dragged = self.dimension_dragged(state, k);
             let d = dragged.as_ref().unwrap_or(d);
-            let lost = d.references().filter_map(|(_, a)| a).any(|a| a.lost);
+            let lost = d.broken() || d.references().filter_map(|(_, a)| a).any(|a| a.lost);
             let color = if self.pick == Some(MarkPick::Dimension(k)) || self.also.contains(&MarkPick::Dimension(k)) { p.accent } else if lost { Color::from_rgb8(200, 40, 40) } else { ink };
             for (i, (actual, [from, to])) in d.intervals().enumerate() {
                 let [Some(a), Some(b)] = [from, to].map(|q| self.px(&screen, q)) else { continue };

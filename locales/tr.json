@@ -3710,6 +3710,9 @@
     "click the element that has the type · Esc: stop": "türü olan elemanı tıklayın · Esc: dur",
     "click the elements that get this type · Esc: stop": "bu türü alacak elemanları tıklayın · Esc: dur",
     "that element has no type": "bu elemanın türü yok",
-    "that element is of another sort": "bu eleman başka bir çeşit"
+    "that element is of another sort": "bu eleman başka bir çeşit",
+    "Divide equally (EQ)": "Eşit böl (EQ)",
+    "Locked: the dimension stays": "Kilitli: ölçü kalır",
+    "The elements cannot follow this dimension.": "Elemanlar bu ölçüyü izleyemiyor."
   }
 }

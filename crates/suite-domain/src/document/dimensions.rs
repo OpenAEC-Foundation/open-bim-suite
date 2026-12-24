@@ -144,8 +144,11 @@ impl DimensionStyle {
     /// Paper distance of a baseline above an aligned dimension line.
     pub const ALIGNED_LABEL_GAP: f64 = 0.0008;
 
-    /// The figure of a length (metres) in this style.
+    /// The figure of a length (metres) in this style; [`EQUAL`] is "EQ".
     pub fn figure(&self, length: f64) -> String {
+        if length == EQUAL {
+            return "EQ".to_string();
+        }
         let decimals = self.decimals.min(6) as usize;
         format!("{:.*}", decimals, length * self.unit.per_metre())
     }
@@ -270,6 +273,39 @@ pub struct Dimension {
     pub anchors: [Option<Anchor>; 2],
 }
 
+/// What stands for the length of a stretch of a dimension that divides equally: its figure is EQ.
+pub const EQUAL: f64 = -1.0;
+
+/// What a dimension keeps as it is while the model changes: the elements it holds on to move.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Keep {
+    /// All its stretches as long as each other: what lies between its ends moves.
+    Equal,
+    /// The stretches it had when it was locked, as the stations its points were at then (metres
+    /// along its axis): what one of them holds on to takes the others along.
+    Locked(Vec<f64>),
+}
+
+impl Keep {
+    pub(super) fn to_ifcx(&self) -> Value {
+        match self {
+            Keep::Equal => json!("equal"),
+            Keep::Locked(stations) => json!({ "locked": stations }),
+        }
+    }
+
+    pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
+        if v == "equal" {
+            return Some(Keep::Equal);
+        }
+        let stations = v.get("locked")?.as_array()?.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()?;
+        stations.iter().all(|s| s.is_finite()).then_some(Keep::Locked(stations))
+    }
+}
+
+/// Within this two stretches are as long as each other (metres).
+const SAME: f64 = 0.0005;
+
 /// Direction of a continuous dimension and its model references between the ends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DimensionChain {
@@ -281,6 +317,8 @@ pub struct DimensionChain {
     /// How far each figure was moved along the line from the middle of what it measures (metres
     /// on paper, along the axis); one that is lacking was not.
     pub(super) shifts: Vec<f64>,
+    /// What it keeps as it is; none: it only measures.
+    pub(super) keep: Option<Keep>,
     /// The rule of a drawing set that placed it; none: the user did.
     pub(super) rule: Option<RuleMark>,
 }
@@ -349,12 +387,110 @@ impl Dimension {
     }
 
     pub fn interval_value(&self, from: [f64; 2], to: [f64; 2], style: &DimensionStyle) -> f64 {
+        if self.keep() == Some(&Keep::Equal) && self.divides_equally() {
+            return EQUAL;
+        }
         let Some(chain) = self.chain.as_ref().filter(|_| style.round_stations) else {
             return (to[0]-from[0]).hypot(to[1]-from[1]);
         };
         let precision = style.unit.per_metre() * 10.0_f64.powi(i32::from(style.decimals.min(6)));
         let station = |q: [f64; 2]| ((q[0]*chain.axis[0] + q[1]*chain.axis[1]) * precision).round_ties_even();
         (station(to)-station(from)).abs() / precision
+    }
+
+    /// What it keeps as it is while the model changes.
+    pub fn keep(&self) -> Option<&Keep> {
+        self.chain.as_ref()?.keep.as_ref()
+    }
+
+    /// Its points along its axis, from the origin of the drawing (metres).
+    fn stations(&self) -> Vec<f64> {
+        let u = self.axis();
+        self.references().map(|(q, _)| q[0] * u[0] + q[1] * u[1]).collect()
+    }
+
+    /// All its stretches as long as each other from now on, or no longer. False when there is
+    /// but one.
+    pub fn divide_equally(&mut self, on: bool) -> bool {
+        if self.references().count() < 3 {
+            return false;
+        }
+        self.set_keep(on.then_some(Keep::Equal));
+        true
+    }
+
+    /// Its stretches stay as they are from now on, or no longer.
+    pub fn lock(&mut self, on: bool) {
+        let keep = on.then(|| Keep::Locked(self.stations()));
+        self.set_keep(keep);
+    }
+
+    fn set_keep(&mut self, keep: Option<Keep>) {
+        if self.from == self.to || self.keep() == keep.as_ref() {
+            return;
+        }
+        let axis = self.axis();
+        self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None }).keep = keep;
+        self.touch();
+    }
+
+    /// A locked one is locked as it lies now.
+    pub fn lock_again(&mut self) {
+        if matches!(self.keep(), Some(Keep::Locked(_))) {
+            let now = Some(Keep::Locked(self.stations()));
+            if let Some(chain) = &mut self.chain {
+                chain.keep = now;
+            }
+        }
+    }
+
+    /// A locked one of a single stretch is locked at `length`, its point `end` (0 or 1) further.
+    pub fn lock_length(&mut self, end: usize, length: f64) {
+        let grow = length - self.length();
+        if let Some(Keep::Locked(stations)) = self.chain.as_mut().and_then(|c| c.keep.as_mut()) {
+            if let Some(s) = stations.get_mut(end) {
+                *s += if end == 0 { -grow } else { grow };
+            }
+        }
+    }
+
+    /// Whether its stretches are as long as each other.
+    pub fn divides_equally(&self) -> bool {
+        let s = self.stations();
+        let one = (s[s.len() - 1] - s[0]) / (s.len() - 1) as f64;
+        s.windows(2).all(|w| (w[1] - w[0] - one).abs() < SAME)
+    }
+
+    /// Whether it cannot keep what it is to keep: what it holds on to does not move so.
+    pub fn broken(&self) -> bool {
+        match self.keep() {
+            None => false,
+            Some(Keep::Equal) => !self.divides_equally(),
+            Some(Keep::Locked(then)) => {
+                let now = self.stations();
+                now.len() != then.len() || now.windows(2).zip(then.windows(2)).any(|(n, t)| ((n[1] - n[0]) - (t[1] - t[0])).abs() >= SAME)
+            }
+        }
+    }
+
+    /// How far each of its points has to go along its axis for it to keep what it is to keep
+    /// (metres); those that stay are left out. `fixed` says which points cannot move.
+    pub fn kept_moves(&self, fixed: &dyn Fn(usize) -> bool) -> Vec<(usize, f64)> {
+        const STILL: f64 = 1e-6;
+        let now = self.stations();
+        let last = now.len() - 1;
+        let go: Vec<(usize, f64)> = match self.keep() {
+            Some(Keep::Equal) => (1..last).map(|i| (i, now[0] + (now[last] - now[0]) * i as f64 / last as f64 - now[i])).collect(),
+            Some(Keep::Locked(then)) if then.len() == now.len() => {
+                let went = |i: &usize| (now[*i] - then[*i]).abs() > STILL;
+                let all = || 0..now.len();
+                // what cannot move holds the others; else what moved takes them along
+                let Some(by) = all().find(|i| fixed(*i) && went(i)).or_else(|| all().find(|i| fixed(*i))).or_else(|| all().find(went)) else { return Vec::new() };
+                all().filter(|i| *i != by).map(|i| (i, then[i] + now[by] - then[by] - now[i])).collect()
+            }
+            _ => return Vec::new(),
+        };
+        go.into_iter().filter(|(i, d)| d.abs() > STILL && !fixed(*i)).collect()
     }
 
     /// How far figure `index` was moved along its line (metres on paper).
@@ -368,7 +504,7 @@ impl Dimension {
         let figures = self.references().count() - 1;
         if index >= figures || !shift.is_finite() || self.from == self.to { return false; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         chain.shifts.resize(figures, 0.0);
         chain.shifts[index] = shift;
         if chain.shifts.iter().all(|s| *s == 0.0) { chain.shifts.clear(); }
@@ -382,7 +518,7 @@ impl Dimension {
     pub fn shift_baseline(&mut self, delta: [f64; 2]) {
         if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
         self.touch();
@@ -439,6 +575,7 @@ impl Dimension {
         let mut moved = self.clone();
         moved.shift_baseline([0.0, 0.0]);
         moved.set_references(&refs, self.axis());
+        moved.lock_again();
         Some(moved)
     }
 
@@ -488,6 +625,8 @@ impl Dimension {
 
     pub fn order_references(&mut self) {
         let Some(chain) = &self.chain else { return };
+        // (a locked one goes back to the order it was locked in)
+        if matches!(chain.keep, Some(Keep::Locked(_))) { return; }
         let axis = chain.axis;
         let mut refs = self.references().collect::<Vec<_>>();
         refs.sort_by(|a,b| self.station(a.0).total_cmp(&self.station(b.0)));
@@ -503,9 +642,16 @@ impl Dimension {
         // the figures stay where they were put as long as they measure the same stretches
         let shifts = self.chain.as_mut().map(|c| std::mem::take(&mut c.shifts)).filter(|s| s.len() < refs.len()).unwrap_or_default();
         let rule = self.chain.as_mut().and_then(|c| c.rule.take());
+        let mut keep = self.chain.as_mut().and_then(|c| c.keep.take());
+        match &mut keep {
+            Some(Keep::Equal) if refs.len() < 3 => keep = None,
+            // a point more or less: locked as it lies now
+            Some(Keep::Locked(then)) if then.len() != refs.len() => *then = refs.iter().map(|(q, _)| q[0] * axis[0] + q[1] * axis[1]).collect(),
+            _ => {}
+        }
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
-        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty() || rule.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts, rule });
+        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty() || keep.is_some() || rule.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts, keep, rule });
     }
 
     /// The dimension of a section as it is when the section looks the other way: its points
@@ -520,6 +666,7 @@ impl Dimension {
             c.baseline = c.baseline.map(m);
         }
         self.set_references(&refs, [axis[0], -axis[1]]);
+        self.lock_again();
     }
 
     /// Its length (metres).
@@ -567,7 +714,7 @@ impl PlanView {
                 refs.push((q,anchor));
             }
             let mut d = segments[0].clone();
-            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new(), shifts: Vec::new(), rule: None });
+            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
             d.set_references(&refs,u);
             witnesses.extend(points.iter().map(|q| (axis,*q,offset)));
             replacements.insert(first,(end,d));
@@ -674,7 +821,7 @@ impl Document {
         let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
         // points that lie level or plumb already measure the same along their own line: such a
         // dimension is the plain one, as a file gives it back
-        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };
         dimensions.push(dimension);
@@ -722,7 +869,7 @@ impl Document {
             return false;
         }
         let total = Dimension { from: d.from, to: d.to, style: d.style, anchors: d.anchors,
-            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new(), shifts: Vec::new(), rule: None }) };
+            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None }) };
         dims.push(total);
         true
     }
@@ -871,7 +1018,7 @@ impl Document {
         }
         let axis = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
         let mark = RuleMark { rule: rule.to_string(), element, place, by_hand: false };
-        let mut d = Dimension { from, to, style: 0, anchors: [None, None], chain: Some(DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new(), rule: Some(mark) }) };
+        let mut d = Dimension { from, to, style: 0, anchors: [None, None], chain: Some(DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: Some(mark) }) };
         d.set_references(points, axis);
         if points.windows(2).any(|p| d.station(p[1].0) - d.station(p[0].0) < 0.0005) {
             return false;
@@ -937,6 +1084,53 @@ mod tests {
         d.shift([1.0, 2.0]);
         assert_eq!((d.from, d.to), ([0.0, 0.0], [4.0, 0.0]), "the points measured stay on the model");
         assert_eq!(d.measured_ends(), [[0.0, 2.0], [4.0, 2.0]]);
+    }
+
+    /// A dimension along x over points at these stations.
+    fn over(stations: &[f64]) -> Dimension {
+        let refs: Vec<_> = stations.iter().map(|x| ([*x, 0.0], None)).collect();
+        let mut d = Dimension { from: refs[0].0, to: refs[refs.len() - 1].0, style: 0, anchors: [None, None], chain: None };
+        d.set_references(&refs, [1.0, 0.0]);
+        d
+    }
+
+    #[test]
+    fn a_dimension_that_divides_equally_says_so_and_how_far_its_points_go() {
+        let style = DimensionStyle::standard();
+        let mut d = over(&[0.0, 1.0, 6.0]);
+        assert!(!over(&[0.0, 1.0]).divide_equally(true), "one stretch has no equal");
+        assert!(d.divide_equally(true) && d.broken());
+        // not equal yet: it says what it measures
+        assert_eq!(d.interval_value([0.0, 0.0], [1.0, 0.0], &style), 1.0);
+        assert_eq!(d.kept_moves(&|_| false), [(1, 2.0)]);
+        assert!(d.kept_moves(&|i| i == 1).is_empty());
+        let mut d = over(&[0.0, 3.0, 6.0]);
+        d.divide_equally(true);
+        assert_eq!(style.figure(d.interval_value([0.0, 0.0], [3.0, 0.0], &style)), "EQ");
+        assert!(!d.broken() && d.kept_moves(&|_| false).is_empty());
+        // with one point left out there is nothing to divide
+        d.set_references(&[([0.0, 0.0], None), ([6.0, 0.0], None)], [1.0, 0.0]);
+        assert_eq!(d.keep(), None);
+    }
+
+    #[test]
+    fn a_locked_dimension_takes_its_points_along_with_the_one_that_moved() {
+        let mut d = over(&[0.0, 1.0, 6.0]);
+        d.lock(true);
+        assert!(!d.broken() && d.kept_moves(&|_| false).is_empty());
+        *d.reference_mut(2).unwrap().0 = [7.0, 0.0];
+        assert!(d.broken());
+        assert_eq!(d.kept_moves(&|_| false), [(0, 1.0), (1, 1.0)]);
+        // what cannot move brings the one that did back
+        assert_eq!(d.kept_moves(&|i| i == 0), [(2, -1.0)]);
+        d.lock_again();
+        assert!(!d.broken());
+        // and it comes back so from a file
+        for keep in [Keep::Equal, d.keep().unwrap().clone()] {
+            assert_eq!(Keep::from_ifcx(&keep.to_ifcx()), Some(keep));
+        }
+        d.lock(false);
+        assert_eq!(d.keep(), None);
     }
 
     #[test]

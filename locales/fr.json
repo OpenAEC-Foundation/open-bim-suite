@@ -3710,6 +3710,9 @@
     "click the element that has the type · Esc: stop": "cliquez l’élément qui a le type · Échap : arrêter",
     "click the elements that get this type · Esc: stop": "cliquez les éléments qui reçoivent ce type · Échap : arrêter",
     "that element has no type": "cet élément n’a pas de type",
-    "that element is of another sort": "cet élément est d’une autre sorte"
+    "that element is of another sort": "cet élément est d’une autre sorte",
+    "Divide equally (EQ)": "Répartir également (EQ)",
+    "Locked: the dimension stays": "Verrouillée : la cote reste",
+    "The elements cannot follow this dimension.": "Les éléments ne peuvent pas suivre cette cote."
   }
 }

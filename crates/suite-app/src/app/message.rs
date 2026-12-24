@@ -364,6 +364,8 @@ pub enum Message {
     MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
     /// A dimension of a view holds on to the model where its points lie, or lets go of it.
     HoldDimension(Arc<str>, usize, bool),
+    /// Dimension of a view: divide equally (true) or locked (false), or no longer when it is.
+    KeepDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
