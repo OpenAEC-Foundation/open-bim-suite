@@ -96,7 +96,7 @@ pub struct Document {
     bar_rules: bim_core::reinforcement::detailing::Detailing,
     /// Views taken out of the project, for when that is taken back (see [`Self::set_sheets`] and
     /// [`Self::set_views_there`]). Not saved.
-    aside: (Vec<PlanView>, Vec<SectionView>),
+    aside: (Vec<PlanView>, Vec<SectionView>, Vec<View3d>),
     /// What each main view and its dependents last agreed on. Not saved.
     agreed: dependent::Agreed,
 }

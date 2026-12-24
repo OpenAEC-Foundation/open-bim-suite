@@ -61,14 +61,42 @@ impl Document {
             self.aside.1.retain(|s| s.path != path);
             self.aside.1.push(section.clone());
         }
+        if let Some(view) = self.views_3d.iter().find(|v| v.path == path) {
+            self.aside.2.retain(|v| v.path != path);
+            self.aside.2.push(view.clone());
+        }
     }
 
-    /// Makes the plans and sections those there were at `then`, in that order: one removed since
-    /// is back, one made since is gone. Whether anything changed.
+    /// Makes the 3D views those there were at `then`, as [`Self::set_views_there`] does the others.
+    fn set_views_3d_there(&mut self, then: &super::Annotations) -> bool {
+        let there: Vec<&str> = then.views_3d.iter().map(|(path, _)| path.as_str()).collect();
+        if self.views_3d.iter().map(|v| v.path.as_str()).eq(there.iter().copied()) {
+            return false;
+        }
+        let since: Vec<String> = self.views_3d.iter().map(|v| v.path.clone()).filter(|p| !there.contains(&p.as_str())).collect();
+        for path in &since {
+            self.remove_view_3d(path);
+        }
+        for path in &there {
+            if self.view_3d(path).is_some() {
+                continue;
+            }
+            if let Some(i) = self.aside.2.iter().position(|v| v.path == *path) {
+                let view = self.aside.2.remove(i);
+                self.views_3d.push(view);
+            }
+        }
+        self.views_3d.sort_by_key(|v| there.iter().position(|p| *p == v.path));
+        true
+    }
+
+    /// Makes the plans, sections and 3D views those there were at `then`, in that order: one
+    /// removed since is back, one made since is gone. Whether anything changed.
     pub fn set_views_there(&mut self, then: &super::Annotations) -> bool {
+        let in_3d = self.set_views_3d_there(then);
         let there: Vec<&str> = then.views.iter().map(|v| v.path.as_str()).collect();
         if self.plans.iter().map(|p| p.path.as_str()).chain(self.sections.iter().map(|s| s.path.as_str())).eq(there.iter().copied()) {
-            return false;
+            return in_3d;
         }
         let since: Vec<String> = self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).filter(|p| !there.contains(&p.as_str())).cloned().collect();
         for path in &since {
@@ -360,6 +388,7 @@ impl Document {
 
     /// Removes the 3D view at `path`.
     pub fn remove_view_3d(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.views_3d.len();
         self.views_3d.retain(|v| v.path != path);
         self.views_3d.len() < before

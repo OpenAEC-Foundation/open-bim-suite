@@ -378,6 +378,9 @@ pub struct Annotations {
     pub types: AnnotationTypes,
     /// Per view: its path, dimensions, texts, labels, line types, and for a section its look.
     pub views: Vec<ViewMarks>,
+    /// The 3D views: the path and the name of each. How one looks is not here: it is turned all the
+    /// time.
+    pub views_3d: Vec<(String, String)>,
     /// What the title blocks of all sheets say of the project (its name, number and client), and
     /// its address.
     pub project: (super::TitleFields, String),
@@ -441,12 +444,12 @@ impl Document {
     pub fn annotations(&self) -> Annotations {
         let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
         let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
-        Annotations { phases: self.phases.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
+        Annotations { phases: self.phases.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect(), views_3d: self.views_3d.iter().map(|v| (v.path.clone(), v.name.clone())).collect() }
     }
 
     /// Whether the marks and types are `then` (see [`Document::annotations`]), without copying.
     pub fn annotations_are(&self, then: &Annotations) -> bool {
-        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.phases != then.phases || self.parameters != then.parameters || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
+        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.phases != then.phases || self.parameters != then.parameters || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() || !self.views_3d.iter().map(|v| (&v.path, &v.name)).eq(then.views_3d.iter().map(|(path, name)| (path, name))) {
             return false;
         }
         if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
@@ -472,6 +475,11 @@ impl Document {
         self.dimension_styles.0 = then.dimension_styles.clone();
         self.label_types = then.label_types.clone();
         self.annotation_types = then.types.clone();
+        for (path, name) in &then.views_3d {
+            if let Some(v) = self.views_3d.iter_mut().find(|v| v.path == *path) {
+                v.name.clone_from(name);
+            }
+        }
         for v in &then.views {
             for (key, own) in OWN_MARKS.into_iter().zip(&v.own) {
                 if self.view_presentation(&v.path)[key] == *own {

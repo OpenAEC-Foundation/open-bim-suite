@@ -496,7 +496,12 @@ impl App {
         // the drawing sets that were there, before the sheets that show their views: one made since
         // goes, one taken back comes again
         self.restore_drawing_sets(&step.drawing_sets);
-        // the plans and sections there were: one made since goes, one removed comes again
+        // the views there were: one made since goes, one removed comes again. The 3D view shown is
+        // kept as it stands now, for when it is put again
+        if let Some(path) = self.active_plan.clone().filter(|path| self.document.view_3d(path).is_some()) {
+            let slot = self.view_slot();
+            self.keep_view_3d(&path, &slot);
+        }
         let views = step.annotations.as_ref().is_some_and(|then| self.document.set_views_there(then));
         if views {
             self.cut_epoch += 1;
