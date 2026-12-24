@@ -38,7 +38,7 @@ pub fn export(cloud: &Source, to: &Path, reach: u16, section: Option<OrientedBox
         return Err(l.text("{name} heeft geen foto's met een plaats.", "{name} has no photos with a place.").replace("{name}", &name));
     }
     let keep_going = || going(stop);
-    let points = ops::open_source(&cloud.file, &keep_going).map_err(say)?;
+    let mut points = ops::open_source(&cloud.file, &keep_going).map_err(say)?;
     // what stands before a point is found through an index of the cloud on disk
     let index = ops::build_index(&points, &ops::IndexOptions::default(), &mut |_| keep_going()).map_err(say)?;
     let inside = |p: &pointcloud_core::Point| section.is_none_or(|b| b.contains(p.xyz));
@@ -66,6 +66,8 @@ pub fn export(cloud: &Source, to: &Path, reach: u16, section: Option<OrientedBox
     if done.seen == 0 {
         return Err(l.text("Geen foto van {name} ziet een punt binnen {m} m.", "No photo of {name} sees a point within {m} m.").replace("{name}", &name).replace("{m}", &reach.to_string()));
     }
+    // (a scan without colour has them now: without this the file would have no place for them)
+    points.has_rgb = true;
     let written = pointcloud_core::export_map_auto_count(&points, to, format, |at, mut p| {
         if !inside(&p) {
             return None;
