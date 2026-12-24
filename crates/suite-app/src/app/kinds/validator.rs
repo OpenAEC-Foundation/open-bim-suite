@@ -1435,6 +1435,8 @@ pub struct State {
     pub colour_by: String,
     pub legend: Vec<LegendRow>,
     pub painted: Arc<HashMap<u64, [u8; 3]>>,
+    /// Those colours are those of an issue's viewpoint: what it does not name looks as it does.
+    pub of_viewpoint: bool,
     pub set_name: String,
     /// The takeoff being set up.
     pub draft: Takeoff,

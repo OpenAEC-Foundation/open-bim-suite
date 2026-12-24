@@ -76,6 +76,13 @@ pub(crate) fn material_of(props: &str) -> Option<String> {
         .find_map(|(_, v)| v.as_str().map(str::to_string).filter(|v| !v.trim().is_empty()))
 }
 
+/// A colour as BCF writes it: `RRGGBB` or `AARRGGBB`, hexadecimal.
+fn colour_of_hex(written: &str) -> Option<[u8; 3]> {
+    let hex = written.trim().trim_start_matches('#');
+    let n = u32::from_str_radix(hex, 16).ok().filter(|_| matches!(hex.len(), 6 | 8))?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
 /// The colour of the elements without the value coloured by.
 const NONE: [u8; 3] = [0xC8, 0xC8, 0xC8];
 
@@ -254,6 +261,7 @@ pub impl App {
     /// Colours the model by property `key` (none: as it is): a colour for each value, the most
     /// common first, grey for the elements without one.
     fn colour_by(&mut self, key: &str) {
+        self.collab.inform.of_viewpoint = false;
         self.collab.inform.colour_by = key.to_string();
         let mut legend: Vec<LegendRow> = Vec::new();
         let mut painted = HashMap::new();
@@ -305,22 +313,67 @@ pub impl App {
         self.update_units();
     }
 
+    /// Gives the elements an issue's viewpoint names the colours it gives them (hexadecimal, as
+    /// BCF writes them), and takes those of the viewpoint shown before away. One without colours
+    /// leaves what the user coloured by a property as it is.
+    fn colour_as_viewpoint(&mut self, coloring: &[(String, Vec<u64>)]) {
+        let mut legend: Vec<LegendRow> = Vec::new();
+        for (written, ids) in coloring {
+            let Some(color) = colour_of_hex(written).filter(|_| !ids.is_empty()) else { continue };
+            match legend.iter_mut().find(|row| row.color == color) {
+                Some(row) => row.ids.extend(ids),
+                None => legend.push(LegendRow { value: format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2]), color, ids: ids.clone() }),
+            }
+        }
+        let state = &mut self.collab.inform;
+        if legend.is_empty() && !state.of_viewpoint {
+            return;
+        }
+        state.of_viewpoint = !legend.is_empty();
+        state.colour_by.clear();
+        state.painted = Arc::new(legend.iter().flat_map(|row| row.ids.iter().map(|&id| (id, row.color))).collect());
+        state.legend = legend;
+        self.update_units();
+    }
+
+    /// The colours the model shows, each with its elements: for the viewpoint of an issue. None
+    /// of a model with so many that they do not belong in an issue.
+    fn colours_shown(&self) -> Vec<([u8; 3], Vec<u64>)> {
+        const MOST: usize = 5000;
+        let painted = &self.collab.inform.painted;
+        if painted.len() > MOST {
+            return Vec::new();
+        }
+        let mut out: Vec<([u8; 3], Vec<u64>)> = Vec::new();
+        for (&id, &color) in painted.iter() {
+            match out.iter_mut().find(|(c, _)| *c == color) {
+                Some((_, ids)) => ids.push(id),
+                None => out.push((color, vec![id])),
+            }
+        }
+        out.iter_mut().for_each(|(_, ids)| ids.sort_unstable());
+        out.sort();
+        out
+    }
+
     /// The look of each unit when the model is coloured by a property: its value's colour, the
-    /// elements without a value grey and see-through. None when it is not coloured.
+    /// elements without a value grey and see-through (coloured by a viewpoint: as they are).
+    /// None when it is not coloured.
     fn painted_looks_impl(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let painted = &self.collab.inform.painted;
         if painted.is_empty() {
             return None;
         }
+        let rest = |pack: f32| if self.collab.inform.of_viewpoint { [0.0; 4] } else { [pack, 0.0, 0.6, 0.0] };
         let pack = |[r, g, b]: [u8; 3]| ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;
         Some(
             (0..units)
                 .map(|u| match owner(u).filter(|_| u > 0) {
                     Some(UnitOwner::Element(id)) => match painted.get(&id) {
                         Some(&c) => [pack(c), 0.0, 0.0, 0.0],
-                        None => [pack(NONE), 0.0, 0.6, 0.0],
+                        None => rest(pack(NONE)),
                     },
-                    _ if u > 0 => [pack(NONE), 0.0, 0.6, 0.0],
+                    _ if u > 0 => rest(pack(NONE)),
                     _ => [0.0; 4],
                 })
                 .collect(),
@@ -707,13 +760,15 @@ pub impl App {
             w::heading(look, l.text("Inkleuren op eigenschap", "Colour by property"), 13.0),
             row![
                 container(w::select_named(look, l.text("Kleuren op", "Colour by"), &state.keys, picked, move |k: Key| go(Event::ColourBy(k)), D::Compact)).width(Length::Fill),
-                w::button(look, l.text("Uit", "Off"), K::Quiet, D::Compact, None, (!state.colour_by.is_empty()).then(|| go(Event::ColourBy(Key { key: String::new(), label: String::new() })))),
+                w::button(look, l.text("Uit", "Off"), K::Quiet, D::Compact, None, (!state.colour_by.is_empty() || state.of_viewpoint).then(|| go(Event::ColourBy(Key { key: String::new(), label: String::new() })))),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
         ]
         .spacing(4);
-        if state.colour_by.is_empty() {
+        if state.of_viewpoint {
+            out = out.push(w::secondary(look, l.text("De kleuren zijn die van het gekozen issue.", "The colours are those of the issue picked.")));
+        } else if state.colour_by.is_empty() {
             out = out.push(w::secondary(look, l.text("Kies een eigenschap: elk element krijgt de kleur van zijn waarde.", "Choose a property: each element takes the colour of its value.")));
         }
         for (k, row) in state.legend.iter().enumerate().take(200) {

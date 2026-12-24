@@ -223,7 +223,9 @@ pub impl App {
                 self.isolate_selection();
             }
         }
+        let coloring: Vec<(String, Vec<u64>)> = view.coloring.iter().map(|(color, list)| (color.clone(), ids(list))).collect();
         self.collab_select(ids(&view.selection));
+        self.colour_as_viewpoint(&coloring);
         // the panel isolates what is clicked: the issue's own elements alone
         if self.collab.isolate && view.exceptions.is_empty() && !view.selection.is_empty() && !self.sel.is_empty() {
             self.isolate_selection();
@@ -317,6 +319,13 @@ pub impl App {
         }
         if let Some(plane) = self.plane {
             view.clipping_planes.push(ClippingPlane { location: self.collab_to_world(plane.normal * plane.offset), direction: plane.normal.as_dvec3().to_array() });
+        }
+        // the colours it shows go with it
+        for (color, ids) in self.colours_shown() {
+            let named: Vec<String> = ids.into_iter().filter_map(|id| self.collab_guid_of(id)).collect();
+            if !named.is_empty() {
+                view.coloring.push((format!("FF{:02X}{:02X}{:02X}", color[0], color[1], color[2]), named));
+            }
         }
         // what is measured and remarked in the view goes with it
         for result in &self.measure.results {

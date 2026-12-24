@@ -281,8 +281,11 @@ pub impl App {
                 let view = guid.and_then(|g| self.collab.issues.topics.iter().find(|t| t.guid == g)).and_then(|t| t.viewpoints.first().cloned());
                 match view {
                     Some(view) => self.collab_show_viewpoint(&view),
-                    // another issue, or none: the dimensions of the one before go
-                    None => self.collab_clear_markup(),
+                    // another issue, or none: the dimensions and colours of the one before go
+                    None => {
+                        self.collab_clear_markup();
+                        self.colour_as_viewpoint(&[]);
+                    }
                 }
             }
             Event::Viewpoint(guid, k) => {

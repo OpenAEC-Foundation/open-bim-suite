@@ -979,6 +979,48 @@ pub mod panel {
     }
 
     #[test]
+    fn the_colours_of_the_view_go_with_an_issue_and_come_back() {
+        use bim_bcf::issues::Viewpoint;
+        use suite_validator::inform::{Event as I, CLASS};
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Colours));
+        let key = |app: &App, key: &str| app.collab.inform.keys.iter().find(|k| k.key == key).cloned().unwrap();
+        let class = key(&app, CLASS);
+        let _ = app.collab_update(Event::Inform(I::ColourBy(class)));
+        let shown = app.collab.inform.painted.clone();
+        assert_eq!(shown.len(), 2);
+        let view = app.collab_viewpoint_now();
+        assert_eq!(view.coloring.len(), 2);
+        assert!(view.coloring.iter().all(|(color, ids)| color.len() == 8 && color.starts_with("FF") && ids.len() == 1), "{:?}", view.coloring);
+        // the colours off, and the issue shown: they come back, with a legend to pick from
+        let mut topic = Topic::new("Kleur", "an");
+        topic.viewpoints.push(view.clone());
+        let mut one = Topic::new("Een", "an");
+        one.viewpoints.push(Viewpoint { coloring: vec![("#00FF00".into(), view.coloring[0].1.clone()), ("groen".into(), view.coloring[1].1.clone())], ..Viewpoint::new() });
+        let plain = Topic::new("Zonder", "an");
+        app.collab.issues.topics.extend([topic.clone(), one.clone(), plain.clone()]);
+        let none = key(&app, "");
+        let _ = app.collab_update(Event::Inform(I::ColourBy(none.clone())));
+        assert!(app.collab.inform.painted.is_empty());
+        let _ = app.collab_update(Event::Topic(Some(topic.guid.clone())));
+        assert!(app.collab.inform.of_viewpoint && *app.collab.inform.painted == *shown && app.collab.inform.legend.len() == 2);
+        // one element coloured (what is no colour is passed over): the other looks as it does
+        let _ = app.collab_update(Event::Topic(Some(one.guid.clone())));
+        assert_eq!(app.collab.inform.painted.values().copied().collect::<Vec<_>>(), [[0, 255, 0]]);
+        let (&green, _) = app.collab.inform.painted.iter().next().unwrap();
+        let other = if green == 1 { 2 } else { 1 };
+        let looks = app.painted_looks_impl(3, |u| Some(crate::explode::UnitOwner::Element(if u == 1 { green } else { other }))).unwrap();
+        assert!(looks[1][0] > 0.0 && looks[2] == [0.0; 4], "{looks:?}");
+        // off by hand, with the switch of the colours, or with an issue that has none
+        let _ = app.collab_update(Event::Inform(I::ColourBy(none)));
+        assert!(!app.collab.inform.of_viewpoint && app.collab.inform.painted.is_empty());
+        let _ = app.collab_update(Event::Topic(Some(topic.guid)));
+        let _ = app.collab_update(Event::Topic(Some(plain.guid)));
+        assert!(!app.collab.inform.of_viewpoint && app.collab.inform.painted.is_empty());
+    }
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();
