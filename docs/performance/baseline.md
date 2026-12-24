@@ -110,3 +110,24 @@ A frame went from 28.4 to 5.2 million triangles and from 17.7 to 2.9 million edg
 - **Edges and patterns** go with the parts that are drawn, not with the whole model.
 
 In the first four scenarios one frame of the 60 still took over 16.67 ms (20.7 at most).
+
+With the model cut to its middle half by a section box, its cut faces filled (`O3V_BENCH_CUT=1`):
+
+| Scenario | everything, fps | only what shows, fps | p95 before (ms) | p95 now (ms) |
+|---|---:|---:|---:|---:|
+| orbit | 17 | 288 | 68.61 | 4.12 |
+| pan | 16 | 309 | 67.03 | 3.38 |
+| zoom | 15 | 304 | 69.96 | 3.81 |
+| orbit, all selected | 14 | 334 | 77.02 | 3.20 |
+| orbit, half hidden | 18 | 424 | 59.07 | 2.72 |
+
+Parts the cut takes away whole are not drawn, and a cut face is filled by the bodies that go through it alone, not by
+the whole model once for every face.
+
+On the integrated graphics of the same laptop (`O3V_BENCH_GPU=low`, 30 frames), with only what shows: orbit 32, pan 31
+and zoom 31 fps for the whole model (p95 34 to 40 ms), and 44, 42 and 41 fps with the cut. That is above the 30 fps
+aimed at on average, but not yet in every frame.
+
+Opening the same project from its file until the first picture took 13.0 s and takes 6.2 s: the volume of a body is
+worked out from its triangles once, a joint between two elements is made once and kept, the layers are made beside each
+other, and the tables of bars use the bars already counted.
