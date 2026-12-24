@@ -14,6 +14,9 @@
 //! (`structural:100000+synthetic:100000`), combined as Add does. For a model with structural
 //! objects it also times, on the CPU, deriving the display, building the hover grid and a click,
 //! and adds a pass (and a throughput run) with every third member selected.
+//!
+//! Of every model it first times what the processor still does and a user waits for: a plan, a
+//! section and an elevation, the edges of the 3D view, and a click.
 
 use crate::loaders;
 use crate::model::Model;
@@ -170,6 +173,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         model.point_count(),
         model.load_time.as_secs_f32()
     );
+    processor_timings(&model);
     if let Some(d) = &model.structural_display {
         println!(
             "structural: {} nodes, {} members, {} segment instances, {} glyph instances",
@@ -461,6 +465,53 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Times the work on the triangles of a model that the processor does: a drawing of it cut and
+/// with its hidden lines worked out, the edges the 3D view draws, and a click, that looks in an
+/// index made once.
+fn processor_timings(model: &Model) {
+    use crate::drawing::{cut_along, plan_at, Shown};
+    use crate::scene::pick::{pick_triangle, PickIndex};
+    use glam::Vec3;
+    if model.triangle_count() == 0 {
+        return;
+    }
+    let timed = |what: &str, work: &mut dyn FnMut() -> usize| {
+        let t = Instant::now();
+        let n = work();
+        println!("processor, {what}: {:.1} ms ({n})", t.elapsed().as_secs_f64() * 1000.0);
+    };
+    let layers = vec![true; model.layers.len()];
+    let (low, high) = (model.bounds.min, model.bounds.max);
+    let middle = (low + high) / 2.0;
+    // a storey and a half up, or halfway a lower model
+    let at = (low.z + 4.5).min(middle.z);
+    timed("floor plan, lines", &mut || plan_at(model, Shown::layers(&layers), at - 1.7, at).segments.len());
+    let (from, to) = ([f64::from(low.x) - 1.0, f64::from(middle.y)], [f64::from(high.x) + 1.0, f64::from(middle.y)]);
+    let plane = |y: f64| crate::document::CutPlane { from: [from[0], y], to: [to[0], y], depth: f64::from(high.y - low.y) + 2.0, level: None };
+    timed("section, lines seen beyond", &mut || cut_along(model, Shown::layers(&layers), plane(from[1])).below.len());
+    timed("elevation, lines seen", &mut || cut_along(model, Shown::layers(&layers), plane(f64::from(low.y) - 1.0)).below.len());
+    timed("edges of the 3D view, lines", &mut || model.layers.iter().map(|l| crate::viewport::render::feature_edges(&l.positions, &l.indices, 30.0).len() / 2).sum());
+    let mut index = None;
+    timed("index to click in, layers", &mut || {
+        let made = PickIndex::new(model);
+        let n = made.layers.len();
+        index = Some(made);
+        n
+    });
+    let mut camera = Camera::default();
+    camera.set_preset(ViewPreset::Iso);
+    camera.fit(&model.bounds, 16.0 / 9.0);
+    timed("1000 clicks, hits", &mut || {
+        (0..1000)
+            .filter(|k| {
+                let ndc = ((k % 40) as f32 / 20.0 - 0.975, (k / 40) as f32 / 12.5 - 0.96);
+                let (eye, way) = camera.ray(ndc, 16.0 / 9.0);
+                pick_triangle(model, &layers, eye, way, &|_, _| Vec3::ZERO, &|_| true, &|_, _| false, index.as_ref()).is_some()
+            })
+            .count()
+    });
 }
 
 /// Times the CPU side of the structural objects for a viewport of `size` logical pixels: deriving
