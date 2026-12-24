@@ -1481,7 +1481,27 @@ impl App {
     /// Adds the dimension chains `rows` to `view`, each to what lies under its points; one the view
     /// has already is not made twice. Gives how many were added.
     fn add_dimension_rows(&mut self, view: &str, rows: Vec<Vec<[f64; 2]>>) -> usize {
+        // how near on paper (metres) one is beside another
+        const BESIDE: f64 = 0.03;
         let mut added = 0;
+        // a chain that measures the same a little beside one of these, made when the view had
+        // another scale, makes room for it
+        let near = BESIDE * self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+        let beside = |d: &crate::document::Dimension| {
+            let refs: Vec<glam::DVec2> = d.references().map(|(q, _)| glam::DVec2::from(q)).collect();
+            let off = |points: &[[f64; 2]], turned: bool| -> Option<f64> {
+                let of = |i: usize| refs[if turned { refs.len() - 1 - i } else { i }] - glam::DVec2::from(points[i]);
+                let along = (glam::DVec2::from(points[points.len() - 1]) - glam::DVec2::from(points[0])).normalize_or_zero();
+                let by = of(0);
+                ((1..points.len()).all(|i| of(i).distance(by) < 0.001) && by.dot(along).abs() < 0.001).then(|| by.length())
+            };
+            let offs: Vec<f64> = rows.iter().filter(|r| r.len() > 1 && r.len() == refs.len()).flat_map(|r| [off(r, false), off(r, true)]).flatten().collect();
+            offs.iter().all(|o| *o >= 0.001) && offs.iter().any(|o| *o < near)
+        };
+        let old: Vec<usize> = self.document.view_marks(view).map_or(Vec::new(), |(dims, _)| (0..dims.len()).filter(|&k| beside(&dims[k])).collect());
+        for k in old.into_iter().rev() {
+            self.document.remove_dimension(view, k);
+        }
         for points in rows {
             let close = |p: [f64; 2], q: [f64; 2]| (p[0]-q[0]).hypot(p[1]-q[1]) < 0.001;
             let exists = self.document.view_marks(view).is_some_and(|(dims,_)| dims.iter().any(|d| {

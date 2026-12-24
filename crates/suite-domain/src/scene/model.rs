@@ -1665,6 +1665,14 @@ pub fn split_points(mut layer: Layer, max: usize) -> Vec<Layer> {
     parts
 }
 
+/// The name of the layer that `name` is a part of: without the " (part n/m)" of a split layer.
+pub fn unsplit_layer(name: &str) -> &str {
+    match name.rfind(" (part ") {
+        Some(i) if name.ends_with(')') => &name[..i],
+        _ => name,
+    }
+}
+
 /// Splits a layer that is too big for one GPU buffer into parts named "Name (part n)".
 pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> Vec<Layer> {
     if layer.vertex_count() <= max_vertices && layer.triangle_count() <= max_triangles {

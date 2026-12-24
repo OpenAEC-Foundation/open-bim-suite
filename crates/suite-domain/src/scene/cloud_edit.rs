@@ -175,13 +175,7 @@ impl Painted {
     }
 }
 
-/// The class of a layer: its name without "(part n/m)".
-fn class_of(name: &str) -> &str {
-    match name.rfind(" (part ") {
-        Some(at) if name.ends_with(')') => &name[..at],
-        _ => name,
-    }
-}
+use crate::model::unsplit_layer as class_of;
 
 /// The classes (or scans) of the point layers: the name without a part, and how many points.
 pub fn classes<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Vec<(String, usize)> {

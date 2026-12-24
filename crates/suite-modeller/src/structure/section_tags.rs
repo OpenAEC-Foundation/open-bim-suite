@@ -38,7 +38,7 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
     let (left, right) = s.crop.map_or((0.0, length), |(lo, hi)| (lo[0].max(0.0), hi[0].min(length)));
     let (foot, head) = s.crop.map_or((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi)| (lo[1], hi[1]));
     let note = |at: DVec2, text: String, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle, level: false, face: Default::default(), ty: None };
-    let mut notes = Vec::new();
+    let mut notes: Vec<Note> = Vec::new();
     // (how far away, where, what it says, upright)
     let mut members: Vec<(f64, DVec2, String, bool)> = Vec::new();
     for e in model.iter().filter(|e| visible(e)) {
@@ -68,7 +68,13 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
                 if kind == LinearKind::Column {
                     let (at, z) = ((a + b) / 2.0, (l.start.z + l.end.z) / 2.0);
                     // cut, or standing within the depth it looks
-                    if at.y < -half.max_element() || at.y > s.depth || (l.end.z - l.start.z).abs() < SHORT {
+                    let high = (l.end.z - l.start.z).abs();
+                    if at.y < -half.max_element() || at.y > s.depth || high < SHORT {
+                        continue;
+                    }
+                    // one lower than its text is long, as a pile cap, has it under it
+                    if high < room(&name, s.scale).x {
+                        members.push((at.y.max(0.0), DVec2::new(at.x, l.start.z.min(l.end.z) - gap - NOTE_HEIGHT * s.scale), name, false));
                         continue;
                     }
                     members.push((at.y.max(0.0), DVec2::new(at.x - half.max_element() - gap, z), name, true));
@@ -97,9 +103,47 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
             continue;
         }
         named.push((at, upright));
-        notes.push(note(at, text, if upright { std::f64::consts::FRAC_PI_2 } else { 0.0 }));
+        let new = note(at, text, if upright { std::f64::consts::FRAC_PI_2 } else { 0.0 });
+        notes.extend(clear(new, &notes, s.scale));
     }
     notes
+}
+
+/// How long and how high `text` is on a drawing at 1 : `scale` (metres of the building).
+fn room(text: &str, scale: f64) -> DVec2 {
+    DVec2::new(text.chars().count() as f64 * 0.6, 1.2) * NOTE_HEIGHT * scale
+}
+
+/// The room `note` takes: its middle and half its size.
+fn spot(note: &Note, scale: f64) -> (DVec2, DVec2) {
+    let (r, at) = (room(&note.text, scale), DVec2::from(note.at));
+    if note.angle > 1.0 {
+        (at, DVec2::new(r.y, r.x) / 2.0)
+    } else {
+        (at + DVec2::new(0.0, r.y / 2.0), r / 2.0)
+    }
+}
+
+/// Label `note` where it stands clear of `others`: moved on by lines of text, a lying one down and
+/// an upright one along itself. None when one beside it says the same already, or when there is no
+/// room near.
+fn clear(mut note: Note, others: &[Note], scale: f64) -> Option<Note> {
+    const TRIES: usize = 5;
+    let step = NOTE_HEIGHT * scale * 1.3;
+    for _ in 0..TRIES {
+        let (at, half) = spot(&note, scale);
+        let hit = others.iter().find(|o| {
+            let (p, h) = spot(o, scale);
+            let apart = (p - at).abs() - (h + half);
+            apart.max_element() < 0.0
+        });
+        match hit {
+            None => return Some(note),
+            Some(o) if o.text == note.text && o.angle == note.angle => return None,
+            Some(_) => note.at[1] -= step,
+        }
+    }
+    None
 }
 
 /// Says over each stretch of a floor that is cut how thick it is.
@@ -120,6 +164,33 @@ mod tests {
     use crate::document::{Document, SectionKind};
     use bim_core::{Element, LinearDef, PlanarDef, ProfileDef, SlabRole, TileGrid};
     use glam::DVec3;
+
+    #[test]
+    fn labels_that_would_run_into_each_other_make_room() {
+        let grid = TileGrid::default();
+        let mut model = Model::new(grid);
+        let mut beam = |x: f64, w: f64| {
+            let shape = Shape::Linear(LinearDef { start: DVec3::new(x, -3.0, 2.8), end: DVec3::new(x, 3.0, 2.8), profile: ProfileDef::Rectangle { width: w, height: 0.5 }, roll: 0.0, role: Default::default() });
+            model.add(Element::in_project(&grid, "Beam", Some("l".into()), shape)).unwrap();
+        };
+        // a row of the same beams, half a metre apart, and another between two of them further on
+        for x in [2.0, 2.5, 3.0, 3.5, 8.0] {
+            beam(x, 0.3);
+        }
+        beam(8.5, 0.2);
+        let mut document = Document::default();
+        let path = document.add_section_of(SectionKind::Section, "A", [0.0, 0.0], [12.0, 0.0], 5.0).unwrap();
+        document.set_view_scale(&path, 100.0);
+        let notes = section_tags(&model, document.section(&path).unwrap(), |_| true);
+        let count = |t: &str| notes.iter().filter(|n| n.text == t).count();
+        assert!(count("300×500") == 3 && count("200×500") == 1, "{notes:?}");
+        for (i, a) in notes.iter().enumerate() {
+            for b in &notes[i + 1..] {
+                let ((p, h), (q, k)) = (spot(a, 100.0), spot(b, 100.0));
+                assert!(((p - q).abs() - (h + k)).max_element() >= -1e-9, "{a:?} runs into {b:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_structural_section_names_its_floors_columns_and_beams() {

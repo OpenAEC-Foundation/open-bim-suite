@@ -185,11 +185,7 @@ pub(super) fn whole_layer(name: &str) -> &str {
 
 /// A layer's name without the " (part n/m)" of a split layer.
 fn base_layer_name(name: &str) -> &str {
-    let name = whole_layer(name);
-    match name.rfind(" (part ") {
-        Some(i) if name.ends_with(')') => &name[..i],
-        _ => name,
-    }
+    crate::model::unsplit_layer(whole_layer(name))
 }
 
 /// The elements of a model in drawing order, plus one per layer for its triangles outside

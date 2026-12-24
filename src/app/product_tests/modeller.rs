@@ -4455,6 +4455,8 @@ pub mod rebar {
             assert_eq!(app.document.view_scale(&path), Some(scale));
             app.cut_view(&path);
             assert_eq!(!app.cuts[&path].rounds.is_empty(), shown, "1 : {scale}");
+            // (a layer with very many bars is in parts)
+            assert_eq!(app.discipline_default(&path, "IfcPile › IfcReinforcingBar (part 2/4)", false), shown, "1 : {scale}");
         }
         app.scale_placed_view(&sheet, 0, 50.0);
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();

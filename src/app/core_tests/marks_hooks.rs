@@ -94,6 +94,11 @@ pub mod tests {
         // the heights are clear of the level lines, that begin 1 m before the room, and their figures
         let heights: Vec<f64> = app.document.view_marks(&section).unwrap().0.iter().filter(|d| d.from[0] == d.to[0]).map(|d| d.from[0]).collect();
         assert!(!heights.is_empty() && heights.iter().all(|u| *u < 0.0), "{heights:?}");
+        // at another scale they stand elsewhere: those that were there make room
+        app.document.set_view_scale(&section, 100.0);
+        let _ = app.update(Message::StandardDimensions(Arc::from(section.as_str())));
+        let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };
+        assert_eq!(sorted(lengths(&app, &section)), sorted(made), "nothing twice at another scale");
     }
 
     #[test]

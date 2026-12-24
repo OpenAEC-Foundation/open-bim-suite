@@ -71,6 +71,8 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
+        // a core smaller than this on paper (metres) is not drawn at a small scale
+        const CORE: f64 = 0.0035;
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, joints, solid, dots, one_piece, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
@@ -115,6 +117,10 @@ impl CutJob {
         // what a plan passes over would have given nothing
         if near.is_some() && crate::testing::active() {
             assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
+        }
+        // drawn small, the cores of a slab would run into one black: its thickness alone
+        if matches!(kind, CutKind::Section(_)) && scale > crate::app::layers::BARS_TO {
+            cut.fill_voids(|f| model.layers.get(f.layer).is_some_and(|l| l.name.rsplit(" / ").next().unwrap_or_default().starts_with("IfcSlab")), (CORE * scale) as f32);
         }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());

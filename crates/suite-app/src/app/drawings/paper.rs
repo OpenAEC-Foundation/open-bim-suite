@@ -467,7 +467,7 @@ impl App {
         let mut axes = Vec::new();
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
             units.resize(index.len().max(units.len()), false);
-            for (layer_index, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && l.name.ends_with("IfcReinforcingBar")) {
+            for (layer_index, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && crate::app::layers::holds_bars(&l.name)) {
                 for &(id, first, _) in &layer.elements {
                     let Some(&vertex) = layer.indices.get(first as usize) else { continue };
                     let unit = index.unit(layer_index, vertex);
@@ -488,7 +488,7 @@ impl App {
         // the modelled elements hidden in the view: their bars are too
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
         // (of what kinds of elements the layer with their bars is off)
-        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)).map(|(l, _)| crate::app::layer_group(&l.name).0);
+        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && crate::app::layers::holds_bars(&l.name)).map(|(l, _)| crate::app::layer_group(&l.name).0);
         let kinds: Vec<&str> = switched(false).flatten().filter_map(|group| group.rsplit(" / ").next()).collect();
         let without = |app: &App| -> std::collections::HashSet<u64> {
             let of_kinds = app.modeller.model.iter().filter(|e| !kinds.is_empty() && kinds.contains(&e.class())).map(|e| e.id.0);

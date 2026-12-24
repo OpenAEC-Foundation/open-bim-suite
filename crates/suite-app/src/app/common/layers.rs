@@ -46,14 +46,21 @@ pub fn layer_label(name: &str, l: Language) -> String {
     let word = match own {
         "IfcMember" if group.is_some() => l.text("Stijlen en regels", "Mullions"),
         "IfcPlate" if group.is_some() => l.text("Panelen", "Panels"),
-        _ if own.ends_with("IfcReinforcingBar") => l.text("Wapening", "Reinforcement"),
+        _ if holds_bars(own) => l.text("Wapening", "Reinforcement"),
         _ => return own.to_string(),
     };
     format!("{word} ({own})")
 }
 
-/// The smallest scale (1 : this) at which a section shows the bars in the concrete it cuts.
-const BARS_TO: f64 = 50.0;
+/// Whether layer `name` holds the bars of elements: also a part of such a layer, that is split
+/// when there are very many.
+pub fn holds_bars(name: &str) -> bool {
+    crate::model::unsplit_layer(name).ends_with(bim_core::reinforcement::BAR_CLASS)
+}
+
+/// The smallest scale (1 : this) at which a section shows the bars in the concrete it cuts, and
+/// the cores of a slab.
+pub const BARS_TO: f64 = 50.0;
 
 impl App {
     /// Whose layers the Layers tab shows: the viewport's, or on a sheet of the document the placed
@@ -78,7 +85,7 @@ impl App {
         if let Some(on) = self.template_shows(path, name) {
             return on;
         }
-        if name.ends_with(bim_core::reinforcement::BAR_CLASS) && self.bars_run_together(path) {
+        if holds_bars(name) && self.bars_run_together(path) {
             return false;
         }
         use bim_library::drawing::Discipline;
@@ -128,7 +135,7 @@ impl App {
             // a layer of parts without a switch of its own follows that of what they are parts of;
             // bars that of all reinforcement, so they still show with the concrete off
             let bars = bim_core::reinforcement::BAR_CLASS;
-            let whole = layer_group(&l.name).0.map(|group| if l.name.ends_with(bars) { bars } else { group });
+            let whole = layer_group(&l.name).0.map(|group| if holds_bars(&l.name) { bars } else { group });
             for name in std::iter::once(l.name.as_str()).chain(whole) {
                 // A linked layer may acquire another filename prefix after Save As.
                 let mut key = name;
