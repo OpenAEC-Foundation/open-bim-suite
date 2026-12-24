@@ -10034,8 +10034,8 @@ pub mod services_more2 {
     #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use crate::app::{App};
-    use bim_core::{Shape};
+    use crate::app::{App, Message};
+    use bim_core::{ProfileDef, Shape};
     use suite_modeller::ModelTool;
 
 

@@ -1898,3 +1898,137 @@ pub mod timing {
         assert_eq!(at_once.model.as_ref().map(|m| m.triangle_count()), app.model.as_ref().map(|m| m.triangle_count()));
     }
 }
+
+/// Checks and clash runs from their start to what they leave, and what ends them in between.
+pub mod checks {
+    use super::panel::two_blocks;
+    use crate::app::App;
+    use openaec_ui::Language;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use suite_validator::panel::*;
+    use bim_validator_core::ValidationStatus;
+
+    fn project() -> App {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.refresh();
+        app
+    }
+
+    #[test]
+    fn a_late_clash_run_cannot_attach_to_a_replacement_model() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Clash);
+        let run = app.collab.run;
+        assert!(app.collab.clashing);
+        app.set_model(Arc::new(two_blocks()));
+        assert_ne!(app.collab.run, run);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.clashing);
+    }
+
+    #[test]
+    fn checks_start_with_a_custom_rule_alone() {
+        let mut app = project();
+        assert_eq!(app.collab.tab, Tab::Checks);
+        for event in [Event::ModelChecks(false), Event::AddInfoRule, Event::Check] {
+            let _ = app.collab_update(event);
+        }
+        assert!(!app.collab.running && app.collab.notice.is_some());
+        let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
+        let _ = app.collab_update(Event::Check);
+        assert!(app.collab.checking && app.collab.notice.is_none());
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Check);
+        assert_eq!(app.collab.run, run);
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.checking);
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "old.ifc".into(), report: Err("cancelled".into()),
+        }]));
+        assert!(app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
+        let mut app = project();
+        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
+        app.section = Some(cut);
+        app.section_on = true;
+        app.collab.clash_cut = Some(cut);
+        let _ = app.collab_update(Event::Finding(0, 2));
+        assert!(!app.section_on);
+        let full = app.anim.unwrap().1.distance;
+        let _ = app.collab_update(Event::Isolate(true));
+        assert!(app.anim.unwrap().1.distance < full);
+        let _ = app.collab_update(Event::Isolate(false));
+        assert_eq!(app.anim.unwrap().1.distance, full);
+        app.collab.clash_cut = Some(cut);
+        app.section.as_mut().unwrap().max.x += 1.;
+        app.section_on = true;
+        let _ = app.collab_update(Event::Finding(0, 1));
+        assert!(app.section_on);
+    }
+
+    #[test]
+    fn file_errors_keep_geometry_checks_but_never_give_a_quality_score() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "house.ifc".into(), report: Err("Invalid entity #22".into()),
+        }]));
+        let report = app.collab.checked[0].report.as_ref().unwrap();
+        assert_eq!(report.status, ValidationStatus::NotCheckable);
+        assert_eq!(report.specifications[0].reasons, ["Invalid entity #22"]);
+        assert!(report.specifications.iter().any(|s| s.identifier.as_deref() == Some("GEO-LOOSE")));
+        assert!(quality_score(report.specifications.iter()).is_none());
+    }
+
+    #[test]
+    fn cancelling_a_pdf_drops_the_job_and_restores_the_view() {
+        let mut app = project();
+        let original = app.camera;
+        let _ = app.collab_update(Event::ExportTo(Report::Pdf, Some("cancelled.pdf".into())));
+        assert!(app.collab.report_job.is_some());
+        app.camera.distance *= 2.0;
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.report_job.is_none() && !app.collab.running);
+        assert_eq!(app.camera.distance, original.distance);
+    }
+
+    #[test]
+    fn failed_files_are_reported_instead_of_skipped() {
+        let mut app = project();
+        let _ = app.collab_update(Event::ModelChecks(false));
+        let rules = app.collab.rules().unwrap().clone();
+        let mut files = vec![Checked { model: 0, name: "broken.ifc".into(), report: Err("unexpected record".into()) }];
+        app.prepare_check_results(&mut files, &rules);
+        app.collab.checked = files;
+        for kind in [Report::Csv, Report::Json, Report::Html] {
+            let text = app.collab_text_report(kind, Language::Dutch);
+            assert!(text.contains("broken.ifc") && text.contains("unexpected record"));
+        }
+    }
+
+    #[test]
+    fn results_belong_to_the_checked_models_and_rules() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.checked.is_empty());
+        assert!(!app.collab.show_check_settings && !app.collab.checking);
+        let _ = app.collab_update(Event::ShowCheckSettings(true));
+        assert!(!app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Ils(true));
+        assert!(app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.running && app.collab.checked.is_empty());
+    }
+}
