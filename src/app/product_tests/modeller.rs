@@ -3293,6 +3293,7 @@ pub mod openings {
     #[test]
     fn a_roof_falls_to_the_drains_clicked_and_keeps_them_when_its_outline_changes() {
         use suite_app::app::kinds::modeller::falls::FallMessage;
+        use bim_core::{PlanarDef, PlanarForm};
         let mut app = a_wall();
         app.modeller.in_modeller = true;
         let form = |x: f64| PlanarForm::Slab { outline: vec![DVec2::new(x, 2.0), DVec2::new(9.0, 2.0), DVec2::new(9.0, 8.0), DVec2::new(x, 8.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: None };
