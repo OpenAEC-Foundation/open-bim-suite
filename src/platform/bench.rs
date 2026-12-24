@@ -828,9 +828,9 @@ mod tests {
         for (k, (low, high)) in [([0.0, 0.0, 0.0], [13.0, 0.3, 20.0]), ([17.0, 0.0, 0.0], [30.0, 0.3, 20.0]), ([13.0, 0.0, 0.0], [17.0, 0.3, 8.0]), ([13.0, 0.0, 12.0], [17.0, 0.3, 20.0])].into_iter().enumerate() {
             block(low, high, k as u64 + 1);
         }
-        for k in 0..6000u64 {
-            let (x, y, z) = ((k % 30) as f32, 3.0 + (k / 600) as f32 * 2.0, (k / 30 % 20) as f32);
-            block([x + 0.2, y, z + 0.2], [x + 0.8, y + 0.6, z + 0.8], k + 10);
+        for k in 0..24_000u64 {
+            let (x, y, z) = ((k % 30) as f32, 3.0 + (k / 600) as f32 * 0.5, (k / 30 % 20) as f32);
+            block([x + 0.2, y, z + 0.2], [x + 0.8, y + 0.3, z + 0.8], k + 10);
         }
         Arc::new(Model::new("building".into(), "Test", vec![layer]))
     }

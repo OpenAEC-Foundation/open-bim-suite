@@ -1059,7 +1059,7 @@ impl ScenePipeline {
         }
         // by where they lie, as the chunks of the model
         let drawn = &primitive.patterns;
-        let cell = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).max_element() / chunks::CELLS).max(1e-3);
+        let cell = primitive.model.as_ref().map_or(1.0, |m| (Vec3::from(m.bounds.max) - Vec3::from(m.bounds.min)).max_element() / chunks::cells(m.triangle_count())).max(1e-3);
         let mut order: Vec<u32> = Vec::with_capacity(drawn.lines.len());
         self.pattern_parts.clear();
         for &(layer, first, count) in &drawn.runs {
