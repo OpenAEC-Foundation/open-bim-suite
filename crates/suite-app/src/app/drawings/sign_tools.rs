@@ -151,12 +151,14 @@ impl App {
         let called = sign["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
         let name = called.map_or_else(|| word.to_string(), |text| format!("{word} {text}"));
         let Some(path) = self.document.add_detail(&view, &name, crop, DETAIL_SCALE) else { return };
+        self.detail_made(&view, &path);
         let mut tied = sign.clone();
         if called.is_none() {
             tied["text"] = self.document.view_name(&path).unwrap_or_default().into();
         }
         tied["view"] = path.into();
         self.document.set_sign(&view, k, tied);
+        self.tag_plans();
     }
 
     /// Makes and opens a view that shows nothing of the model, called `name`, at full size; with

@@ -142,9 +142,10 @@ pub fn frame(shape: &Shape) -> Option<Frame> {
             let volume = profile.area() * length;
             let (a, b) = (l.start.truncate(), l.end.truncate());
             if (b - a).length() < 1e-6 {
-                // a column: seen along the project's y, as wide as its profile
+                // a column: seen square to its own side, however it is turned, as wide as its profile
                 let reach = width.max(0.2) / 2.0;
-                let (side, _, _) = side(a - DVec2::X * reach, a + DVec2::X * reach, depth / 2.0, 0.0, 0.0);
+                let own = bim_core::element::linear_axes(l).ok()?.0.x.truncate();
+                let (side, _, _) = side(a - own * reach, a + own * reach, depth / 2.0, 0.0, 0.0);
                 let (low, high) = (l.start.z.min(l.end.z), l.start.z.max(l.end.z));
                 return Some(Frame { side, lo: DVec2::new(reach - width / 2.0, low), hi: DVec2::new(reach + width / 2.0, high), across: Vec::new(), up: Vec::new(), sizes: [width, length, depth], volume });
             }

@@ -304,6 +304,35 @@ fn a_laying_plan_too_wide_for_its_table_beside_it_gets_the_table_on_the_next_she
 }
 
 #[test]
+fn a_detail_out_of_a_structural_section_is_dimensioned_over_what_it_cuts() {
+    use crate::app::marks::MarkPick;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let member = |a: DVec3, b: DVec3, w: f64, h: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: w, height: h }, roll: 0.0, role: Default::default() });
+    // a beam through the section, one that runs along it to the right, and one far away
+    app.add_element("Beam", level.clone(), member(DVec3::new(2.0, -3.0, 1.0), DVec3::new(2.0, 3.0, 1.0), 0.3, 0.5)).unwrap();
+    app.add_element("Edge", level.clone(), member(DVec3::new(2.15, 0.0, 1.15), DVec3::new(6.0, 0.0, 1.15), 0.4, 0.2)).unwrap();
+    app.add_element("Far", level.clone(), member(DVec3::new(30.0, -3.0, 1.0), DVec3::new(30.0, 3.0, 1.0), 0.3, 0.5)).unwrap();
+    app.new_section([-1.0, -0.1], [32.0, -0.1], "Section");
+    let path = app.document.sections()[0].path.clone();
+    let _ = app.update(Message::ViewKind(KIND.into()));
+    assert!(app.document.add_sign(&path, serde_json::json!({"kind": "callout", "from": [2.4, 0.5], "to": [4.0, 1.5], "text": "1"})).is_some());
+    app.keep_model_history();
+    let _ = app.update(Message::PickMark(Some(MarkPick::Sign(0))));
+    let _ = app.update(Message::MakeDetail);
+    let detail = app.document.sections().last().unwrap().clone();
+    assert!(detail.path != path && detail.scale == 10.0 && detail.depth < 0.5, "{detail:?}");
+    assert_eq!(app.document.view_drawing(&detail.path), Some("structural-detail"));
+    let said: Vec<_> = app.document.view_tags(&detail.path).iter().map(|n| n.text.clone()).collect();
+    assert!(said.iter().any(|t| t == "300×500"), "{said:?}");
+    let _ = app.update(Message::StandardDimensions(detail.path.as_str().into()));
+    let made: Vec<Vec<i64>> = app.document.section(&detail.path).unwrap().dimensions.iter()
+        .map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect()).collect();
+    assert_eq!(made, [vec![300], vec![500], vec![200]], "the beam's width, its height, and the height of what runs on to the right");
+}
+
+#[test]
 fn a_section_made_a_structural_one_looks_shallow_and_names_what_it_cuts() {
     let mut app = modelling();
     app.modeller.in_modeller = true;

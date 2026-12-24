@@ -1385,12 +1385,26 @@ impl App {
     /// below and depth on the left, a section or elevation its overall width below and height on
     /// the left. Where grids (a plan) or grids and levels (a section) divide a side, a chain
     /// between them goes on first and the overall dimension 1 m further out. The heights stand clear
-    /// of the figures at the level lines. A dimension the view has already is not made twice.
-    /// Gives how many were added.
+    /// of the figures at the level lines. A cropped view is dimensioned over what it shows, and a
+    /// detail over what is cut in it (see [`Self::detail_dimensions`]). A dimension the view has
+    /// already is not made twice. A pile plan also says where its piles stand. Gives how many were
+    /// added.
     pub fn standard_dimensions(&mut self, view: &str) -> usize {
         self.cut_view(view);
+        if let Some(rows) = self.detail_dimensions(view) {
+            return self.add_dimension_rows(view, rows);
+        }
         let Some((lo, hi)) = self.cuts.get(view).and_then(|c| c.extent) else { return 0 };
-        let (lo, hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
+        let (mut lo, mut hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
+        let crop = self.document.view_marks(view).and_then(|(_, crop)| crop);
+        if let Some((from, to)) = crop {
+            for i in 0..2 {
+                (lo[i], hi[i]) = (lo[i].max(from[i]), hi[i].min(to[i]));
+            }
+            if lo[0] >= hi[0] || lo[1] >= hi[1] {
+                return 0;
+            }
+        }
         let grids = self.model.as_ref().map_or(&[][..], |m| &m.project.grids[..]);
         // where grids (and levels) divide the drawing along u and along v
         let (along_u, along_v): (Vec<f64>, Vec<f64>) = if self.document.plan(view).is_some() {
@@ -1426,8 +1440,9 @@ impl App {
             levels.map(|d| (f64::from(d.line.a[0]) - s.from[0]) * along[0] + (f64::from(d.line.a[1]) - s.from[1]) * along[1] - FIGURES * s.scale).fold(lo[0], f64::min)
         });
         // the divisions within a side (with its ends); none when they are only its ends
+        let past = if crop.is_some() { 0.0 } else { 0.5 };
         let chain = |mut at: Vec<f64>, from: f64, to: f64| -> Vec<f64> {
-            at.retain(|v| (from - 0.5..=to + 0.5).contains(v));
+            at.retain(|v| (from - past..=to + past).contains(v));
             at.extend([from, to]);
             at.sort_by(f64::total_cmp);
             at.dedup_by(|a, b| (*a - *b).abs() < 0.001);
@@ -1449,8 +1464,83 @@ impl App {
         // the distances between grid lines that fan out or run about one centre
         if self.document.plan(view).is_some() {
             rows.extend(crate::app::common::grids::fanned_dimensions(grids));
+            rows.extend(self.pile_rows(view, grids));
         }
         self.add_dimension_rows(view, rows)
+    }
+
+    /// Where the piles of pile plan `view` stand between `grids`; nothing for another plan.
+    fn pile_rows(&self, view: &str, grids: &[crate::model::GridLine]) -> Vec<GridRow> {
+        let Some(plan) = self.document.plan(view).filter(|_| self.view_kind(view).is_some_and(|kind| kind.key == "pile-plan")) else { return Vec::new() };
+        let shown = |p: &glam::DVec2| plan.crop.is_none_or(|(lo, hi)| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y));
+        let model = &self.modeller.model;
+        let piles: Vec<glam::DVec2> = model.iter().filter(|e| e.is_pile() && e.level.as_deref().is_none_or(|l| l == plan.level))
+            .filter_map(|e| match e.shape_in_project(&model.grid) {
+                bim_core::Shape::Linear(l) => Some(l.start.truncate()),
+                _ => None,
+            }).filter(shown).collect();
+        crate::app::drawings::pile_dimensions::pile_dimensions(&piles, grids, plan.scale)
+    }
+
+    /// The dimensions of a detail, a section cropped so far that no two grid lines and no two
+    /// levels stand in it: below the sides of the elements cut whole in it and the grid line; on
+    /// the left the undersides and tops of those and of the ones that run on to the left, with
+    /// the level; on the right those of the ones that run on to the right. None for another view.
+    fn detail_dimensions(&self, view: &str) -> Option<Vec<GridRow>> {
+        // what is smaller than this has no dimension of its own; sides nearer than that are one
+        const SMALL: f64 = 0.04;
+        const SAME: f64 = 0.005;
+        // how far the figures at a level line reach (metres of paper)
+        const FIGURES: f64 = 0.004;
+        let s = self.document.section(view).filter(|s| s.is_upright())?;
+        let (lo, hi) = s.crop?;
+        let (model, cut) = (self.model.as_ref()?, self.cuts.get(view)?);
+        let (along, _) = s.axes();
+        let mut us: Vec<f64> = model.project.grids.iter().flat_map(|g| crate::app::common::grids::grid_crossings(s, along, g)).filter(|u| (lo[0]..=hi[0]).contains(u)).collect();
+        let mut vs: Vec<f64> = self.document.levels().iter().map(|l| l.elevation).filter(|v| (lo[1]..=hi[1]).contains(v)).collect();
+        if us.len() > 1 || vs.len() > 1 {
+            return None;
+        }
+        // how far each element cut reaches
+        let mut reach: std::collections::BTreeMap<u64, ([f64; 2], [f64; 2])> = Default::default();
+        for fill in &cut.fills {
+            let Some(id) = fill.element else { continue };
+            // a connection is what holds the elements, none of them
+            let own = self.modeller.model.get(bim_core::ElementId(model.element_key(id).source));
+            if own.is_some_and(|e| matches!(e.shape, bim_core::Shape::Connection(_))) {
+                continue;
+            }
+            for q in fill.loops.iter().flatten() {
+                let (from, to) = reach.entry(id).or_insert(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]));
+                for i in 0..2 {
+                    (from[i], to[i]) = (from[i].min(f64::from(q[i])), to[i].max(f64::from(q[i])));
+                }
+            }
+        }
+        reach.retain(|_, (from, to)| (0..2).all(|i| from[i] < hi[i] && to[i] > lo[i]));
+        let whole = |from: &[f64; 2], to: &[f64; 2], i: usize| from[i] > lo[i] && to[i] < hi[i] && to[i] - from[i] > SMALL;
+        let mut right = Vec::new();
+        for (from, to) in reach.values() {
+            if whole(from, to, 0) {
+                us.extend([from[0], to[0]]);
+            }
+            if whole(from, to, 1) {
+                let on = if from[0] > lo[0] && to[0] >= hi[0] { &mut right } else { &mut vs };
+                on.extend([from[1], to[1]]);
+            }
+        }
+        let chain = |mut at: Vec<f64>| {
+            at.sort_by(f64::total_cmp);
+            at.dedup_by(|a, b| (*a - *b).abs() < SAME);
+            at
+        };
+        let side = lo[0] - FIGURES * s.scale;
+        let rows = [
+            chain(us).iter().rev().map(|&u| [u, lo[1]]).collect::<Vec<_>>(),
+            chain(vs).iter().map(|&v| [side, v]).collect(),
+            chain(right).iter().rev().map(|&v| [hi[0], v]).collect(),
+        ];
+        Some(rows.into_iter().filter(|r| r.len() > 1).map(|r| (r, crate::document::DIMENSION_OFFSET)).collect())
     }
 
     /// Gives floor plan or section `view` the distances between its grid lines (and in a section

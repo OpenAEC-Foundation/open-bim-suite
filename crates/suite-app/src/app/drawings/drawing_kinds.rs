@@ -21,6 +21,8 @@ use bim_library::drawing::{DrawingKind, View};
 
 /// How far a section made a structural one looks (metres).
 const FRAME: f64 = 1.5;
+/// How far a structural detail looks (metres): what is cut, and the bars and edges just behind.
+const NEAR: f64 = 0.25;
 
 impl App {
     /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
@@ -109,7 +111,8 @@ impl App {
         self.document.set_view_drawing(&path, Some(key.to_string()));
         self.view_made(&path);
         // a structural section shows the frame it runs through, not the whole building behind it
-        if key == "structural-section" && self.document.section(&path).is_some_and(|s| s.depth > FRAME) && self.document.set_view_depth(&path, FRAME) {
+        let depth = match key { "structural-section" => FRAME, "structural-detail" => NEAR, _ => f64::INFINITY };
+        if self.document.section(&path).is_some_and(|s| s.depth > depth) && self.document.set_view_depth(&path, depth) {
             self.view_changed(&path);
         }
         self.tag_plans();
@@ -117,6 +120,17 @@ impl App {
         if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
             self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };
         }
+    }
+
+    /// A detail was made out of view `of`: out of a structural section it is a structural detail,
+    /// at the scale those have and looking no further than they do.
+    pub(crate) fn detail_made(&mut self, of: &str, path: &str) {
+        if self.document.view_drawing(of) != Some("structural-section") || !self.view_kinds(path).iter().any(|kind| kind.key == "structural-detail") {
+            return;
+        }
+        self.document.set_view_drawing(path, Some("structural-detail".into()));
+        self.view_made(path);
+        self.document.set_view_depth(path, NEAR);
     }
 
     /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).

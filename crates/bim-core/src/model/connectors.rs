@@ -732,6 +732,24 @@ mod tests {
     }
 
     #[test]
+    fn a_hammerhead_along_a_side_a_little_askew_opens_the_core_beside_it() {
+        let sides = entry("precast.hammer.sides").unwrap().joint;
+        let (mut m, ids) = model_of(&sides);
+        let (joint, _) = m.connect_with(&ids, &sides, "Sides").unwrap();
+        let mut floor = m.get(ids[0]).unwrap().clone();
+        let Shape::System(s) = &mut floor.shape else { panic!() };
+        // 180 out of true over the six metres of the slabs
+        s.outline = [(0.0, 0.0), (3.6, 0.0), (3.6, 6.0), (0.18, 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+        let cores: Vec<f64> = crate::system::planks(s).iter().flat_map(|p| p.cores.clone()).collect();
+        m.edit_connected(vec![floor], &[]).unwrap();
+        let fills: Vec<_> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.bounds()).filter(|(lo, _)| lo.x < 1.0).collect();
+        assert_eq!(fills.len(), 2, "{fills:?}");
+        for (_, hi) in &fills {
+            assert!(cores.iter().any(|c| (c + 0.055 - hi.x).abs() < 0.012), "{hi}: {cores:?}");
+        }
+    }
+
+    #[test]
     fn a_strip_is_cast_on_a_support_between_all_that_lies_on_it() {
         let volume = |m: &Model, id: ElementId| m.evaluate(id).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.volume()).sum::<f64>();
         let bars = |m: &Model, id: ElementId| m.evaluate(id).unwrap().iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).count();

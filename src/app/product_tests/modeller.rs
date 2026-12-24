@@ -10455,6 +10455,14 @@ pub mod select_t1 {
         assert!(!app.selecting());
         let _ = app.update(Message::SelectTool);
         assert!(app.selecting());
+        // the tools that draw on a view as well
+        let _ = app.update(Message::DrawTool(Some(crate::app::marks::DrawKind::Line)));
+        assert!(!app.selecting());
+        let _ = app.update(Message::SelectTool);
+        assert!(app.selecting() && app.draw_tool.is_none());
+        let _ = app.update(Message::DrawTool(Some(crate::app::marks::DrawKind::Line)));
+        app.modeller.in_modeller = true;
+        assert!(app.right_click_ends_command() && app.draw_tool.is_none());
     }
 
     #[test]

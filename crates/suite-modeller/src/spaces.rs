@@ -525,7 +525,10 @@ pub impl App {
             Vec::new()
         };
         // a structural section says its floors, columns and beams
-        let structural = |s: &crate::document::SectionView| s.is_upright() && s.drawing.as_deref() == Some(super::structure::section_tags::KIND) && standard.kind(super::structure::section_tags::KIND).is_some();
+        let structural = |s: &crate::document::SectionView| {
+            use super::structure::section_tags::{DETAIL, KIND};
+            s.is_upright() && s.drawing.as_deref().is_some_and(|kind| [KIND, DETAIL].contains(&kind) && standard.kind(kind).is_some())
+        };
         // the heights of the levels it shows, at the left of their lines: their names stand right
         let heights = (zero, self.document.level_basis());
         let levels_at: std::collections::HashMap<String, Vec<([f64; 2], String)>> = self.document.sections().iter().filter(|s| structural(s)).map(|s| {
@@ -536,7 +539,7 @@ pub impl App {
             if structural(s) {
                 let mut tags = super::structure::section_tags::section_tags(model, s, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
                     s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
-                }));
+                }), |id| library.system_name(id, lang));
                 let paper = s.scale * NOTE_HEIGHT;
                 tags.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
                     at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None,

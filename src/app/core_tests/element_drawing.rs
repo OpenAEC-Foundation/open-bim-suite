@@ -347,6 +347,32 @@ pub mod tests {
     }
 
     #[test]
+    fn a_turned_column_is_drawn_square_to_its_own_sides() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let column = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(4.0, 4.0, 0.0), end: DVec3::new(4.0, 4.0, 3.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.23 }, roll: 0.9 });
+        let mut e = Element::in_project(&bim_core::TileGrid::default(), "Column", None, column);
+        e.reinforcement = Some(Default::default());
+        let id = app.modeller.model.add(e).unwrap();
+        app.show_modelled();
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let [elevation, section] = app.document.sections() else { panic!() };
+        let (elevation, section) = (elevation.path.clone(), section.path.clone());
+        app.cut_view(&section);
+        let points: Vec<[f32; 2]> = app.cuts.get(&section).expect("cut").fills.iter().flat_map(|f| &f.loops).flatten().copied().collect();
+        let span = |points: &[[f32; 2]], k: usize| points.iter().map(|p| p[k]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        let size = |points: &[[f32; 2]], k: usize| span(points, k).1 - span(points, k).0;
+        assert!((size(&points, 0) - 0.5).abs() < 1e-3 && (size(&points, 1) - 0.23).abs() < 1e-3, "{points:?}");
+        // its sizes stand along the sides of what is cut
+        let sizes = &app.document.section(&section).unwrap().dimensions;
+        assert!(sizes.iter().any(|d| (d.length() - 0.5).abs() < 1e-6 && (d.from[1] as f32 - span(&points, 1).0).abs() < 1e-3), "{sizes:?}");
+        // the elevation has its bars within its width, less the cover on both sides
+        let bars: Vec<[f32; 2]> = bars_in(&app, &elevation).into_iter().flatten().collect();
+        assert!(size(&bars, 0) > 0.42 && size(&bars, 0) < 0.45, "{:?}", span(&bars, 0));
+    }
+
+    #[test]
     fn the_sections_of_a_turned_panel_stand_straight() {
         let mut app = App::default();
         app.new_model("Level 0");
