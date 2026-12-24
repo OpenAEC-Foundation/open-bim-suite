@@ -7,7 +7,7 @@ use super::{Msg, Studio};
 use crate::remote::choice::{Agents, Choice, WhenClosed};
 use iced::widget::{column, row};
 use iced::{Element, Task};
-use openaec_ui::design::theme::Look;
+use openaec_ui::design::Look;
 use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
 use std::path::{Path, PathBuf};
 

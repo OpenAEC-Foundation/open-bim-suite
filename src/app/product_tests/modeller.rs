@@ -10530,7 +10530,7 @@ pub mod services_more2 {
     fn a_connection_is_given_to_every_meeting_alike_in_one_step() {
         use bim_core::join::FinPlate;
         let mut app = modelling();
-        let member = |a: DVec3, b: DVec3, size: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: size, height: size }, roll: 0.0, role: bim_core::LinearRole::Member });
+        let member = |a: DVec3, b: DVec3, size: f64| Shape::Linear(bim_core::LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Rectangle { width: size, height: size }, roll: 0.0, role: bim_core::LinearRole::Member });
         // a girder with three equal beams on its side, a heavier one, and one at a slant
         let girder = app.add_element("Beam", None, member(DVec3::ZERO, DVec3::new(20.0, 0.0, 0.0), 0.4)).unwrap();
         let mut on = |x: f64, to: f64, size: f64| {
@@ -10557,7 +10557,7 @@ pub mod services_more2 {
     fn two_runs_beside_each_other_are_joined_by_one_fitting() {
         use bim_core::join::{Offset, Transition};
         let mut app = modelling();
-        let pipe = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
+        let pipe = |a: DVec3, b: DVec3| Shape::Linear(bim_core::LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
         let a = app.add_element("Pipe", None, pipe(DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0))).unwrap();
         let b = app.add_element("Pipe", None, pipe(DVec3::new(3.4, 0.5, 0.0), DVec3::new(6.0, 0.5, 0.0))).unwrap();
         let _ = app.update(Message::Escape);
