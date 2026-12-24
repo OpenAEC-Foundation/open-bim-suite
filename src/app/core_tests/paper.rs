@@ -1098,6 +1098,23 @@ pub mod tests {
     }
 
     #[test]
+    fn grid_lines_are_kept_with_the_cuts_of_a_sheet() {
+        let (app, _, _) = sheet_with_two();
+        let under = |zoom: f64, grids: &[&str]| {
+            let mut drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            drawing.zoom = zoom;
+            drawing.placed[0].datums = grids.iter().enumerate().map(|(k, name)| crate::drawing2d::Datum2 {
+                name: (*name).into(), a: [k as f64, 0.0], b: [k as f64, 5.0], level: None, via: Vec::new(), bare: [false, true],
+            }).collect();
+            drawing.under_for_tests()
+        };
+        let (none, one, two) = (under(1.0, &[]), under(1.0, &["A"]), under(1.0, &["A", "B"]));
+        assert!(one.1 > none.1 && two.1 > one.1, "a line in dashes and a bubble each: {none:?} {one:?} {two:?}");
+        assert!(none.0 != one.0 && one.0 != two.0, "drawn again when they change");
+        assert_eq!(under(1.4, &["A"]).0, one.0, "not when the sheet is zoomed");
+    }
+
+    #[test]
     fn a_picked_view_is_drawn_again_in_the_layer_under_the_sheet() {
         let (mut app, _, _) = sheet_with_two();
         let key = |app: &App| app.paper_drawing(app.theme.palette(), Language::English).unwrap().under_key_for_tests();

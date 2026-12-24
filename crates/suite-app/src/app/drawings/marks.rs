@@ -3799,31 +3799,67 @@ pub(crate) fn draw_datum(frame: &mut Frame, line: &[Point], name: &str, level: b
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
     }
-    let (a, b) = (line[0], line[line.len() - 1]);
+    draw_datum_lines(frame, line, name, level, bare, px_per_mm, grid, ink, paper, mark);
+    draw_datum_name(frame, line, name, level, bare, px_per_mm, grid, ink, paper, mark);
+}
+
+/// The colour a grid line or level is drawn in, and how wide (pixels).
+fn datum_ink(px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, mark: GridMark) -> (Color, f32) {
+    let weight = pen_px(grid.width, px_per_mm);
+    // picked ones are drawn heavier, as in the 3D view
+    if mark.picked {
+        (crate::annotations::PICKED, weight * 1.8)
+    } else if mark.locked {
+        (crate::annotations::LOCKED, weight * 1.3)
+    } else {
+        (grid.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2])), weight)
+    }
+}
+
+/// Where the bubbles of a grid line stand that has them, and how large they are.
+fn datum_bubbles(line: &[Point], name: &str, bare: [bool; 2], px_per_mm: f32) -> (Vec<Point>, f32) {
+    let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
+    let radius = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
+    let centres = bubble_places(line, radius).into_iter().flatten().zip(bare).filter(|(_, bare)| !bare).map(|(centre, _)| centre).collect();
+    (centres, radius)
+}
+
+/// The line of a grid line or level ([`draw_datum`]) and its bubbles, without its name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_datum_lines(pen: &mut dyn crate::pen::Pen, line: &[Point], name: &str, level: bool, bare: [bool; 2], px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+    let length: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
+        return;
+    }
     // its dashes fitted, so it reaches its bubbles
     let dash: Vec<f32> = crate::drawing2d::fitted_dashes(grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
-    let weight = pen_px(grid.width, px_per_mm);
-    let ink = if mark.picked {
-        crate::annotations::PICKED
-    } else if mark.locked {
-        crate::annotations::LOCKED
-    } else {
-        grid.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2]))
-    };
-    // picked ones are drawn heavier, as in the 3D view
-    let weight = if mark.picked { weight * 1.8 } else if mark.locked { weight * 1.3 } else { weight };
+    let (ink, weight) = datum_ink(px_per_mm, grid, ink, mark);
+    let stroke = crate::pen::Line { width: weight, color: ink, round: false, dashes: &[] };
     // stroke by stroke: a pattern walked along the line leaves its last dash out at one zoom and
     // not at the next, and the line then stops short of its bubble
-    let strokes = Path::new(|path| {
-        for (from, to) in dash_runs(length, &dash) {
-            for (k, p) in stretch(line, from, to).into_iter().enumerate() {
-                if k == 0 { path.move_to(p) } else { path.line_to(p) }
-            }
-        }
+    let runs = dash_runs(length, &dash);
+    let mut strokes = runs.into_iter().flat_map(|(from, to)| {
+        let points = stretch(line, from, to);
+        (1..points.len()).map(move |k| (points[k - 1], points[k])).collect::<Vec<_>>()
     });
-    frame.stroke(&strokes, Stroke::default().with_color(ink).with_width(weight));
+    pen.lines(&mut strokes, stroke);
+    if !level {
+        let (centres, radius) = datum_bubbles(line, name, bare, px_per_mm);
+        pen.dots(&mut centres.iter().copied(), radius, paper);
+        pen.rings(&mut centres.into_iter(), radius, ink, weight);
+    }
+}
+
+/// The name of a grid line or level ([`draw_datum`]), and the padlock of a locked one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_datum_name(frame: &mut Frame, line: &[Point], name: &str, level: bool, bare: [bool; 2], px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+    if line.len() < 2 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
+        return;
+    }
+    let (a, b) = (line[0], line[line.len() - 1]);
+    let (ink, _) = datum_ink(px_per_mm, grid, ink, mark);
     let label = |frame: &mut Frame, position: Point, align: alignment::Horizontal| {
-        crate::typeface::fill_text(frame, canvas::Text {
+        crate::typeface::fill_text_near(frame, canvas::Text {
             content: name.to_string(),
             position,
             align_x: align.into(),
@@ -3840,13 +3876,8 @@ pub(crate) fn draw_datum(frame: &mut Frame, line: &[Point], name: &str, level: b
         label(frame, Point::new(end.x + 1.5 * px_per_mm, end.y), alignment::Horizontal::Left);
         return;
     }
-    let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
-    let bubble = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
-    let Some(centres) = bubble_places(line, bubble) else { return };
-    for (centre, _) in centres.into_iter().zip(bare).filter(|(_, bare)| !bare) {
-        let circle = Path::circle(centre, bubble);
-        frame.fill(&circle, paper);
-        frame.stroke(&circle, Stroke::default().with_color(ink).with_width(weight));
+    let (centres, bubble) = datum_bubbles(line, name, bare, px_per_mm);
+    for centre in centres {
         label(frame, centre, alignment::Horizontal::Center);
         if mark.locked {
             // a padlock at the bubble's outer shoulder, as small as the bubble is

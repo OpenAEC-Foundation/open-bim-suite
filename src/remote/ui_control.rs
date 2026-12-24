@@ -19,14 +19,46 @@ pub(crate) fn renderer() -> iced::Renderer {
     iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(openaec_ui::fonts::BODY, iced::Pixels(12.0)))
 }
 
+thread_local! {
+    static KEPT: std::cell::RefCell<Option<iced::Renderer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The renderer that lays out the window for a remote command, kept for the next one: a new one
+/// reads every font of the computer again before it can measure an icon.
+pub(crate) struct Kept(Option<iced::Renderer>);
+
+pub(crate) fn kept_renderer() -> Kept {
+    Kept(Some(KEPT.take().unwrap_or_else(renderer)))
+}
+
+impl std::ops::Deref for Kept {
+    type Target = iced::Renderer;
+    fn deref(&self) -> &iced::Renderer {
+        self.0.as_ref().expect("there until it is dropped")
+    }
+}
+
+impl std::ops::DerefMut for Kept {
+    fn deref_mut(&mut self) -> &mut iced::Renderer {
+        self.0.as_mut().expect("there until it is dropped")
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = KEPT.try_with(|kept| kept.replace(self.0.take()));
+    }
+}
+
 /// The controls of a view laid out at `size`, in reading order.
 pub fn controls<M>(mut element: Element<'_, M>, size: Size) -> Vec<Found> {
     let mut tree = Tree::new(&element);
-    let renderer = renderer();
+    let kept = kept_renderer();
+    let renderer: &iced::Renderer = &kept;
     let limits = layout::Limits::new(Size::ZERO, size);
-    let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let node = element.as_widget_mut().layout(&mut tree, renderer, &limits);
     let mut collect = Collect::default();
-    element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
+    element.as_widget_mut().operate(&mut tree, Layout::new(&node), renderer, &mut collect);
     // Keep controls without visible text addressable, including the small
     // toggles in repeated rows and pick lists with no selected value.
     let mut previous: Option<(Role, Rectangle)> = None;

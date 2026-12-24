@@ -276,18 +276,26 @@ impl PaperDrawing {
     /// What the layer under the sheet is drawn for.
     #[doc(hidden)]
     pub fn under_key_for_tests(self) -> u64 {
-        use crate::kept_canvas::Drawing;
-        super::paper::PaperUnder(std::rc::Rc::new(self)).key(Size::new(800.0, 600.0))
+        self.under_for_tests().0
+    }
+
+    /// The same, and how many triangles that layer is.
+    #[doc(hidden)]
+    pub fn under_for_tests(self) -> (u64, usize) {
+        Self::layer_for_tests(super::paper::PaperUnder(std::rc::Rc::new(self)))
+    }
+
+    fn layer_for_tests(layer: impl crate::kept_canvas::Drawing) -> (u64, usize) {
+        let size = Size::new(800.0, 600.0);
+        let mut pen = crate::pen::Triangles::within(Rectangle::new(Point::new(-800.0, -600.0), Size::new(2400.0, 1800.0)));
+        layer.draw(&mut pen, size);
+        (layer.key(size), pen.count())
     }
 
     /// What the layer of turned texts is drawn for, and how many triangles they are.
     #[doc(hidden)]
     pub fn letters_for_tests(self) -> (u64, usize) {
-        use crate::kept_canvas::Drawing;
-        let (letters, size) = (super::paper::PaperLetters(std::rc::Rc::new(self)), Size::new(800.0, 600.0));
-        let mut pen = crate::pen::Triangles::within(Rectangle::new(Point::new(-800.0, -600.0), Size::new(2400.0, 1800.0)));
-        letters.draw(&mut pen, size);
-        (letters.key(size), pen.count())
+        Self::layer_for_tests(super::paper::PaperLetters(std::rc::Rc::new(self)))
     }
 
     /// The message that moves all that is picked at once.

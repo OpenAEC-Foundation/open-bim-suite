@@ -1693,7 +1693,7 @@ impl crate::kept_canvas::Drawing for PaperUnder {
         let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
         for (i, view) in d.sheet.views.iter().enumerate() {
             let placed = d.placed.get(i);
-            let _ = write!(rest, "{}{:?}{:?}{:?}", d.is_picked(SheetPick::View(i)), view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules)));
+            let _ = write!(rest, "{}{:?}{:?}{:?}", d.is_picked(SheetPick::View(i)), view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules, &p.datums)));
         }
         crate::kept_canvas::key(&[], &rest)
     }
@@ -1771,6 +1771,11 @@ impl PaperDrawing {
         self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none() && v.images.is_empty())
     }
 
+    /// Where a grid line or level of view `i` runs on the canvas, a grid line up to its bubbles.
+    fn datum_line(&self, fit: &Fit, i: usize, d: &crate::drawing2d::Datum2) -> Vec<Point> {
+        d.extended(crate::annotations::GRID_EXTENSION as f64).into_iter().map(|q| fit.point(self.to_paper(i, q))).collect()
+    }
+
     /// See [`PaperUnder`].
     pub(crate) fn draw_under(&self, pen: &mut dyn Pen, fit: Fit) {
         let p = self.palette;
@@ -1827,6 +1832,13 @@ impl PaperDrawing {
                 lines(&inked.lines, Line::plain(color, inked.ink.wide(width, inked.cut)));
             }
             crate::app::hatch::draw_rounds(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), blue(placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2]))));
+        }
+        // the grid lines and levels, over what is cut
+        for (i, placed) in self.placed.iter().enumerate().take(self.sheet.views.len()) {
+            let ink = if self.is_picked(SheetPick::View(i)) { PICKED } else { ink };
+            for d in &placed.datums {
+                crate::app::marks::draw_datum_lines(pen, &self.datum_line(&fit, i, d), &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+            }
         }
     }
 }
@@ -2167,7 +2179,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 face.font()
             });
             let size = t.height * fit.scale / if t.family.is_some() {1.0} else {0.72};
-            crate::typeface::fill_text(&mut frame, canvas::Text {
+            crate::typeface::fill_text_near(&mut frame, canvas::Text {
                 content: t.text.clone(), position: fit.point(t.at), size: crate::kept_canvas::text_size(size as f32),
                 font, align_x: align.into(),
                 align_y: alignment::Vertical::Bottom, color: t.color.map_or(ink, |[r,g,b]| Color::from_rgb8(r,g,b)),
@@ -2225,8 +2237,9 @@ impl canvas::Program<Message> for PaperDrawing {
                 }
             }
             for d in &placed.datums {
-                let line: Vec<Point> = d.extended(crate::annotations::GRID_EXTENSION as f64).into_iter().map(|q| fit.point(self.to_paper(i, q))).collect();
-                crate::app::marks::draw_datum(&mut frame, &line, &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+                // (its line and bubbles are in the layer under this canvas: [`PaperUnder`])
+                let line = self.datum_line(&fit, i, d);
+                crate::app::marks::draw_datum_name(&mut frame, &line, &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
             for (k, note) in placed.notes.iter().enumerate() {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }

@@ -92,19 +92,19 @@ impl Studio {
         if args.get("file_path").is_some() {
             return Err("file_path requires a file button".into());
         }
-        let mut renderer = crate::ui_control::renderer();
+        let mut renderer = crate::ui_control::kept_renderer();
         let mut window = iced_test::runtime::UserInterface::build(
             self.view(),
             self.layout_size(),
             Default::default(),
-            &mut renderer,
+            &mut *renderer,
         );
         let mut query = Query {
             skip: found[..index].iter().filter(|f| f.menu.is_some()).count(),
             args,
             result: None,
         };
-        window.operate(&renderer, &mut query);
+        window.operate(&*renderer, &mut query);
         let (options, choice) = query
             .result
             .ok_or("menu not available; refresh ui_controls")??;
@@ -115,7 +115,7 @@ impl Studio {
             let _ = window.update(
                 &[iced::Event::Window(iced::window::Event::Focused)],
                 iced::mouse::Cursor::Unavailable,
-                &mut renderer,
+                &mut *renderer,
                 &mut iced_test::core::clipboard::Null,
                 &mut messages,
             );

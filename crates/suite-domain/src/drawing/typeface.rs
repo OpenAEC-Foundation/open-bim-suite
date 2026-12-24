@@ -306,6 +306,14 @@ pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
     }
 }
 
+/// [`fill_text`] for a `frame` that is not turned or scaled: nothing for a text of large letters
+/// far beside it ([`may_show`]).
+pub fn fill_text_near(frame: &mut Frame, text: canvas::Text) {
+    if may_show(frame, text.position, &text.content, text.size.0) {
+        fill_text(frame, text);
+    }
+}
+
 /// Whether a text at `at` may show in a `frame` that is not turned or scaled: always for one in
 /// ordinary letters, and for a larger one unless it lies far beside the frame. Zoomed in far most
 /// texts do, and each would be filled as shapes for nothing.
