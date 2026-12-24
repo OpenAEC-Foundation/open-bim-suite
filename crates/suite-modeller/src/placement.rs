@@ -294,6 +294,28 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
     }
 }
 
+/// Whether what is placed as `role` can be of object type `t`: one of that kind of thing, and an
+/// object without a kind of anything but what has a tool of its own.
+pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::ObjectType) -> bool {
+    use bim_core::PointRole as R;
+    use bim_library::object::ObjectGroup as G;
+    let of = match role {
+        R::Object => return !matches!(t.group, G::Door | G::Window | G::Stair),
+        R::CastIn => return false,
+        R::Radiator => Some(G::HeatEmitter),
+        R::Boiler => Some(G::HeatSource),
+        R::AirHandlingUnit => Some(G::VentilationUnit),
+        R::AirTerminal => Some(G::AirTerminal),
+        R::Sanitary => Some(G::Sanitary),
+        R::Valve => Some(G::WaterFitting),
+        R::Outlet => Some(G::Outlet),
+        R::Light => Some(G::Luminaire),
+        // (no group of their own: by the class the type says)
+        R::Pump | R::Fan | R::Tank => None,
+    };
+    of == Some(t.group) || t.ifc().0 == role.class()
+}
+
 /// The name of a service in the interface language.
 pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
     use bim_core::Service as S;
@@ -514,6 +536,12 @@ pub impl App {
                         s.depth = size.height;
                     }
                 }
+                // an object is as large as its type and hangs where the type says
+                if let Some(t) = kind.as_deref().and_then(|id| self.library.object_type(id)).filter(|_| matches!(tool, ModelTool::Point | ModelTool::Appliance)) {
+                    [s.width, s.depth] = [t.size[0], t.size[1]];
+                    s.height = Some(t.size[2]);
+                    s.offset = t.base;
+                }
                 s.kind = kind;
                 // a type of one layer: the thickness shown is its own, and typed over it another
                 if let Some((_, thickness)) = one_layer_of(&self.library, tool, &s) {
@@ -580,6 +608,10 @@ pub impl App {
                 if let Some(typed_in) = with_typed(tool, &s, field, &typed) {
                     s = typed_in;
                     if matches!(field, PlaceField::Width | PlaceField::Depth) && s.kind.as_deref().and_then(|id| self.library.service_type(id)).is_some_and(|series| !series.sizes.iter().any(|v| (v.width-s.width).abs() < 1e-6 && (tool.linear_kind().is_some_and(|k| k.is_round(s.round)) || (v.height-s.depth).abs() < 1e-6))) {
+                        s.kind = None;
+                    }
+                    // an object of another size is not of the type
+                    if matches!(field, PlaceField::Width | PlaceField::Depth | PlaceField::Height) && s.kind.as_deref().and_then(|id| self.library.object_type(id)).is_some_and(|t| t.size != [s.width, s.depth, s.height.unwrap_or(t.size[2])]) {
                         s.kind = None;
                     }
                 }
@@ -909,6 +941,8 @@ pub impl App {
             let members = tool.linear_kind().is_some_and(bim_core::LinearKind::is_member);
             let fixed = field == PlaceField::Width && s.kind.is_some() && (matches!(tool, ModelTool::Wall | ModelTool::Slab) || members) && one_layer.is_none();
             let fixed = fixed || (field == PlaceField::Depth && s.kind.is_some() && members);
+            // the size of an object is its type's
+            let fixed = fixed || (s.kind.is_some() && matches!(tool, ModelTool::Point | ModelTool::Appliance) && matches!(field, PlaceField::Width | PlaceField::Depth | PlaceField::Height));
             // a stair's steps not typed are counted from its height: the field is empty and says so
             let counted = tool == ModelTool::Stair && field == PlaceField::Sill && s.sill < 2.0;
             let value = match &typing {
@@ -1078,7 +1112,11 @@ pub impl App {
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
+            ModelTool::Point | ModelTool::Appliance => {
+                let role = if tool == ModelTool::Appliance { self.modeller.placement.of(tool).appliance } else { bim_core::PointRole::Object };
+                choices.extend(self.library.object_types.iter().filter(|t| takes_object(role, t)).map(|t| Choice { id: Some(t.id.clone()), name: t.name(lang).to_string() }));
+            }
+            ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
     }

@@ -2537,6 +2537,18 @@ mod tests {
         assert!(!network.contains(&apart) && !network.contains(&hot));
         assert_eq!(m.network(feed), network);
         assert_eq!(m.network(apart), vec![apart]);
+        // a cable to a light from above and one to an outlet from the wall behind it, which is of
+        // the outlet's own service
+        let light = add(&mut m, Shape::Point(PointDef { at: DVec3::new(0.0, 20.0, 2.5), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::Light }));
+        let of_data = Shape::Point(PointDef { at: DVec3::new(0.0, 25.0, 0.3), rotation: 0.0, size: DVec3::new(0.08, 0.04, 0.08), opening: None, mirrored: false, role: PointRole::Outlet });
+        let outlet = served(&mut m, of_data, Service::Data);
+        let tray = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.02, height: 0.02 }, roll: 0.0, role: crate::LinearRole::CableTray });
+        let above = served(&mut m, tray(DVec3::new(0.0, 20.0, 3.0), DVec3::new(0.0, 20.0, 2.6)), Service::Power);
+        let behind = DVec3::new(0.0, 25.02, 0.34);
+        served(&mut m, tray(DVec3::new(0.0, 26.0, 0.34), behind), Service::Power);
+        assert_eq!(m.connectors(outlet)[0].1, None, "a power cable does not end on a data outlet");
+        let data = served(&mut m, tray(DVec3::new(1.0, 25.02, 0.34), behind), Service::Data);
+        assert_eq!((m.connectors(light)[0].1, m.connectors(outlet)[0].1), (Some(above), Some(data)));
         // turned a quarter, its connectors turn with it
         let turned = PointDef { at: DVec3::ZERO, rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
         let c = turned.connectors();

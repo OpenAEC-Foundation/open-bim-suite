@@ -158,6 +158,7 @@ pub impl App {
             let what = match c.service {
                 Some(service) => crate::placement::service_label(service, l),
                 None if bim_core::LinearKind::of_service(c.role) == Some(bim_core::LinearKind::Duct) => l.text("Kanaal", "Duct"),
+                None if bim_core::LinearKind::of_service(c.role) == Some(bim_core::LinearKind::CableTray) => l.text("Kabel", "Cable"),
                 None => l.text("Leiding", "Pipe"),
             };
             let state = match run.and_then(|id| model.get(id)) {

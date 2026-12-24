@@ -806,6 +806,8 @@ pub impl App {
             let shape = Shape::Point(PointDef { at, rotation, size, opening: None, mirrored: false, role });
             let mut element = Element::in_project(&next.grid, p["name"].as_str().unwrap_or(label), level.clone(), shape);
             element.service = self.tool_service(ModelTool::Appliance);
+            // of the type picked, where it is the size of that type
+            element.object_type = settings.kind.clone().filter(|id| self.library.object_type(id).is_some_and(|t| crate::placement::takes_object(role, t) && DVec3::from_array(t.size).abs_diff_eq(size, 1e-6)));
             ids.push(next.add(element).map_err(|r| format!("Point {}: {}", i+1, r.reason()))?.0);
         }
         self.modeller.model = next;

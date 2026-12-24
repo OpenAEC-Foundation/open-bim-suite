@@ -2078,14 +2078,18 @@ impl PointRole {
     /// Its connectors in the box of its element: where (across the width and the depth from
     /// −0.5 to 0.5, up the height from 0 to 1), the way out, and what connects.
     fn connections(self) -> &'static [([f64; 3], [f64; 3], LinearRole, Option<Service>)] {
-        use LinearRole::{Duct, Pipe};
+        use LinearRole::{CableTray, Duct, Pipe};
         const LEFT: [f64; 3] = [-1.0, 0.0, 0.0];
         const RIGHT: [f64; 3] = [1.0, 0.0, 0.0];
         const BACK: [f64; 3] = [0.0, 1.0, 0.0];
         const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
         const UP: [f64; 3] = [0.0, 0.0, 1.0];
         match self {
-            PointRole::Object | PointRole::Outlet | PointRole::Light | PointRole::CastIn => &[],
+            PointRole::Object | PointRole::CastIn => &[],
+            // a cable comes to an outlet from the wall behind it (power or data: as the outlet
+            // is of), to a light from above
+            PointRole::Outlet => &[([0.0, 0.5, 0.5], BACK, CableTray, None)],
+            PointRole::Light => &[([0.0, 0.0, 1.0], UP, CableTray, Some(Service::Power))],
             PointRole::Radiator => &[([-0.5, 0.0, 0.1], LEFT, Pipe, Some(Service::HeatingSupply)), ([0.5, 0.0, 0.1], RIGHT, Pipe, Some(Service::HeatingReturn))],
             PointRole::Boiler => &[
                 ([-0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingSupply)),

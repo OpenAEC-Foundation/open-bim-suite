@@ -1840,10 +1840,11 @@ impl Settings {
         Settings { round, width, depth, kind: None, ..self }
     }
 
-    /// These settings for appliance `role`: its usual size and height above the level.
+    /// These settings for appliance `role`: its usual size and height above the level, of no
+    /// type (the type was one of the kind before).
     pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
         let (size, above) = role.usual();
-        Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
+        Settings { kind: None, width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
     }
 
     /// These settings for cast-in item `kind`: its usual size, and a height above the level for

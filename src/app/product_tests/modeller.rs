@@ -9364,6 +9364,32 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        use bim_core::PointRole;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        // only the lights are offered for a light
+        let (types, picked) = app.tool_types(Language::English).unwrap();
+        assert_eq!((types, picked), (vec![(None, "Generic".to_string()), (Some("object.luminaire".to_string()), "luminaire".to_string())], None));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let e = app.modeller.model.iter().last().unwrap().clone();
+        let Shape::Point(p) = &e.shape else { panic!("a point") };
+        assert_eq!((e.object_type.as_deref(), p.size, p.at.z, e.class()), (Some("object.luminaire"), DVec3::new(0.6, 0.6, 0.08), 2.52, "IfcLightFixture"));
+        assert_eq!(app.modeller.model.connectors(e.id).len(), 1, "a cable comes to it");
+        // another size is no longer of the type, and another kind of thing neither
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "1.2".into()));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        app.place_message(PlaceMessage::Appliance(PointRole::Outlet));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        click(&mut app, 5.0, 3.0);
+        assert_eq!(app.modeller.model.iter().last().unwrap().object_type, None);
+    }
+
+    #[test]
     fn a_column_snaps_to_where_a_grid_line_crosses_the_inside_of_a_wall() {
         let mut app = modelling();
         // a wall along x, 0.3 thick: its sides at y = -0.15 and 0.15; a grid line across it at x = 4
