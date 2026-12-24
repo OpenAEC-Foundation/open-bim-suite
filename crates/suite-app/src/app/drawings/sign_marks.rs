@@ -82,6 +82,7 @@ fn sign_name(kind: Option<&str>, leads: bool, l: Language) -> &'static str {
         Some("dots") => l.text("Staven in doorsnede", "Bars cut across"),
         Some("area") => l.text("Gevuld vlak", "Filled area"),
         Some("cloud") => l.text("Wijzigingswolk", "Revision cloud"),
+        Some("repeat") => l.text("Herhaaldetail", "Repeating detail"),
         Some("angle") => l.text("Hoekmaat", "Angular dimension"),
         Some("radius") => l.text("Straal of diameter", "Radius or diameter"),
         Some("arc-length") => l.text("Booglengte", "Arc length"),
@@ -180,6 +181,8 @@ impl App {
                 (Field::Layers(0), _) => l.text("Lagen horizontaal", "Layers horizontal"),
                 (Field::Layers(_), _) => l.text("Lagen verticaal", "Layers vertical"),
                 (Field::Step, _) => l.text("Afstand (mm)", "Spacing (mm)"),
+                (Field::Motif, _) => l.text("Detail", "Detail"),
+                (Field::Depth, _) => l.text("Diepte (mm)", "Depth (mm)"),
                 (Field::Head, _) => l.text("Pijlpunt (mm)", "Arrow point (mm)"),
                 (Field::HeadWidth, _) => l.text("Breedte punt (mm)", "Point width (mm)"),
                 (Field::NameRight, _) => l.text("Naam opzij (mm)", "Name aside (mm)"),
@@ -190,6 +193,7 @@ impl App {
                 (Field::Switch(Switch::Hollow), _) => l.text("Open", "Hollow"),
                 (Field::Switch(Switch::Diagonal), _) => l.text("Diagonaal van het veld", "Diagonal of the field"),
                 (Field::Switch(Switch::Diameter), _) => l.text("Diameter", "Diameter"),
+                (Field::Switch(Switch::OtherSide), _) => l.text("Andere kant", "Other side"),
                 (Field::Switch(Switch::Flipped), _) => l.text("Andere kijkrichting", "Flip direction"),
             };
             let now = edit::typed(sign, f);
@@ -205,6 +209,17 @@ impl App {
                     let mut all = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
                     all.extend(sections.chain(plans).filter(|(path, _)| path.as_str() != view).map(|(path, name)| Choice { key: path.clone(), label: name.clone() }));
                     let chosen = all.iter().find(|c| c.key == now).or(all.first()).cloned();
+                    let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
+                    rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
+                }
+                Field::Motif => {
+                    let all: Vec<Choice> = crate::signs::repeat::MOTIFS.iter().map(|(key, ..)| Choice { key: key.to_string(), label: match *key {
+                        "insulation" => l.text("Isolatie", "Insulation"),
+                        "batten" => l.text("Regels", "Battens"),
+                        "ground" => l.text("Maaiveld", "Ground"),
+                        _ => l.text("Metselwerk", "Brickwork"),
+                    }.to_string() }).collect();
+                    let chosen = all.iter().find(|c| c.key == now).cloned();
                     let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
                     rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
                 }

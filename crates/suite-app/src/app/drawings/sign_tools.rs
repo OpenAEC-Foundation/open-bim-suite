@@ -36,6 +36,7 @@ pub(crate) fn label(sign: SignKind, l: Language) -> &'static str {
         SignKind::ArcLength => l.text("Booglengte", "Arc length"),
         SignKind::Coordinate => l.text("Coördinaat", "Coordinate"),
         SignKind::Slope => l.text("Helling", "Slope"),
+        SignKind::Repeat => l.text("Herhaaldetail", "Repeating detail"),
     }
 }
 
@@ -57,6 +58,7 @@ pub(crate) fn command(sign: SignKind) -> &'static str {
         SignKind::ArcLength => "sign.arc-length",
         SignKind::Coordinate => "sign.coordinate",
         SignKind::Slope => "sign.slope",
+        SignKind::Repeat => "sign.repeat",
     }
 }
 
@@ -78,6 +80,7 @@ pub(crate) fn icon(sign: SignKind) -> &'static str {
         SignKind::ArcLength => "draw.arc",
         SignKind::Coordinate => "draw.coordinate",
         SignKind::Slope => "sign.slope",
+        SignKind::Repeat => "sign.repeat",
     }
 }
 
@@ -100,6 +103,7 @@ pub(crate) fn hint(sign: SignKind, l: Language) -> &'static str {
         SignKind::Radius => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
         SignKind::ArcLength => l.text("Klik het begin, een punt op de boog, het eind en waar de maat staat.", "Click the start, a point on the arc, the end and where the dimension stands."),
         SignKind::Coordinate => l.text("Klik het punt en waar de tekst staat.", "Click the point and where its text stands."),
+        SignKind::Repeat => l.text("Klik de punten; het detail ligt links van de lijn. Enter of een klik op het laatste punt beëindigt haar.", "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it."),
         SignKind::Slope => l.text("Klik het hoge en het lage punt. In een doorsnede volgt de helling vanzelf; typ haar in een plattegrond.", "Click the high and the low point. In a section the slope follows by itself; type it on a plan."),
     }
 }

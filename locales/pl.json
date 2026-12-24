@@ -3713,6 +3713,11 @@
     "that element is of another sort": "ten element jest innego rodzaju",
     "Divide equally (EQ)": "Podziel równo (EQ)",
     "Locked: the dimension stays": "Zablokowany: wymiar zostaje",
-    "The elements cannot follow this dimension.": "Elementy nie mogą podążyć za tym wymiarem."
+    "The elements cannot follow this dimension.": "Elementy nie mogą podążyć za tym wymiarem.",
+    "Repeating detail": "Detal powtarzany",
+    "Battens": "Łaty",
+    "Brickwork": "Mur z cegły",
+    "Insulation": "Izolacja",
+    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Kliknij punkty; detal leży po lewej stronie linii. Enter lub kliknięcie ostatniego punktu ją kończy."
   }
 }

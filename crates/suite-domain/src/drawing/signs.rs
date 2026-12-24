@@ -21,6 +21,7 @@ const FAMILY: &str = "Segoe UI";
 pub mod edit;
 pub mod legend;
 mod measures;
+pub mod repeat;
 pub mod place;
 
 const SMALL: f64 = 2.65;
@@ -643,6 +644,7 @@ fn sign_of(d: &mut Draw, s: &Value) {
         Some("dots") => dots(d, s),
         Some("area") => hatched(d, s),
         Some("cloud") => measures::cloud(d, s),
+        Some("repeat") => repeat::repeat(d, s),
         Some("angle") => measures::angle(d, s),
         Some("radius") => measures::radius(d, s),
         Some("arc-length") => measures::arc_length(d, s),

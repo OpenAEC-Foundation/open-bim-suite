@@ -2281,7 +2281,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area)));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area | SignKind::Repeat | SignKind::Cloud)));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {

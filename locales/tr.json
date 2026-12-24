@@ -3713,6 +3713,11 @@
     "that element is of another sort": "bu eleman başka bir çeşit",
     "Divide equally (EQ)": "Eşit böl (EQ)",
     "Locked: the dimension stays": "Kilitli: ölçü kalır",
-    "The elements cannot follow this dimension.": "Elemanlar bu ölçüyü izleyemiyor."
+    "The elements cannot follow this dimension.": "Elemanlar bu ölçüyü izleyemiyor.",
+    "Repeating detail": "Tekrarlanan detay",
+    "Battens": "Çıtalar",
+    "Brickwork": "Tuğla duvar",
+    "Insulation": "Yalıtım",
+    "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.": "Noktaları tıklayın; detay çizginin solunda durur. Enter veya son noktaya tıklama çizgiyi bitirir."
   }
 }

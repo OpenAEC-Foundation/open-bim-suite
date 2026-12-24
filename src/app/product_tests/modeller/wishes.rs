@@ -1011,7 +1011,7 @@ fn every_sign_is_placed_with_its_tool_in_one_step() {
     use openaec_ui::iced::{keyboard, Event};
     let (mut app, plan, _) = drawn_plan();
     let before = app.document.view_signs(&plan).to_vec();
-    let kinds = ["leader", "net", "slab", "section", "callout", "level", "dots", "line", "line", "area", "cloud", "angle", "radius", "arc-length", "coordinate", "slope"];
+    let kinds = ["leader", "net", "slab", "section", "callout", "level", "dots", "line", "line", "area", "cloud", "angle", "radius", "arc-length", "coordinate", "slope", "repeat"];
     for (tool, kind) in SignKind::ALL.into_iter().zip(kinds) {
         let mut state = MarksState::default();
         let _ = app.update(Message::DrawTool(Some(DrawKind::Sign(tool))));

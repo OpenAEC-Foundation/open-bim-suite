@@ -1,0 +1,5 @@
+0	Battens
+1	Brickwork
+2	Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it.
+3	Insulation
+4	Repeating detail

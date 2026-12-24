@@ -34,10 +34,12 @@ pub enum SignKind {
     Coordinate,
     /// An arrow down a slope.
     Slope,
+    /// A detail that repeats along a line: brickwork, insulation, battens, the ground.
+    Repeat,
 }
 
 impl SignKind {
-    pub const ALL: [SignKind; 16] = [SignKind::Leader, SignKind::Net, SignKind::Slab, SignKind::Section, SignKind::Callout, SignKind::Level, SignKind::Bars, SignKind::Pen, SignKind::Joint, SignKind::Area, SignKind::Cloud, SignKind::Angle, SignKind::Radius, SignKind::ArcLength, SignKind::Coordinate, SignKind::Slope];
+    pub const ALL: [SignKind; 17] = [SignKind::Leader, SignKind::Net, SignKind::Slab, SignKind::Section, SignKind::Callout, SignKind::Level, SignKind::Bars, SignKind::Pen, SignKind::Joint, SignKind::Area, SignKind::Cloud, SignKind::Angle, SignKind::Radius, SignKind::ArcLength, SignKind::Coordinate, SignKind::Slope, SignKind::Repeat];
 
     /// The sign its tool starts with.
     pub fn template(self) -> Value {
@@ -58,6 +60,7 @@ impl SignKind {
             SignKind::ArcLength => json!({"kind": "arc-length", "size": 2.5}),
             SignKind::Coordinate => json!({"kind": "coordinate", "size": 2.5}),
             SignKind::Slope => json!({"kind": "slope", "size": 2.5}),
+            SignKind::Repeat => json!({"kind": "repeat", "motif": "brick"}),
         }
     }
 }
@@ -68,7 +71,7 @@ pub fn clicks(sign: &Value) -> Option<usize> {
         Some("net") if sign["diagonal"] == true => Some(3),
         Some("section" | "callout") => Some(2),
         Some("dots") if number(&sign["step"], 0.0) > 0.0 => Some(2),
-        Some("dots" | "line" | "area" | "leader" | "cloud") => None,
+        Some("dots" | "line" | "area" | "leader" | "cloud" | "repeat") => None,
         Some("angle" | "arc-length") => Some(4),
         Some("radius" | "coordinate" | "slope") => Some(2),
         _ => Some(1),
@@ -79,7 +82,7 @@ pub fn clicks(sign: &Value) -> Option<usize> {
 pub fn least(sign: &Value) -> usize {
     match sign["kind"].as_str() {
         Some("area" | "cloud") => 3,
-        Some("line" | "callout" | "section") => 2,
+        Some("line" | "callout" | "section" | "repeat") => 2,
         Some("net" | "angle" | "arc-length" | "radius" | "coordinate" | "slope") => clicks(sign).unwrap_or(1),
         _ => 1,
     }
@@ -149,7 +152,7 @@ pub fn placed(sign: &Value, points: &[[f64; 2]], mm: f64, looks: Option<[f64; 2]
             };
             out["points"] = json!(all);
         }
-        "line" | "area" | "cloud" | "angle" | "arc-length" | "radius" | "coordinate" | "slope" => out["points"] = json!(points),
+        "line" | "area" | "cloud" | "repeat" | "angle" | "arc-length" | "radius" | "coordinate" | "slope" => out["points"] = json!(points),
         _ => out["at"] = json!(last),
     }
     Some(out)

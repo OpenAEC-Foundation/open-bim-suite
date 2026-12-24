@@ -65,6 +65,7 @@ const OWN: &[(&str, &str)] = &[
     ("sign.cloud", include_str!("../../../../assets/icons/sign-cloud.svg")),
     ("sign.radius", include_str!("../../../../assets/icons/sign-radius.svg")),
     ("sign.slope", include_str!("../../../../assets/icons/sign-slope.svg")),
+    ("sign.repeat", include_str!("../../../../assets/icons/sign-repeat.svg")),
     ("system.timber-frame", include_str!("../../../../assets/icons/system-timber-frame.svg")),
     ("system.mass-timber", include_str!("../../../../assets/icons/system-mass-timber.svg")),
     ("system.steel-frame", include_str!("../../../../assets/icons/system-steel-frame.svg")),

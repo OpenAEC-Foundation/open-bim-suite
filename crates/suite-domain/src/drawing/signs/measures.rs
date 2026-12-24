@@ -107,7 +107,7 @@ pub(super) fn radius(d: &mut Draw, s: &Value) {
     for arm in [DVec2::X, DVec2::Y] {
         d.line(c - arm * 1.2 * mm, c + arm * 1.2 * mm, 0.13, look.ink);
     }
-    let says = look.said.map_or_else(|| if whole { format!("Ø{}", short(r * 2000.0, 0)) } else { format!("R {}", short(r * 1000.0, 0)) }, str::to_string);
+    let says = look.said.map_or_else(|| if whole { format!("⌀{}", short(r * 2000.0, 0)) } else { format!("R {}", short(r * 1000.0, 0)) }, str::to_string);
     // (that of a diameter stands beside the cross in the middle)
     d.over(if whole { c.lerp(p, 0.5) } else { from.midpoint(p) }, p - c, &says, &look);
 }
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn a_circle_is_measured_by_its_radius_its_diameter_and_along_it() {
         assert_eq!(says(json!({"kind": "radius", "points": [[0.0, 0.0], [1.2, 0.0]]})), ["R 1200"]);
-        assert_eq!(says(json!({"kind": "radius", "diameter": true, "points": [[0.0, 0.0], [1.2, 0.0]]})), ["Ø2400"]);
+        assert_eq!(says(json!({"kind": "radius", "diameter": true, "points": [[0.0, 0.0], [1.2, 0.0]]})), ["⌀2400"]);
         let half = PI * 1000.0;
         for through in [[0.0, 1.0], [0.0, -1.0]] {
             assert_eq!(says(json!({"kind": "arc-length", "points": [[1.0, 0.0], through, [-1.0, 0.0], [0.0, 1.5]]})), [format!("{half:.0}")]);
