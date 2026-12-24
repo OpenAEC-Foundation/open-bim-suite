@@ -365,9 +365,12 @@ pub mod connections {
         let Shape::Connection(c) = app.defined().expect("the join is selected").shape.clone() else { panic!("a join") };
         let shows = |app: &App, name: &str| crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.join_type_picker(app.theme.palette(), Language::English, &c)).find(name).is_ok();
         assert!(shows(&app, "↺ End plate 15 mm, 2 × 2 M20"));
-        let timber = app.library.connection_type("timber.mitre").unwrap().name(bim_library::Lang::En);
+        // (a mitre is one of both: a type of timber no type of steel is named as)
+        let named = |family| app.library.connection_types.iter().filter(move |t| t.family == family && t.between == bim_library::connection::Between::Members).map(|t| t.name(bim_library::Lang::En));
+        let steel: Vec<String> = named(bim_library::connection::Family::Steel).collect();
+        let timber = named(bim_library::connection::Family::Timber).find(|name| !steel.contains(name)).expect("a type of timber alone");
         assert!(!shows(&app, &timber));
-        app.connection_view.find = "timber".into();
+        app.connection_view.find = timber.clone();
         assert!(shows(&app, &timber));
         app.connection_view.find.clear();
         // and it is one step

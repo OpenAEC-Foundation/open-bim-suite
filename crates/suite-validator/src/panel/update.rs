@@ -6,7 +6,6 @@ use super::*;
 /// only the issues given are taken in with them. Without `replace` nothing that is there is written
 /// to.
 pub fn write_issues(issues: &Issues, three: bool, path: &std::path::Path, beside: bool, replace: bool) -> Result<(), String> {
-    use std::io::Write as _;
     let said = |e: std::io::Error| format!("{}: {e}", path.display());
     let bytes = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
         let there = if path.is_file() { Some(std::fs::read_to_string(path).map_err(said)?) } else { None };

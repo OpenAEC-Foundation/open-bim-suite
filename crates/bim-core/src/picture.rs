@@ -118,7 +118,9 @@ pub fn connection(kind: &ConnectionKind, line: LineJoin, of: Material, size: usi
                 let half = match kind {
                     _ if line.finish.is_some() => 0.55,
                     ConnectionKind::Mitre | ConnectionKind::Butt | ConnectionKind::ButtToProfile => 0.5,
-                    ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Cap(_) | ConnectionKind::Cut => 0.5,
+                    ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Cut => 0.5,
+                    // (one run, and what closes it is thin)
+                    ConnectionKind::Cap(_) => 0.3,
                     _ => 0.35 + depth / 2.0,
                 };
                 let frame = DVec2::splat(half);
