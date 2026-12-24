@@ -1,6 +1,8 @@
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod button;
+#[cfg(not(target_arch = "wasm32"))]
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod menus;
@@ -20,6 +22,9 @@ impl Studio {
     pub fn ui_command(&mut self, call: crate::remote::RemoteCall) -> Task<Msg> {
         use crate::ui_control as ui;
         use serde_json::json;
+        if call.cmd == "ui_button" {
+            return self.button_command(call);
+        }
         // the clicks are laid out at the window's size: asked for first when it is not known
         if !self.sized {
             self.sized = true;
@@ -211,6 +216,8 @@ impl Studio {
                         let answered = !messages.is_empty();
                         if dry {
                             Ok(json!({ "control": what, "messages": said, "answered": answered, "dry_run": true }))
+                        } else if let Err(why) = self.may_save(&messages, &args) {
+                            Err(why)
                         } else {
                             let tasks: Vec<Task<Msg>> = messages.into_iter().map(|m| self.update(m)).collect();
                             call.answer(Ok(json!({ "control": what, "messages": said, "answered": answered })));

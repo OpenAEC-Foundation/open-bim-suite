@@ -81,7 +81,7 @@ pub enum Names {
 }
 
 /// The names the Blueprint gives to what every app can do, and the command behind each.
-const COMMAND_NAMES: [(&str, &str); 12] = [
+const COMMAND_NAMES: [(&str, &str); 13] = [
     ("file.new", "new_project"),
     ("file.open", "open_file"),
     ("file.save", "save_file"),
@@ -89,6 +89,7 @@ const COMMAND_NAMES: [(&str, &str); 12] = [
     ("document.preview", "preview"),
     ("app.screenshot", "screenshot"),
     ("app.show", "show"),
+    ("app.button", "ui_button"),
     ("app.folders", "folders"),
     ("edit.undo", "undo"),
     ("edit.redo", "redo"),
@@ -242,7 +243,7 @@ pub fn is_command(id: &str) -> bool {
 
 /// Other words people use for a command, which are in neither its name nor its explanation. Only a
 /// search reads them.
-const KEYWORDS: [(&str, &str); 55] = [
+const KEYWORDS: [(&str, &str); 56] = [
     ("model.level", "storey floor height elevation"),
     ("model.grid", "axis axes bay stramien"),
     ("model.add", "create draw build wall slab column beam roof door window stair pile footing duct pipe"),
@@ -260,6 +261,7 @@ const KEYWORDS: [(&str, &str); 55] = [
     ("app.screenshot", "picture image render photo"),
     ("app.show", "film video movie record"),
     ("app.folders", "directory permission allowed"),
+    ("app.button", "ribbon menu shortcut toolbar action press"),
     ("edit.undo", "revert back mistake"),
     ("edit.redo", "again repeat"),
     ("view.fit", "zoom frame centre extents"),
@@ -814,6 +816,14 @@ pub fn tools() -> Vec<Value> {
                 "nth": { "type": "integer", "description": "Which of the controls that match (from 0)" },
                 "index": { "type": "integer", "description": "The control's index from ui_controls, instead of a name" },
                 "dry_run": { "type": "boolean", "description": "Only tell what the click would send; do not act on it" }
+            }), &[], false),
+        tool("ui_button", "Press a button of the ribbon, a menu or a shortcut by its fixed name (view.wireframe, grid.lock), whatever page of the ribbon is open. Without id: the names of all buttons, or with search those that fit, with their label, shortcut, and whether they are enabled and on. One that asks for a file takes file_path.",
+            json!({
+                "id": { "type": "string", "description": "The name of the button to press" },
+                "search": { "type": "string", "description": "Instead of id: words to find buttons by" },
+                "max": { "type": "integer", "description": "At most this many found (default 20)" },
+                "file_path": { "type": "string", "description": "The file for a button that asks for one" },
+                "overwrite": { "type": "boolean", "description": "Replace an existing output file (default false)" }
             }), &[], false),
         tool("ui_type", "Click a text field of the window and type into it, as a person types: its old text goes first unless replace is false.",
             json!({

@@ -927,6 +927,8 @@ pub impl App {
                     let stem = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                     path.set_file_name(format!("{stem}-viewer.{default_ext}"));
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                choice::may_save(a, &path)?;
                 confine(&path.to_string_lossy())?
             }
         };

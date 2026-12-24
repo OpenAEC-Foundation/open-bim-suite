@@ -44,9 +44,9 @@ pub struct Topic {
     pub comments: Vec<Comment>,
     pub viewpoints: Vec<Viewpoint>,
     /// The files of its folder as they were read; none once it is changed.
-    original: Option<BTreeMap<String, Vec<u8>>>,
+    pub(crate) original: Option<BTreeMap<String, Vec<u8>>>,
     /// The files of its folder that are no markup, viewpoint or snapshot (attachments).
-    attachments: BTreeMap<String, Vec<u8>>,
+    pub(crate) attachments: BTreeMap<String, Vec<u8>>,
 }
 
 /// A remark on a topic.

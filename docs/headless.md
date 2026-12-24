@@ -92,6 +92,12 @@ The choice is read for every command. It is in `agents.json` in the settings fol
 the OpenAEC launcher is there, `launcher/agents.json` beside that folder goes first. `run` and
 `serve` are started by the user and not held to it.
 
+## The buttons
+
+Every button of the ribbon, every menu row and every shortcut has a fixed name, and `app.button`
+presses it: `{"id": "view.wireframe"}`. Without `id` it gives all names, with `search` those that fit.
+A button that asks for a file takes `file_path`; without a window it needs one.
+
 ## Without a graphics card
 
 Modelling, drawings and files need no graphics adapter. A picture (`document.preview`) does; on Linux

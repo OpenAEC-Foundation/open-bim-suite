@@ -1917,6 +1917,35 @@ fn every_defined_command_is_reachable() {
     assert!(unreachable.is_empty(), "commands on no ribbon group, shortcut or control: {unreachable:?}");
 }
 
+/// Every button, menu row and shortcut is run by its name too (`app.button`), as a click does.
+#[test]
+fn every_button_is_run_by_its_name() {
+    use serde_json::{json, Value};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let ask = |studio: &mut Studio, args: Value| {
+        let (call, answer) = crate::remote::RemoteCall::new("ui_button", args);
+        let _ = studio.update(Msg::App(Message::Remote(call)));
+        answer.try_recv().expect("an answer at once")
+    };
+    let names = ask(&mut studio, json!({})).unwrap();
+    assert_eq!(names["names"].as_array().unwrap().len(), studio.commands().len());
+    // the best first, and at most as many as asked for
+    let found = ask(&mut studio, json!({ "search": "view.wireframe", "max": 1 })).unwrap();
+    assert_eq!((found["buttons"][0]["id"].as_str(), found["buttons"][0]["on"].as_bool()), (Some("view.wireframe"), Some(false)));
+    let pressed = ask(&mut studio, json!({ "id": "view.wireframe" })).unwrap();
+    assert_eq!((pressed["pressed"]["on"].as_bool(), studio.app.mode), (Some(true), RenderMode::Wireframe));
+    // what the window would not do is refused with the reason
+    assert!(ask(&mut studio, json!({ "id": "view.nothing" })).unwrap_err().contains("no button"));
+    let grey = studio.commands().into_iter().find(|c| !c.enabled).unwrap();
+    assert!(ask(&mut studio, json!({ "id": grey.id })).unwrap_err().contains("cannot be used now"));
+    // without a window nobody can choose a file
+    studio.app.remote.enabled = false;
+    assert!(ask(&mut studio, json!({ "id": "file.open" })).unwrap_err().contains("file_path"));
+}
+
 /// The kinds of a clash rule are one pick list that fits the right pane, not a row of seven
 /// buttons that runs out of width.
 #[test]

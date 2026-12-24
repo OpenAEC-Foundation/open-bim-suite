@@ -74,7 +74,9 @@ struct Launcher {
 }
 
 /// The commands that only read the files they name; the others write there.
-const READERS: [&str; 7] = ["open_file", "validate_ifc", "underlays", "place_model", "ui_press", "collab_rules", "get_state"];
+const READERS: [&str; 8] = ["open_file", "validate_ifc", "underlays", "place_model", "ui_press", "ui_button", "collab_rules", "get_state"];
+/// With the commands that can save without naming a file: the folder that file has to be in.
+const ONLY_IN: &str = "_only_in";
 /// The parameters that name a file or a folder.
 const PATHS: [&str; 6] = ["path", "paths", "output", "folder", "save_to", "file_path"];
 
@@ -133,6 +135,7 @@ impl Choice {
             return Err(format!("The user does not let AI agents use this app. Only the user can change that, {place}."));
         }
         let Some(args) = args.as_object_mut() else { return Ok(()) };
+        let replaces = args.get("overwrite").is_some_and(|v| v == true);
         for key in PATHS {
             let saves = command == "collab_rules" && args.get("action").is_some_and(|a| a == "save");
             let writes = (saves || !READERS.contains(&command)) && !(command == "optimize_ifc" && key == "path");
@@ -143,9 +146,18 @@ impl Choice {
             };
             for value in named {
                 if let Some(path) = value.as_str().filter(|p| !p.trim().is_empty()) {
-                    *value = Value::String(self.agents.place(Path::new(path), writes)?);
+                    let mut placed = self.agents.place(Path::new(path), writes)?;
+                    // a button both opens and saves: a file it makes or replaces is written
+                    if command.starts_with("ui_") && (replaces || !Path::new(&placed).exists()) {
+                        placed = self.agents.place(Path::new(path), true)?;
+                    }
+                    *value = Value::String(placed);
                 }
             }
+        }
+        args.remove(ONLY_IN);
+        if (command == "save_file" || command.starts_with("ui_")) && !self.agents.write_folder.trim().is_empty() {
+            args.insert(ONLY_IN.to_string(), Value::String(self.agents.write_folder.trim().to_string()));
         }
         Ok(())
     }
@@ -166,6 +178,17 @@ impl Agents {
         }
         let what = if writes { "write in" } else { "open files from" };
         Err(format!("{} lies outside the folder an AI agent may {what} ({}). The user chooses it in the settings under Connect with AI.", path.display(), first.display()))
+    }
+}
+
+/// Refuses a save that names no file and would land outside the folder the user chose, as told
+/// with the command by [`Choice::admit`].
+pub fn may_save(args: &Value, path: &Path) -> Result<(), String> {
+    match args.get(ONLY_IN).and_then(Value::as_str) {
+        Some(folder) if !real(&plain(path)).starts_with(real(&plain(Path::new(folder)))) => {
+            Err(format!("{} lies outside the folder an AI agent may write in ({folder}); save under another path (file.save with path: a name alone lands in that folder)", path.display()))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -285,6 +308,15 @@ mod tests {
         ] {
             assert!(ask(command, args.clone()).unwrap_err().contains("outside"), "{command} {args}");
         }
+        // a save that names no file is told which folder it has to stay in, whatever it says itself
+        let told = ask("save_file", json!({ "_only_in": text(&read) })).unwrap();
+        assert!(may_save(&told, &read.join("a-viewer.ifcx")).unwrap_err().contains("outside"));
+        assert!(may_save(&told, &write.join("a.ifcx")).is_ok() && may_save(&json!({}), &read.join("a.ifcx")).is_ok());
+        // a button opens from the one folder and writes in the other
+        std::fs::write(read.join("a.ifc"), "").unwrap();
+        assert_eq!(ask("ui_button", json!({ "file_path": "a.ifc" })).unwrap()["file_path"], text(&read.join("a.ifc")));
+        assert_eq!(ask("ui_press", json!({ "file_path": "new.ifc" })).unwrap()["file_path"], text(&write.join("new.ifc")));
+        assert!(ask("ui_press", json!({ "file_path": text(&read.join("a.ifc")), "overwrite": true })).unwrap_err().contains("outside"));
         // with no folder chosen every one will do, as it is given
         let free = |mut args: Value| Choice::default().admit("save_file", &mut args).map(|_| args);
         assert_eq!(free(json!({ "path": "b.ifcx" })).unwrap()["path"], "b.ifcx");
