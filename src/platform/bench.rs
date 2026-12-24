@@ -729,6 +729,7 @@ mod tests {
     use crate::explode::ExplodeIndex;
     use crate::model::{Layer, Model};
     use crate::units::{unit_state, UNIT_HIDDEN};
+    use suite_domain::view3d::section::SectionBox;
 
     /// The colour in the middle of `model` rendered from above (64x64, solid), with `offsets`
     /// as the units texture.
@@ -800,30 +801,33 @@ mod tests {
         [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
     }
 
+    /// A box added to `layer` as an element.
+    fn block(layer: &mut Layer, low: [f32; 3], high: [f32; 3], id: u64) {
+        let first = layer.indices.len() as u32;
+        for side in 0..6 {
+            let (axis, up) = (side / 2, side % 2 == 1);
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let base = layer.vertex_count() as u32;
+            for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
+                let mut p = [0.0f32; 3];
+                p[axis] = if up { high[axis] } else { low[axis] };
+                p[u] = if a { high[u] } else { low[u] };
+                p[v] = if b { high[v] } else { low[v] };
+                layer.positions.extend(p);
+                let mut n = [0.0f32; 3];
+                n[axis] = if up { 1.0 } else { -1.0 };
+                layer.normals.extend(n);
+                layer.colors.get_or_insert_default().push([(40 + id * 37 % 200) as u8, (40 + id * 91 % 200) as u8, 90, 255]);
+            }
+            layer.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
+        }
+        layer.elements.push((id, first, layer.indices.len() as u32 - first));
+    }
+
     /// A facade with a window in it, and thousands of boxes in the building behind.
     fn building() -> Arc<Model> {
         let mut layer = Layer { name: "Building".into(), ..Layer::default() };
-        let mut block = |low: [f32; 3], high: [f32; 3], id: u64| {
-            let first = layer.indices.len() as u32;
-            for side in 0..6 {
-                let (axis, up) = (side / 2, side % 2 == 1);
-                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                let base = layer.vertex_count() as u32;
-                for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
-                    let mut p = [0.0f32; 3];
-                    p[axis] = if up { high[axis] } else { low[axis] };
-                    p[u] = if a { high[u] } else { low[u] };
-                    p[v] = if b { high[v] } else { low[v] };
-                    layer.positions.extend(p);
-                    let mut n = [0.0f32; 3];
-                    n[axis] = if up { 1.0 } else { -1.0 };
-                    layer.normals.extend(n);
-                    layer.colors.get_or_insert_default().push([(40 + id * 37 % 200) as u8, (40 + id * 91 % 200) as u8, 90, 255]);
-                }
-                layer.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
-            }
-            layer.elements.push((id, first, layer.indices.len() as u32 - first));
-        };
+        let mut block = |low: [f32; 3], high: [f32; 3], id: u64| block(&mut layer, low, high, id);
         // the facade round a window of 4 by 4 m
         for (k, (low, high)) in [([0.0, 0.0, 0.0], [13.0, 0.3, 20.0]), ([17.0, 0.0, 0.0], [30.0, 0.3, 20.0]), ([13.0, 0.0, 0.0], [17.0, 0.3, 8.0]), ([13.0, 0.0, 12.0], [17.0, 0.3, 20.0])].into_iter().enumerate() {
             block(low, high, k as u64 + 1);
@@ -835,10 +839,10 @@ mod tests {
         Arc::new(Model::new("building".into(), "Test", vec![layer]))
     }
 
-    #[test]
-    #[ignore = "needs a GPU"]
-    fn leaving_out_what_a_facade_hides_changes_no_pixel_and_what_a_window_shows_stays() {
-        let model = building();
+    /// Draws frames of `model`, one after another: the picture, and how many triangles were
+    /// drawn and left out as hidden.
+    #[allow(clippy::type_complexity)]
+    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<SectionBox>) -> (Vec<u8>, (u64, u64)) {
         let index = Arc::new(ExplodeIndex::new(&model));
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
@@ -857,16 +861,12 @@ mod tests {
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut pipeline = ScenePipeline::new(&device, format);
-        let mut camera = Camera::default();
-        camera.set_preset(ViewPreset::Front);
-        camera.fit(&model.bounds, w as f32 / h as f32);
         let p = ThemeKind::Light.palette();
-        let units = Arc::new(unit_state(&[], &[]));
         let looks: Arc<Vec<[f32; 4]>> = Arc::default();
-        let mut frame = |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool| {
+        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, section: Option<SectionBox>| {
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
-                visible: vec![true],
+                visible: vec![true; model.layers.len()],
                 camera,
                 settings: RenderSettings {
                     covered: false,
@@ -876,7 +876,7 @@ mod tests {
                     grid_minor: srgb4(p.grid_minor),
                     grid_major: srgb4(p.grid_major),
                     model_matrix: glam::Mat4::IDENTITY,
-                    section: None,
+                    section,
                     plane: None,
                     caps: false,
                     grids: false,
@@ -907,15 +907,27 @@ mod tests {
             queue.submit([encoder.finish()]);
             // (waits for the frame, so its answers are there for the next)
             (read_target(&device, &queue, &target, (w, h)).expect("read back"), pipeline.drawn_and_hidden())
-        };
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn leaving_out_what_a_facade_hides_changes_no_pixel_and_what_a_window_shows_stays() {
+        let model = building();
+        let index = ExplodeIndex::new(&model);
+        let mut frame = frames(model.clone());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
         let mut turned = camera;
         for step in 0..6 {
             turned.yaw = camera.yaw + step as f32 * 0.12;
-            let (whole, counts) = frame(turned, &units, false);
+            let (whole, counts) = frame(turned, &units, false, None);
             assert_eq!(counts.1, 0, "another view at rest: nothing is known of it yet");
-            let (mut less, mut left) = frame(turned, &units, false);
+            let (mut less, mut left) = frame(turned, &units, false, None);
             for _ in 0..2 {
-                (less, left) = frame(turned, &units, false);
+                (less, left) = frame(turned, &units, false, None);
             }
             assert!(left.1 * 3 > left.0, "a good part lies behind the facade: {left:?}");
             assert!(whole == less, "step {step}: the picture changed ({left:?})");
@@ -925,14 +937,46 @@ mod tests {
         for k in 0..4 {
             flags[index.unit(0, k * 24)] = UNIT_HIDDEN;
         }
-        let (_, open) = frame(turned, &Arc::new(unit_state(&[], &flags)), false);
+        let (_, open) = frame(turned, &Arc::new(unit_state(&[], &flags)), false, None);
         assert_eq!(open.1, 0);
         // and turning on leaves parts out while it moves
         for step in 0..6 {
             turned.yaw += step as f32 * 0.01;
-            frame(turned, &units, true);
+            frame(turned, &units, true, None);
         }
-        assert!(frame(turned, &units, true).1 .1 > 0);
+        assert!(frame(turned, &units, true, None).1 .1 > 0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn bars_left_out_in_closed_concrete_change_no_pixel_and_a_cut_shows_them() {
+        // a beam with bars in it and one that comes out, the bars known to be cast in or not
+        let beam = |inside: Vec<(u32, u32)>| {
+            let mut concrete = Layer { name: "Beams".into(), ..Layer::default() };
+            block(&mut concrete, [0.0; 3], [5.0, 0.4, 0.6], 1);
+            let mut bars = Layer { name: "Beams › Bars".into(), inside, ..Layer::default() };
+            for (low, high) in [([0.1, 0.1, 0.1], [4.9, 0.13, 0.13]), ([0.1, 0.25, 0.1], [4.9, 0.28, 0.13]), ([0.1, 0.1, 0.4], [5.6, 0.13, 0.43])] {
+                block(&mut bars, low, high, 1);
+            }
+            bars.elements = vec![(1, 0, 108)];
+            Arc::new(Model::new("beam".into(), "Test", vec![concrete, bars]))
+        };
+        let units = Arc::new(unit_state(&[], &[]));
+        let (known, unknown) = (beam(vec![(0, 72)]), beam(Vec::new()));
+        let mut camera = Camera::default();
+        camera.fit(&known.bounds, 800.0 / 600.0);
+        let (mut less, mut whole) = (frames(known), frames(unknown));
+        let (a, drawn) = less(camera, &units, false, None);
+        let (b, all) = whole(camera, &units, false, None);
+        assert!(a == b, "the picture is the same without the bars in the concrete");
+        assert_eq!((drawn.0, all.0), (24, 48));
+        // cut lengthwise: the bars show, as they did
+        let cut = Some(SectionBox { min: glam::Vec3::new(-1.0, 0.11, -1.0), max: glam::Vec3::splat(9.0), turn: 0.0, pivot: glam::Vec3::ZERO });
+        let (c, _) = less(camera, &units, false, cut);
+        let (d, _) = whole(camera, &units, false, cut);
+        assert!(c == d && c != a);
+        // and closed again
+        assert!(less(camera, &units, false, None).0 == a);
     }
 
     #[test]

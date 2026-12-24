@@ -846,9 +846,11 @@ impl ScenePipeline {
         }
     }
 
-    /// How many parts of the model the last frame drew, and how many it left out as hidden.
-    pub fn drawn_and_hidden(&self) -> (usize, usize) {
-        (self.parts.len(), self.behind.len())
+    /// How many triangles of the model the last frame drew, and how many it left out as hidden
+    /// behind others.
+    pub fn drawn_and_hidden(&self) -> (u64, u64) {
+        let of = |parts: &[chunks::Part]| parts.iter().map(|p| u64::from(self.layers[p.layer as usize].chunks[p.chunk as usize].end_of(p.steps) / 3)).sum();
+        (of(&self.parts), of(&self.behind))
     }
 
     /// The textures a frame of `size` is drawn in; `sun`: with one for the shadows of the sun (it
