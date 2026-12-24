@@ -223,7 +223,7 @@ pub mod connections {
         let p = app.theme.palette();
         let l = Language::English;
         let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
-        assert_eq!(per, [26, 2, 0, 1, 0, 0, 0, 10]);
+        assert_eq!(per, [26, 2, 0, 1, 0, 4, 0, 10]);
         app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
         // of another library: its sizes, and the way to take it
         let other = Library::starter();
@@ -311,8 +311,43 @@ pub mod connections {
         let _ = app.update(Message::JoinType("services.penetration".into()));
         assert_eq!(kind_now(&app), ConnectionKind::EndPlate(EndPlate::default()));
         // the join's properties have the picker (what a pick list shows is not text a test finds)
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 200.0), app.join_type_picker(app.theme.palette(), Language::English, &kind_now(&app)));
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 200.0), app.join_type_picker(app.theme.palette(), Language::English, &ConnectionDef::new(kind_now(&app), column, beam)));
         assert!(pane.find("Type of the library").is_ok());
+    }
+
+    #[test]
+    fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
+        use bim_core::{EdgeFinish, LineJoin, PlanarDef, PlanarForm};
+        use glam::DVec2;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let wall = |start: DVec2, end: DVec2| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let b = app.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
+        let line = LineJoin { gap: Some(0.01), ..LineJoin::default() };
+        let join = app.add_element("Joint", None, Shape::Connection(ConnectionDef { line, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) })).unwrap();
+        let now = |app: &App| match &app.modeller.model.get(join).expect("the join").shape {
+            Shape::Connection(c) => c.clone(),
+            _ => panic!("no join"),
+        };
+        app.select_modelled(join);
+        app.keep_model_history();
+        assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("planar.mitre"));
+        // the type gives the kind and the finish; the gap stays the join's own
+        let _ = app.update(Message::JoinType("planar.square".into()));
+        assert_eq!((now(&app).kind, now(&app).finish(), now(&app).line.gap), (ConnectionKind::Butt, EdgeFinish::Square, Some(0.01)));
+        assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("planar.square"));
+        let _ = app.update(Message::Undo);
+        assert_eq!((now(&app).kind, now(&app).line), (ConnectionKind::Mitre, line));
+        app.select_modelled(join);
+        // a type for members is not given to walls
+        let _ = app.update(Message::JoinType("steel.butt".into()));
+        assert_eq!(now(&app).kind, ConnectionKind::Mitre);
+        // its properties have the picker, and what was used last is a button in it
+        let _ = app.update(Message::JoinType("planar.lap".into()));
+        assert_eq!(now(&app).finish(), EdgeFinish::Lap);
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(app.theme.palette(), Language::English, &now(&app)));
+        assert!(pane.find("↺ Line join, half-lapped").is_ok() && pane.find("↺ Butt joint").is_err());
     }
 
     #[test]
@@ -337,8 +372,9 @@ pub mod connections {
         assert_eq!(app.connection_view.recent, ["steel.fin-plate.m20-3", "steel.butt"]);
         let names = app.library.clone();
         let name = |id: &str| names.connection_type(id).unwrap().name(Lang::En);
+        let butt = ConnectionDef::new(ConnectionKind::Butt, bim_core::ElementId(1), bim_core::ElementId(2));
         {
-            let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &ConnectionKind::Butt));
+            let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &butt));
             assert!(picker.find("Type of the library").is_ok());
             // a button each: the favourite, then the last used
             assert!(picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_ok() && picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("↺ {}", name("steel.butt"))).is_ok());
@@ -346,7 +382,7 @@ pub mod connections {
         // typed words leave only what they find
         app.connection_update(ConnectionMessage::Find("fin".into()));
         {
-            let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &ConnectionKind::Butt));
+            let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &butt));
             assert!(picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_err());
         }
         // no longer a favourite; a type removed leaves the last used as they were

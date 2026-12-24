@@ -591,6 +591,11 @@ pub fn starter() -> Vec<ConnectionType> {
             types.push(of(&format!("services.{}.{key}", meeting.id()), Family::Services, Between::Members, recipe));
         }
     }
+    // the ways the edges of walls, floors and roofs meet along a line; a bevel at the distance
+    // the kernel takes for the elements it is between
+    for (key, finish) in [("square", EdgeFinish::Square), ("mitre", EdgeFinish::Mitre), ("bevel", EdgeFinish::Bevel), ("lap", EdgeFinish::Lap)] {
+        types.push(of(&format!("planar.{key}"), Family::Planar, Between::Planars, Recipe::LineJoin { finish, bevel: None }));
+    }
     types
 }
 
@@ -602,7 +607,8 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 39);
+        assert_eq!(types.len(), 43);
+        assert_eq!(types.iter().filter(|t| t.between == Between::Planars).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
         for t in &types {

@@ -1244,15 +1244,22 @@ pub impl App {
     }
 
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
-    /// cut, and a join of members takes no cut).
-    fn set_join_recipe_impl(&mut self, kind: ConnectionKind) {
+    /// cut, and a join of members takes no cut). One with an edge finish is for a join of two
+    /// planar elements, and only for that: it keeps the gap the join has.
+    fn set_join_recipe_impl(&mut self, kind: ConnectionKind, line: bim_core::LineJoin) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
-        if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || c.kind == kind {
+        let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+        if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || planars != line.finish.is_some() {
+            return;
+        }
+        let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line } } else { c.line };
+        let made = ConnectionDef { kind, line, ..c.clone() };
+        if made == *c {
             return;
         }
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { kind, ..c.clone() });
+        changed.shape = Shape::Connection(made);
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -1958,7 +1965,8 @@ pub impl App {
                             .push(choice(l.text("Los", "Apart"), ConnectionKind::Apart))
                             .spacing(6)
                             .wrap(),
-                        );
+                        )
+                        .push(self.join_type_picker(p, l, c));
                     let joined = c.kind != ConnectionKind::Apart;
                     let rows = if joined && c.finish() == bim_core::EdgeFinish::Bevel { rows.push(field(l.text("Afschuinafstand (m)", "Bevel distance (m)"), F::Bevel)) } else { rows };
                     // square: one runs through, the other stops at its face
@@ -1984,7 +1992,7 @@ pub impl App {
                         options=options.push(choice(l.text("Bocht","Bend"),ConnectionKind::Bend(bim_core::join::Bend::of(role))))
                             .push(choice(l.text("Verloop","Transition"),ConnectionKind::Transition(bim_core::join::Transition::of(role))));
                     }
-                    rows=rows.push(options).push(self.join_type_picker(p,l,&c.kind));
+                    rows=rows.push(options).push(self.join_type_picker(p,l,c));
                     match c.kind {
                         ConnectionKind::Bend(_)=>rows.push(field(l.text("Radiusfactor","Radius factor"),F::BendFactor)),
                         ConnectionKind::Tee(_)|ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
@@ -1996,7 +2004,7 @@ pub impl App {
                     rows=rows.push(row![choice(l.text("Kopplaat","End plate"),ConnectionKind::EndPlate(bim_core::join::EndPlate::default())),
                         choice(l.text("Lip","Fin plate"),ConnectionKind::FinPlate(bim_core::join::FinPlate::default()))].spacing(4))
                         .push(row![choice(l.text("Stomp","Butt"),ConnectionKind::Butt),choice(l.text("Stomp op profiel","Butt to profile"),ConnectionKind::ButtToProfile)].spacing(4))
-                        .push(self.join_type_picker(p,l,&c.kind));
+                        .push(self.join_type_picker(p,l,c));
                     if c.others.is_empty() {
                         rows.push(row![choice(l.text("Verstek","Mitre"),ConnectionKind::Mitre),
                             choice(l.text("Stuik","Splice"),ConnectionKind::Splice(bim_core::join::EndPlate::default())),
