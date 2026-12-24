@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Böschung (m je m Höhe)",
     "Area at ground level": "Fläche auf Geländehöhe",
     "Ground dug out": "Ausgehobener Boden",
-    "Backfill": "Verfüllung"
+    "Backfill": "Verfüllung",
+    "Drag one of them to move them together.": "Ziehe eines davon, um alle zusammen zu verschieben."
   }
 }

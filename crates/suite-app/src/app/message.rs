@@ -265,6 +265,11 @@ pub enum Message {
     CropPlan(Arc<str>, Option<([f64; 2], [f64; 2])>),
     /// Pick a placed view or a dimension on the sheet shown (`None`: nothing).
     PickOnSheet(Option<paper::SheetPick>),
+    /// Pick all of these on the sheet shown.
+    PickAllOnSheet(Vec<paper::SheetPick>),
+    /// Move all that is picked on a sheet (its path) by this much (paper metres); while it is
+    /// dragged, all of that is one step.
+    ShiftPicked(Arc<str>, [f64; 2], bool),
     /// Pressed on a view in the Views list: it can be dragged onto the sheet shown.
     GrabView(Arc<str>),
     /// Let go over a view in the Views list: it opens (a click), unless another was carried.

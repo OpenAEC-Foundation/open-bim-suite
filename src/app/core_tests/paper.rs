@@ -947,4 +947,114 @@ pub mod tests {
         assert!(app.dimension_tool);
         let _ = sheet;
     }
+
+    /// A sheet of two views beside each other: the plan, with a text in it, and its legend.
+    fn sheet_with_two() -> (App, Arc<str>, Arc<str>) {
+        let (mut app, sheet, plan, _) = sheet_with_plan(false);
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), plan.clone()));
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.12, 0.2]));
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 1, [0.30, 0.2]));
+        let _ = app.update(Message::AddNote(plan.clone(), [3.0, 2.0], "Living".into()));
+        let _ = app.update(Message::PickOnSheet(None));
+        (app, sheet, plan)
+    }
+
+    /// Presses at `from`, moves to `to` and lets go, each message handled before the next.
+    fn drag(app: &mut App, from: Point, to: Point) {
+        let mut state = PaperState::default();
+        let half = Point::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+        let moved = |at| iced::Event::Mouse(mouse::Event::CursorMoved { position: at });
+        let left = mouse::Button::Left;
+        for (event, at) in [(iced::Event::Mouse(mouse::Event::ButtonPressed(left)), from), (moved(half), half), (moved(to), to), (iced::Event::Mouse(mouse::Event::ButtonReleased(left)), to)] {
+            let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            let said = canvas::Program::update(&drawing, &mut state, &event, bounds(), mouse::Cursor::Available(at)).and_then(|a| a.into_inner().0);
+            if let Some(message) = said {
+                let _ = app.update(message);
+            }
+        }
+        assert_eq!(state.over, None);
+    }
+
+    #[test]
+    fn a_box_on_a_sheet_takes_views_and_what_is_picked_moves_and_goes_as_one() {
+        use SheetPick::*;
+        let (mut app, sheet, _) = sheet_with_two();
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let px = |x: f64, y: f64| fit.point([x, y]);
+        let (lo, hi, _) = drawing.frame(0);
+        let (_, right, _) = drawing.frame(1);
+        // to the right: what lies wholly in it; to the left also what it touches
+        drag(&mut app, px(lo[0] - 0.01, hi[1] + 0.01), px(right[0] - 0.02, lo[1] - 0.02));
+        assert_eq!((app.picked_on_sheet(), app.sheet_pick), (vec![View(0)], Some(View(0))));
+        drag(&mut app, px(right[0] - 0.02, lo[1] - 0.02), px(hi[0] - 0.01, hi[1] + 0.01));
+        assert_eq!((app.picked_on_sheet(), app.sheet_pick), (vec![View(0), View(1)], None));
+        // picked, the views are blue in the drawing kept under the canvas too
+        let lit = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(lit.picks, [View(0), View(1)]);
+        assert!(app.sheet_properties(app.theme.palette(), Language::English).is_some());
+        // one of them dragged: both go, and that is one step
+        let at = |app: &App| app.document.sheet(&sheet).unwrap().views.iter().map(|v| v.at).collect::<Vec<_>>();
+        let before = at(&app);
+        drag(&mut app, px(0.12, 0.2), px(0.14, 0.17));
+        for (a, b) in before.iter().zip(at(&app)) {
+            assert!((b[0] - a[0] - 0.02).abs() < 1e-6 && (b[1] - a[1] + 0.03).abs() < 1e-6, "{a:?} {b:?}");
+        }
+        assert_eq!(app.picked_on_sheet().len(), 2);
+        let _ = app.update(Message::Undo);
+        for (a, b) in before.iter().zip(at(&app)) {
+            assert!((a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9, "{a:?} {b:?}");
+        }
+        // a click on one of them picks that alone
+        let _ = app.update(Message::PickAllOnSheet(vec![View(0), View(1)]));
+        drag(&mut app, px(0.30, 0.2), px(0.30, 0.2));
+        assert_eq!(app.sheet_pick, Some(View(1)));
+        // all of it goes at once, and comes back in one step
+        let _ = app.update(Message::PickAllOnSheet(vec![View(0), View(1)]));
+        let _ = app.update(Message::DeletePicked);
+        assert!(at(&app).is_empty() && app.picked_on_sheet().is_empty());
+        let _ = app.update(Message::Undo);
+        assert_eq!(at(&app).len(), 2);
+    }
+
+    #[test]
+    fn ctrl_adds_on_a_sheet_and_a_box_within_a_view_takes_its_texts() {
+        use SheetPick::*;
+        let (mut app, _, plan) = sheet_with_two();
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let (first, second) = (fit.point([0.12, 0.21]), fit.point([0.30, 0.21]));
+        // a click on each with Ctrl, and once more on the first
+        app.modifiers = keyboard::Modifiers::CTRL;
+        drag(&mut app, first, first);
+        drag(&mut app, second, second);
+        assert_eq!(app.picked_on_sheet(), [View(0), View(1)]);
+        drag(&mut app, first, first);
+        assert_eq!(app.picked_on_sheet(), [View(1)]);
+        // a box within the first view takes the text in it, not the view
+        let note = drawing.note_box_for_tests(&fit, 0, 0);
+        let (a, b) = (Point::new(note.x - 3.0, note.y - 3.0), Point::new(note.x + note.width + 3.0, note.y + note.height + 3.0));
+        drag(&mut app, a, b);
+        assert_eq!(app.picked_on_sheet(), [View(1), Note(0, 0)]);
+        // a picked view has its own texts along, so they are not picked beside it
+        let _ = app.update(Message::PickAllOnSheet(vec![Note(0, 0), View(0), Note(1, 0), View(0)]));
+        assert_eq!(app.picked_on_sheet(), [View(0), Note(1, 0)]);
+        // the same text on both views goes once
+        let _ = app.update(Message::AddNote(plan.clone(), [5.0, 3.0], "Kitchen".into()));
+        let _ = app.update(Message::PickAllOnSheet(vec![Note(0, 0), Note(1, 0)]));
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.document.view_notes(&plan).unwrap().iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["Kitchen"]);
+    }
+
+    #[test]
+    fn a_picked_view_is_drawn_again_in_the_layer_under_the_sheet() {
+        let (mut app, _, _) = sheet_with_two();
+        let key = |app: &App| app.paper_drawing(app.theme.palette(), Language::English).unwrap().under_key_for_tests();
+        let plain = key(&app);
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(1))));
+        let picked = key(&app);
+        assert_ne!(plain, picked);
+        let _ = app.update(Message::PickOnSheet(None));
+        assert_eq!(key(&app), plain);
+    }
 }

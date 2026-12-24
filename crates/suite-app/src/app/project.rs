@@ -260,6 +260,7 @@ impl App {
         self.cuts.clear();
         self.cut_epoch += 1;
         self.sheet_pick = None;
+        self.sheet_picks.clear();
         self.cut_edit = None;
         self.view_typing = None;
         self.mark_pick = None;

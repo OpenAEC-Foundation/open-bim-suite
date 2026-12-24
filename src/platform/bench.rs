@@ -845,6 +845,13 @@ mod tests {
         Arc::new(Model::new("building".into(), "Test", vec![layer]))
     }
 
+    /// The pixels two pictures of 800 wide differ in: place, and both colours.
+    #[allow(clippy::type_complexity)]
+    fn differences(a: &[u8], b: &[u8]) -> Vec<((usize, usize), [u8; 4], [u8; 4])> {
+        let of = |p: &[u8]| [p[0], p[1], p[2], p[3]];
+        a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b).map(|(k, (a, b))| ((k % 800, k / 800), of(a), of(b))).collect()
+    }
+
     /// How the model is cut in a picture, and whether its cut faces are filled.
     #[derive(Clone, Copy, Default)]
     struct Cutting {
@@ -988,7 +995,9 @@ mod tests {
         ].into_iter().enumerate() {
             let (all, every) = whole(camera, &moved, false, Some(cutting));
             let (first, left) = frame(camera, &units, false, Some(cutting));
-            assert!(first == all, "cut {k}: what is cut away is left out");
+            let other = differences(&first, &all);
+            println!("cut {k}: {left:?} of {every:?}, {} pixels differ: {:?}", other.len(), &other[..other.len().min(12)]);
+            assert!(other.is_empty(), "cut {k}: what is cut away is left out");
             assert!(left.0 < every.0, "cut {k}: {left:?} of {every:?}");
             let (mut less, mut known) = (first, left);
             for _ in 0..3 {

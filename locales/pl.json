@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Skarpa (m na m wysokości)",
     "Area at ground level": "Powierzchnia na poziomie terenu",
     "Ground dug out": "Wydobyty grunt",
-    "Backfill": "Zasypka"
+    "Backfill": "Zasypka",
+    "Drag one of them to move them together.": "Przeciągnij jeden z nich, aby przesunąć wszystkie razem."
   }
 }

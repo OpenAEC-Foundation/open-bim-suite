@@ -1343,7 +1343,7 @@ pub impl App {
                     // the level picked on a section goes, if it was added in the app
                     let _ = self.update(Message::RemoveLevel(Arc::from(path.as_str())));
                 } else if self.active_doc_sheet.is_some() {
-                    if self.sheet_pick.is_some() {
+                    if !self.picked_on_sheet().is_empty() {
                         self.remove_picked();
                     }
                 } else if self.mark_pick.is_some() {
@@ -1351,6 +1351,12 @@ pub impl App {
                 }
             }
             Message::PickOnSheet(pick) => self.pick_on_sheet(pick),
+            Message::PickAllOnSheet(picks) => self.pick_all_on_sheet(picks),
+            Message::ShiftPicked(sheet, d, _) => {
+                if self.active_doc_sheet.as_deref() == Some(&*sheet) {
+                    self.shift_picked_on_sheet(d);
+                }
+            }
             Message::GrabView(view) => self.grab_view(view),
             Message::ReleaseView(view) => {
                 let carried = self.dragging_view.take();

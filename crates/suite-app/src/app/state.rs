@@ -347,8 +347,10 @@ pub struct App {
     pub section_tool: bool,
     /// The line the section tool asks for is where a camera stands and what it looks at.
     pub camera_tool: bool,
-    /// What is picked on the sheet shown: a placed view or a dimension.
+    /// What is picked on the sheet shown, when that is one thing: a placed view or a dimension.
     pub sheet_pick: Option<paper::SheetPick>,
+    /// All that is picked on the sheet shown, when that is more than one thing.
+    pub sheet_picks: Vec<paper::SheetPick>,
     /// The field of a sheet's title block being typed into on the sheet, and what it said before.
     pub title_typing: Option<(std::sync::Arc<str>, bim_library::house::Field, String)>,
     /// The cut height being typed for a floor plan: its path and the text.
@@ -715,6 +717,7 @@ impl Default for App {
             section_tool: false,
             camera_tool: false,
             sheet_pick: None,
+            sheet_picks: Vec::new(),
             title_typing: None,
             cut_edit: None,
             dragging_view: None,

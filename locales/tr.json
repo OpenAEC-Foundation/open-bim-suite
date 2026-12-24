@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Şev (m yükseklik başına m)",
     "Area at ground level": "Zemin kotunda alan",
     "Ground dug out": "Kazılan toprak",
-    "Backfill": "Geri dolgu"
+    "Backfill": "Geri dolgu",
+    "Drag one of them to move them together.": "Hepsini birlikte taşımak için birini sürükleyin."
   }
 }

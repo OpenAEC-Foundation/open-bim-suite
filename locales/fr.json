@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Talus (m par m de hauteur)",
     "Area at ground level": "Surface au niveau du sol",
     "Ground dug out": "Terre excavée",
-    "Backfill": "Remblai"
+    "Backfill": "Remblai",
+    "Drag one of them to move them together.": "Faites glisser l’un d’eux pour les déplacer ensemble."
   }
 }

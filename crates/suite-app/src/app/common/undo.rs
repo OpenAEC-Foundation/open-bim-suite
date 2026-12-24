@@ -89,6 +89,8 @@ pub enum Typing {
     Drag(String, crate::app::drawings::marks::MarkPick),
     /// A view (its place on the sheet) dragged over a sheet.
     PlacedView(Arc<str>, usize),
+    /// All that is picked on a sheet, dragged over it.
+    PickedOnSheet(Arc<str>),
     /// The title of a view dragged over a sheet.
     PlacedTitle(Arc<str>, usize),
     /// A field of a sheet's title block.
@@ -160,6 +162,7 @@ impl App {
             Message::MoveNote(view, k, _) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Note(*k))),
             Message::CropPlan(view, Some(_)) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Crop)),
             Message::DragOnSheet(sheet, i, _) => Some(Typing::PlacedView(sheet.clone(), *i)),
+            Message::ShiftPicked(sheet, _, true) => Some(Typing::PickedOnSheet(sheet.clone())),
             Message::ProjectAddress(_) => Some(Typing::ProjectAddress),
             Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
@@ -174,7 +177,7 @@ impl App {
     /// one typed there is a step of its own (another choice picked, a value typed anew).
     pub fn look_at_typing(&mut self, message: &Message) {
         // pressing on a view of a sheet begins a drag: a step of its own, also of the same view
-        if matches!(message, Message::PickOnSheet(_)) {
+        if matches!(message, Message::PickOnSheet(_) | Message::PickAllOnSheet(_)) {
             self.last_typing = None;
         }
         if let Message::ElementField(field, typed) = message {

@@ -39,7 +39,7 @@ pub impl Message {
             ToggleLayersPanel | TogglePropertiesPanel | Layer(..) | AllLayers(_) | ToggleLayerGroup(_) | LayerGroup(..) |
             LayerFilter(_) | SideTab(_) | LayersQuery(_) | Navigate(_) | Cube(_) | ApplyView(_) | ToggleGrids |
             ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | ElementTree(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
-            Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickMark(_) | PickUnder { .. } | DragDone |
+            Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickAllOnSheet(_) | PickMark(_) | PickUnder { .. } | DragDone |
             ToggleViewsIn3d | ToggleAmbient | ToggleSun | SunDay(_) | SunTime(_) | CloudColor(_) | Field(_) | ToggleCloudDepth | Analysis(_) | AnalysisScale(_) |
             AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleThinLines | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
@@ -63,7 +63,7 @@ pub impl Message {
         use Message::*;
         matches!(self,
             NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewDependentView | MakeIndependent(_) | NewSection(..) | NewIsometric(_) | IsometricFrom(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
-            PlaceOnSheet(..) | MoveOnSheet(..) | DragOnSheet(..) | MoveTitle(..) | SetTitleType(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
+            PlaceOnSheet(..) | MoveOnSheet(..) | DragOnSheet(..) | ShiftPicked(..) | MoveTitle(..) | SetTitleType(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
             DimensionTool(_) | AddDimension(..) | FlipDimension | ShiftDimensionLine(..) | MoveDimensionReference(..) | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
             NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |
             LabelTool(_) | LabelType(_) | LabelAt(..)

@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Talud (m por m de altura)",
     "Area at ground level": "Superficie a nivel del terreno",
     "Ground dug out": "Tierra excavada",
-    "Backfill": "Relleno"
+    "Backfill": "Relleno",
+    "Drag one of them to move them together.": "Arrastra uno de ellos para moverlos juntos."
   }
 }

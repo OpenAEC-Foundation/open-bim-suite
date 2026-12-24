@@ -1074,7 +1074,7 @@ impl Studio {
             ]
             .into();
         }
-        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
+        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && !app.picked_on_sheet().is_empty()) {
             return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo)));
         }
         self.kept_pane(move || column![

@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Slänt (m per m höjd)",
     "Area at ground level": "Yta i marknivå",
     "Ground dug out": "Uppgrävd jord",
-    "Backfill": "Återfyllning"
+    "Backfill": "Återfyllning",
+    "Drag one of them to move them together.": "Dra en av dem för att flytta alla tillsammans."
   }
 }

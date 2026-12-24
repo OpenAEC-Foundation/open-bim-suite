@@ -3816,6 +3816,7 @@
     "Batter (m per m of height)": "Talude (m por m de altura)",
     "Area at ground level": "Área ao nível do terreno",
     "Ground dug out": "Terra escavada",
-    "Backfill": "Aterro"
+    "Backfill": "Aterro",
+    "Drag one of them to move them together.": "Arraste um deles para os mover em conjunto."
   }
 }

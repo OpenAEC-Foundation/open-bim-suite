@@ -4,6 +4,7 @@
 //! dimension tool, two clicks on a floor plan (snapping to the ends of its lines) add a
 //! dimension to that plan, shown wherever it is placed.
 
+use super::sheet_select::{SheetDrag, PICKED};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
 use crate::drawing::Cut;
@@ -37,7 +38,7 @@ pub const PICK: f32 = 5.0;
 /// The text field over the field of a title block that is typed into.
 const TITLE_FIELD: &str = "sheet-title-field";
 /// The blue of a field being typed into, and of what is selected in it.
-const TYPED: Color = Color::from_rgb(0.0, 0.47, 0.84);
+const TYPED: Color = PICKED;
 
 /// Puts the keys in that text field, with all it says selected: what is typed replaces it.
 pub fn select_title_field() -> iced::Task<Message> {
@@ -147,6 +148,7 @@ impl App {
     pub fn pick_on_sheet(&mut self, pick: Option<SheetPick>) {
         self.reference_target = None;
         self.sheet_pick = pick;
+        self.sheet_picks.clear();
         // (what is dragged from here is a step of its own)
         self.last_typing = None;
         if pick.is_some() {
@@ -172,6 +174,9 @@ impl App {
 
     /// Removes what is picked: a view from the sheet, or a dimension from its floor plan.
     pub fn remove_picked(&mut self) {
+        if self.remove_several_on_sheet() {
+            return;
+        }
         let Some(sheet) = self.active_doc_sheet.clone() else { return };
         match self.sheet_pick {
             Some(SheetPick::View(i)) => {
@@ -764,6 +769,8 @@ impl App {
             section_tool: self.section_tool,
             word: l.text("Doorsnede", "Section"),
             pick: self.sheet_pick,
+            picks: if self.active_doc_sheet.as_deref() == Some(path) { self.picked_on_sheet() } else { Vec::new() },
+            adds: self.modifiers.shift() || self.modifiers.command(),
             empty: l.text("niets gesneden", "nothing cut").to_string(),
             carrying,
             noting: self.note_tool.then(|| self.note_to_place(l)),
@@ -780,6 +787,7 @@ impl App {
         drawing.section_tool = false;
         drawing.reference_pick = None;
         drawing.pick = None;
+        drawing.picks.clear();
         drawing.carrying = None;
         drawing.noting = None;
         drawing.booklet = true;
@@ -1004,6 +1012,9 @@ impl App {
             }
             rows = rows.push(small(l.text("Tekening opnieuw maken", "Make the drawing again").to_string(), outdated, Message::RemakeDrawing(key.clone(), l)));
         }
+        if let Some(several) = self.several_on_sheet(p, l) {
+            return Some(container(rows.push(several)).padding([2, 8]).into());
+        }
         let picked_view = match self.sheet_pick {
             Some(SheetPick::View(i)) => sheet.views.get(i).map(|v| (i, v)),
             _ => None,
@@ -1217,8 +1228,12 @@ pub struct PaperDrawing {
     pub section_tool: bool,
     /// What a new section is called before its letter.
     pub word: &'static str,
-    /// What is picked.
+    /// What is picked, when that is one thing.
     pub pick: Option<SheetPick>,
+    /// All that is picked.
+    pub picks: Vec<SheetPick>,
+    /// Ctrl or Shift is down: a click or a box adds to what is picked.
+    pub adds: bool,
     pub empty: String,
     /// The view dragged from the Views list: its path, name and the extent of its drawing.
     pub carrying: Option<(Arc<str>, String, Option<([f32; 2], [f32; 2])>)>,
@@ -1457,6 +1472,8 @@ pub struct PaperState {
     pub title_drag: Option<(usize, [f64; 2])>,
     pub first: Option<(usize, [f64; 2])>,
     pub aim: Option<(usize, [f64; 2])>,
+    /// A selection box, or all that is picked, being dragged.
+    pub over: Option<SheetDrag>,
     /// A crop handle being dragged: the view and the side.
     pub crop: Option<(usize, Side)>,
     /// Where the view carried from the Views list is over the paper (canvas pixels).
@@ -1501,7 +1518,7 @@ impl crate::kept_canvas::Drawing for PaperUnder {
         let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
         for (i, view) in d.sheet.views.iter().enumerate() {
             let placed = d.placed.get(i);
-            let _ = write!(rest, "{:?}{:?}{:?}", view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules)));
+            let _ = write!(rest, "{}{:?}{:?}{:?}", d.is_picked(SheetPick::View(i)), view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules)));
         }
         crate::kept_canvas::key(&[], &rest)
     }
@@ -1556,10 +1573,15 @@ impl PaperDrawing {
                 }
             };
             let per_metre = (fit.scale / self.sheet.views[i].scale) as f32;
+            // a picked view is blue in all its lines
+            let picked = self.is_picked(SheetPick::View(i));
+            let ink = if picked { PICKED } else { ink };
+            let blue = |color: Color| if picked { Color { a: color.a, ..PICKED } } else { color };
             if placed.rules.hatched {
                 crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
             }
             let mut lines = |segments: &[[[f32; 2]; 2]], line: Line| {
+                let line = Line { color: blue(line.color), ..line };
                 pen.lines(&mut segments.iter().filter_map(|[a, z]| piece(a, z)).map(|(a, z)| (fit.point(self.to_paper(i, a)), fit.point(self.to_paper(i, z)))), line);
             };
             // each as the view's kind of drawing draws it at the scale it is placed at
@@ -1572,7 +1594,7 @@ impl PaperDrawing {
                 let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
                 lines(&inked.lines, Line::plain(color, inked.ink.wide(width, inked.cut)));
             }
-            crate::app::hatch::draw_rounds(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2])));
+            crate::app::hatch::draw_rounds(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, on_screen(fit.scale, placed.rules.cut.width), blue(placed.rules.cut.colour.map_or(ink, |c| Color::from_rgb8(c[0], c[1], c[2]))));
         }
     }
 }
@@ -1598,7 +1620,9 @@ impl canvas::Program<Message> for PaperDrawing {
                 }
             }
         }
-        let target = self.pick.filter(|_| !self.booklet && !self.busy() && self.reference_pick.is_none()).and_then(|pick| {
+        let several = self.picks.len() > 1;
+        let target = self.picks.first().copied().filter(|_| !self.booklet && !self.busy() && self.reference_pick.is_none()).and_then(|pick| {
+            if several { return Some((self.key.clone(), self.picks.len(), 0, 4)); }
             let (i,k,kind) = match pick {
                 SheetPick::View(i) => (i,0,0),
                 SheetPick::Note(i,k) => (i,k,1),
@@ -1610,6 +1634,7 @@ impl canvas::Program<Message> for PaperDrawing {
         });
         if let Some(a) = state.movement.update(event,cursor.position_in(bounds),target.clone(),|p| Some(fit.paper(p)), |d| {
             let (_,i,k,kind) = target.unwrap();
+            if kind == 4 { return Self::shift_all(&self.key, d); }
             let v = &self.sheet.views[i];
             if kind == 0 {
                 Message::MoveOnSheet(self.key.clone(),i,[v.at[0]+d[0],v.at[1]+d[1]])
@@ -1659,6 +1684,10 @@ impl canvas::Program<Message> for PaperDrawing {
                 Some(canvas::Action::publish(Message::DropOnSheet(view, at)).and_capture())
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some(drag) = &mut state.over {
+                    // (also beyond the edge of the canvas)
+                    return Some(self.dragged(drag, &fit, cursor.position_from(bounds.position())?));
+                }
                 let at = cursor.position_in(bounds).map(|p| fit.paper(p));
                 if let (Some((i, k, grip)), Some(at)) = (state.note_drag, at) {
                     let q = self.to_model(i, at);
@@ -1750,6 +1779,12 @@ impl canvas::Program<Message> for PaperDrawing {
                     state.crop = Some(handle);
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                let press = cursor.position_in(bounds)?;
+                // with Ctrl or Shift: a click adds or takes away, a drag draws a box, also over a view
+                if self.adds {
+                    state.over = Some(SheetDrag::Box { from: press, to: press, adds: true });
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 let previous = state.last_view_click.take();
                 if let Some(i) = self.view_at(at) {
                     let last = previous.filter(|(sheet, index, _)| sheet == &self.key && *index == i);
@@ -1762,31 +1797,46 @@ impl canvas::Program<Message> for PaperDrawing {
                     }
                     state.last_view_click = Some((self.key.clone(), i, click));
                 }
-                // a title: a drag moves it alone, along with its view it goes when that is dragged
-                if let Some(i) = self.title_at(at) {
-                    let offset = self.sheet.views[i].title_offset;
-                    state.title_drag = Some((i, [offset[0] - at[0], offset[1] - at[1]]));
-                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Title(i)))).and_capture());
+                let under = self.pick_at(&fit, at);
+                // one of several that are picked: a drag moves all of them
+                if let Some(on) = under.filter(|pick| several && self.is_picked(*pick)) {
+                    state.over = Some(SheetDrag::Picked { on, from: press, last: None });
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
-                if let Some((i, k)) = self.note_at(&fit, fit.point(at)).filter(|(i,_)| !self.placed[*i].schedule && self.view_at(at)==Some(*i)) {
-                    let q = self.to_model(i, at);
-                    let pos = self.placed[i].notes[k].at;
-                    state.note_drag = Some((i, k, [pos[0] - q[0], pos[1] - q[1]]));
-                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Note(i, k)))).and_capture());
+                match under {
+                    // a title: a drag moves it alone, along with its view it goes when that is dragged
+                    Some(SheetPick::Title(i)) => {
+                        let offset = self.sheet.views[i].title_offset;
+                        state.title_drag = Some((i, [offset[0] - at[0], offset[1] - at[1]]));
+                    }
+                    Some(SheetPick::Note(i, k)) => {
+                        let q = self.to_model(i, at);
+                        let pos = self.placed[i].notes[k].at;
+                        state.note_drag = Some((i, k, [pos[0] - q[0], pos[1] - q[1]]));
+                    }
+                    Some(SheetPick::View(i)) => {
+                        let middle = self.sheet.views[i].at;
+                        state.drag = Some((i, [middle[0] - at[0], middle[1] - at[1]]));
+                    }
+                    Some(_) => {}
+                    // beside all of it: a drag draws a selection box
+                    None => {
+                        state.over = Some(SheetDrag::Box { from: press, to: press, adds: false });
+                        let inside = at[0] >= 0. && at[1] >= 0. && at[0] <= self.sheet.paper[0] && at[1] <= self.sheet.paper[1];
+                        let pick = inside.then_some(SheetPick::Paper);
+                        return Some(if self.picks.as_slice() != pick.as_slice() {
+                            canvas::Action::publish(Message::PickOnSheet(pick)).and_capture()
+                        } else {
+                            canvas::Action::capture()
+                        });
+                    }
                 }
-                if let Some((i, k)) = self.dimension_at(&fit, fit.point(at)) {
-                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Dimension(i, k)))).and_capture());
-                }
-                let Some(i) = self.view_at(at) else {
-                    let inside = at[0] >= 0. && at[1] >= 0. && at[0] <= self.sheet.paper[0] && at[1] <= self.sheet.paper[1];
-                    let pick = inside.then_some(SheetPick::Paper);
-                    return (pick != self.pick).then(|| canvas::Action::publish(Message::PickOnSheet(pick)).and_capture());
-                };
-                let middle = self.sheet.views[i].at;
-                state.drag = Some((i, [middle[0] - at[0], middle[1] - at[1]]));
-                Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::View(i)))).and_capture())
+                Some(canvas::Action::publish(Message::PickOnSheet(under)).and_capture())
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let Some(drag) = state.over.take() {
+                    return Some(self.let_go(drag, &fit));
+                }
                 // (a text and a crop follow the pointer: all of that is one step)
                 if state.note_drag.take().is_some() | state.crop.take().is_some() {
                     state.drag = None;
@@ -1799,7 +1849,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 if self.reference_pick.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
                 if self.reference_pick.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
-                if state.first.take().is_some() {
+                if state.first.take().is_some() || state.over.take_if(|d| matches!(d, SheetDrag::Box { .. })).is_some() {
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if self.section_tool {
@@ -1843,8 +1893,13 @@ impl canvas::Program<Message> for PaperDrawing {
         // the paper and its frame (10 mm, 20 mm on the binding side), the title at the lower right
         let [w, h] = self.sheet.paper;
         let (at, size) = rect([0.0, 0.0], [w, h]);
-        let border = if self.pick == Some(SheetPick::Paper) { p.accent } else { faint };
-        frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(border).with_width(1.0));
+        if self.is_picked(SheetPick::Paper) {
+            // a glow round it, and its edge blue
+            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(Color { a: 0.25, ..PICKED }).with_width(8.0));
+            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(PICKED).with_width(2.0));
+        } else {
+            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(faint).with_width(1.0));
+        }
         let (inner, inner_size) = rect([0.02, 0.01], [w - 0.01, h - 0.01]);
         if !self.block.owns_frame {
             frame.stroke(&Path::rectangle(inner, inner_size), Stroke::default().with_color(ink).with_width(1.4));
@@ -1893,12 +1948,16 @@ impl canvas::Program<Message> for PaperDrawing {
         for i in 0..self.sheet.views.len() {
             let (lo, hi, _) = self.frame(i);
             let (at, size) = rect(lo, hi);
-            let picked = self.pick == Some(SheetPick::View(i));
+            let picked = self.is_picked(SheetPick::View(i));
             let hot = state.hover == Some(i) || state.drag.is_some_and(|(d, _)| d == i) || picked;
             if hot && !self.busy() {
-                frame.fill_rectangle(at, size, Color { a: 0.06, ..p.accent });
-                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.5));
+                let (tint, width) = if picked { (0.12, 2.5) } else { (0.04, 1.0) };
+                frame.fill_rectangle(at, size, Color { a: tint, ..PICKED });
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(PICKED).with_width(width));
             }
+            // a picked view is blue in all it shows
+            let plain = ink;
+            let ink = if picked { PICKED } else { plain };
             let placed = self.placed.get(i).cloned().unwrap_or_default();
             match placed.cut.filter(|c| crate::drawing::drawn(c).next().is_some()) {
                 Some(_) => {
@@ -1920,7 +1979,7 @@ impl canvas::Program<Message> for PaperDrawing {
             crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             crate::app::marks::draw_art(&mut frame, &placed.art, ink, paper, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
             for (k, d) in placed.dimensions.iter().enumerate() {
-                let color = if self.pick == Some(SheetPick::Dimension(i, k)) { p.accent } else { ink };
+                let color = if self.is_picked(SheetPick::Dimension(i, k)) { PICKED } else { ink };
                 let style = &self.styles[d.style.min(self.styles.len() - 1)];
                 let screen = |q| fit.point(self.to_paper(i, q));
                 for (interval, (actual, [a,b])) in d.intervals().enumerate() {
@@ -1939,12 +1998,12 @@ impl canvas::Program<Message> for PaperDrawing {
             }
             for (k, note) in placed.notes.iter().enumerate() {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }
-                let picked = self.pick == Some(SheetPick::Note(i, k));
+                let picked = self.is_picked(SheetPick::Note(i, k));
                 let at = fit.point(self.to_paper(i, note.at));
-                let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { p.accent } else { ink }) } else { at };
-                crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { p.accent } else { ink }, note.angle as f32);
+                let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { PICKED } else { ink }) } else { at };
+                crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { PICKED } else { ink }, note.angle as f32);
                 if let Some(b) = self.note_box(&fit, i, k).filter(|_| picked) {
-                    frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
+                    frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(PICKED).with_width(1.0));
                 }
             }
             // the sections drawn on this floor plan
@@ -1952,19 +2011,19 @@ impl canvas::Program<Message> for PaperDrawing {
                 draw_section_mark(&mut frame, &fit, self.to_paper(i, *from), self.to_paper(i, *to), label.clone(), &placed.rules.section, ink);
             }
             if !placed.caption { continue; }
-            let chosen = self.pick == Some(SheetPick::Title(i));
+            let chosen = self.is_picked(SheetPick::Title(i));
             if let Some((lo, hi)) = self.title_box(i).filter(|_| chosen) {
                 let (at, size) = rect(lo, hi);
-                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.0));
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(PICKED).with_width(1.0));
             }
-            let lit = if chosen || (hot && !self.busy()) { p.accent } else { ink };
+            let lit = if chosen || (hot && !self.busy()) { PICKED } else { ink };
             if let Some((pos, note)) = &placed.title {
                 crate::app::marks::draw_paper_note(&mut frame, fit.point(*pos), note, Self::note_size(&fit, note), lit, 0.);
                 continue;
             }
             let Some(title) = self.title(i) else { continue };
             for (k, (at, size, words)) in title.rows.into_iter().enumerate() {
-                label(&mut frame, words, fit.point(at), (size * fit.scale / 0.72) as f32, if k == 0 || chosen { lit } else { p.text_secondary }, alignment::Horizontal::Left);
+                label(&mut frame, words, fit.point(at), (size * fit.scale / 0.72) as f32, if k == 0 || chosen || picked { lit } else { p.text_secondary }, alignment::Horizontal::Left);
             }
             if let Some((a, b, width)) = title.line {
                 frame.stroke(&Path::line(fit.point(a), fit.point(b)), Stroke::default().with_color(lit).with_width((width * fit.scale / 1000.0).max(0.5) as f32));
@@ -1977,7 +2036,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 for (_, at) in self.handles(i) {
                     let c = fit.point(at);
                     frame.fill_rectangle(Point::new(c.x - 4.0, c.y - 4.0), Size::new(8.0, 8.0), paper);
-                    frame.stroke(&Path::rectangle(Point::new(c.x - 4.0, c.y - 4.0), Size::new(8.0, 8.0)), Stroke::default().with_color(p.accent).with_width(1.5));
+                    frame.stroke(&Path::rectangle(Point::new(c.x - 4.0, c.y - 4.0), Size::new(8.0, 8.0)), Stroke::default().with_color(PICKED).with_width(1.5));
                 }
             }
         }
@@ -2031,7 +2090,10 @@ impl canvas::Program<Message> for PaperDrawing {
             frame.fill_rectangle(at, size, Color { a: 0.12, ..TYPED });
             frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(TYPED).with_width(1.0));
         }
-        state.movement.draw(&mut frame,p.accent);
+        state.movement.draw(&mut frame, PICKED);
+        if let Some(drag) = state.over {
+            self.draw_box(&mut frame, drag);
+        }
         vec![frame.into_geometry()]
     }
 
@@ -2043,6 +2105,9 @@ impl canvas::Program<Message> for PaperDrawing {
             Some(Side::Left | Side::Right) => return mouse::Interaction::ResizingHorizontally,
             Some(Side::Bottom | Side::Top) => return mouse::Interaction::ResizingVertically,
             None => {}
+        }
+        if matches!(state.over, Some(SheetDrag::Box { .. })) {
+            return mouse::Interaction::Crosshair;
         }
         if self.carrying.is_some() && cursor.is_over(bounds) {
             return mouse::Interaction::Grabbing;
