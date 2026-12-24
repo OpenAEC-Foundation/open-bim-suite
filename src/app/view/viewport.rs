@@ -257,7 +257,8 @@ pub impl App {
             self.measure.tool.is_some_and(|t| t != Tool::Volume) && h.screen.view_proj == view_proj && self.hover_scene_holds()
         });
         // the model's labels (Rhino's text dots) on the layers that show
-        let dots: Vec<(Vec3, String, Color)> = self
+        #[allow(unused_mut)]
+        let mut dots: Vec<(Vec3, String, Color)> = self
             .model
             .as_ref()
             .map(|m| {
@@ -269,6 +270,9 @@ pub impl App {
                     .collect()
             })
             .unwrap_or_default();
+        // the shortest distances of the clashes looked at, in the colour of their lines
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        dots.extend(self.collab_lengths().into_iter().map(|(at, words)| (at, words, Color::from_rgb8(200, 30, 200))));
         // hidden while the model is taken apart: they belong to the model as it is
         let measures = (overlay.is_none()
             && !self.explode_on

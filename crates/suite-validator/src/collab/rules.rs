@@ -78,8 +78,44 @@ pub impl Selector {
     }
 }
 
-/// Whether `name` fits `pattern`: holds it, or with `*` at an end starts or ends with it.
+/// The regular expression of a pattern written as one, between slashes: `/^W-\d{3}$/`.
+fn expression(pattern: &str) -> Option<&str> {
+    pattern.trim().strip_prefix('/')?.strip_suffix('/').filter(|e| !e.is_empty())
+}
+
+/// What is wrong with a pattern that is a regular expression, for beside the field it is typed
+/// in; None for one that reads, and for every other pattern.
+pub fn pattern_error(pattern: &str) -> Option<String> {
+    bim_validator_core::expression_finds(expression(pattern)?, "").err()
+}
+
+/// Whether `value` fits `pattern` as a whole, with `*`, `?` and `|` (see
+/// [`crate::scene::pattern::fits`]), or holds what the regular expression between slashes finds.
+pub fn fits(pattern: &str, value: &str) -> bool {
+    match expression(pattern) {
+        Some(e) => bim_validator_core::expression_finds(e, value).unwrap_or(false),
+        None => crate::scene::pattern::fits(pattern, value),
+    }
+}
+
+/// What stands between the classes of an element that has more than one in a classification.
+pub const BETWEEN_CLASSES: &str = "; ";
+
+/// Whether the value of property `key` matches `pattern`: of a classification that gives an
+/// element more classes, any of them.
+pub fn value_matches(key: &str, pattern: &str, value: &str) -> bool {
+    if key.starts_with(crate::classify::CLASSIFICATION) || [crate::inform::IN_FILE, crate::inform::GROUPS].contains(&key) {
+        return value.split(BETWEEN_CLASSES).any(|class| matches(pattern, class));
+    }
+    matches(pattern, value)
+}
+
+/// Whether `name` fits `pattern`: holds it, or with `*` at an end starts or ends with it; or a
+/// regular expression between slashes.
 pub fn matches(pattern: &str, name: &str) -> bool {
+    if let Some(e) = expression(pattern) {
+        return bim_validator_core::expression_finds(e, name).unwrap_or(false);
+    }
     // choices between bars: any of them
     if pattern.contains('|') {
         return pattern.split('|').any(|choice| !choice.trim().is_empty() && matches(choice, name));
@@ -125,6 +161,8 @@ pub impl ClashRule {
             ClashKind::Measure => super::clash::Test::Hard { tolerance: 0.0 },
             // a must-rule counts what is inside, it does not look at pairs
             ClashKind::Must => super::clash::Test::Hard { tolerance: 0.0 },
+            // room to work is looked at from the device, see `collab::free`
+            ClashKind::Free => super::clash::Test::Hard { tolerance: 0.0 },
         }
     }
 
@@ -167,7 +205,6 @@ pub use crate::app::kinds::validator::rules::Discipline;
 
 pub use crate::app::kinds::validator::rules::SelectionSet;
 
-pub use crate::scene::pattern::fits;
 
 pub use crate::app::kinds::validator::rules::Condition;
 
@@ -198,6 +235,7 @@ pub impl Classification {
         let class = |code: &str, name: &str, colour: [u8; 3], rules: Vec<ClassRule>| ClassDef { code: code.into(), name: name.into(), colour: Some(colour), rules };
         Classification {
             name: "NL-SfB".into(),
+            all: false,
             classes: vec![
                 class("16", "Funderingsconstructies", [120, 90, 60], vec![rule(&["IfcFooting"], &[])]),
                 class("17", "Paalfunderingen", [90, 70, 50], vec![rule(&["IfcPile"], &[])]),
@@ -227,7 +265,7 @@ pub use crate::app::kinds::validator::rules::ViewRule;
 
 pub use crate::app::kinds::validator::rules::RuleView;
 
-pub use crate::app::kinds::validator::rules::Takeoff;
+pub use crate::app::kinds::validator::rules::{Amount, Takeoff};
 
 pub use crate::app::kinds::validator::rules::ClashMemo;
 
@@ -565,6 +603,24 @@ mod tests {
         let model = Selector { models: vec!["constructie".into()], ..Selector::default() };
         assert!(model.takes("3070_Constructie.ifc", "x", "IfcBeam") && !model.takes("3070_installaties.ifc", "x", "IfcBeam"));
         assert!(matches("*terminal", "IfcAirTerminal") && !matches("*terminal", "IfcAirTerminalBox") && matches("*term*", "IfcAirTerminalBox"));
+    }
+
+    #[test]
+    fn a_pattern_between_slashes_is_a_regular_expression() {
+        for takes in [fits, matches] {
+            assert!(takes(r"/^W-\d{3}$/", "w-012") && !takes(r"/^W-\d{3}$/", "W-12") && !takes(r"/^W-\d{3}$/", "XW-012"));
+            // it finds a part, unless it is tied to the ends; its own bars are its own
+            assert!(takes("/beton|staal/", "Prefab beton C30") && !takes("/beton|staal/", "Hout"));
+        }
+        assert_eq!(pattern_error(r"/^W-\d{3}$/"), None);
+        assert_eq!(pattern_error("*(*"), None, "no expression");
+        assert!(pattern_error("/(open/").is_some());
+        assert!(!fits("/(open/", "(open"), "one that does not read takes nothing");
+        // a single slash is text as any other
+        assert!(matches("a/b", "x a/b y"));
+        // of an element with two classes, either
+        let key = crate::classify::key_of("Ours");
+        assert!(value_matches(&key, "41*", "21 Walls; 41 Finish") && !value_matches("Name", "41*", "21 Walls; 41 Finish"));
     }
 
     #[test]

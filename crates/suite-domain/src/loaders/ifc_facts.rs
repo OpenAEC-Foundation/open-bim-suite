@@ -36,6 +36,9 @@ struct Set {
     members: Vec<u32>,
 }
 
+/// How an object is part of a group, a system or a zone.
+const IN_GROUP: &str = "Group";
+
 /// The facts of every object of a file, by the ids of its records.
 #[derive(Debug, Default)]
 pub struct IfcFacts {
@@ -221,7 +224,7 @@ impl IfcFacts {
                         "IFCRELAGGREGATES" => ("Assembly", 4, 5),
                         "IFCRELNESTS" => ("Nested in", 4, 5),
                         "IFCRELCONTAINEDINSPATIALSTRUCTURE" => ("Contained in", 5, 4),
-                        _ => ("Group", 6, 4),
+                        _ => (IN_GROUP, 6, 4),
                     };
                     if let Some(whole) = args.get(whole).and_then(|a| reference(a)) {
                         let how = texts.of(how);
@@ -342,13 +345,7 @@ impl IfcFacts {
         for set in sets {
             give(set.facet, set.name, set.rows);
         }
-        let mut classes: Vec<(String, String)> = Vec::new();
-        for class in std::iter::once(id).chain(of_type).filter_map(|of| self.classes_of.get(&of)).flatten().filter_map(|class| self.classes.get(class)).map(|row| self.said(row)) {
-            if !classes.contains(&class) {
-                classes.push(class);
-            }
-        }
-        give(Facet::Classification, String::new(), classes);
+        give(Facet::Classification, String::new(), self.classes_of(id));
         // up through what holds it: its assembly, its storey, the building, and its groups
         let mut parts: Vec<(String, String)> = Vec::new();
         let mut at = vec![id];
@@ -368,6 +365,42 @@ impl IfcFacts {
         }
         give(Facet::PartOf, String::new(), parts);
         out
+    }
+
+    /// The names of the groups, systems and zones the record `id` is in, itself or by what holds
+    /// it (the zone of the space it stands in).
+    pub fn groups_of(&self, id: u32) -> Vec<String> {
+        let mut groups: Vec<String> = Vec::new();
+        let (mut at, mut seen) = (vec![id], vec![id]);
+        while let Some(part) = at.pop() {
+            for (how, whole) in self.part_of.get(&part).into_iter().flatten() {
+                if seen.contains(whole) {
+                    continue;
+                }
+                seen.push(*whole);
+                at.push(*whole);
+                if &*self.texts[*how as usize] == IN_GROUP {
+                    let name = self.attribute(*whole, "Name").or_else(|| self.attribute(*whole, "LongName")).unwrap_or_else(|| format!("#{whole}"));
+                    if !groups.contains(&name) {
+                        groups.push(name);
+                    }
+                }
+            }
+        }
+        groups.sort_unstable();
+        groups
+    }
+
+    /// The classes the file gives the record `id` or its type: the system and the class (its code
+    /// and name). Asked for many elements at once by rules, so without the rest of [`Self::of`].
+    pub fn classes_of(&self, id: u32) -> Vec<(String, String)> {
+        let mut classes: Vec<(String, String)> = Vec::new();
+        for class in std::iter::once(id).chain(self.type_of.get(&id).copied()).filter_map(|of| self.classes_of.get(&of)).flatten().filter_map(|class| self.classes.get(class)).map(|row| self.said(row)) {
+            if !classes.contains(&class) {
+                classes.push(class);
+            }
+        }
+        classes
     }
 
     /// The value of the property `name` of the record `id`: `Set.Property` in that set only, else
@@ -456,6 +489,7 @@ END-ISO-10303-21;
         parts.sort();
         assert_eq!(parts, [("IfcBuilding", "House"), ("IfcBuildingStorey", "Ground"), ("IfcZone", "Zone A")]);
         assert!(facts.of(99).is_empty(), "no such record");
+        assert_eq!((facts.groups_of(1), facts.groups_of(3).len()), (vec!["Zone A".to_string()], 0), "the group alone, not the storey");
     }
 
     #[test]

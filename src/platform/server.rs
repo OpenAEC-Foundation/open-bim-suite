@@ -6,11 +6,17 @@
 //!   open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR]
 //!                     [--product modeller] [--language en|nl] [--size 1600x1000]
 //!
-//! What it serves (every request but `/health` with `Authorization: Bearer <token>`):
+//! What it serves (every request but those that say so with `Authorization: Bearer <key>`). The
+//! addresses under `/v1` are those of every calculation service of the SuperCloud, the others
+//! those this program had before; `docs/api.md` says the whole of the former:
 //!
 //! | Request | What |
 //! |---------|------|
-//! | `GET /health` | Whether it runs, and its version. |
+//! | `GET /v1/health` | Whether it runs, and its version; without a key. |
+//! | `GET /v1/openapi.json` | The commands as an OpenAPI description; without a key. |
+//! | `GET /v1/tools` | The commands, each with what it takes. |
+//! | `POST /v1/tools/<command>` | Runs one command; the body holds its parameters. |
+//! | `GET /health` | The same as `/v1/health`. |
 //! | `GET /api` | The commands, each with what it takes. |
 //! | `GET /openapi.json` | The same as an OpenAPI description. |
 //! | `POST /api/<command>` | Runs one command; the body holds its parameters. |
@@ -20,8 +26,9 @@
 //! | `PUT /files/<file>` | Puts a file there (`?overwrite=true` replaces one). |
 //! | `POST /mcp` | MCP, for AI agents. |
 //!
-//! The token is `OPEN_BIM_TOKEN`, or one made at the start; the first line on the standard output
-//! says where the server listens, with the token when it was made here. Commands reach only files
+//! The key is one made at the start, or your own: its SHA-256 in `API_KEY_SHA256`, or itself in
+//! `OPEN_BIM_TOKEN`. The program keeps only the SHA-256. The first line on the standard output
+//! says where the server listens, with the key when it was made here. Commands reach only files
 //! in `--folder` (the current folder without it). One process holds one project: run one per
 //! project, each on a port of its own.
 //!
@@ -31,6 +38,7 @@
 
 use crate::app::kinds::remote::base::RemoteCall;
 use crate::app::Message;
+use crate::export::source::sha256_hex;
 use crate::mcp::{self, Reply};
 use crate::product::{Edition, Product};
 use crate::shell::{Msg, Studio};
@@ -45,7 +53,8 @@ use openaec_ui::Language;
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// Finds where the view under its tabs lies.
@@ -74,12 +83,35 @@ enum Event {
 
 /// Sends commands to the app and waits for their answers.
 #[derive(Clone)]
-struct Line(stream::UnboundedSender<Event>);
+struct Line {
+    events: stream::UnboundedSender<Event>,
+    /// How many commands asked for under `/v1` are being done.
+    busy: Arc<AtomicUsize>,
+}
+
+/// The most of them at once; the app does one after another, so more would only wait.
+const AT_ONCE: usize = 2;
+
+/// A command's place among the [`AT_ONCE`], given back when it is answered.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 impl Line {
+    fn place(&self) -> Option<Place> {
+        // (taken first: a place that was one too many is given back by its drop)
+        let before = self.busy.fetch_add(1, Ordering::AcqRel);
+        let place = Place(self.busy.clone());
+        (before < AT_ONCE).then_some(place)
+    }
+
     fn call(&self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
         let (call, answer) = RemoteCall::new(cmd, args.clone());
-        self.0.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
+        self.events.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
         answer.recv_timeout(timeout).unwrap_or_else(|e| match e {
             mpsc::RecvTimeoutError::Timeout => Err(format!("{TOO_LONG} {} s", timeout.as_secs())),
             mpsc::RecvTimeoutError::Disconnected => Err("the command was dropped".to_string()),
@@ -131,7 +163,7 @@ impl Runner {
         };
         runner.studio.app.viewport_size = runner.studio.viewport_in(size.width, size.height);
         runner.update(Msg::Sized(size));
-        Ok((runner, Line(sender)))
+        Ok((runner, Line { events: sender, busy: Arc::default() }))
     }
 
     fn update(&mut self, message: Msg) {
@@ -304,12 +336,70 @@ fn decoded(text: &str) -> Option<String> {
 }
 
 fn error(status: u16, why: impl std::fmt::Display) -> Reply {
-    Reply::json(status, &json!({ "error": why.to_string() }))
+    Reply::refusal("", status, &why.to_string())
+}
+
+/// Runs one command and gives what it gives, or the status and the reason of its refusal.
+fn run_one(call: &mut mcp::Call, command: &str, args: Value) -> Result<Value, (u16, String)> {
+    let mut done = mcp::run_list(call, &json!({ "commands": [{ "id": command, "params": args }] }));
+    if let Some(why) = done["error"].as_str() {
+        // (which command of the list it was says nothing of a list of one)
+        let why = why.strip_prefix(&format!("command 1 ({command}): ")).unwrap_or(why);
+        return Err((if why.contains(TOO_LONG) { 504 } else { 422 }, why.to_string()));
+    }
+    let mut results = done["results"].as_array_mut().map(std::mem::take).unwrap_or_default().into_iter();
+    let mut result = results.next().unwrap_or_else(|| json!({}));
+    // the connections made where the elements meet
+    if let (Some(out), Some(Value::Object(more))) = (result.as_object_mut(), results.next()) {
+        out.extend(more);
+    }
+    Ok(result)
+}
+
+/// The addresses under `/v1`, as every calculation service of the SuperCloud has them. (Whether
+/// the program runs is answered before a request comes here.)
+fn answer_v1(line: &Line, method: &str, path: &str, body: &[u8]) -> Reply {
+    let refuse = |status: u16, why: &str| Reply::refusal(path, status, why);
+    match (method, path) {
+        ("GET", "/v1/openapi.json") => Reply::json(200, &openapi_v1()),
+        ("GET", "/v1/tools") => {
+            let tools: Vec<Value> = mcp::described()
+                .into_iter()
+                .map(|c| json!({ "name": c["id"], "description": c["about"], "inputSchema": { "type": "object", "properties": c["params"], "required": c["required"] } }))
+                .collect();
+            Reply::json(200, &json!({ "tools": tools }))
+        }
+        (_, "/v1/openapi.json" | "/v1/tools") => refuse(405, "only GET"),
+        (_, p) if p.starts_with("/v1/tools/") => {
+            let command = &p["/v1/tools/".len()..];
+            if !mcp::is_command(command) {
+                return refuse(404, &format!("there is no command {command}"));
+            }
+            if method != "POST" {
+                return refuse(405, "only POST");
+            }
+            let args = if body.iter().all(u8::is_ascii_whitespace) { Ok(json!({})) } else { serde_json::from_slice::<Value>(body) };
+            let args = match args {
+                Ok(args) if args.is_object() => args,
+                Ok(_) => return refuse(422, "the body is a JSON object with the parameters"),
+                Err(e) => return refuse(422, &format!("the body is not JSON: {e}")),
+            };
+            let Some(_place) = line.place() else { return refuse(503, &format!("{AT_ONCE} commands are being done already")) };
+            match run_one(&mut |cmd: &str, args: &Value, timeout: Duration| line.call(cmd, args, timeout), command, args) {
+                Ok(result) => Reply::json(200, &result),
+                Err((status, why)) => refuse(status, &why),
+            }
+        }
+        _ => refuse(404, "there is /v1/health, /v1/openapi.json, /v1/tools and /v1/tools/<command>"),
+    }
 }
 
 fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let Some(path) = decoded(path) else { return error(400, "the path is not well encoded") };
+    let Some(path) = decoded(path) else { return Reply::refusal(path, 400, "the path is not well encoded") };
+    if path == "/v1" || path.starts_with("/v1/") {
+        return answer_v1(line, method, path.trim_end_matches('/'), body);
+    }
     let mut call = |cmd: &str, args: &Value, timeout: Duration| line.call(cmd, args, timeout);
     let params = || -> Result<Value, Reply> {
         if body.iter().all(u8::is_ascii_whitespace) {
@@ -321,7 +411,6 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
             Err(e) => Err(error(400, format!("the body is not JSON: {e}"))),
         }
     };
-    let failed = |why: &str| error(if why.contains(TOO_LONG) { 504 } else { 422 }, why);
     match (method, path.trim_end_matches('/')) {
         ("GET", "/api") => Reply::json(200, &json!({ "name": "Open BIM Suite", "version": crate::shell::VERSION, "commands": mcp::described() })),
         ("GET", "/openapi.json") => Reply::json(200, &openapi()),
@@ -339,20 +428,10 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
             }
             match params() {
                 Err(refused) => refused,
-                Ok(args) => {
-                    let mut done = mcp::run_list(&mut call, &json!({ "commands": [{ "id": command, "params": args }] }));
-                    if let Some(why) = done["error"].as_str() {
-                        // (which command of the list it was says nothing of a list of one)
-                        return failed(why.strip_prefix(&format!("command 1 ({command}): ")).unwrap_or(why));
-                    }
-                    let mut results = done["results"].as_array_mut().map(std::mem::take).unwrap_or_default().into_iter();
-                    let mut result = results.next().unwrap_or_else(|| json!({}));
-                    // the connections made where the elements meet
-                    if let (Some(out), Some(Value::Object(more))) = (result.as_object_mut(), results.next()) {
-                        out.extend(more);
-                    }
-                    Reply::json(200, &result)
-                }
+                Ok(args) => match run_one(&mut call, command, args) {
+                    Ok(result) => Reply::json(200, &result),
+                    Err((status, why)) => error(status, why),
+                },
             }
         }
         (_, p) if p == "/files" || p.starts_with("/files/") => {
@@ -365,7 +444,7 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
         }
         (_, "/api" | "/openapi.json") => error(405, "only GET"),
         (_, p) if p.starts_with("/api/") => error(405, "only POST"),
-        _ => error(404, "there is /api, /api/<command>, /api/run, /files/<path>, /openapi.json, /mcp and /health"),
+        _ => error(404, "there is /v1/tools, /v1/tools/<command>, /v1/openapi.json, /v1/health, /api, /api/<command>, /api/run, /files/<path>, /openapi.json, /mcp and /health"),
     }
 }
 
@@ -448,6 +527,45 @@ fn openapi() -> Value {
     })
 }
 
+/// The description of the addresses under `/v1`, made from the list of commands.
+fn openapi_v1() -> Value {
+    let whole = |about: &str| json!({ "description": about, "content": { "application/json": { "schema": { "type": "object" } } } });
+    let refused = |about: &str| json!({ "description": about, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Refusal" } } } });
+    let mut paths = serde_json::Map::new();
+    paths.insert("/v1/health".into(), json!({ "get": { "operationId": "health", "summary": "Whether the service runs, and its version", "security": [], "responses": { "200": whole("status, name and version") } } }));
+    paths.insert("/v1/openapi.json".into(), json!({ "get": { "operationId": "description", "summary": "This description", "security": [], "responses": { "200": whole("An OpenAPI 3.1 description") } } }));
+    paths.insert("/v1/tools".into(), json!({ "get": { "operationId": "tools", "summary": "Every command with what it takes", "responses": { "200": whole("tools: name, description and inputSchema of each"), "401": refused("No key, or a wrong one") } } }));
+    for c in mcp::described() {
+        let id = c["id"].as_str().unwrap_or_default();
+        paths.insert(
+            format!("/v1/tools/{id}"),
+            json!({ "post": {
+                "operationId": id, "summary": c["about"],
+                "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": c["params"], "required": c["required"] } } } },
+                "responses": {
+                    "200": whole("What the command gives"),
+                    "401": refused("No key, or a wrong one"),
+                    "413": refused("The body is larger than 2 MB"),
+                    "422": refused("The input is not right, or the command was refused"),
+                    "503": refused("Two commands are being done already"),
+                    "504": refused("The command took too long"),
+                },
+            } }),
+        );
+    }
+    let text = json!({ "type": "string" });
+    json!({
+        "openapi": "3.1.0",
+        "info": { "title": "Open BIM Suite", "version": crate::shell::VERSION },
+        "security": [{ "key": [] }],
+        "components": {
+            "securitySchemes": { "key": { "type": "http", "scheme": "bearer" } },
+            "schemas": { "Refusal": { "type": "object", "required": ["error_code", "melding", "remedie"], "properties": { "error_code": text, "melding": text, "remedie": text } } },
+        },
+        "paths": paths,
+    })
+}
+
 // ---- the program --------------------------------------------------------------------------------
 
 struct Options {
@@ -461,7 +579,7 @@ struct Options {
 }
 
 const USAGE: &str = "open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR] [--product modeller] [--language en|nl] [--size 1600x1000]\n\
-The token clients send is OPEN_BIM_TOKEN, or one made at the start.";
+The key clients send is one made at the start, or your own: its SHA-256 in API_KEY_SHA256, or itself in OPEN_BIM_TOKEN.";
 
 fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
@@ -528,14 +646,22 @@ fn serve(o: Options) -> Result<(), String> {
         iced::advanced::graphics::text::font_system().write().map_err(|e| e.to_string())?.load_font(std::borrow::Cow::Borrowed(font));
     }
     // the token leaves the environment before a child process can read it
-    let given = std::env::var("OPEN_BIM_TOKEN").ok().filter(|t| !t.is_empty());
+    let set = |name: &str| std::env::var(name).ok().filter(|t| !t.trim().is_empty());
+    let (given, hash) = (set("OPEN_BIM_TOKEN"), set("API_KEY_SHA256"));
+    if given.is_some() && hash.is_some() {
+        return Err("set API_KEY_SHA256 or OPEN_BIM_TOKEN, not both".into());
+    }
     let file = o.file.as_ref().map(|f| std::path::absolute(f).map_err(|e| e.to_string())).transpose()?;
     // (no other thread runs yet)
     std::env::remove_var("OPEN_BIM_TOKEN");
+    std::env::remove_var("API_KEY_SHA256");
     std::env::set_var("OPENAEC_MAP", &o.folder);
     crate::managed::fix_work_folder(true);
-    let token = given.clone().unwrap_or_else(crate::remote::new_token);
-    let config = mcp::HttpConfig::new(o.host, o.port, token.clone())?;
+    let made = (given.is_none() && hash.is_none()).then(crate::remote::new_token);
+    let config = match (hash, given.or_else(|| made.clone())) {
+        (Some(hash), _) => mcp::HttpConfig::of_hash(o.host, o.port, &hash, sha256_hex).map_err(|e| format!("API_KEY_SHA256: {e}"))?,
+        (None, key) => mcp::HttpConfig::new(o.host, o.port, key.unwrap_or_default())?.hashed(sha256_hex),
+    };
     let mut app = studio(o.product, o.language);
     app.app.pending_open = file;
     let (runner, line) = Runner::new(app, o.size)?;
@@ -549,8 +675,10 @@ fn serve(o: Options) -> Result<(), String> {
         )
         .map_err(|e| format!("{}:{}: {e}", o.host, o.port))?;
     let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(o.host, port)), "folder": crate::managed::work_folder() });
-    if given.is_none() {
-        started["token"] = json!(token);
+    if let Some(key) = made {
+        // (`token` is what this line called it before)
+        started["token"] = json!(key);
+        started["key"] = json!(key);
     }
     println!("{started}");
     runner.run();
@@ -619,7 +747,53 @@ mod tests {
     }
 
     #[test]
+    fn the_addresses_of_v1_give_what_the_older_ones_give() {
+        let line = started();
+        let get = |target: &str| {
+            let reply = answer(&line, "GET", target, b"");
+            (reply.status, serde_json::from_slice::<Value>(&reply.body).unwrap())
+        };
+        assert_eq!(post(&line, "/v1/tools/file.new", json!({ "level": "Ground" })).0, 200);
+        let (status, added) = post(&line, "/v1/tools/model.add", json!({ "kind": "wall", "at": [0, 0, 8, 0], "width": 0.3 }));
+        assert_eq!(status, 200, "{added}");
+        assert_eq!(post(&line, "/v1/tools/model.list", json!({})), post(&line, "/api/model.list", json!({})));
+        let (status, tools) = get("/v1/tools");
+        let tools = tools["tools"].as_array().unwrap().clone();
+        assert_eq!((status, tools.len()), (200, mcp::described().len()));
+        assert!(tools.iter().any(|t| t["name"] == "model.add" && t["inputSchema"]["required"][0] == "kind"));
+        // every refusal has the same three parts
+        let wrong = [
+            (post(&line, "/v1/tools/model.nothing", json!({})), 404),
+            (post(&line, "/v1/tools/model.add", json!({ "kind": "wall" })), 422),
+            (post(&line, "/v1/tools/model.add", json!([1])), 422),
+            (get("/v1/tools/model.add"), 405),
+            (get("/v1/elsewhere"), 404),
+        ];
+        for ((status, said), expected) in wrong {
+            assert_eq!(status, expected, "{said}");
+            assert!(["error_code", "melding", "remedie"].iter().all(|k| said[k].as_str().is_some_and(|t| !t.is_empty())) && said.as_object().unwrap().len() == 3, "{said}");
+        }
+        assert_eq!(answer(&line, "POST", "/v1/tools/model.add", b"{").status, 422);
+        // two at once and no more; a place comes free when its command is answered
+        let (one, two) = (line.place(), line.place());
+        assert!(one.is_some() && two.is_some());
+        assert_eq!(post(&line, "/v1/tools/model.list", json!({})).0, 503);
+        assert_eq!(post(&line, "/api/model.list", json!({})).0, 200, "the older addresses wait as before");
+        drop(one);
+        assert_eq!(post(&line, "/v1/tools/model.list", json!({})).0, 200);
+    }
+
+    #[test]
+    fn a_key_is_known_by_its_hash() {
+        // of "abc", as the standard gives it
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
     fn every_command_is_in_the_description_and_can_be_called() {
+        let v1 = openapi_v1();
+        assert_eq!(v1["openapi"], "3.1.0");
+        assert!(v1["paths"]["/v1/tools/file.open"]["post"]["requestBody"].is_object() && v1["paths"]["/v1/health"].is_object());
         let description = openapi();
         let paths = description["paths"].as_object().unwrap();
         for id in ["model.add", "file.new", "file.open", "file.save", "drawings", "export_sheets", "edit.undo"] {

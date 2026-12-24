@@ -64,9 +64,54 @@ pub fn available_bytes() -> Option<u64> {
     Some(kb * 1024)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS says it through `vm_stat`: the pages that are free, and those it gives up when asked.
+#[cfg(target_os = "macos")]
+pub fn available_bytes() -> Option<u64> {
+    let said = std::process::Command::new("/usr/bin/vm_stat").output().ok()?;
+    vm_stat_bytes(&String::from_utf8_lossy(&said.stdout))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn available_bytes() -> Option<u64> {
     None
+}
+
+/// The bytes that can be given out by what `vm_stat` prints: the size of a page in its first
+/// line, and counts of pages under it. What is inactive or speculative is let go for others.
+#[cfg(any(target_os = "macos", test))]
+fn vm_stat_bytes(text: &str) -> Option<u64> {
+    let page: u64 = text.lines().next()?.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+    let pages = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)?.trim().trim_end_matches('.').parse::<u64>().ok());
+    let free = pages("Pages free:")?;
+    let given_up: u64 = ["Pages inactive:", "Pages speculative:", "Pages purgeable:"].into_iter().filter_map(pages).sum();
+    Some((free + given_up) * page)
+}
+
+/// A run that would need more memory than there is: what it needs and what is free (bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortage {
+    pub needs: u64,
+    pub free: u64,
+}
+
+impl Shortage {
+    /// Both in gigabytes, to say.
+    pub fn gigabytes(self) -> (f64, f64) {
+        (self.needs as f64 / 1e9, self.free as f64 / 1e9)
+    }
+}
+
+/// Whether a run that needs `needs` bytes would run out of memory, with `free` bytes left
+/// (`None`: unknown, then it may try).
+pub fn shortage_of(needs: u64, free: Option<u64>) -> Option<Shortage> {
+    free.filter(|&free| needs > free).map(|free| Shortage { needs, free })
+}
+
+/// As [`shortage_of`], with what the system has free now. Asked before a large run, which can
+/// then say so instead of ending the program on a failed allocation.
+pub fn shortage(needs: u64) -> Option<Shortage> {
+    // what is small is not worth asking for
+    if needs < 64_000_000 { None } else { shortage_of(needs, available_bytes()) }
 }
 
 #[cfg(test)]
@@ -96,8 +141,23 @@ mod tests {
 
     #[test]
     fn the_system_says_how_much_is_free_where_it_can() {
-        if cfg!(any(windows, target_os = "linux")) {
+        if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
             assert!(available_bytes().is_some_and(|b| b > 0));
         }
+    }
+
+    #[test]
+    fn what_vm_stat_prints_is_read() {
+        let said = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               100.\nPages active:                             900.\nPages inactive:                           50.\nPages speculative:                        6.\nPages throttled:                          0.\nPages purgeable:                          4.\n";
+        assert_eq!(vm_stat_bytes(said), Some(160 * 16384));
+        assert_eq!(vm_stat_bytes("something else"), None);
+    }
+
+    #[test]
+    fn a_run_that_does_not_fit_is_known_before_it_starts() {
+        assert_eq!(shortage_of(100, Some(200)), None);
+        assert_eq!(shortage_of(200, Some(100)), Some(Shortage { needs: 200, free: 100 }));
+        assert_eq!(shortage_of(u64::MAX, None), None, "nothing known: it may try");
+        assert!(shortage(u64::MAX).is_some() || available_bytes().is_none());
     }
 }

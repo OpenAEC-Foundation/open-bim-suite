@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
 
 #[easy_ext::ext(CommandsExt)]
 pub impl App {
@@ -143,12 +144,15 @@ pub impl App {
                 self.collab.isolate = what == "clash-isolate";
                 let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
                 let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    return Err(shortage_words(short, Language::English));
+                }
                 let started = Instant::now();
                 self.collab_remember();
                 self.collab.partial_run = false;
                 let mut tests = rules.clash_rules();
                 tests.extend(self.class_clash_tests(&rules));
-                let mut rows = run_clashes(&model, &models, &tests, &AtomicBool::new(false));
+                let mut rows = run_clashes_kept(&model, &models, &tests, &AtomicBool::new(false), self.collab.most_clashes(), &self.collab.clash_kept);
                 self.collab_take_clashes(&mut rows);
                 // the clash picked in the run before is no longer there, nor its marker
                 self.collab.clash = None;
@@ -293,6 +297,18 @@ pub impl App {
             }
             "collab_issue" => match action.as_str() {
                 "list" | "" => {
+                    // in an order or under headings: as the panel then lists them
+                    if text("sort").is_some() || text("group").is_some() {
+                        if let Some(key) = text("sort") {
+                            self.collab.issue_order = IssueOrder::parse(&key).ok_or(format!("collab_issue: cannot sort by {key} (none, title, status, priority, assigned_to, due_date, changed)"))?;
+                        }
+                        if let Some(key) = text("group") {
+                            self.collab.issue_grouping = IssueGrouping::parse(&key).ok_or(format!("collab_issue: cannot group by {key} (none, status, priority, type, assigned_to, label)"))?;
+                        }
+                        let status = text("status").map(|s| s.to_lowercase());
+                        let rows = self.collab.issues_listed().into_iter().filter(|t| status.as_deref().is_none_or(|s| t.status.to_lowercase() == s));
+                        return Ok(json!({ "issues": rows.map(|t| { let mut v = topic_json(t, false); v["group"] = json!(self.collab.issue_heading(t)); v }).collect::<Vec<_>>() }));
+                    }
                     let status = text("status").map(|s| s.to_lowercase());
                     Ok(json!({ "issues": self.collab.issues.topics.iter().filter(|t| status.as_deref().is_none_or(|s| t.status.to_lowercase() == s)).map(|t| topic_json(t, false)).collect::<Vec<_>>() }))
                 }
@@ -336,6 +352,14 @@ pub impl App {
             },
             "collab_bcf" => {
                 let path = text("path").map(PathBuf::from).ok_or("give the .bcfzip path")?;
+                // the issues named, alone in the file, in place of what is ticked in the panel
+                let named: Option<Vec<String>> = a.get("guids").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|g| g.as_str().map(str::to_string)).collect());
+                if let Some(gone) = named.iter().flatten().find(|g| !self.collab.issues.topics.iter().any(|t| &t.guid == *g)) {
+                    return Err(format!("no issue {gone}"));
+                }
+                if named.as_ref().is_some_and(|n| n.is_empty()) {
+                    return Err("give the guids of the issues, or leave guids out for all".into());
+                }
                 match action.as_str() {
                     "open" => {
                         let _ = self.collab_handle(Event::Opened(File::Bcf, Some(path)));
@@ -348,10 +372,20 @@ pub impl App {
                         if let Some(version) = text("version") {
                             self.collab.bcf3 = version.starts_with('3');
                         }
-                        let _ = self.collab_handle(Event::SaveIssuesTo(Some(path.clone())));
+                        let count = named.as_ref().map_or(self.collab.issues.topics.len(), |n| n.len());
+                        match named {
+                            Some(named) => {
+                                let ticked = std::mem::replace(&mut self.collab.ticked, named.into_iter().collect());
+                                let _ = self.collab_handle(Event::SaveSelectionTo(Some(path.clone())));
+                                self.collab.ticked = ticked;
+                            }
+                            None => {
+                                let _ = self.collab_handle(Event::SaveIssuesTo(Some(path.clone())));
+                            }
+                        }
                         match &self.collab.notice {
                             Some((Tone::Error, e)) => Err(e.clone()),
-                            _ => Ok(json!({ "saved": path.display().to_string(), "issues": self.collab.issues.topics.len() })),
+                            _ => Ok(json!({ "saved": path.display().to_string(), "issues": count })),
                         }
                     }
                     "send" => {
@@ -364,7 +398,9 @@ pub impl App {
                         if let Some(version) = text("version") {
                             self.collab.bcf3 = version.starts_with('3');
                         }
+                        let ticked = std::mem::replace(&mut self.collab.ticked, named.unwrap_or_default().into_iter().collect());
                         let _ = self.collab_handle(Event::SendTo(Some(path.clone())));
+                        self.collab.ticked = ticked;
                         match &self.collab.notice {
                             Some((Tone::Error, e)) => Err(e.clone()),
                             _ => Ok(json!({ "sent": path.display().to_string(), "exchanges": self.collab.exchanges })),
@@ -416,19 +452,31 @@ pub impl App {
                     if let Some(on) = a.get("rooms").and_then(|v| v.as_bool()) {
                         let _ = self.collab_handle(Event::Rooms(on));
                     }
+                    if let Some(most) = a.get("clash_limit").and_then(|v| v.as_u64()) {
+                        if !usize::try_from(most).is_ok_and(|n| CLASH_LIMITS.contains(&n)) {
+                            return Err(format!("clash_limit: {} to {}", CLASH_LIMITS.start(), CLASH_LIMITS.end()));
+                        }
+                        let _ = self.collab_handle(Event::ClashLimit(most.to_string()));
+                    }
                     if let Some(name) = text("user") {
                         let _ = self.collab_handle(Event::User(name));
                     }
-                    Ok(json!({ "user": self.collab.author, "model_checks": self.collab.rules().map(|r| r.model_checks), "ils": self.collab.rules().map(|r| r.ils) }))
+                    Ok(json!({ "user": self.collab.author, "model_checks": self.collab.rules().map(|r| r.model_checks), "ils": self.collab.rules().map(|r| r.ils), "clash_limit": self.collab.most_clashes() }))
                 }
                 other => Err(format!("collab_rules: unknown action {other} (list, select, open, save, load_ids, set)")),
             },
             "collab_check" => {
                 self.collab_now(None, None, Some("check"))?;
+                if let Some(class) = text("class") {
+                    let _ = self.classify_handle(crate::classify::Event::Filter(class));
+                }
+                // how many findings are on an element of the class asked
+                let filter = self.class_filter();
+                let held = |model: usize, s: &SpecificationResult| filter.as_ref().map(|ids| s.findings.iter().filter(|f| f.status != ValidationStatus::Passed && self.finding_element(model, f.express_id).is_some_and(|id| ids.contains(&id))).count());
                 Ok(json!({ "models": self.collab.checked.iter().map(|c| match &c.report {
                     Ok(r) => json!({
                         "model": c.name, "status": status_key(r.status),
-                        "rules": r.specifications.iter().map(|s| json!({ "code": s.identifier, "name": s.name, "status": status_key(s.status), "warning": s.severity == Severity::Warning, "passed": s.passed_count, "applicable": s.applicable_count })).collect::<Vec<_>>(),
+                        "rules": r.specifications.iter().map(|s| json!({ "code": s.identifier, "name": s.name, "status": status_key(s.status), "warning": s.severity == Severity::Warning, "passed": s.passed_count, "applicable": s.applicable_count, "in_class": held(c.model, s) })).collect::<Vec<_>>(),
                     }),
                     Err(e) => json!({ "model": c.name, "error": e }),
                 }).collect::<Vec<_>>() }))
@@ -442,12 +490,17 @@ pub impl App {
                         *by_rule.entry(c.rule.as_str()).or_default() += 1;
                     }
                     // at the most kept, the tests after it did not run
-                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= MOST_CLASHES, "seconds": started.elapsed().as_secs_f32() }))
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= self.collab.most_clashes(), "limit": self.collab.most_clashes(), "seconds": started.elapsed().as_secs_f32() }))
                 }
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(500) as usize;
-                    Ok(json!({ "total": self.collab.clashes.len(), "clashes": self.collab.clashes.iter().enumerate().skip(offset).take(limit).map(|(k, c)| json!({
+                    if let Some(class) = text("class") {
+                        let _ = self.classify_handle(crate::classify::Event::Filter(class));
+                    }
+                    let filter = self.class_filter();
+                    let listed: Vec<(usize, &ClashRow)> = self.collab.clashes.iter().enumerate().filter(|(_, c)| filter.as_ref().is_none_or(|ids| ids.contains(&c.a) || ids.contains(&c.b))).collect();
+                    Ok(json!({ "total": listed.len(), "clashes": listed.into_iter().skip(offset).take(limit).map(|(k, c)| json!({
                         "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
                         "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
                         "group_value": (self.collab.grouping == Grouping::Property).then(|| self.clash_group_value(c.a)),

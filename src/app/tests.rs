@@ -511,9 +511,11 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     app.set_base(1, origin::Base::Site).unwrap();
     assert_eq!(app.models[1].placed.moved, DVec3::new(106.0, 200.0, 0.0));
     assert_eq!(app.models[1].placed.base, "site");
-    // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
+    // the map: the second file's zero lies 10.5, 5, 1 from the first's, and its internal origin
+    // 10, 5 further from that zero than the first's from its own
     app.set_base(1, origin::Base::Map).unwrap();
-    assert_eq!(app.models[1].placed.moved, DVec3::new(10.5, 5.0, 1.0));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(20.5, 10.0, 1.0));
+    assert_eq!(app.models[1].placed.turned, 0.0);
     // a typed move is no base any more; the file's own coordinates are the base 'as loaded'
     app.set_base(1, origin::Base::Loaded).unwrap();
     assert_eq!((app.models[1].placed.moved, app.models[1].placed.base.as_str()), (DVec3::ZERO, ""));

@@ -291,6 +291,25 @@ pub mod panel {
         assert_eq!(wall.cells[2..].iter().map(|c| c.clone().unwrap()).collect::<Vec<_>>(), ["4.00", "12.00", "2.400"]);
         let _ = app.collab_update(Event::Inform(I::MakeTakeoff));
         assert!(app.schedules.iter().any(|s| s.computed && s.columns[0] == "Class"));
+        // the same with the layers across: a column for each, and the total of a row and of a column
+        let layer = app.collab.inform.keys.iter().find(|k| k.key == suite_validator::inform::LAYER).cloned().unwrap();
+        let _ = app.collab_update(Event::Inform(I::TakeoffAcross(layer)));
+        let _ = app.collab_update(Event::Inform(I::TakeoffShows(crate::collab::rules::Amount::Length)));
+        let takeoff = app.collab.inform.draft.clone();
+        let table = app.takeoff_schedule(&takeoff).unwrap();
+        assert_eq!((table.columns.len(), table.columns[0].as_str(), table.columns.last().unwrap().as_str()), (3, "Class", "Total"), "{:?}", table.columns);
+        let wall = table.rows.iter().find(|r| r.cells[0].as_deref() == Some("IfcWall")).unwrap();
+        assert_eq!((wall.elements.as_slice(), wall.cells[1].as_deref(), wall.cells[2].as_deref()), (&[1u64][..], Some("4.00"), Some("4.00")));
+        assert_eq!(table.rows.last().unwrap().elements.len(), 2);
+        // by class both ways: a cell without elements stays empty
+        let class = app.collab.inform.keys.iter().find(|k| k.key == CLASS).cloned().unwrap();
+        let _ = app.collab_update(Event::Inform(I::TakeoffAcross(class)));
+        let _ = app.collab_update(Event::Inform(I::TakeoffShows(crate::collab::rules::Amount::Count)));
+        let table = app.takeoff_schedule(&app.collab.inform.draft.clone()).unwrap();
+        let wall = table.rows.iter().find(|r| r.cells[0].as_deref() == Some("IfcWall")).unwrap();
+        let mut cells: Vec<&str> = wall.cells[1..3].iter().map(|c| c.as_deref().unwrap()).collect();
+        cells.sort_unstable();
+        assert_eq!((cells, wall.cells[3].as_deref()), (vec!["", "1"], Some("1")));
     }
 
     #[test]
@@ -381,6 +400,7 @@ pub mod panel {
         assert!((p[1] - 0.25).abs() < 1e-4 && (q[1] - 0.2).abs() < 1e-4, "{p:?} {q:?}");
         assert!((Vec3::from_array(p).distance(Vec3::from_array(q)) - 0.05).abs() < 1e-4 && (found[0].distance - 0.05).abs() < 1e-4);
         // picked, the 3D view draws the line between the two points in its own colour
+        let (app_model, near) = (model.clone(), found[0].clone());
         let mut app = App::default();
         app.set_model(model);
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
@@ -391,6 +411,22 @@ pub mod panel {
         assert_eq!(across.len(), 1, "one line across the gap");
         let [from, to] = across[0].0;
         assert!((Vec3::from_array(from).distance(Vec3::from_array(to)) - 0.05).abs() < 1e-4, "{from:?} {to:?}");
+        // with its length written half way
+        let lengths = app.collab_lengths_impl();
+        assert_eq!(lengths.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["50 mm"]);
+        assert!((lengths[0].0.y - 0.225).abs() < 1e-3, "{lengths:?}");
+        // two clashes of a group, none of them picked: a line and a length for each, and both in its issue
+        {
+            let mut app = App::default();
+            app.set_model(app_model.clone());
+            app.collab.clashes = vec![near.clone(), ClashRow { nearest: Some([[2.0, 0.3, 1.0], [2.0, 0.2, 1.0]]), ..near.clone() }];
+            app.collab.open_group = Some(near.group);
+            assert_eq!(app.collab_lengths_impl().iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["50 mm", "100 mm"]);
+            assert_eq!(app.collab_marks_impl().len(), 2);
+            let _ = app.collab_update(Event::IssueFromGroup(near.group));
+            let lines = &app.collab.issues.topics[0].viewpoints[0].lines;
+            assert_eq!(lines.len(), 2, "{lines:?}");
+        }
         // the issue carries it as a dimension line
         let topics = app.collab.issues.topics.len();
         let _ = app.collab_update(Event::IssueFromClash(0));
@@ -481,6 +517,13 @@ pub mod panel {
         assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 48.5);
         let _ = app.collab_update(Event::MatrixColumnWidth("900".into()));
         assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 120.0);
+        // dragged by its head two places on and back, by its edge to a width; the field follows
+        let _ = app.collab_update(Event::MatrixColumnDrop(n - 1, 1));
+        assert_eq!(names(&app)[1], before[n - 1]);
+        let _ = app.collab_update(Event::MatrixColumnDrop(n - 1, -5));
+        assert_eq!(names(&app), moved);
+        let _ = app.collab_update(Event::MatrixColumnSize(n - 1, 71.6));
+        assert_eq!((app.collab.rules().unwrap().matrix_layout()[0].1, app.collab.matrix_column_width.as_str()), (72.0, "72"));
         // the pairs ticked stay with their disciplines, whatever the columns do
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
@@ -504,6 +547,37 @@ pub mod panel {
         let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
         assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
         assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+    }
+
+    #[test]
+    fn the_list_of_models_scrolls_over_the_tabs_and_its_edge_is_dragged_and_let_back() {
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let entry = |name: &str| {
+            let mut model = two_blocks();
+            model.path = std::path::PathBuf::from(name);
+            crate::app::ModelEntry::new(Arc::new(model), 0)
+        };
+        app.models = (1..=9).map(|k| entry(&format!("model-{k}.ifc"))).collect();
+        // where the tab of the issues comes in a panel so high
+        let tab = |app: &App, height: f32| {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, height), app.collab_body(look, Language::English));
+            ui.find("Issues").expect("the tab is in view").bounds().y
+        };
+        let usual = tab(&app, 900.0);
+        assert!(usual < 220.0, "nine models take the room of six: {usual}");
+        let _ = app.collab_update(Event::ModelsHeight(Some(300.0)));
+        assert!((tab(&app, 900.0) - usual - (300.0 - 128.0)).abs() < 2.0);
+        // in a low window the tabs keep their room
+        assert!(tab(&app, 300.0) < 260.0);
+        let _ = app.collab_update(Event::ModelsHeight(Some(-40.0)));
+        assert_eq!(app.collab.models_height, Some(suite_validator::panel::grip::LEAST_HEIGHT));
+        let _ = app.collab_update(Event::ModelsHeight(None));
+        assert!((tab(&app, 900.0) - usual).abs() < 0.5, "back as it was");
+        // with a few models the list is as high as they need
+        app.models.truncate(2);
+        assert!(tab(&app, 900.0) < usual);
     }
 
     #[test]
@@ -591,6 +665,80 @@ pub mod panel {
     }
 
     #[test]
+    fn a_test_for_room_to_work_finds_what_stands_before_a_device() {
+        use crate::collab::rules::ClashKind;
+        let mut app = App::default();
+        // a cabinet against a wall, and a pipe 0.5 m before it
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [1.0f32, 0.4, 2.0]), (2, [-2.0, 0.4, 0.0], [3.0, 0.6, 3.0]), (3, [0.5, -0.6, 0.0], [0.6, -0.5, 3.0])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Free));
+        let rules = app.collab.rules_mut().unwrap();
+        rules.clashes.truncate(1);
+        assert_eq!(rules.clashes[0].clearance_mm, 800.0, "a depth to work in");
+        rules.clashes[0].a = Selector { only: vec![1], ..Selector::default() };
+        rules.clashes[0].b = Selector::default();
+        let run = |app: &mut App| {
+            app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+            let mut found: Vec<_> = app.collab.clashes.iter().map(|c| (c.b, c.kind, (c.distance * 1000.0).round() as i32)).collect();
+            found.sort_by_key(|c| c.0);
+            found
+        };
+        // no side is free: the front, with the pipe, has the most room
+        assert_eq!(run(&mut app), [(3, Kind::Blocked, 500)]);
+        let nearest = app.collab.clashes[0].nearest.expect("a line for the length");
+        assert!((nearest[0][1] - 0.0).abs() < 1e-4 && (nearest[1][1] + 0.5).abs() < 1e-4, "{nearest:?}");
+        let _ = app.collab_update(Event::ClashBothSides(0, true));
+        assert_eq!(run(&mut app), [(2, Kind::Blocked, 0), (3, Kind::Blocked, 500)]);
+        // with less asked the front is free, and one side is enough
+        let _ = app.collab_update(Event::ClashBothSides(0, false));
+        let _ = app.collab_update(Event::ClashAmount(0, "400".into()));
+        assert!(run(&mut app).is_empty());
+        // the test stands in its editor with its own option
+        let _ = app.collab_update(Event::ShowTests(true));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.collab_body(look, Language::English));
+        assert!(ui.find("Free before and behind (else one of the two)").is_ok());
+    }
+
+    #[test]
+    fn a_run_keeps_as_many_clashes_as_asked_and_a_test_that_asks_the_same_is_not_run_again() {
+        let mut app = App::default();
+        // a floor with four pipes through it
+        let pipes = (0..4u64).map(|k| (10 + k, [k as f32, 0.4, -0.5], [k as f32 + 0.1, 0.5, 0.8]));
+        app.set_model(Arc::new(blocks(&std::iter::once((1u64, [-1.0f32, 0.0, 0.0], [5.0f32, 1.0, 0.3])).chain(pipes).collect::<Vec<_>>())));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let run = |app: &mut App| app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let all = run(&mut app);
+        assert_eq!((all["clashes"].as_u64(), all["capped"].as_bool(), all["limit"].as_u64()), (Some(4), Some(false), Some(5000)), "{all}");
+        let first: Vec<_> = app.collab.clashes.iter().map(|c| (c.a, c.b, c.kind, c.at)).collect();
+        // again, with what was kept, and with another weight and name: the same clashes, told by the new words
+        app.collab.rules_mut().unwrap().clashes[0].severity = crate::collab::rules::Severity::Low;
+        run(&mut app);
+        assert_eq!(app.collab.clashes.iter().map(|c| (c.a, c.b, c.kind, c.at)).collect::<Vec<_>>(), first);
+        assert!(app.collab.clashes.iter().all(|c| c.severity == crate::collab::rules::Severity::Low));
+        // a test that asks something else is run: 1.3 m is further than any of them crosses
+        let _ = app.collab_update(Event::ClashAmount(0, "2000".into()));
+        assert_eq!(run(&mut app)["clashes"], 0);
+        let _ = app.collab_update(Event::ClashAmount(0, "2".into()));
+        // the limit is of the rule set and goes with its file; what is no number of clashes leaves it
+        let _ = app.collab_update(Event::ClashLimit("2".into()));
+        let few = run(&mut app);
+        assert_eq!((few["clashes"].as_u64(), few["capped"].as_bool()), (Some(2), Some(true)), "{few}");
+        for typed in ["0", "", "many", "200001"] {
+            let _ = app.collab_update(Event::ClashLimit(typed.into()));
+            app.collab.refresh();
+            assert_eq!((app.collab.most_clashes(), app.collab.clash_limit.1.as_str()), (2, typed));
+        }
+        let kept: crate::collab::rules::RuleSet = serde_json::from_str(&serde_json::to_string(app.collab.rules().unwrap()).unwrap()).unwrap();
+        assert_eq!(kept.clash_limit, 2);
+        assert_eq!(serde_json::from_str::<crate::collab::rules::RuleSet>("{}").unwrap().clash_limit, 5000);
+        // another model: nothing of the one before is left
+        assert!(app.collab.clash_kept.lock().unwrap().is_some());
+        app.set_model(Arc::new(two_blocks()));
+        assert!(app.collab.clash_kept.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn a_measure_test_is_set_in_the_editor_and_finds_the_elements_outside_its_bounds_in_the_run_and_the_tools() {
         use crate::collab::rules::{ClashKind, Measure};
         let mut app = App::default();
@@ -629,6 +777,27 @@ pub mod panel {
         let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
         let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
         assert_eq!((test["kind"].as_str(), test["measure"].as_str(), test["bound_max"].as_f64()), (Some("Measure"), Some("height"), Some(1.0)), "{test}");
+    }
+
+    #[test]
+    fn an_orientation_test_finds_the_panes_that_look_another_way() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a floor of 10 × 10 m with a pane in its south side and one in its north side
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [10.0f32, 10.0, 0.2]), (2, [4.0, 0.0, 1.0], [5.0, 0.1, 2.0]), (3, [4.0, 9.9, 1.0], [5.0, 10.0, 2.0])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Measure));
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Orientation));
+        let _ = app.collab_update(Event::ClashBound(0, false, "90".into()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "270".into()));
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        // from east to west by the south is asked: the one in the north side is not, the floor has no bearing
+        assert_eq!(app.collab.clashes.iter().map(|c| c.a).collect::<Vec<_>>(), [3]);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(list["clashes"][0]["value"], "orientation 0°", "{list}");
+        // the rule reads back from its file
+        let kept: crate::collab::rules::ClashRule = serde_json::from_str(&serde_json::to_string(&app.collab.rules().unwrap().clashes[0]).unwrap()).unwrap();
+        assert_eq!(kept.measure, Measure::Orientation);
     }
 
     #[test]
@@ -995,6 +1164,57 @@ pub mod panel {
     }
 
     #[test]
+    fn issues_are_sorted_and_grouped_and_those_ticked_are_saved_and_sent_together() {
+        use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
+        let mut app = App::default();
+        let topic = |title: &str, status: &str, priority: &str, whom: &str| {
+            let mut t = Topic::new(title, "an");
+            (t.status, t.priority, t.assigned_to) = (status.into(), priority.into(), whom.into());
+            t
+        };
+        app.collab.issues.topics = vec![topic("Duct", "Closed", "Low", "bo"), topic("Door", "Open", "Critical", ""), topic("Beam", "Active", "High", "bo"), topic("Stair", "Open", "", "an")];
+        let titles = |app: &App| app.collab.issues_listed().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&app), ["Duct", "Door", "Beam", "Stair"]);
+        let _ = app.collab_update(Event::OrderIssues(IssueOrder::Priority));
+        assert_eq!(titles(&app), ["Door", "Beam", "Duct", "Stair"], "the highest first, none last");
+        // grouped, the order chosen stands within a group; Active is another word for Open
+        let _ = app.collab_update(Event::GroupIssues(IssueGrouping::Status));
+        assert_eq!(titles(&app), ["Door", "Beam", "Stair", "Duct"]);
+        let _ = app.collab_update(Event::GroupIssues(IssueGrouping::Assigned));
+        assert_eq!(titles(&app), ["Stair", "Beam", "Duct", "Door"], "those of nobody last");
+        // two ticked go in one file; the closed one too, for it was ticked
+        let guid = |app: &App, title: &str| app.collab.issues.topics.iter().find(|t| t.title == title).unwrap().guid.clone();
+        for title in ["Duct", "Beam"] {
+            let _ = app.collab_update(Event::TickIssue(guid(&app, title), true));
+        }
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-ticked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| Issues::read(&std::fs::read(dir.join(name)).unwrap()).unwrap().topics.iter().map(|t| t.title.clone()).collect::<std::collections::BTreeSet<_>>();
+        let two: std::collections::BTreeSet<String> = ["Beam".to_string(), "Duct".to_string()].into();
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(dir.join("saved.bcf"))));
+        assert_eq!(read("saved.bcf"), two);
+        let _ = app.collab_update(Event::SendTo(Some(dir.join("sent.bcf"))));
+        assert_eq!(read("sent.bcf"), two);
+        assert_eq!(app.collab.exchanges[0].issues, 2);
+        // ticking all takes what the list shows, and none ticked sends the open ones again
+        let _ = app.collab_update(Event::Search("door".into()));
+        let _ = app.collab_update(Event::TickShown(true));
+        assert_eq!(app.collab.issues_ticked().len(), 3);
+        let _ = app.collab_update(Event::TickShown(false));
+        let _ = app.collab_update(Event::SendTo(Some(dir.join("open.bcf"))));
+        assert_eq!(read("open.bcf").len(), 3);
+        // and over the remote: those named, and the list as it is grouped
+        app.collab.search.clear();
+        let beam = guid(&app, "Beam");
+        let _ = app.collab_command("collab_bcf", &serde_json::json!({ "action": "save", "path": dir.join("one.bcf"), "guids": [beam] })).unwrap();
+        assert_eq!(read("one.bcf").len(), 1);
+        let list = app.collab_command("collab_issue", &serde_json::json!({ "action": "list", "sort": "title", "group": "priority" })).unwrap();
+        assert_eq!(list["issues"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Door", "Beam", "Duct", "Stair"]);
+        assert!(app.collab_command("collab_issue", &serde_json::json!({ "action": "list", "sort": "colour" })).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn what_changed_since_the_last_exchange_is_told_after_a_file_is_taken_in_and_after_a_sync() {
         use crate::app::kinds::validator::share::Synced;
         let mut app = App::default();
@@ -1121,6 +1341,7 @@ pub mod classify {
     fn ours() -> Classification {
         Classification {
             name: "Ours".into(),
+            all: false,
             classes: vec![
                 ClassDef { code: "21".into(), name: "Walls".into(), colour: Some([200, 80, 60]), rules: vec![ClassRule { take: Selector::classes(&["IfcWall*"]), ..ClassRule::default() }] },
                 ClassDef { code: "5-".into(), name: "Services".into(), colour: None, rules: vec![ClassRule { conditions: vec![Condition { property: "Name".into(), value: "x|e2".into() }], ..ClassRule::default() }] },
@@ -1273,6 +1494,82 @@ pub mod classify {
         app.collab_now(None, None, Some("clash")).unwrap();
         let row = app.collab.clashes.iter().find(|c| c.rule == "Ours: 5* × 2*").unwrap();
         assert_eq!(row.decision, suite_validator::panel::Decision::Accepted);
+    }
+
+    #[test]
+    fn an_element_may_be_in_every_class_that_takes_it() {
+        let mut app = app();
+        app.collab.rules_mut().unwrap().classifications.push(ours());
+        // the last class takes everything
+        app.collab.rules_mut().unwrap().classifications[0].classes[2].rules[0].conditions[0].value = "/./".into();
+        app.classes_changed();
+        let key = key_of("Ours");
+        assert_eq!(app.class_value(1, &key).as_deref(), Some("21 Walls"), "the first wins");
+        let _ = app.classify_handle(Event::All(true));
+        assert_eq!(app.class_value(1, &key).as_deref(), Some("21 Walls; 99 Never"));
+        // either class takes it: selected, counted, and as a property of a set
+        let _ = app.classify_handle(Event::Select(Some(2)));
+        assert_eq!(app.sel.len(), 2);
+        let set = crate::collab::rules::SelectionSet { property: key, value: "99*".into(), ..Default::default() };
+        assert_eq!(app.set_elements(&set).len(), 2);
+        let report = app.classify_command(&serde_json::json!({ "action": "report", "index": 0 })).unwrap();
+        assert_eq!((report["classes"][0]["elements"].as_u64(), report["classes"][2]["elements"].as_u64(), report["unclassified"].as_u64()), (Some(1), Some(2), Some(0)), "{report}");
+        assert_eq!(app.class_labels(&[1, 2]), ["21 Walls", "99 Never", "5- Services"]);
+    }
+
+    #[test]
+    fn a_class_the_ifc_file_gives_is_a_property_rules_can_ask() {
+        use suite_validator::inform::IN_FILE;
+        let step = "ISO-10303-21;\nDATA;\n#1=IFCWALL('0123456789012345678901',$,'Wall',$,$,$,$,$);\n#2=IFCCLASSIFICATION('BSI','1',$,'NL-SfB',$,$,$);\n#3=IFCCLASSIFICATIONREFERENCE($,'22.11','Inner wall',#2,$,$);\n#4=IFCRELASSOCIATESCLASSIFICATION('0123456789012345678902',$,$,$,(#1),#3);\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut model = super::panel::two_blocks();
+        model.project.facts = Some(Arc::new(crate::loaders::ifc_facts::IfcFacts::read(step.as_bytes(), 1.0)));
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let model = app.model.clone().unwrap();
+        assert_eq!(app.inform_value(&model, 1, 0, IN_FILE).as_deref(), Some("22.11 Inner wall"));
+        assert_eq!(app.inform_value(&model, 2, 0, IN_FILE), None, "the file says nothing of it");
+        app.inform_refresh();
+        assert!(app.collab.inform.keys.iter().any(|k| k.key == IN_FILE));
+    }
+
+    #[test]
+    fn a_zone_or_system_of_the_ifc_file_is_a_property_to_colour_and_select_by() {
+        use suite_validator::inform::GROUPS;
+        // the wall in a system itself and in a zone by the space that holds it
+        let step = "ISO-10303-21;\nDATA;\n#1=IFCWALL('0123456789012345678901',$,'Wall',$,$,$,$,$);\n#3=IFCSPACE('0123456789012345678902',$,'0.01',$,$,$,$,'Hall',$,$,$);\n#4=IFCZONE('0123456789012345678903',$,'Zone A',$,$,$);\n#5=IFCSYSTEM('0123456789012345678904',$,'Supply',$,$);\n#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('0123456789012345678905',$,$,$,(#1),#3);\n#7=IFCRELASSIGNSTOGROUP('0123456789012345678906',$,$,$,(#3),$,#4);\n#8=IFCRELASSIGNSTOGROUP('0123456789012345678907',$,$,$,(#1),$,#5);\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut model = super::panel::two_blocks();
+        model.project.facts = Some(Arc::new(crate::loaders::ifc_facts::IfcFacts::read(step.as_bytes(), 1.0)));
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let model = app.model.clone().unwrap();
+        assert_eq!(app.inform_value(&model, 1, 0, GROUPS).as_deref(), Some("Supply; Zone A"));
+        assert_eq!(app.inform_value(&model, 2, 0, GROUPS), None);
+        app.inform_refresh();
+        assert!(app.collab.inform.keys.iter().any(|k| k.key == GROUPS));
+        for value in ["Zone A", "sup*"] {
+            let set = crate::collab::rules::SelectionSet { property: GROUPS.into(), value: value.into(), ..Default::default() };
+            assert_eq!(app.set_elements(&set), [1], "{value}");
+        }
+    }
+
+    #[test]
+    fn the_clashes_are_held_to_a_class() {
+        let mut app = app();
+        app.collab.rules_mut().unwrap().classifications.push(ours());
+        app.collab.rules_mut().unwrap().clashes = vec![crate::collab::rules::ClashRule::default()];
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let list = |app: &mut App, class: &str| app.collab_command("collab_clashes", &serde_json::json!({ "action": "list", "class": class })).unwrap()["total"].as_u64().unwrap();
+        let all = list(&mut app, "");
+        assert!(all > 0);
+        assert_eq!(list(&mut app, "21"), all, "the wall is in each");
+        assert_eq!(list(&mut app, "services"), all, "by its name");
+        assert_eq!(list(&mut app, "99"), 0);
+        // the class changed: the filter follows
+        app.collab.rules_mut().unwrap().classifications[0].classes[0].code = "99".into();
+        app.classes_changed();
+        assert_eq!(list(&mut app, "99"), all);
+        app.classify_handle(Event::Filter("9*".into()));
+        assert_eq!(app.class_filter().map(|ids| ids.len()), Some(1));
     }
 
     #[test]
@@ -1599,5 +1896,139 @@ pub mod timing {
         eprintln!("one after the other: {:.1} s; at once: {:.1} s, {} models, {} triangles", total.as_secs_f32(), t.elapsed().as_secs_f32(), at_once.models.len(), at_once.model.as_ref().map_or(0, |m| m.triangle_count()));
         assert_eq!(at_once.models.len(), files.len());
         assert_eq!(at_once.model.as_ref().map(|m| m.triangle_count()), app.model.as_ref().map(|m| m.triangle_count()));
+    }
+}
+
+/// Checks and clash runs from their start to what they leave, and what ends them in between.
+pub mod checks {
+    use super::panel::two_blocks;
+    use crate::app::App;
+    use openaec_ui::Language;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use suite_validator::panel::*;
+    use bim_validator_core::ValidationStatus;
+
+    fn project() -> App {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.refresh();
+        app
+    }
+
+    #[test]
+    fn a_late_clash_run_cannot_attach_to_a_replacement_model() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Clash);
+        let run = app.collab.run;
+        assert!(app.collab.clashing);
+        app.set_model(Arc::new(two_blocks()));
+        assert_ne!(app.collab.run, run);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.clashing);
+    }
+
+    #[test]
+    fn checks_start_with_a_custom_rule_alone() {
+        let mut app = project();
+        assert_eq!(app.collab.tab, Tab::Checks);
+        for event in [Event::ModelChecks(false), Event::AddInfoRule, Event::Check] {
+            let _ = app.collab_update(event);
+        }
+        assert!(!app.collab.running && app.collab.notice.is_some());
+        let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
+        let _ = app.collab_update(Event::Check);
+        assert!(app.collab.checking && app.collab.notice.is_none());
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Check);
+        assert_eq!(app.collab.run, run);
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.checking);
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "old.ifc".into(), report: Err("cancelled".into()),
+        }]));
+        assert!(app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
+        let mut app = project();
+        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
+        app.section = Some(cut);
+        app.section_on = true;
+        app.collab.clash_cut = Some(cut);
+        let _ = app.collab_update(Event::Finding(0, 2));
+        assert!(!app.section_on);
+        let full = app.anim.unwrap().1.distance;
+        let _ = app.collab_update(Event::Isolate(true));
+        assert!(app.anim.unwrap().1.distance < full);
+        let _ = app.collab_update(Event::Isolate(false));
+        assert_eq!(app.anim.unwrap().1.distance, full);
+        app.collab.clash_cut = Some(cut);
+        app.section.as_mut().unwrap().max.x += 1.;
+        app.section_on = true;
+        let _ = app.collab_update(Event::Finding(0, 1));
+        assert!(app.section_on);
+    }
+
+    #[test]
+    fn file_errors_keep_geometry_checks_but_never_give_a_quality_score() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "house.ifc".into(), report: Err("Invalid entity #22".into()),
+        }]));
+        let report = app.collab.checked[0].report.as_ref().unwrap();
+        assert_eq!(report.status, ValidationStatus::NotCheckable);
+        assert_eq!(report.specifications[0].reasons, ["Invalid entity #22"]);
+        assert!(report.specifications.iter().any(|s| s.identifier.as_deref() == Some("GEO-LOOSE")));
+        assert!(quality_score(report.specifications.iter()).is_none());
+    }
+
+    #[test]
+    fn cancelling_a_pdf_drops_the_job_and_restores_the_view() {
+        let mut app = project();
+        let original = app.camera;
+        let _ = app.collab_update(Event::ExportTo(Report::Pdf, Some("cancelled.pdf".into())));
+        assert!(app.collab.report_job.is_some());
+        app.camera.distance *= 2.0;
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.report_job.is_none() && !app.collab.running);
+        assert_eq!(app.camera.distance, original.distance);
+    }
+
+    #[test]
+    fn failed_files_are_reported_instead_of_skipped() {
+        let mut app = project();
+        let _ = app.collab_update(Event::ModelChecks(false));
+        let rules = app.collab.rules().unwrap().clone();
+        let mut files = vec![Checked { model: 0, name: "broken.ifc".into(), report: Err("unexpected record".into()) }];
+        app.prepare_check_results(&mut files, &rules);
+        app.collab.checked = files;
+        for kind in [Report::Csv, Report::Json, Report::Html] {
+            let text = app.collab_text_report(kind, Language::Dutch);
+            assert!(text.contains("broken.ifc") && text.contains("unexpected record"));
+        }
+    }
+
+    #[test]
+    fn results_belong_to_the_checked_models_and_rules() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.checked.is_empty());
+        assert!(!app.collab.show_check_settings && !app.collab.checking);
+        let _ = app.collab_update(Event::ShowCheckSettings(true));
+        assert!(!app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Ils(true));
+        assert!(app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.running && app.collab.checked.is_empty());
     }
 }

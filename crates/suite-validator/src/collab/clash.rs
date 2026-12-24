@@ -10,13 +10,15 @@
 
 use glam::Vec3;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 pub type Triangle = [Vec3; 3];
 
 /// An element as the clash test sees it: its mesh and its box (metres).
 #[derive(Debug, Clone)]
 pub struct Solid {
-    pub triangles: Vec<Triangle>,
+    /// Shared: a side of a test takes its elements without copying their meshes.
+    pub triangles: Arc<Vec<Triangle>>,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -26,7 +28,7 @@ impl Solid {
     pub fn new(triangles: Vec<Triangle>) -> Option<Solid> {
         let first = *triangles.first()?;
         let (min, max) = triangles.iter().flatten().fold((first[0], first[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-        Some(Solid { triangles, min, max })
+        Some(Solid { triangles: Arc::new(triangles), min, max })
     }
 }
 
@@ -332,7 +334,7 @@ pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
     }
     let dir = Vec3::new(0.577_215_7, 0.301_029_99, 0.757_872_1).normalize();
     let mut hits = 0;
-    for t in &solid.triangles {
+    for t in solid.triangles.iter() {
         // Möller–Trumbore
         let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
         let h = dir.cross(e2);

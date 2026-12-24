@@ -31,6 +31,16 @@ impl FactsSource {
         self.file(id).map(|(facts, source)| facts.of(source)).unwrap_or_default()
     }
 
+    /// The classes the IFC file of element `id` gives it: the system and the class.
+    pub fn classes(&self, id: u64) -> Vec<(String, String)> {
+        self.file(id).map(|(facts, source)| facts.classes_of(source)).unwrap_or_default()
+    }
+
+    /// The groups, systems and zones the IFC file of element `id` puts it in, by their names.
+    pub fn groups(&self, id: u64) -> Vec<String> {
+        self.file(id).map(|(facts, source)| facts.groups_of(source)).unwrap_or_default()
+    }
+
     /// The value of the property `name` (or `Set.Property`) of element `id` in its IFC file.
     pub fn property(&self, id: u64, name: &str) -> Option<String> {
         self.file(id).and_then(|(facts, source)| facts.property(source, name))

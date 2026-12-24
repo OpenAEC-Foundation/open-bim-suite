@@ -786,7 +786,7 @@ impl Studio {
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             use crate::app::pointcloud::{Event as Cloud, Export, Mesh};
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            let faces = event(Cloud::Mesh(Mesh::Faces));
+            let (faces, faces_json, found) = (event(Cloud::Mesh(Mesh::Faces)), event(Cloud::Export(Export::Faces)), app.cloud.last.as_ref().is_some_and(|m| m.faces_file.is_some()));
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             let (terrain, surface, closed, smaller, larger) = (event(Cloud::Mesh(Mesh::Terrain)), event(Cloud::Mesh(Mesh::Surface)), event(Cloud::Mesh(Mesh::Closed)), event(Cloud::PointSize(false)), event(Cloud::PointSize(true)));
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -796,7 +796,7 @@ impl Studio {
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
             let (terrain, surface, closed, smaller, larger, points, mesh, drawing, cancel): (Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>) = (None, None, None, None, None, None, None, None, None);
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-            let faces: Option<Msg> = None;
+            let (faces, faces_json, found): (Option<Msg>, Option<Msg>, bool) = (None, None, false);
             let boxed = app.active_section().is_some();
             let mut add = |id: &'static str, label: &'static str, icon: &'static str, message: Option<Msg>, on: bool, detail: &'static str| {
                 list.push(Command::new(id, label, message.clone().unwrap_or(Msg::Dialog(None))).icon(small(icon), large(icon)).enabled(message.is_some() && on).detail(detail));
@@ -809,6 +809,7 @@ impl Studio {
             add("cloud.points-larger", l.text("Punten groter", "Larger points"), "view.zoom-in", larger, loaded, l.text("Tekent de punten van een puntenwolk een stap groter.", "Draws the points of a cloud a step larger."));
             add("cloud.export-points", l.text("Punten exporteren…", "Export points…"), "file.save-as", points, cloud && idle, l.text("Schrijft de punten van de wolk als LAS, LAZ, E57, PLY, XYZ, PTS of CSV: alle punten, een aandeel ervan, of wat in de doorsnedebox ligt.", "Writes the points of the cloud as LAS, LAZ, E57, PLY, XYZ, PTS or CSV: all of them, a share of them, or what lies in the section box."));
             add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
+            add("cloud.export-faces", l.text("Vlakken exporteren…", "Export faces…"), "bcf.export", faces_json, found && idle, l.text("Schrijft de laatst gevonden vlakken als JSON: van elk de soort, het vlak, de omtrek, de oppervlakte en hoe goed de punten erop liggen.", "Writes the faces found last as JSON: of each its kind, plane, outline, area and how well the points lie on it."));
             add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
             add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
             // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)

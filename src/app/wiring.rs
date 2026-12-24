@@ -59,6 +59,8 @@ pub(crate) fn hooks() -> Hooks {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         collab_marks: App::collab_marks_impl,
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        collab_lengths: App::collab_lengths_impl,
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         refresh_package_index: App::refresh_package_index_impl,
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         rule_view_looks: |app, a0, a1| app.rule_view_looks_impl(a0, a1),
