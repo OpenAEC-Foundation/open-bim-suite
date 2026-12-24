@@ -1003,7 +1003,7 @@ impl Studio {
 
     pub fn title(&self) -> String {
         let title = match &self.app.model {
-            Some(m) => format!("{} · {} {SHOWN_VERSION}", m.file_name(), self.edition.name()),
+            Some(m) => format!("{} · {} {SHOWN_VERSION}", Self::shown_model_name(&m.file_name(), self.l()), self.edition.name()),
             None => format!("{} {SHOWN_VERSION}", self.edition.name()),
         };
         match self.dev.as_ref().and_then(|d| d.label.as_deref()) {
@@ -1018,7 +1018,10 @@ impl Studio {
             Status::Ready => l.text("Gereed", "Ready").into(),
             Status::Loading { file, since, .. } => format!("{} {file}… {:.0} s", l.text("Laden", "Loading"), since.elapsed().as_secs_f32()),
             Status::Saving { file, since } => format!("{} {file}… {:.0} s", l.text("Opslaan", "Saving"), since.elapsed().as_secs_f32()),
-            Status::Loaded(s) => s.clone(),
+            Status::Loaded(s) => match self.app.model.as_ref().map(|m| m.file_name()).filter(|name| s.starts_with(name.as_str())) {
+                Some(name) => s.replacen(&name, Self::shown_model_name(&name, l), 1),
+                None => s.clone(),
+            },
             // a variant's own file is looked at: said in the chosen language
             Status::Error(e) if *e == bim_core::options::OptionsRefusal::ViewOnly.reason() => format!("{}: {}", l.text("Fout", "Error"), suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, l)),
             Status::Error(e) => match crate::loaders::desktop_only_error(e) {

@@ -738,10 +738,13 @@ pub impl App {
             content = content.push(rule::horizontal(1));
         }
 
+        // models put together have no file of their own
+        let together = model.format == "Multiple models";
+        let name = if together && l == Language::Dutch { model.file_name().replace(" models", " modellen") } else { model.file_name() };
         content = content
             .push(section(l.text("Bestand", "File")))
-            .push(prop(l.text("Naam", "Name"), model.file_name()))
-            .push(prop(l.text("Formaat", "Format"), model.format.clone()))
+            .push(prop(l.text("Naam", "Name"), name))
+            .push(prop(l.text("Formaat", "Format"), if together { l.text("Meerdere modellen", "Multiple models").to_string() } else { model.format.to_string() }))
             .push(prop(l.text("Grootte", "Size"), format_bytes(model.file_size)))
             .push(prop(l.text("Map", "Folder"), model.path.parent().map(|d| d.display().to_string()).unwrap_or_default()))
             .push(prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32())))

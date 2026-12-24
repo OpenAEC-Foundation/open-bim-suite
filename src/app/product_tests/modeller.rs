@@ -6071,6 +6071,8 @@ pub mod sketch {
         app.select_modelled(second);
         let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Risers, "16".into()));
         assert_eq!(stair_of(&app, second).2, 16);
+        let el = app.modeller.model.get(second).unwrap();
+        assert_eq!(app.element_field_text(el, suite_modeller::element_props::ElementField::Risers), "16", "a count, not a length");
         let scene = app.model.as_ref().unwrap();
         let going: Vec<String> = scene.elements_with("Risers", "16").iter().flat_map(|e| scene.element_props(*e)).filter(|(k, _)| k == "Going" || k == "Riser height").map(|(_, v)| v).collect();
         assert_eq!(going, ["200 mm", "187.5 mm"]);

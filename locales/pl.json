@@ -3877,6 +3877,7 @@
     "2 × riser + going": "2 × wysokość + szerokość stopnia",
     "Bbl, existing building": "Bbl, budynek istniejący",
     "Meets the least sizes of an existing building": "Spełnia minimalne wymiary dla budynku istniejącego",
-    "A new building asks more. Headroom and handrail are not checked.": "Nowy budynek wymaga więcej. Wysokość w świetle i poręcz nie są sprawdzane."
+    "A new building asks more. Headroom and handrail are not checked.": "Nowy budynek wymaga więcej. Wysokość w świetle i poręcz nie są sprawdzane.",
+    "Multiple models": "Wiele modeli"
   }
 }

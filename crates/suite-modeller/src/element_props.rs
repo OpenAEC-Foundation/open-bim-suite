@@ -650,7 +650,7 @@ pub impl App {
         let digits = match field {
             ElementField::Turn | ElementField::Slope => 1,
             ElementField::AxisLength => 5,
-            ElementField::BoltRows | ElementField::Eave | ElementField::Fall | ElementField::TopBars | ElementField::BottomBars | ElementField::SideBars => 0,
+            ElementField::BoltRows | ElementField::Risers | ElementField::Winders | ElementField::Eave | ElementField::Fall | ElementField::TopBars | ElementField::BottomBars | ElementField::SideBars => 0,
             _ => 3,
         };
         if let Some(v) = extra_value(&e.extras, field) {

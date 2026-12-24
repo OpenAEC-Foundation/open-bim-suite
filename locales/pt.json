@@ -3877,6 +3877,7 @@
     "2 × riser + going": "2 × espelho + cobertor",
     "Bbl, existing building": "Bbl, edifício existente",
     "Meets the least sizes of an existing building": "Cumpre as medidas mínimas de um edifício existente",
-    "A new building asks more. Headroom and handrail are not checked.": "Um edifício novo exige mais. A altura livre e o corrimão não são verificados."
+    "A new building asks more. Headroom and handrail are not checked.": "Um edifício novo exige mais. A altura livre e o corrimão não são verificados.",
+    "Multiple models": "Vários modelos"
   }
 }

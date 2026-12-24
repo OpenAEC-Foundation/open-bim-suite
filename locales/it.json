@@ -3877,6 +3877,7 @@
     "2 × riser + going": "2 × alzata + pedata",
     "Bbl, existing building": "Bbl, edificio esistente",
     "Meets the least sizes of an existing building": "Rispetta le misure minime di un edificio esistente",
-    "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuovo richiede di più. Altezza libera e corrimano non sono verificati."
+    "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuovo richiede di più. Altezza libera e corrimano non sono verificati.",
+    "Multiple models": "Più modelli"
   }
 }

@@ -3877,6 +3877,7 @@
     "2 × riser + going": "2 × contrahuella + huella",
     "Bbl, existing building": "Bbl, edificio existente",
     "Meets the least sizes of an existing building": "Cumple las medidas mínimas de un edificio existente",
-    "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuevo exige más. La altura libre y el pasamanos no se comprueban."
+    "A new building asks more. Headroom and handrail are not checked.": "Un edificio nuevo exige más. La altura libre y el pasamanos no se comprueban.",
+    "Multiple models": "Varios modelos"
   }
 }

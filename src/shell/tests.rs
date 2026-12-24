@@ -2031,6 +2031,11 @@ fn what_the_app_says_about_a_file_and_its_tab_is_in_the_language_of_the_window()
     let said = studio.status_text();
     assert!(said.starts_with("box.obj geladen in "), "{said}");
     assert!(said.ends_with(" s") && said.contains(','), "a decimal comma: {said}");
+    // two models together: so in the title, on the status bar and on the tab
+    let one = |name: &str| std::sync::Arc::new(crate::model::Model::new(PathBuf::from(name), "OBJ", Vec::new()));
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::combine(&[one("a.obj"), one("b.obj")])));
+    assert!(studio.title().starts_with("2 modellen · "), "{}", studio.title());
+    assert!(studio.status_text().starts_with("2 modellen geladen in "), "{}", studio.status_text());
     assert_eq!(Studio::shown_model_name("3 models", Language::Dutch), "3 modellen");
     assert_eq!(Studio::shown_model_name("3 models", Language::English), "3 models");
     assert_eq!(Studio::shown_model_name("huis.ifc", Language::Dutch), "huis.ifc");
