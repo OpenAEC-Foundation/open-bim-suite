@@ -334,7 +334,7 @@ pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
     }
     let dir = Vec3::new(0.577_215_7, 0.301_029_99, 0.757_872_1).normalize();
     let mut hits = 0;
-    for t in &solid.triangles {
+    for t in solid.triangles.iter() {
         // Möller–Trumbore
         let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
         let h = dir.cross(e2);
