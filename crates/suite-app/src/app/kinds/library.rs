@@ -389,6 +389,7 @@ pub fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
         SystemGroup::SandwichPanel => l.text("Sandwichpanelen", "Sandwich panels"),
         SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
         SystemGroup::Floor => l.text("Vloeren", "Floors"),
+        SystemGroup::Roof => l.text("Daken", "Roofs"),
         SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
     }
 }
@@ -1123,6 +1124,8 @@ pub enum Field {
     Scale,
     /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
     Sheet,
+    /// What the QR code on that sheet opens.
+    Address,
 }
 
 /// Something of the picked template that is on or off.
@@ -1144,7 +1147,7 @@ pub enum Flag {
 }
 
 pub mod house {
-use bim_library::house::Terminator;
+use bim_library::house::{HouseStyle, Terminator};
 use bim_library::Lang;
 
 /// Which colour is set, which sheet format the sample shows, what is being typed that was not
@@ -1160,8 +1163,54 @@ pub struct HouseView {
     pub brand: Option<String>,
 }
 
+/// Where the house styles kept on this machine are: beside the preferences.
+#[cfg(not(target_arch = "wasm32"))]
+fn kept_file() -> Option<std::path::PathBuf> {
+    // a test starts as a first run: it does not take over what the person kept on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("house-styles.ifcx"))
+}
+
+/// The house styles kept on this machine; one that no longer reads is left out with the rest.
+pub fn kept_styles() -> Vec<HouseStyle> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(value) = kept_file().and_then(|file| std::fs::read(file).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+        return bim_library::house::read(&value).unwrap_or_default();
+    }
+    Vec::new()
+}
+
+/// The house style a project starts with, until a file brings its own: the one kept last on this
+/// machine, else the suite's.
+pub fn first_style(mut kept: Vec<HouseStyle>) -> HouseStyle {
+    kept.pop().unwrap_or_else(HouseStyle::starter)
+}
+
+/// Keeps `styles` on this machine, for every project; a new one starts with the last.
+pub fn keep_styles(styles: &[HouseStyle]) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(file) = kept_file() {
+        let data: Vec<serde_json::Value> = styles.iter().map(bim_library::house::node).collect();
+        let whole = serde_json::json!({"header": {"id": "house-styles", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "", "timestamp": ""}, "imports": [], "schemas": {}, "data": data});
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder).map_err(|why| why.to_string())?;
+        }
+        return std::fs::write(file, whole.to_string()).map_err(|why| why.to_string());
+    }
+    let _ = styles;
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub enum HouseMessage {
+    /// The project takes this house style whole, by its key.
+    Style(String),
+    /// The sheets have the drawing frame of this house style.
+    Frame(String),
+    /// Keep the project's house style on this machine, to choose in any project.
+    Keep,
     /// Set this colour, by its key.
     Colour(String),
     /// A colour more, of the office's own.
@@ -1174,6 +1223,11 @@ pub enum HouseMessage {
     Terminator(Terminator),
     /// The hatch standard the office hatches by (its key); none: the library's own choice.
     HatchStandard(Option<String>),
+    /// Pick a picture for the logo.
+    OpenLogo,
+    /// The bytes of the picture picked; none: nothing was picked.
+    LogoRead(Option<Vec<u8>>),
+    RemoveLogo,
     /// Pick a `brand.yaml` of the OpenAEC Blueprint to take the name, the colours and the
     /// typefaces from.
     OpenBrand,
@@ -1196,6 +1250,7 @@ pub enum Typed {
     Phone,
     Email,
     Website,
+    Slogan,
     Registration,
     TextFont,
     HeadingFont,
@@ -1221,6 +1276,8 @@ use bim_library::LinearRole;
 pub struct ProfileView {
     pub role: Option<LinearRole>,
     pub picked: Option<String>,
+    /// The corner of a free shape that is picked: its ring (the outline first), its place in it.
+    pub corner: Option<(usize, usize)>,
     pub draft: Option<(usize, String)>,
     pub find: String,
     pub series: Option<&'static str>,
@@ -1259,6 +1316,16 @@ pub enum ProfileMessage {
     Material(String),
     /// Another of IFC's profile definitions, about the size of the one it had.
     Definition(&'static str),
+    /// The profile as a free shape, by its corners.
+    Free,
+    /// Pick this corner of the free shape: its ring, its place in it.
+    PickCorner(usize, usize),
+    /// A corner of the free shape goes to `to` (metres); a new one is put in at `at`.
+    Corner { ring: usize, at: usize, new: bool, to: [f64; 2] },
+    /// The picked corner goes, and an opening with fewer than three with it.
+    RemoveCorner,
+    /// A square opening more in the free shape.
+    AddOpening,
     /// Typed as the value of an attribute of the profile definition.
     Typed(usize, String),
     /// Enter: the typed value is taken.
@@ -1336,6 +1403,8 @@ pub enum SystemMessage {
     Members(Part, Lie),
     /// How many plates lie at a frame's head (`true`) or its foot.
     Plates(Part, bool, u8),
+    /// The top plates of a framed part between its end studs, or over them.
+    TopBetween(Part, bool),
     /// A layer more at the exterior (`true`) or the interior, against the outermost there.
     AddLayer(bool),
     RemoveLayer(usize),

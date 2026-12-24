@@ -120,6 +120,36 @@ impl App {
         }
     }
 
+    /// The bending schedule of the model written as a BVBS exchange file (`.abs`), asked where:
+    /// what a bending shop reads into its machines. Nothing without reinforcement.
+    pub fn export_bars(&self) -> Task<Message> {
+        let Some(lines) = self.bar_exchange() else { return Task::none() };
+        let stem = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "bending schedule".into());
+        let name = format!("{stem}.abs");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(name).add_filter("BVBS", &["abs"]);
+            if let Some(folder) = self.model.as_ref().and_then(|m| m.path.parent()).filter(|f| f.is_dir()) {
+                dialog = dialog.set_directory(folder);
+            }
+            Task::perform(
+                async move {
+                    let path = dialog.save_file().await?.path().to_path_buf();
+                    let start = web_time::Instant::now();
+                    // the dialog asked before replacing a file
+                    let written = crate::export::write_file(&path, true, |out| std::io::Write::write_all(out, lines.as_bytes())).map_err(|e| format!("Cannot export {}: {e}", path.display()));
+                    Some(written.map(|()| (path, start.elapsed().as_secs_f32())))
+                },
+                Message::Exported,
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let done = crate::ui::host_io::download(&name, lines.as_bytes(), "text/plain");
+            Task::done(Message::Exported(Some(done.map(|()| (std::path::PathBuf::from(name), 0.0)))))
+        }
+    }
+
     /// Opens a schedule in its own tab, or shows its tab when it is open.
     pub fn open_schedule(&mut self, i: usize) -> Task<Message> {
         if !self.open_schedules.contains(&i) {
@@ -313,9 +343,41 @@ impl App {
 
     /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
     /// right pane, so no button stands over the table.
-    pub fn schedule_export_control(&self, p: Palette) -> Element<'static, Message> {
+    pub fn schedule_export_control(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
-        container(excel).padding([2, 8]).into()
+        // with reinforcement in the model: its bending schedule for the bending machine
+        let bars = self.bar_exchange().is_some().then(|| button(text("BVBS").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportBars));
+        let mut controls = iced::widget::Row::new().spacing(6).push(excel);
+        if let Some(bars) = bars {
+            controls = controls.push(bars);
+        }
+        let mut all = iced::widget::Column::new().spacing(6).push(controls);
+        if self.bar_exchange().is_some() {
+            // what the bars are detailed with: a choice a row, the one in force marked
+            let rules = self.document.bar_rules();
+            let choice = move |label: String, on: bool, to: bim_core::reinforcement::detailing::Detailing| button(text(label).size(11)).padding([3, 8]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::BarRules(to));
+            let named = |name: &'static str| text(name).size(11).color(p.text_secondary);
+            let mut concrete = iced::widget::Row::new().spacing(4);
+            for fck in [20.0, 25.0, 30.0, 35.0, 45.0] {
+                concrete = concrete.push(choice(format!("C{fck:.0}"), rules.fck == fck, bim_core::reinforcement::detailing::Detailing { fck, ..rules }));
+            }
+            let mut stock = iced::widget::Row::new().spacing(4);
+            for length in [6.0, 12.0, 14.0, 16.0] {
+                stock = stock.push(choice(format!("{length:.0} m"), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
+            }
+            let mut lapped = iced::widget::Row::new().spacing(4);
+            for (share, label) in [(0.25, "25%"), (1.0 / 3.0, "33%"), (0.5, "50%"), (1.0, "100%")] {
+                lapped = lapped.push(choice(label.to_string(), (rules.lapped - share).abs() < 1e-9, bim_core::reinforcement::detailing::Detailing { lapped: share, ..rules }));
+            }
+            all = all
+                .push(named(l.text("Beton, waar een element geen klasse noemt", "Concrete, where an element names no class")))
+                .push(concrete)
+                .push(named(l.text("Handelslengte", "Stock length")))
+                .push(stock)
+                .push(named(l.text("Staven op één plek gelast", "Bars lapped at one place")))
+                .push(lapped);
+        }
+        container(all).padding([2, 8]).into()
     }
 
     /// The rows scrolled: remembers which are in sight and moves the headings along.

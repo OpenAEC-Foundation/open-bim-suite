@@ -89,7 +89,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "aec-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/autocad-dll?rev=c68c6ccff85a4bdbd988ef1840eb7d33a1e0411d#c68c6ccff85a4bdbd988ef1840eb7d33a1e0411d"
+source = "git+https://github.com/OpenAEC-Foundation/autocad-dll?rev=891c54f0856135cd70242764435aee91cb52d48d#891c54f0856135cd70242764435aee91cb52d48d"
 dependencies = [
  "earcutr",
 ]
@@ -97,7 +97,7 @@ dependencies = [
 [[package]]
 name = "aec-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/autocad-dll?rev=c68c6ccff85a4bdbd988ef1840eb7d33a1e0411d#c68c6ccff85a4bdbd988ef1840eb7d33a1e0411d"
+source = "git+https://github.com/OpenAEC-Foundation/autocad-dll?rev=891c54f0856135cd70242764435aee91cb52d48d#891c54f0856135cd70242764435aee91cb52d48d"
 dependencies = [
  "aec-core",
 ]
@@ -453,6 +453,18 @@ dependencies = [
  "glam 0.30.10",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bim-nl"
+version = "0.1.0"
+
+[[package]]
+name = "bim-platform"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -1397,7 +1409,7 @@ dependencies = [
 [[package]]
 name = "dgn-export"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=4740c4fb140917699e8cf52e893f922410693542#4740c4fb140917699e8cf52e893f922410693542"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "dgn-model",
  "earcutr",
@@ -1409,7 +1421,7 @@ dependencies = [
 [[package]]
 name = "dgn-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=4740c4fb140917699e8cf52e893f922410693542#4740c4fb140917699e8cf52e893f922410693542"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "serde",
 ]
@@ -1417,11 +1429,12 @@ dependencies = [
 [[package]]
 name = "dgn-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=4740c4fb140917699e8cf52e893f922410693542#4740c4fb140917699e8cf52e893f922410693542"
+source = "git+https://github.com/OpenAEC-Foundation/microstation-dll?rev=e9f75c3ff7e5f0672866db0c3edffb073322465f#e9f75c3ff7e5f0672866db0c3edffb073322465f"
 dependencies = [
  "dgn-model",
  "flate2",
  "glam 0.30.10",
+ "vwx-xt",
 ]
 
 [[package]]
@@ -1932,12 +1945,12 @@ dependencies = [
 [[package]]
 name = "fem-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=a511ec287e8f0005febdb9276ba9742ad7f58218#a511ec287e8f0005febdb9276ba9742ad7f58218"
+source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=55bfffd374a6a2eb99c225ce15d960547efe92d6#55bfffd374a6a2eb99c225ce15d960547efe92d6"
 
 [[package]]
 name = "fem-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=a511ec287e8f0005febdb9276ba9742ad7f58218#a511ec287e8f0005febdb9276ba9742ad7f58218"
+source = "git+https://github.com/OpenAEC-Foundation/fem-dll?rev=55bfffd374a6a2eb99c225ce15d960547efe92d6#55bfffd374a6a2eb99c225ce15d960547efe92d6"
 dependencies = [
  "base64 0.22.1",
  "fem-model",
@@ -3224,7 +3237,7 @@ dependencies = [
 [[package]]
 name = "inventor-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/inventor-dll?rev=908736b9b07c86a373a368efbbdc7e116c4b6e82#908736b9b07c86a373a368efbbdc7e116c4b6e82"
+source = "git+https://github.com/OpenAEC-Foundation/inventor-dll?rev=20cb692632755063b97dcfc25320e63a2d077cb9#20cb692632755063b97dcfc25320e63a2d077cb9"
 dependencies = [
  "bzip2",
  "cfb",
@@ -4546,7 +4559,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-3d-viewer"
-version = "2026.49.1"
+version = "2026.52.1"
 dependencies = [
  "aec-read",
  "base64 0.22.1",
@@ -4556,6 +4569,7 @@ dependencies = [
  "bim-docs",
  "bim-gis",
  "bim-library",
+ "bim-platform",
  "bim-structural",
  "bim-validator-core",
  "bytemuck",
@@ -4975,7 +4989,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "ply-reader"
 version = "0.2.0"
-source = "git+https://github.com/OpenAEC-Foundation/ply-dll?rev=028c51906cd7d8a0e72d6103afe80ad668d2543d#028c51906cd7d8a0e72d6103afe80ad668d2543d"
+source = "git+https://github.com/OpenAEC-Foundation/ply-dll?rev=a5ae8302ca2c6a60f1589f7c90cf2748767415da#a5ae8302ca2c6a60f1589f7c90cf2748767415da"
 
 [[package]]
 name = "png"
@@ -5182,6 +5196,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"
@@ -5876,7 +5896,7 @@ dependencies = [
 [[package]]
 name = "rvt-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=8b6b508055d733c899400c7bf679f298d6ccbac9#8b6b508055d733c899400c7bf679f298d6ccbac9"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
 dependencies = [
  "flate2",
 ]
@@ -5884,7 +5904,7 @@ dependencies = [
 [[package]]
 name = "rvt-export"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=8b6b508055d733c899400c7bf679f298d6ccbac9#8b6b508055d733c899400c7bf679f298d6ccbac9"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
 dependencies = [
  "delaunator",
  "earcutr",
@@ -5897,7 +5917,7 @@ dependencies = [
 [[package]]
 name = "rvt-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=8b6b508055d733c899400c7bf679f298d6ccbac9#8b6b508055d733c899400c7bf679f298d6ccbac9"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
 dependencies = [
  "serde",
 ]
@@ -5905,7 +5925,7 @@ dependencies = [
 [[package]]
 name = "rvt-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=8b6b508055d733c899400c7bf679f298d6ccbac9#8b6b508055d733c899400c7bf679f298d6ccbac9"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
 dependencies = [
  "flate2",
  "rvt-core",
@@ -5921,7 +5941,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "saf-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/saf-dll?rev=7578aaad7346f861656a555aa7517e39d7110286#7578aaad7346f861656a555aa7517e39d7110286"
+source = "git+https://github.com/OpenAEC-Foundation/saf-dll?rev=d431b146148b041d58a6bf2abde9828dd82f9622#d431b146148b041d58a6bf2abde9828dd82f9622"
 dependencies = [
  "calamine",
  "fem-model",
@@ -6028,7 +6048,7 @@ dependencies = [
 [[package]]
 name = "sedge-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/solidedge-dll?rev=04a068e6a06409b8396d0e05a2613d86c3af50c4#04a068e6a06409b8396d0e05a2613d86c3af50c4"
+source = "git+https://github.com/OpenAEC-Foundation/solidedge-dll?rev=db3b68b1b05a1de4037fbfe342979acda038042e#db3b68b1b05a1de4037fbfe342979acda038042e"
 dependencies = [
  "flate2",
 ]
@@ -6036,7 +6056,7 @@ dependencies = [
 [[package]]
 name = "sedge-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/solidedge-dll?rev=04a068e6a06409b8396d0e05a2613d86c3af50c4#04a068e6a06409b8396d0e05a2613d86c3af50c4"
+source = "git+https://github.com/OpenAEC-Foundation/solidedge-dll?rev=db3b68b1b05a1de4037fbfe342979acda038042e#db3b68b1b05a1de4037fbfe342979acda038042e"
 dependencies = [
  "sedge-core",
 ]
@@ -6312,7 +6332,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 [[package]]
 name = "skp-reader"
 version = "0.2.0"
-source = "git+https://github.com/OpenAEC-Foundation/sketchup-dll?rev=31f8ef5bb9a8822771fbf008aa88e0f36444e01a#31f8ef5bb9a8822771fbf008aa88e0f36444e01a"
+source = "git+https://github.com/OpenAEC-Foundation/sketchup-dll?rev=10f4ec3d405f03951438aaeaa2441a4b2cd8789a#10f4ec3d405f03951438aaeaa2441a4b2cd8789a"
 dependencies = [
  "earcutr",
  "flate2",
@@ -6349,7 +6369,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 [[package]]
 name = "sldw-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/solidworks-dll?rev=a001b0141fcf54f63de1107e2d75e7fdc9e177f1#a001b0141fcf54f63de1107e2d75e7fdc9e177f1"
+source = "git+https://github.com/OpenAEC-Foundation/solidworks-dll?rev=708c3e62025b2d45bab2393da73712c46a78f7af#708c3e62025b2d45bab2393da73712c46a78f7af"
 dependencies = [
  "flate2",
 ]
@@ -6357,7 +6377,7 @@ dependencies = [
 [[package]]
 name = "sldw-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/solidworks-dll?rev=a001b0141fcf54f63de1107e2d75e7fdc9e177f1#a001b0141fcf54f63de1107e2d75e7fdc9e177f1"
+source = "git+https://github.com/OpenAEC-Foundation/solidworks-dll?rev=708c3e62025b2d45bab2393da73712c46a78f7af#708c3e62025b2d45bab2393da73712c46a78f7af"
 dependencies = [
  "sldw-core",
 ]
@@ -6666,6 +6686,7 @@ dependencies = [
  "iced_tiny_skia",
  "image",
  "js-sys",
+ "lyon_tessellation",
  "naga",
  "openaec-ui",
  "png 0.18.1",
@@ -6749,6 +6770,7 @@ dependencies = [
  "ply-reader",
  "png 0.18.1",
  "pointcloud-core",
+ "qrcodegen",
  "quicklz",
  "resvg",
  "rfd",
@@ -6811,6 +6833,7 @@ dependencies = [
 name = "suite-library"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bim-core",
  "bim-library",
  "easy-ext",
@@ -6830,6 +6853,7 @@ dependencies = [
  "base64 0.22.1",
  "bim-core",
  "bim-library",
+ "bim-nl",
  "earcutr",
  "easy-ext",
  "glam 0.30.10",
@@ -6915,12 +6939,12 @@ dependencies = [
 [[package]]
 name = "svx-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/svx-dll?rev=abaee1cd04290029e158ca4e9bd6ced6f1df2a5c#abaee1cd04290029e158ca4e9bd6ced6f1df2a5c"
+source = "git+https://github.com/OpenAEC-Foundation/svx-dll?rev=c868d0412e961907783eab05445375ca98597cfe#c868d0412e961907783eab05445375ca98597cfe"
 
 [[package]]
 name = "svx-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/svx-dll?rev=abaee1cd04290029e158ca4e9bd6ced6f1df2a5c#abaee1cd04290029e158ca4e9bd6ced6f1df2a5c"
+source = "git+https://github.com/OpenAEC-Foundation/svx-dll?rev=c868d0412e961907783eab05445375ca98597cfe#c868d0412e961907783eab05445375ca98597cfe"
 dependencies = [
  "serde_json",
  "svx-model",
@@ -7002,7 +7026,7 @@ dependencies = [
 [[package]]
 name = "tekla-core"
 version = "0.3.0"
-source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=904769e76df0688b6f81391cabc2cc43854fbc11#904769e76df0688b6f81391cabc2cc43854fbc11"
+source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=bba6ab49192de1d0a72bbb86a36de28a6de04808#bba6ab49192de1d0a72bbb86a36de28a6de04808"
 dependencies = [
  "flate2",
  "glam 0.30.10",
@@ -7011,7 +7035,7 @@ dependencies = [
 [[package]]
 name = "tekla-model"
 version = "0.3.0"
-source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=904769e76df0688b6f81391cabc2cc43854fbc11#904769e76df0688b6f81391cabc2cc43854fbc11"
+source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=bba6ab49192de1d0a72bbb86a36de28a6de04808#bba6ab49192de1d0a72bbb86a36de28a6de04808"
 dependencies = [
  "serde",
 ]
@@ -7019,7 +7043,7 @@ dependencies = [
 [[package]]
 name = "tekla-read"
 version = "0.3.0"
-source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=904769e76df0688b6f81391cabc2cc43854fbc11#904769e76df0688b6f81391cabc2cc43854fbc11"
+source = "git+https://github.com/OpenAEC-Foundation/tekla-dll?rev=bba6ab49192de1d0a72bbb86a36de28a6de04808#bba6ab49192de1d0a72bbb86a36de28a6de04808"
 dependencies = [
  "earcutr",
  "glam 0.30.10",
@@ -7102,7 +7126,7 @@ dependencies = [
 [[package]]
 name = "threedm-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa#104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "flate2",
  "glam 0.30.10",
@@ -7111,7 +7135,7 @@ dependencies = [
 [[package]]
 name = "threedm-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa#104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "glam 0.30.10",
  "threedm-core",
@@ -7120,7 +7144,7 @@ dependencies = [
 [[package]]
 name = "threedm-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa#104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa"
+source = "git+https://github.com/OpenAEC-Foundation/rhino-dll?rev=5e4279172cdfdbb1bf50750c7960039acc6cfcec#5e4279172cdfdbb1bf50750c7960039acc6cfcec"
 dependencies = [
  "earcutr",
  "glam 0.30.10",
@@ -7133,12 +7157,12 @@ dependencies = [
 [[package]]
 name = "threemf-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3mf-dll?rev=d2cbf02a606aa3f7d4956d5fcd2cc5e79a649c27#d2cbf02a606aa3f7d4956d5fcd2cc5e79a649c27"
+source = "git+https://github.com/OpenAEC-Foundation/3mf-dll?rev=4dd4a40b654cd3d87fd955190dc15d8d97bad413#4dd4a40b654cd3d87fd955190dc15d8d97bad413"
 
 [[package]]
 name = "threemf-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3mf-dll?rev=d2cbf02a606aa3f7d4956d5fcd2cc5e79a649c27#d2cbf02a606aa3f7d4956d5fcd2cc5e79a649c27"
+source = "git+https://github.com/OpenAEC-Foundation/3mf-dll?rev=4dd4a40b654cd3d87fd955190dc15d8d97bad413#4dd4a40b654cd3d87fd955190dc15d8d97bad413"
 dependencies = [
  "flate2",
  "glam 0.30.10",
@@ -7165,7 +7189,7 @@ dependencies = [
 [[package]]
 name = "tiles-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=7a4642f2aeb5f06caf0058a1588622a66a96212a#7a4642f2aeb5f06caf0058a1588622a66a96212a"
+source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=8a21a10854e585cc48ddf140a9e9879e1733524d#8a21a10854e585cc48ddf140a9e9879e1733524d"
 dependencies = [
  "flate2",
  "serde_json",
@@ -7174,7 +7198,7 @@ dependencies = [
 [[package]]
 name = "tiles-gltf"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=7a4642f2aeb5f06caf0058a1588622a66a96212a#7a4642f2aeb5f06caf0058a1588622a66a96212a"
+source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=8a21a10854e585cc48ddf140a9e9879e1733524d#8a21a10854e585cc48ddf140a9e9879e1733524d"
 dependencies = [
  "basisu",
  "draco-core",
@@ -7185,12 +7209,12 @@ dependencies = [
 [[package]]
 name = "tiles-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=7a4642f2aeb5f06caf0058a1588622a66a96212a#7a4642f2aeb5f06caf0058a1588622a66a96212a"
+source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=8a21a10854e585cc48ddf140a9e9879e1733524d#8a21a10854e585cc48ddf140a9e9879e1733524d"
 
 [[package]]
 name = "tiles-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=7a4642f2aeb5f06caf0058a1588622a66a96212a#7a4642f2aeb5f06caf0058a1588622a66a96212a"
+source = "git+https://github.com/OpenAEC-Foundation/3d-tiles-dll?rev=8a21a10854e585cc48ddf140a9e9879e1733524d#8a21a10854e585cc48ddf140a9e9879e1733524d"
 dependencies = [
  "draco-core",
  "serde_json",
@@ -7758,7 +7782,7 @@ dependencies = [
 [[package]]
 name = "vwx-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b#f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "flate2",
  "serde",
@@ -7767,7 +7791,7 @@ dependencies = [
 [[package]]
 name = "vwx-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b#f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "serde",
 ]
@@ -7775,7 +7799,7 @@ dependencies = [
 [[package]]
 name = "vwx-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b#f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "jpeg-decoder",
  "png 0.17.16",
@@ -7788,7 +7812,7 @@ dependencies = [
 [[package]]
 name = "vwx-xt"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b#f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b"
+source = "git+https://github.com/OpenAEC-Foundation/vwx-dll?rev=f63a4cf5580c54987d1e5af4d93d9493d6b34f54#f63a4cf5580c54987d1e5af4d93d9493d6b34f54"
 dependencies = [
  "earcutr",
  "spade",

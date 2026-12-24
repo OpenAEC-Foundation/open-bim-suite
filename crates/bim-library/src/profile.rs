@@ -53,6 +53,39 @@ pub enum ProfileShape {
     /// `nib_h` high stands out at the left, its top at the left seat. An L beam has one
     /// shoulder (`left` 0), an inverted T two, a ring beam a nib for the outer leaf.
     Ledge { h: f64, b: f64, web: f64, left: f64, left_seat: f64, right_seat: f64, nib: f64, nib_h: f64 },
+    /// Any shape, by the corners of its outline and of its openings.
+    Polygon { outer: Vec<[f64; 2]>, #[serde(default, skip_serializing_if = "Vec::is_empty")] holes: Vec<Vec<[f64; 2]>> },
+}
+
+/// Whether two sides of the closed rings cross or touch other than where one follows the other.
+fn crosses(rings: &[&[[f64; 2]]]) -> bool {
+    let sides: Vec<(usize, usize, usize, DVec2, DVec2)> =
+        rings.iter().enumerate().flat_map(|(r, ring)| ring.iter().enumerate().map(move |(k, p)| (r, k, ring.len(), DVec2::from_array(*p), DVec2::from_array(ring[(k + 1) % ring.len()])))).collect();
+    let side = |a: DVec2, b: DVec2, p: DVec2| (b - a).perp_dot(p - a);
+    let on = |a: DVec2, b: DVec2, p: DVec2| side(a, b, p).abs() < 1e-12 && (p - a).dot(p - b) <= 0.0;
+    sides.iter().enumerate().any(|(i, &(r, k, n, a, b))| {
+        sides[i + 1..].iter().any(|&(s, m, _, c, d)| {
+            if r == s && (m == k + 1 || (k == 0 && m == n - 1)) {
+                // neighbours share a corner; they may not run back over each other
+                let (shared, p, q) = if m == k + 1 { (b, a, d) } else { (a, b, c) };
+                return side(shared, p, q).abs() < 1e-12 && (p - shared).dot(q - shared) > 0.0;
+            }
+            (side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0) || on(a, b, c) || on(a, b, d) || on(c, d, a) || on(c, d, b)
+        })
+    })
+}
+
+/// Whether `p` lies inside a closed ring.
+fn inside(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
+    (0..ring.len()).filter(|&k| {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+    }).count() % 2 == 1
+}
+
+/// The bounding box of a ring.
+fn bounds(ring: &[[f64; 2]]) -> (DVec2, DVec2) {
+    ring.iter().map(|p| DVec2::from_array(*p)).fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))
 }
 
 /// A profile's area and second moments, about its centroid.
@@ -79,7 +112,50 @@ impl ProfileShape {
             ProfileShape::Rhs { h, b, t, r_out, r_in } => Shape::Rhs { b, h, t, r_out, r_in },
             ProfileShape::Chs { d, t } => Shape::Chs { d, t },
             ProfileShape::Ledge { .. } => Shape::Polygon { outer: self.ledge_corners(), holes: Vec::new() },
+            ProfileShape::Polygon { ref outer, ref holes } => {
+                let ring = |ring: &Vec<[f64; 2]>| ring.iter().map(|p| DVec2::from_array(*p)).collect();
+                Shape::Polygon { outer: ring(outer), holes: holes.iter().map(ring).collect() }
+            }
         }
+    }
+
+    /// The same profile as a shape of any form, by its corners: its fillets and its tapers square,
+    /// a round one in short sides.
+    pub fn free(&self) -> Result<ProfileShape, LibraryError> {
+        let square = match *self {
+            ProfileShape::I { h, b, tw, tf, .. } => ProfileShape::I { h, b, tw, tf, r: 0.0, slope: 0.0 },
+            ProfileShape::U { h, b, tw, tf, .. } => ProfileShape::U { h, b, tw, tf, r: 0.0, slope: 0.0 },
+            ProfileShape::L { h, b, t, .. } => ProfileShape::L { h, b, t, r1: 0.0, r2: 0.0 },
+            ProfileShape::T { h, b, tw, tf, .. } => ProfileShape::T { h, b, tw, tf, r: 0.0 },
+            ProfileShape::Rhs { h, b, t, .. } => ProfileShape::Rhs { h, b, t, r_out: 0.0, r_in: 0.0 },
+            _ => self.clone(),
+        };
+        let (outer, holes) = square.rings(self.size().max_element() / 50.0)?;
+        let ring = |ring: Vec<DVec2>| {
+            let mut out: Vec<[f64; 2]> = Vec::new();
+            for p in ring {
+                // a thousandth of a millimetre; a corner that stands twice once
+                let p = (p * 1e6).round() / 1e6;
+                if out.last().is_none_or(|l| DVec2::from_array(*l).distance(p) > 1e-6) {
+                    out.push(p.to_array());
+                }
+            }
+            if out.len() > 1 && DVec2::from_array(out[0]).distance(DVec2::from_array(out[out.len() - 1])) <= 1e-6 {
+                out.pop();
+            }
+            out
+        };
+        Ok(ProfileShape::Polygon { outer: ring(outer), holes: holes.into_iter().map(ring).collect() }.centred())
+    }
+
+    /// A free shape moved so that the middle of its bounding box is on the axis; another profile
+    /// as it is.
+    pub fn centred(self) -> ProfileShape {
+        let ProfileShape::Polygon { outer, holes } = self else { return self };
+        let (lo, hi) = bounds(&outer);
+        let middle = (lo + hi) / 2.0;
+        let moved = |ring: Vec<[f64; 2]>| ring.into_iter().map(|p| (DVec2::from_array(p) - middle).to_array()).collect();
+        ProfileShape::Polygon { outer: moved(outer), holes: holes.into_iter().map(moved).collect() }
     }
 
     /// The corners of a ledge beam, counter-clockwise from the foot of its block, about the
@@ -116,6 +192,19 @@ impl ProfileShape {
                 return Err(LibraryError::BadProfile("the web, the seats or the nib do not lie within the beam".into()));
             }
         }
+        if let ProfileShape::Polygon { outer, holes } = self {
+            let rings: Vec<&[[f64; 2]]> = std::iter::once(outer).chain(holes).map(Vec::as_slice).collect();
+            if rings.iter().any(|ring| ring.len() < 3 || ring.iter().flatten().any(|v| !v.is_finite())) {
+                return Err(LibraryError::BadProfile("a ring needs three corners".into()));
+            }
+            if crosses(&rings) {
+                return Err(LibraryError::BadProfile("the sides cross or touch each other".into()));
+            }
+            let within = |k: usize, hole: &[[f64; 2]]| inside(outer, hole[0]) && holes.iter().enumerate().all(|(m, other)| m == k || !inside(other, hole[0]));
+            if !holes.iter().enumerate().all(|(k, hole)| within(k, hole)) {
+                return Err(LibraryError::BadProfile("an opening does not lie within the outline".into()));
+            }
+        }
         section::check(&self.structural()).map_err(|e| LibraryError::BadProfile(format!("{e:?}")))
     }
 
@@ -126,6 +215,10 @@ impl ProfileShape {
             ProfileShape::Circle { diameter: d } | ProfileShape::Chs { d, .. } => DVec2::splat(d),
             ProfileShape::I { h, b, .. } | ProfileShape::U { h, b, .. } | ProfileShape::L { h, b, .. } | ProfileShape::T { h, b, .. } | ProfileShape::Rhs { h, b, .. } => DVec2::new(b, h),
             ProfileShape::Ledge { h, b, nib, .. } => DVec2::new(b + nib, h),
+            ProfileShape::Polygon { ref outer, .. } => {
+                let (lo, hi) = bounds(outer);
+                hi - lo
+            }
         }
     }
 
@@ -162,6 +255,8 @@ impl ProfileShape {
             ProfileShape::T { h, b, tw, tf, r } => ("IfcTShapeProfileDef", vec![h, b, tw, tf, r]),
             ProfileShape::Rhs { h, b, t, r_out, r_in } => ("IfcRectangleHollowProfileDef", vec![b, h, t, r_in, r_out]),
             ProfileShape::Chs { d, t } => ("IfcCircleHollowProfileDef", vec![d / 2.0, t]),
+            // its corners are no attributes of their own (`crate::ifcx::profile_value` has them)
+            ProfileShape::Polygon { ref holes, .. } => return (if holes.is_empty() { "IfcArbitraryClosedProfileDef" } else { "IfcArbitraryProfileDefWithVoids" }, Vec::new()),
             ProfileShape::Ledge { h, b, web, left, left_seat, right_seat, nib, nib_h } => ("IfcArbitraryClosedProfileDef", vec![h, b, web, left, left_seat, right_seat, nib, nib_h]),
         };
         let names = Self::ifc_attributes(definition).unwrap_or_default();
@@ -245,6 +340,10 @@ impl ProfileShape {
             (Ledge { .. }, Ledge { .. }) => {
                 let sizes = |p: &ProfileShape| p.ifc().1.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
                 all(&sizes(self), &sizes(other))
+            }
+            (Polygon { outer: a, holes: h }, Polygon { outer: b, holes: k }) => {
+                let ring = |a: &Vec<[f64; 2]>, b: &Vec<[f64; 2]>| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| all(p, q));
+                ring(a, b) && h.len() == k.len() && h.iter().zip(k).all(|(a, b)| ring(a, b))
             }
             _ => false,
         }
@@ -959,6 +1058,28 @@ mod tests {
         assert!(hea.same(&ProfileShape::I { h: h + 5e-6, b, tw, tf, r, slope }));
         assert!(!hea.same(&ProfileShape::I { h: h + 2e-5, b, tw, tf, r, slope }));
         assert!(!hea.same(&ProfileShape::U { h, b, tw, tf, r, slope }));
+    }
+
+    #[test]
+    fn a_free_shape_starts_from_any_profile_and_refuses_sides_that_cross() {
+        for shape in [steel("HEA 200").unwrap(), steel("UPN 200").unwrap(), steel("SHS 100x100x5").unwrap(), steel("CHS 114.3x5").unwrap_or(steel("RD 8").unwrap())].map(|p| &p.shape) {
+            let free = shape.free().unwrap();
+            free.check().unwrap();
+            assert!((free.size() - shape.size()).abs().max_element() < 1e-3, "{shape:?}");
+            assert_eq!(free.rings(1e-4).unwrap().1.len(), shape.rings(1e-4).unwrap().1.len());
+            // through IFC and back, openings and all
+            assert!(crate::ifcx::profile_of(&crate::ifcx::profile_value(&free, None)).unwrap().same(&free));
+        }
+        let ProfileShape::Polygon { outer, .. } = steel("HEA 200").unwrap().shape.free().unwrap() else { panic!() };
+        assert_eq!(outer.len(), 12, "an I has twelve corners");
+        let of = |outer: &[[f64; 2]], holes: Vec<Vec<[f64; 2]>>| ProfileShape::Polygon { outer: outer.to_vec(), holes };
+        let square = [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]];
+        let hole = |at: f64| vec![[at - 0.02, -0.02], [at + 0.02, -0.02], [at + 0.02, 0.02], [at - 0.02, 0.02]];
+        let holed = of(&square, vec![hole(0.05), hole(-0.05)]);
+        assert!(holed.check().is_ok() && (holed.props().unwrap().area - (0.04 - 2.0 * 0.0016)).abs() < 1e-9);
+        for bad in [of(&[[-0.1, -0.1], [0.1, 0.1], [0.1, -0.1], [-0.1, 0.1]], vec![]), of(&square[..2], vec![]), of(&square, vec![hole(0.3)]), of(&square, vec![hole(0.1)]), of(&square, vec![hole(0.0), hole(0.01)])] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

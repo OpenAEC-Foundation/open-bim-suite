@@ -397,6 +397,8 @@ pub impl App {
             .unwrap_or_else(|| {
                 if self.mesh_box_ready() {
                     l.text("Tab / MV / G verplaats · Shift voegt toe", "Tab / MV / G move · Shift adds")
+                } else if self.base_asked() {
+                    l.text("Klik het basispunt · Esc: annuleren", "Click the base point · Esc: cancel")
                 } else if edit.grab.is_some() {
                     l.text("X/Y/Z · Enter bevestig · Esc terug", "X/Y/Z · Enter confirm · Esc cancel")
                 } else {

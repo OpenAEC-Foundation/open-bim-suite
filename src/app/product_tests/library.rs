@@ -637,6 +637,49 @@ pub mod house {
     }
 
     #[test]
+    fn a_new_project_starts_with_the_kept_house_style_not_that_of_the_project_before() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
+        let _ = app.update(Message::House(HouseMessage::Keep));
+        // a project with another style was open
+        let _ = app.update(Message::House(HouseMessage::Style("openaec".into())));
+        let _ = app.update(Message::NewModel("Ground"));
+        assert_eq!(app.house.key, "3bm");
+        assert!(app.house.has_stamp());
+    }
+
+    #[test]
+    fn a_whole_house_style_is_chosen_and_the_drawing_frame_apart() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.keep_model_history();
+        let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
+        assert_eq!((app.house.company.name.as_str(), app.house.colour("primary"), app.house.has_stamp()), ("3BM", Some([53, 14, 53]), true));
+        // the frame of the other office alone, and back to its own
+        let _ = app.update(Message::House(HouseMessage::Frame("openaec".into())));
+        assert_eq!((app.house.company.name.as_str(), app.house.has_stamp(), app.house.framed().company.name.as_str()), ("3BM", false, "OpenAEC"));
+        let _ = app.update(Message::House(HouseMessage::Frame("3bm".into())));
+        assert!(app.house.frame.is_none() && app.house.has_stamp());
+        // what the project changes differs, until it takes the style again or keeps it
+        let shown = |app: &App, word: &str| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.house_pane(app.theme.palette(), Language::English)).find(word).is_ok();
+        assert!(!shown(&app, "Back to the house style") && shown(&app, "Use for every new project"));
+        let _ = app.update(Message::House(HouseMessage::Typed(Typed::City, "Town".into(), Lang::Nl)));
+        assert!(shown(&app, "Back to the house style"));
+        let _ = app.update(Message::House(HouseMessage::Keep));
+        assert!(!shown(&app, "Back to the house style") && !shown(&app, "Use for every new project"));
+        // a new project starts with the style kept last; with none kept, with the suite's own
+        assert_eq!(crate::app::kinds::library::house::first_style(app.house_styles.clone()), app.house);
+        assert_eq!(crate::app::kinds::library::house::first_style(Vec::new()).key, "openaec");
+        let _ = app.update(Message::House(HouseMessage::Style("openaec".into())));
+        let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
+        assert_eq!(app.house.company.city, "Town", "as it was kept");
+        // each choice is a step to take back
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.house.key, "openaec");
+    }
+
+    #[test]
     fn the_house_style_takes_a_brand_file_of_the_blueprint() {
         let mut app = App::default();
         let brand = "brand:\n  name: \"OpenAEC Foundation\"\ncolors:\n  primary: \"#D97706\"\n  text_dark: \"#36363E\"\nfonts:\n  heading: \"SpaceGrotesk-Bold\"\n  body: \"Inter-Regular\"\n";
@@ -1337,6 +1380,44 @@ pub mod profiles {
 
     use suite_library::Country;
 
+
+    #[test]
+    fn a_free_shape_is_edited_by_its_corners() {
+        let mut app = App::default();
+        let _ = app.profile_update(ProfileMessage::Add);
+        let id = app.profile_view.picked.clone().unwrap();
+        let shape = |app: &App| app.library.linear_type(&id).unwrap().profile.clone();
+        let _ = app.profile_update(ProfileMessage::Free);
+        let corners = |app: &App| {
+            let ProfileShape::Polygon { outer, holes } = shape(app) else { panic!("a free shape") };
+            (outer.len(), holes.len())
+        };
+        assert_eq!(corners(&app), (4, 0));
+        // a corner more on the foot, dragged down 100 mm: the shape is that much deeper
+        let _ = app.profile_update(ProfileMessage::Corner { ring: 0, at: 1, new: true, to: [0.0, -0.2] });
+        assert_eq!(app.profile_view.refused, None);
+        assert_eq!(corners(&app).0, 5);
+        assert!((shape(&app).size().y - 0.3).abs() < 1e-9);
+        assert_eq!(app.profile_view.corner, Some((0, 1)));
+        // its place typed, from the lower left
+        let _ = app.profile_update(ProfileMessage::Typed(0, "50".into()));
+        let _ = app.profile_update(ProfileMessage::Done);
+        let ProfileShape::Polygon { outer, .. } = shape(&app) else { panic!() };
+        assert!((outer[1][0] + 0.05).abs() < 1e-9, "{outer:?}");
+        // an opening, then the corner gone again
+        let _ = app.profile_update(ProfileMessage::AddOpening);
+        assert_eq!(corners(&app), (5, 1));
+        let _ = app.profile_update(ProfileMessage::RemoveCorner);
+        assert_eq!(corners(&app), (4, 1));
+        // sides that would cross are refused, and the shape stays
+        let kept = shape(&app);
+        let _ = app.profile_update(ProfileMessage::Corner { ring: 0, at: 0, new: false, to: [0.3, 0.02] });
+        assert!(app.profile_view.refused.is_some());
+        assert_eq!(shape(&app), kept);
+        // and back to a profile with sizes
+        let _ = app.profile_update(ProfileMessage::Definition("IfcIShapeProfileDef"));
+        assert!(matches!(shape(&app), ProfileShape::I { .. }));
+    }
 
     #[test]
     fn a_profile_is_set_by_the_attributes_of_its_ifc_definition() {
@@ -2055,6 +2136,10 @@ pub mod systems {
         typed(&mut app, Part::Face, Size::Header, "240");
         typed(&mut app, Part::Face, Size::Unit, "6000");
         assert_eq!(picked(&app).members.framing, Some(Framing { bottom_plates: 1, top_plates: 2, header: 0.24, unit: Some(6.0), ..Framing::PLATES }));
+        // its top plates between the end studs instead of over them, and back
+        let _ = app.system_update(SystemMessage::TopBetween(Part::Face, true));
+        assert!(picked(&app).members.framing.unwrap().top_between);
+        let _ = app.system_update(SystemMessage::TopBetween(Part::Face, false));
         typed(&mut app, Part::Face, Size::Unit, " ");
         assert_eq!(picked(&app).members.framing.unwrap().unit, None);
         // members on the grid's lines have no framing; framed again, plates of one
@@ -2271,7 +2356,7 @@ pub mod view_templates {
     fn the_page_shows_the_view_templates_and_the_pane_the_picked_one() {
         let mut app = App::default();
         let p = app.theme.palette();
-        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 42);
+        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 43);
         app.view_template_update(ViewTemplateMessage::Pick("floor-plan-ov-100".into()));
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1400.0), app.view_template_pane(p, Language::English, &app.library));
         assert!(pane.find("floor plan OV 1:100").is_ok() && pane.find("Phase: building permit (OV)").is_ok() && pane.find("Dimensions: yes · Levels: yes").is_ok());
@@ -2336,9 +2421,9 @@ pub mod view_templates {
             assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the drawing template").is_err());
         }
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 43));
+        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 44));
         app.view_template_update(ViewTemplateMessage::Remove);
-        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (42, None));
+        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (43, None));
     }
 
     #[test]
@@ -3018,7 +3103,7 @@ pub mod explorer_tab_modelled {
         use glam::DVec2;
         let mut app = App::default();
         app.new_model("Level 0");
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(2.4, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(2.4, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         app.select_modelled(id);
         assert_eq!(app.assignable_systems("system.timber-frame-140"), vec![id]);

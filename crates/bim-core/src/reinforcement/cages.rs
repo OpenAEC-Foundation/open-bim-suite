@@ -3,7 +3,7 @@
 //! every pier beside them, and hairpins that close its edges. All of it follows the wall and its
 //! openings. Editable detailing defaults, not a checked design.
 
-use super::{schedule::spans, schedule::SHORTEST, NetBar};
+use super::{schedule::Plate, schedule::SHORTEST, Cover, NetBar};
 use crate::Refusal;
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -178,50 +178,59 @@ fn ties(from: f64, to: f64, spacing: f64) -> Vec<f64> {
 }
 
 impl Cages {
-    /// The bars of the cages in a wall `length` × `height`, `thickness` thick, with `holes`
-    /// (each from its foot to its head), `cover` on its ties. None for a wall without holes.
+    /// The bars of the cages in the wall `plate` with its holes (each a rectangle from its foot to
+    /// its head), inside `cover`: that of each face and each side of the wall, and round a hole
+    /// that of the sides. None for a wall without holes.
     /// Refused when a size is not positive or the bars do not fit in the thickness.
-    pub(super) fn bars(&self, length: f64, height: f64, thickness: f64, cover: f64, holes: &[(DVec2, DVec2)]) -> Result<Vec<NetBar>, Refusal> {
+    pub(super) fn bars(&self, plate: &Plate, cover: &Cover) -> Result<Vec<NetBar>, Refusal> {
+        let (DVec2 { x: length, y: height }, thickness) = (plate.outline[2], plate.thickness);
         let sizes = CageSize::ALL.iter().any(|s| s.with(*self, s.of(self)).is_none());
-        if sizes || !(cover > 0.0) {
+        if sizes || !cover.is_positive() {
             return Err(Refusal::NotPositive);
         }
-        // from a face in: the stirrups, the bars along, the ties of the piers, the bars up
+        // the cover at a place along the wall and at a height: its foot, end, head and start are
+        // the sides 0 to 3; elsewhere it is the edge of a hole
+        let [foot_cover, end_cover, head_cover, start_cover] = [0, 1, 2, 3].map(|k| cover.at_side(k));
+        let beside = |x: f64| if x < 1e-6 { start_cover } else if x > length - 1e-6 { end_cover } else { cover.side };
+        let level = |y: f64| if y < 1e-6 { foot_cover } else if y > height - 1e-6 { head_cover } else { cover.side };
+        // from the cover of a face in: the stirrups, the bars along, the ties of the piers, the bars up
         let stirrup = self.lower.diameter.max(self.upper.diameter);
         let lying = self.bottom.max(self.top).max(self.side);
         let standing = self.end.edge.max(self.end.middle).max(self.pier.edge).max(self.pier.middle);
-        let tied = cover + stirrup + lying;
-        if 2.0 * (tied + self.ties.diameter + standing) > thickness + 1e-9 {
+        let tied = stirrup + lying;
+        if cover.top + cover.bottom + 2.0 * (tied + self.ties.diameter + standing) > thickness + 1e-9 {
             return Err(Refusal::BarsDoNotFit);
         }
         // the holes that lie in the wall, and the line under them and over them
-        let holes: Vec<(DVec2, DVec2)> = holes.iter().map(|(a, b)| (a.max(DVec2::ZERO), b.min(DVec2::new(length, height)))).filter(|(a, b)| b.x - a.x > 1e-6 && b.y - a.y > 1e-6).collect();
+        let holes: Vec<(DVec2, DVec2)> = plate.holes.iter().map(|h| (h[0], h[2])).map(|(a, b)| (a.max(DVec2::ZERO), b.min(DVec2::new(length, height)))).filter(|(a, b)| b.x - a.x > 1e-6 && b.y - a.y > 1e-6).collect();
         let foot = holes.iter().map(|h| h.0.y).filter(|y| *y >= SHORTEST).fold(f64::INFINITY, f64::min);
         let head = holes.iter().map(|h| h.1.y).fold(0.0, f64::max);
         let foot = if foot.is_finite() { foot } else { 0.0 };
         let mut bars = Vec::new();
+        // (a depth is counted from the cover of a face)
         let mut pair = |part: CagePart, a: DVec2, b: DVec2, depth: f64, diameter: f64| {
-            for depth in [depth, thickness - depth] {
-                bars.push(NetBar { top: false, cross: part == CagePart::Standing, a, b, depth, diameter, extra: None, drop: 0.0, cage: Some(part) });
+            for depth in [cover.top + depth, thickness - cover.bottom - depth] {
+                bars.push(NetBar { top: false, cross: part == CagePart::Standing, a, b, depth, diameter, extra: None, area: None, drop: 0.0, cage: Some(part) });
             }
         };
         let mut closed = Vec::new();
         let mut ring = |part: CagePart, a: DVec2, b: DVec2, depth: f64, diameter: f64| {
-            closed.push(NetBar { top: false, cross: (b.x - a.x).abs() < 1e-9, a, b, depth, diameter, extra: None, drop: thickness - 2.0 * depth, cage: Some(part) });
+            closed.push(NetBar { top: false, cross: (b.x - a.x).abs() < 1e-9, a, b, depth: cover.top + depth, diameter, extra: None, area: None, drop: thickness - cover.top - cover.bottom - 2.0 * depth, cage: Some(part) });
         };
         // the two strips, each broken where a hole reaches into it
         for (part, lo, hi, s) in [(CagePart::Lower, 0.0, foot, self.lower), (CagePart::Upper, head, height, self.upper)] {
-            let (y0, y1) = (lo + cover + s.diameter, hi - cover - s.diameter);
+            let (low, high) = (level(lo), level(hi));
+            let (y0, y1) = (lo + low + s.diameter, hi - high - s.diameter);
             if y1 - y0 < SHORTEST / 2.0 {
                 continue;
             }
             let mut taken: Vec<(f64, f64)> = holes.iter().filter(|h| h.0.y < hi - 1e-6 && h.1.y > lo + 1e-6).map(|h| (h.0.x, h.1.x)).collect();
             for (x0, x1) in left(0.0, length, &mut taken) {
-                let (a, b) = (x0 + cover, x1 - cover);
+                let (a, b) = (x0 + beside(x0), x1 - beside(x1));
                 if b - a < SHORTEST {
                     continue;
                 }
-                let mut lie = |y: f64, d: f64| pair(CagePart::Lying, DVec2::new(a, y), DVec2::new(b, y), cover + s.diameter + d / 2.0, d);
+                let mut lie = |y: f64, d: f64| pair(CagePart::Lying, DVec2::new(a, y), DVec2::new(b, y), s.diameter + d / 2.0, d);
                 let step = self.bottom + self.bottom.max(0.025);
                 let rows = (0..self.rows).map(|k| y0 + self.bottom / 2.0 + f64::from(k) * step).filter(|y| *y < y1 - self.top).collect::<Vec<_>>();
                 rows.iter().for_each(|y| lie(*y, self.bottom));
@@ -235,22 +244,22 @@ impl Cages {
                     sides[1..sides.len() - 1].iter().for_each(|y| lie(*y, self.side));
                 }
                 for x in ties(a + s.diameter / 2.0, b - s.diameter / 2.0, s.spacing) {
-                    ring(part, DVec2::new(x, lo + cover + s.diameter / 2.0), DVec2::new(x, hi - cover - s.diameter / 2.0), cover + s.diameter / 2.0, s.diameter);
+                    ring(part, DVec2::new(x, lo + low + s.diameter / 2.0), DVec2::new(x, hi - high - s.diameter / 2.0), s.diameter / 2.0, s.diameter);
                 }
                 // the ends of the wall: hairpins from its corner on
                 if self.pins.diameter > 0.0 {
-                    let depth = cover + s.diameter + self.pins.diameter / 2.0;
+                    let depth = s.diameter + self.pins.diameter / 2.0;
                     for (end, way) in [(x0, 1.0), (x1, -1.0)] {
                         if (end - if way > 0.0 { 0.0 } else { length }).abs() > 1e-6 {
                             continue;
                         }
                         for k in 0..END_PINS {
-                            let up = cover + s.diameter + self.bottom + (k as f64 + 0.5) * self.pins.spacing;
+                            let up = if part == CagePart::Lower { low } else { high } + s.diameter + self.bottom + (k as f64 + 0.5) * self.pins.spacing;
                             let y = if part == CagePart::Lower { lo + up } else { hi - up };
                             if y <= y0 || y >= y1 {
                                 continue;
                             }
-                            let from = end + way * (cover + self.pins.diameter / 2.0);
+                            let from = end + way * (beside(end) + self.pins.diameter / 2.0);
                             ring(CagePart::Pin, DVec2::new(from, y), DVec2::new(from + way * self.leg.min(b - a), y), depth, self.pins.diameter);
                         }
                     }
@@ -263,11 +272,12 @@ impl Cages {
             let last = x0 < 1e-6 || x1 > length - 1e-6;
             let of = if last { self.end } else { self.pier };
             let t = self.ties;
-            let (a, b) = (x0 + cover + t.diameter + of.edge / 2.0, x1 - cover - t.diameter - of.edge / 2.0);
+            let (left_cover, right_cover) = (beside(x0), beside(x1));
+            let (a, b) = (x0 + left_cover + t.diameter + of.edge / 2.0, x1 - right_cover - t.diameter - of.edge / 2.0);
             if b - a < of.edge {
                 continue;
             }
-            let mut stand = |x: f64, d: f64| pair(CagePart::Standing, DVec2::new(x, cover), DVec2::new(x, height - cover), tied + t.diameter + d / 2.0, d);
+            let mut stand = |x: f64, d: f64| pair(CagePart::Standing, DVec2::new(x, foot_cover), DVec2::new(x, height - head_cover), tied + t.diameter + d / 2.0, d);
             let at = spread(a, b, self.apart);
             stand(at[0], of.edge);
             stand(at[at.len() - 1], of.edge);
@@ -276,19 +286,19 @@ impl Cages {
             }
             if head - foot > t.spacing {
                 for y in ties(foot + t.diameter, head - t.diameter, t.spacing) {
-                    ring(CagePart::Tie, DVec2::new(x0 + cover + t.diameter / 2.0, y), DVec2::new(x1 - cover - t.diameter / 2.0, y), tied + t.diameter / 2.0, t.diameter);
+                    ring(CagePart::Tie, DVec2::new(x0 + left_cover + t.diameter / 2.0, y), DVec2::new(x1 - right_cover - t.diameter / 2.0, y), tied + t.diameter / 2.0, t.diameter);
                 }
             }
             // its foot and its head: hairpins across the edges of the wall
             let p = self.pins;
             if p.diameter > 0.0 {
-                let (from, to) = (x0 + cover + p.diameter / 2.0, x1 - cover - p.diameter / 2.0);
+                let (from, to) = (x0 + left_cover + p.diameter / 2.0, x1 - right_cover - p.diameter / 2.0);
                 let n = ((to - from) / p.spacing).round().max(1.0) as usize;
-                let depth = cover + stirrup + p.diameter / 2.0;
+                let depth = stirrup + p.diameter / 2.0;
                 for k in 0..=n {
                     let x = from + (to - from) * k as f64 / n as f64;
                     for (edge, way) in [(0.0, 1.0), (height, -1.0)] {
-                        let y = edge + way * (cover + stirrup + p.diameter / 2.0);
+                        let y = edge + way * (level(edge) + stirrup + p.diameter / 2.0);
                         ring(CagePart::Pin, DVec2::new(x, y), DVec2::new(x, y + way * self.leg.min(height / 2.0)), depth, p.diameter);
                     }
                 }
@@ -297,14 +307,13 @@ impl Cages {
         bars.extend(closed);
         // none of it in a hole that differs from the others: a bar stops the cover before it
         let rings: Vec<Vec<DVec2>> = holes.iter().map(|(a, b)| vec![*a, DVec2::new(b.x, a.y), *b, DVec2::new(a.x, b.y)]).collect();
-        let whole = [DVec2::ZERO, DVec2::new(length, 0.0), DVec2::new(length, height), DVec2::new(0.0, height)];
+        let rows: Vec<&[DVec2]> = std::iter::once(plate.outline.as_slice()).chain(rings.iter().map(Vec::as_slice)).collect();
         let mut kept = Vec::with_capacity(bars.len());
         for bar in bars {
             let u = (bar.b - bar.a).normalize_or_zero();
             let run = bar.a.distance(bar.b);
-            let rows: Vec<&[DVec2]> = std::iter::once(&whole[..]).chain(rings.iter().map(Vec::as_slice)).collect();
-            for (from, to) in spans(&rows, bar.a, u) {
-                let (from, to) = ((from + cover).max(0.0), (to - cover).min(run));
+            for (from, to) in plate.room(&rows, cover, bar.a, u) {
+                let (from, to) = (from.max(0.0), to.min(run));
                 if to - from >= SHORTEST {
                     kept.push(NetBar { a: bar.a + u * from, b: bar.a + u * to, ..bar });
                 }
@@ -331,10 +340,30 @@ mod tests {
     }
 
     #[test]
+    fn the_cages_keep_the_cover_of_each_face_and_side() {
+        let (def, openings) = panel();
+        let nets = Nets { cages: Some(Cages::default()), ..Default::default() };
+        // the right face, the left face, the foot, and the other sides
+        let mut cover = Cover { top: 0.03, bottom: 0.04, side: 0.03, ..Cover::default() };
+        cover.set(super::super::CoverFace::Side(0), 0.05);
+        let bars = nets.laid(&def, &openings, &[], &cover).unwrap();
+        assert!(!bars.is_empty());
+        for b in &bars {
+            let half = b.diameter / 2.0;
+            assert!(b.depth - half >= 0.03 - 1e-9 && b.depth + b.drop + half <= 0.2 - 0.04 + 1e-9, "{b:?}");
+            assert!(b.a.y.min(b.b.y) >= 0.05 - 1e-9 && b.a.y.max(b.b.y) <= 3.28 - 0.03 + 1e-9, "{b:?}");
+        }
+        // the ties lie at the cover itself
+        let nearest = bars.iter().map(|b| b.depth - b.diameter / 2.0).fold(f64::INFINITY, f64::min);
+        let farthest = bars.iter().map(|b| b.depth + b.drop + b.diameter / 2.0).fold(0.0, f64::max);
+        assert!((nearest - 0.03).abs() < 1e-9 && (farthest - 0.16).abs() < 1e-9, "{nearest} {farthest}");
+    }
+
+    #[test]
     fn a_panel_with_windows_gets_cages_round_them() {
         let (def, openings) = panel();
         let nets = Nets { cages: Some(Cages::default()), ..Default::default() };
-        let bars = nets.laid(&def, &openings, &[]).unwrap();
+        let bars = nets.laid(&def, &openings, &[], &Cover::default()).unwrap();
         assert!(bars.iter().all(|b| b.cage.is_some()), "the cages take the place of the nets");
         // under the windows 4Ø20, 2Ø16 and three rows of 2Ø8; over them 4Ø20, 2Ø16 and four rows
         let lying = of(CagePart::Lying, &bars);
@@ -366,7 +395,7 @@ mod tests {
     fn the_cages_are_listed_and_made_as_closed_stirrups() {
         let (def, openings) = panel();
         let nets = Nets { cages: Some(Cages::default()), ..Default::default() };
-        let bars = nets.laid(&def, &openings, &[]).unwrap();
+        let bars = nets.laid(&def, &openings, &[], &Cover::default()).unwrap();
         let rows = net_rows(&bars);
         // a stirrup under the windows: 132 × 887 on its centre line and two hooks
         let stirrup = rows.iter().find(|r| r.count == 48).unwrap();
@@ -376,7 +405,7 @@ mod tests {
         assert!(rows.iter().any(|r| matches!(r.shape, BarShape::Hairpin(leg, _) if (leg - 0.4).abs() < 1e-9)));
         assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), bars.len());
         // every one a closed solid inside the wall
-        let solids = nets.solids(&def, &openings, &[]).unwrap();
+        let solids = nets.solids(&def, &openings, &[], &Cover::default()).unwrap();
         let (lo, hi) = solids.iter().fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), (_, s)| (lo.min(s.bounds().0), hi.max(s.bounds().1)));
         assert!(lo.cmpge(glam::DVec3::new(1.029, 1.929, 3.029)).all() && hi.cmple(glam::DVec3::new(8.147, 2.071, 6.251)).all(), "{lo} {hi}");
         assert_eq!(solids.iter().filter(|(k, _)| *k == BarKind::Stirrup).count(), 48 + 36 + 35);
@@ -387,16 +416,16 @@ mod tests {
     fn a_wall_without_openings_keeps_its_nets_and_a_door_breaks_the_strip_under() {
         let (def, mut openings) = panel();
         let nets = Nets { cages: Some(Cages::default()), ..Default::default() };
-        assert_eq!(nets.laid(&def, &[], &[]).unwrap(), Nets::default().laid(&def, &[], &[]).unwrap());
+        assert_eq!(nets.laid(&def, &[], &[], &Cover::default()).unwrap(), Nets::default().laid(&def, &[], &[], &Cover::default()).unwrap());
         openings[1] = Opening { sill: 0.0, height: 2.214, ..openings[1] };
-        let bars = nets.laid(&def, &openings, &[]).unwrap();
+        let bars = nets.laid(&def, &openings, &[], &Cover::default()).unwrap();
         // the 4Ø20 at the foot: once left of the door, once right of it
         let foot: Vec<NetBar> = of(CagePart::Lying, &bars).into_iter().filter(|b| b.diameter == 0.02 && b.a.y < 1.0).collect();
         assert_eq!(foot.len(), 8);
         assert!(foot.iter().all(|b| b.b.x <= openings[1].along - 0.03 + 1e-9 || b.a.x >= openings[1].along + openings[1].width + 0.03 - 1e-9));
         // in a thin wall they do not fit
         let thin = PlanarDef { thickness: 0.12, ..def };
-        assert_eq!(nets.laid(&thin, &openings, &[]), Err(Refusal::BarsDoNotFit));
+        assert_eq!(nets.laid(&thin, &openings, &[], &Cover::default()), Err(Refusal::BarsDoNotFit));
     }
 
     #[test]
@@ -405,10 +434,10 @@ mod tests {
         let nets = Nets { cages: Some(Cages::default()), ..Default::default() };
         // the first one lower as well: a window and the same with its sill at 300
         openings.push(Opening { sill: 0.3, height: 1.3, ..openings[0] });
-        let both = nets.laid(&def, &openings, &[]).unwrap();
+        let both = nets.laid(&def, &openings, &[], &Cover::default()).unwrap();
         openings.pop();
         openings[0] = Opening { sill: 0.3, height: 1.914, ..openings[0] };
-        assert_eq!(both.len(), nets.laid(&def, &openings, &[]).unwrap().len());
+        assert_eq!(both.len(), nets.laid(&def, &openings, &[], &Cover::default()).unwrap().len());
         let hole = &openings[0];
         assert!(both.iter().all(|b| b.b.x <= hole.along || b.a.x >= hole.along + hole.width || b.b.y <= hole.sill || b.a.y >= 2.214));
     }

@@ -230,6 +230,8 @@ pub(super) struct Prefs {
     pub(super) levels_3d: bool,
     /// Which parts of the gizmo of a selection show.
     pub(super) gizmo: crate::app::kinds::modeller::gizmo::GizmoParts,
+    /// The drawings show with thin lines.
+    pub(super) thin_lines: bool,
     /// The 3D view draws ambient shadows in its shaded styles.
     pub(super) ambient: bool,
     /// A parallel view cuts the model at the eye when zoomed in.
@@ -263,6 +265,7 @@ impl Default for Prefs {
             grid_dims: true,
             levels_3d: false,
             gizmo: Default::default(),
+            thin_lines: false,
             ambient: false,
             front_cut: false,
             mouse_buttons: MouseButtons::default(),

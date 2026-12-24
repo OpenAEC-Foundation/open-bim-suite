@@ -437,7 +437,8 @@ pub impl App {
     }
 
     fn can_edit_grid_ends(&self) -> bool {
-        self.modeller.in_modeller && self.selecting() && self.sel.items().is_empty()
+        // (a view that says itself how far its grid lines run has grips of its own)
+        self.modeller.in_modeller && self.own_look().is_none() && self.selecting() && self.sel.items().is_empty()
             && self.picked_grid.is_some() && !self.picked_modelled_grids().is_empty()
     }
 
@@ -552,6 +553,10 @@ pub impl App {
                 // (a drag takes a line from close by only: one that starts beside it is a box)
                 let Some(g) = self.grid_within(from.0, from.1, width, height, None, crate::annotations::PICK) else { return false };
                 let end = self.grid_end_at(g, from.0, from.1, width, height);
+                // the length a view says itself is no length of the model
+                if end.is_some() && self.own_look().is_some() {
+                    return false;
+                }
                 // In perspective a datum can be far behind the objects being boxed.
                 if !self.camera.ortho && end.is_none() && !self.grids_picked().contains(&g) {
                     return false;
@@ -660,6 +665,9 @@ pub impl App {
     /// Which end of the shown grid line `shown` (0: start, 1: end) the viewport point (x, y) lies
     /// on by its bubble; `None` when it lies on the line.
     fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
+        if self.own_look().is_some() {
+            return self.run_bubbles(shown, width, height)?.into_iter().find(|(_, c, radius)| c.distance(iced::Point::new(x, y)) <= radius.max(6.0)).map(|(end, ..)| end);
+        }
         let view_proj = self.camera.view_proj(width / height);
         let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown))?;
         let ends = datum.bubbles(&view_proj, (width, height))?;
@@ -767,6 +775,10 @@ pub impl App {
         use openaec_ui::design::a11y::action::button;
         use iced::widget::{container, stack, text};
         use iced::{Center, Fill, Padding};
+        // (not where a view draws the line at a length of its own: its end in the model is elsewhere)
+        if self.own_look().is_some() {
+            return None;
+        }
         let line = self.modelled_grid_lines().into_iter().nth(self.picked_modelled_grid()?)?;
         // (the way a curved one comes to its end)
         let line = if line.is_curved() { line.part(0.98, 1.0) } else { line };

@@ -122,6 +122,10 @@ impl Model {
                 touched.insert(e.id);
                 // a cast-in item changed: what holds it is made again (a sleeve cuts it)
                 touched.extend(e.cast_in.as_ref().map(|c| c.host));
+                // an opening in a floor changed: the floor is made again
+                if e.void_form().is_some_and(|f| f.lying) {
+                    touched.extend(model.iter().filter(|s| model.lies_in(s, e)).map(|s| s.id));
+                }
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
                     touched.extend(c.members());
@@ -196,7 +200,7 @@ mod tests {
         // the bars in its concrete are its own: what it is joined to stays as it is
         let mut reinforced = m.clone();
         let mut e = reinforced.get(a).unwrap().clone();
-        e.nets = Some(crate::reinforcement::Nets { cover: 0.03, bottom: crate::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
+        e.nets = Some(crate::reinforcement::Nets { cover: Some(0.03), bottom: crate::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
         reinforced.replace(e.clone()).unwrap();
         assert_eq!(reinforced.touched_since(&m), Some([a].into()));
         // so is its mark

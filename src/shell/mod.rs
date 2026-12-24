@@ -7,6 +7,7 @@
 mod commands;
 mod design_studio;
 mod feedback;
+mod keymap;
 mod prefs;
 mod products;
 mod projects;
@@ -18,7 +19,7 @@ mod ribbon_data;
 mod tests;
 mod ui_control;
 mod update;
-mod view;
+pub(crate) mod view;
 
 use crate::app::ext::*;
 use feedback::*;
@@ -37,7 +38,7 @@ use crate::viewport::{MouseAction, MouseButtons};
 use crate::viewport::render::RenderMode;
 use openaec_ui::design::chrome::{self as ch, WindowActions, WindowIcons};
 use openaec_ui::design::command::{self as cm, Command, Shortcut, ShortcutKey};
-use openaec_ui::design::shortcuts::{self as sc, Keymap};
+use keymap::{KeyCache, Keymap, ShortcutsMsg};
 use openaec_ui::design::tiles as t;
 use openaec_ui::design::update::{self as upd, Available};
 use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, DocumentTab};
@@ -108,6 +109,8 @@ pub enum Dialog {
     Cloud,
     /// A series of sheets exported at once: which, and as what.
     SheetsExport,
+    /// Elements get their numbers by a rule; open as long as the app has a numbering open.
+    Numbering,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
     /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.
@@ -199,7 +202,7 @@ pub enum Msg {
     Dialog(Option<Dialog>),
     Feedback(FeedbackMsg),
     SettingsPage(SettingsPage),
-    Shortcuts(sc::Message),
+    Shortcuts(ShortcutsMsg),
     Theme(ThemeId),
     Workspace(WorkspaceSetting),
     /// A ribbon group (by its first command) shown or not; and all of them shown again.
@@ -213,6 +216,8 @@ pub enum Msg {
     Discipline(Option<Discipline>, bool),
     /// The extension manager: an integrated tool switched on or off.
     Extension(Product, bool),
+    /// The extension of a country ("nl") switched on or off.
+    CountryExtension(&'static str, bool),
     TextSize(TextSize),
     Statusbar(StatusbarSetting),
     Language(Language),
@@ -312,7 +317,9 @@ pub struct Studio {
     recovered: Vec<PathBuf>,
     keymap_path: Option<PathBuf>,
     keymap: Keymap,
-    shortcuts: sc::Editor,
+    /// What a key press needs of the keys, made when it is first asked for.
+    key_cache: std::sync::OnceLock<KeyCache>,
+    shortcuts: keymap::Editor,
     backstage: bool,
     dialog: Option<Dialog>,
     /// What the feedback form holds while it is open.
@@ -415,7 +422,8 @@ impl Studio {
                 let l = self.l();
                 self.update(Msg::App(Message::ModelKey(key, l)))
             }
-            Step::Letter(c) => match cm::find(&self.commands(), &iced::keyboard::Key::Character(c.to_string().into()), iced::keyboard::Modifiers::empty()) {
+            Step::Command(id) => self.run_key(id),
+            Step::Letter(c) => match self.find_key(&iced::keyboard::Key::Character(c.to_string().into()), iced::keyboard::Modifiers::empty()) {
                 Some(message) => self.update(message),
                 None => Task::none(),
             },
@@ -443,7 +451,8 @@ impl Studio {
             recovered: Vec::new(),
             keymap_path: None,
             keymap: Keymap::default(),
-            shortcuts: sc::Editor::default(),
+            key_cache: Default::default(),
+            shortcuts: Default::default(),
             backstage: false,
             dialog: None,
             feedback: Feedback::default(),

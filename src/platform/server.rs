@@ -1,0 +1,658 @@
+//! Open BIM Suite without a window: the same program, driven over HTTP. For scripts, web services
+//! and AI agents that make a model, lay drawings on sheets and write them out, on a computer or a
+//! server where nobody looks at a screen.
+//!
+//! Usage:
+//!   open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR]
+//!                     [--product modeller] [--language en|nl] [--size 1600x1000]
+//!
+//! What it serves (every request but `/health` with `Authorization: Bearer <token>`):
+//!
+//! | Request | What |
+//! |---------|------|
+//! | `GET /health` | Whether it runs, and its version. |
+//! | `GET /api` | The commands, each with what it takes. |
+//! | `GET /openapi.json` | The same as an OpenAPI description. |
+//! | `POST /api/<command>` | Runs one command; the body holds its parameters. |
+//! | `POST /api/run` | Runs `{"commands": [{"id", "params", "as"}]}` one after another. |
+//! | `GET /files/<folder>` | What is in a folder of the work folder. |
+//! | `GET /files/<file>` | A file of it, such as a drawing just written. |
+//! | `PUT /files/<file>` | Puts a file there (`?overwrite=true` replaces one). |
+//! | `POST /mcp` | MCP, for AI agents. |
+//!
+//! The token is `OPEN_BIM_TOKEN`, or one made at the start; the first line on the standard output
+//! says where the server listens, with the token when it was made here. Commands reach only files
+//! in `--folder` (the current folder without it). One process holds one project: run one per
+//! project, each on a port of its own.
+//!
+//! The app itself runs here, with its own update function and the tasks and subscriptions it asks
+//! for ([`Runner`]): a command does what it does in the window. Only a picture needs a graphics
+//! adapter (a software one will do); modelling and drawings need none.
+
+use crate::app::kinds::remote::base::RemoteCall;
+use crate::app::Message;
+use crate::mcp::{self, Reply};
+use crate::product::{Edition, Product};
+use crate::shell::{Msg, Studio};
+use iced::advanced::renderer::{Headless, Style};
+use iced::advanced::{clipboard, widget};
+use iced::{mouse, window, Rectangle, Size};
+use iced_test::futures::futures::channel::mpsc as stream;
+use iced_test::futures::futures::StreamExt;
+use iced_test::futures::{subscription, Executor, Runtime};
+use iced_test::runtime::{self, task, user_interface, UserInterface};
+use openaec_ui::Language;
+use serde_json::{json, Value};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Finds where the view under its tabs lies.
+#[derive(Default)]
+struct Workspace(Option<Rectangle>);
+
+impl widget::Operation for Workspace {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+        if id == Some(&crate::shell::view::WORKSPACE) {
+            self.0 = Some(bounds);
+        }
+    }
+}
+
+/// What reaches the thread the app lives on.
+enum Event {
+    /// Something a task or a subscription of the app wants done.
+    Action(runtime::Action<Msg>),
+    /// A command of a client.
+    Call(RemoteCall),
+}
+
+/// Sends commands to the app and waits for their answers.
+#[derive(Clone)]
+struct Line(stream::UnboundedSender<Event>);
+
+impl Line {
+    fn call(&self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+        let (call, answer) = RemoteCall::new(cmd, args.clone());
+        self.0.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
+        answer.recv_timeout(timeout).unwrap_or_else(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => Err(format!("{TOO_LONG} {} s", timeout.as_secs())),
+            mpsc::RecvTimeoutError::Disconnected => Err("the command was dropped".to_string()),
+        })
+    }
+}
+
+const TOO_LONG: &str = "no answer within";
+
+/// The app without a window: it runs the app's update function, what its tasks and subscriptions
+/// bring, and draws a frame only when a picture is asked for.
+struct Runner {
+    studio: Studio,
+    size: Size,
+    window: window::Id,
+    runtime: Runtime<iced::executor::Default, stream::UnboundedSender<Event>, Event>,
+    events: mpsc::Receiver<Event>,
+    cache: Option<user_interface::Cache>,
+    /// Draws the pictures; made when the first is asked for.
+    renderer: Option<iced::Renderer>,
+}
+
+impl Runner {
+    fn new(studio: Studio, size: Size) -> Result<(Self, Line), String> {
+        let (sender, mut receiver) = stream::unbounded();
+        // the app waits for events with a time-out, which a channel of the standard library has
+        let (pass, events) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("events".into())
+            .spawn(move || {
+                iced_test::futures::futures::executor::block_on(async {
+                    while let Some(event) = receiver.next().await {
+                        if pass.send(event).is_err() {
+                            break;
+                        }
+                    }
+                });
+            })
+            .map_err(|e| e.to_string())?;
+        let executor = <iced::executor::Default as Executor>::new().map_err(|e| e.to_string())?;
+        let mut runner = Self {
+            studio,
+            size,
+            window: window::Id::unique(),
+            runtime: Runtime::new(executor, sender.clone()),
+            events,
+            cache: Some(user_interface::Cache::default()),
+            renderer: None,
+        };
+        runner.studio.app.viewport_size = runner.studio.viewport_in(size.width, size.height);
+        runner.update(Msg::Sized(size));
+        Ok((runner, Line(sender)))
+    }
+
+    fn update(&mut self, message: Msg) {
+        let studio = &mut self.studio;
+        let task = self.runtime.enter(|| studio.update(message));
+        let studio = &self.studio;
+        let recipes = self.runtime.enter(|| studio.subscription()).map(|m| Event::Action(runtime::Action::Output(m)));
+        self.runtime.track(subscription::into_recipes(recipes));
+        if let Some(actions) = task::into_stream(task) {
+            self.runtime.run(actions.map(Event::Action).boxed());
+        }
+    }
+
+    /// Handles what comes in within `wait`; false when the program is to stop.
+    fn step(&mut self, wait: Duration) -> bool {
+        match self.events.recv_timeout(wait) {
+            Ok(Event::Call(call)) => self.update(Msg::App(Message::Remote(call))),
+            Ok(Event::Action(action)) => return self.perform(action),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+        true
+    }
+
+    fn run(mut self) {
+        // the frames a window would draw: they carry the steps of a load or an animation. Close
+        // together while something happens, and far apart at rest
+        let (mut frame, mut busy) = (Instant::now(), Instant::now());
+        loop {
+            let every = if busy.elapsed() < Duration::from_secs(2) { Duration::from_millis(16) } else { Duration::from_millis(250) };
+            let wait = every.saturating_sub(frame.elapsed());
+            if !wait.is_zero() {
+                let before = Instant::now();
+                if !self.step(wait) {
+                    return;
+                }
+                if before.elapsed() < wait {
+                    busy = Instant::now();
+                    continue;
+                }
+            }
+            frame = Instant::now();
+            self.runtime.broadcast(subscription::Event::Interaction {
+                window: self.window,
+                event: iced::Event::Window(window::Event::RedrawRequested(frame)),
+                status: iced::event::Status::Ignored,
+            });
+        }
+    }
+
+    fn perform(&mut self, action: runtime::Action<Msg>) -> bool {
+        use runtime::window::Action as Window;
+        match action {
+            runtime::Action::Output(message) => self.update(message),
+            runtime::Action::Widget(operation) => self.operate(operation),
+            runtime::Action::Window(action) => match action {
+                Window::GetOldest(reply) | Window::GetLatest(reply) => {
+                    let _ = reply.send(Some(self.window));
+                }
+                Window::GetSize(_, reply) => {
+                    let _ = reply.send(self.size);
+                }
+                Window::Resize(_, size) => {
+                    self.size = size;
+                    self.update(Msg::Sized(size));
+                }
+                Window::GetMaximized(_, reply) => {
+                    let _ = reply.send(false);
+                }
+                Window::GetScaleFactor(_, reply) => {
+                    let _ = reply.send(1.0);
+                }
+                Window::Screenshot(_, reply) => match self.picture() {
+                    Ok(shot) => {
+                        let _ = reply.send(shot);
+                    }
+                    // (without a picture the task just ends: who asked is told why here)
+                    Err(why) => {
+                        for call in std::mem::take(&mut self.studio.app.remote.pending_shots) {
+                            call.answer(Err(why.clone()));
+                        }
+                    }
+                },
+                // the rest is about a window on a screen
+                _ => {}
+            },
+            runtime::Action::Exit => return false,
+            _ => {}
+        }
+        true
+    }
+
+    fn operate(&mut self, operation: Box<dyn widget::Operation>) {
+        let mut renderer = crate::remote::ui_control::renderer();
+        let mut ui = UserInterface::build(self.studio.view(), self.size, self.cache.take().unwrap_or_default(), &mut renderer);
+        let mut next = Some(operation);
+        while let Some(mut current) = next.take() {
+            ui.operate(&renderer, current.as_mut());
+            if let widget::operation::Outcome::Chain(chained) = current.finish() {
+                next = Some(chained);
+            }
+        }
+        self.cache = Some(ui.into_cache());
+    }
+
+    /// The window as it would show now.
+    fn picture(&mut self) -> Result<window::Screenshot, String> {
+        let mut renderer = match self.renderer.take() {
+            Some(renderer) => renderer,
+            None => self
+                .runtime
+                .block_on(<iced::Renderer as Headless>::new(openaec_ui::fonts::BODY, iced::Pixels(16.0), Some("wgpu")))
+                .ok_or("a picture needs a graphics adapter, and this computer has none (on Linux, Mesa's lavapipe is one in software); modelling and writing drawings work without")?,
+        };
+        // the first pass may tell the app how large its view is, which the next one shows
+        for last in [false, false, true] {
+            let mut messages = Vec::new();
+            let mut ui = UserInterface::build(self.studio.view(), self.size, self.cache.take().unwrap_or_default(), &mut renderer);
+            let _ = ui.update(
+                &[iced::Event::Window(window::Event::RedrawRequested(Instant::now()))],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+            let mut workspace = Workspace::default();
+            ui.operate(&renderer, &mut workspace);
+            if last || messages.is_empty() {
+                let theme = self.studio.window_theme();
+                let style = iced::theme::Base::base(&theme);
+                ui.draw(&mut renderer, &theme, &Style { text_color: style.text_color }, mouse::Cursor::Unavailable);
+                self.cache = Some(ui.into_cache());
+                // (the 3D view tells where it lies itself, a drawing does not)
+                let app = &mut self.studio.app;
+                if let Some(at) = workspace.0.filter(|_| app.viewport_origin == (0.0, 0.0) || app.active_sheet.is_some() || app.shown_view().is_some()) {
+                    app.viewport_origin = (at.x, at.y);
+                    app.viewport_size = (at.width, at.height);
+                }
+                let size = Size::new(self.size.width.round() as u32, self.size.height.round() as u32);
+                let rgba = renderer.screenshot(size, 1.0, style.background_color);
+                self.renderer = Some(renderer);
+                return Ok(window::Screenshot { rgba: rgba.into(), size, scale_factor: 1.0 });
+            }
+            self.cache = Some(ui.into_cache());
+            for message in messages {
+                self.update(message);
+            }
+        }
+        unreachable!("the last pass gives the picture")
+    }
+}
+
+// ---- the requests -------------------------------------------------------------------------------
+
+/// The part of a path or a query as it was before a client encoded it (`%20`).
+fn decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn error(status: u16, why: impl std::fmt::Display) -> Reply {
+    Reply::json(status, &json!({ "error": why.to_string() }))
+}
+
+fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let Some(path) = decoded(path) else { return error(400, "the path is not well encoded") };
+    let mut call = |cmd: &str, args: &Value, timeout: Duration| line.call(cmd, args, timeout);
+    let params = || -> Result<Value, Reply> {
+        if body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(json!({}));
+        }
+        match serde_json::from_slice::<Value>(body) {
+            Ok(v) if v.is_object() => Ok(v),
+            Ok(_) => Err(error(400, "the body is a JSON object with the parameters")),
+            Err(e) => Err(error(400, format!("the body is not JSON: {e}"))),
+        }
+    };
+    let failed = |why: &str| error(if why.contains(TOO_LONG) { 504 } else { 422 }, why);
+    match (method, path.trim_end_matches('/')) {
+        ("GET", "/api") => Reply::json(200, &json!({ "name": "Open BIM Suite", "version": crate::shell::VERSION, "commands": mcp::described() })),
+        ("GET", "/openapi.json") => Reply::json(200, &openapi()),
+        ("POST", "/api/run") => match params() {
+            Err(refused) => refused,
+            Ok(args) => {
+                let done = mcp::run_list(&mut call, &args);
+                Reply::json(if done.get("error").is_some() { 422 } else { 200 }, &done)
+            }
+        },
+        ("POST", p) if p.starts_with("/api/") => {
+            let command = &p["/api/".len()..];
+            if !mcp::is_command(command) {
+                return error(404, format!("there is no command {command}; GET /api lists them"));
+            }
+            match params() {
+                Err(refused) => refused,
+                Ok(args) => {
+                    let mut done = mcp::run_list(&mut call, &json!({ "commands": [{ "id": command, "params": args }] }));
+                    if let Some(why) = done["error"].as_str() {
+                        // (which command of the list it was says nothing of a list of one)
+                        return failed(why.strip_prefix(&format!("command 1 ({command}): ")).unwrap_or(why));
+                    }
+                    let mut results = done["results"].as_array_mut().map(std::mem::take).unwrap_or_default().into_iter();
+                    let mut result = results.next().unwrap_or_else(|| json!({}));
+                    // the connections made where the elements meet
+                    if let (Some(out), Some(Value::Object(more))) = (result.as_object_mut(), results.next()) {
+                        out.extend(more);
+                    }
+                    Reply::json(200, &result)
+                }
+            }
+        }
+        (_, p) if p == "/files" || p.starts_with("/files/") => {
+            let name = p.strip_prefix("/files").unwrap_or_default().trim_start_matches('/');
+            let overwrite = query.split('&').any(|q| q == "overwrite=true");
+            match crate::managed::confine(Path::new(if name.is_empty() { "." } else { name })) {
+                Err(why) => error(403, why),
+                Ok(file) => files(method, name, &file, body, overwrite),
+            }
+        }
+        (_, "/api" | "/openapi.json") => error(405, "only GET"),
+        (_, p) if p.starts_with("/api/") => error(405, "only POST"),
+        _ => error(404, "there is /api, /api/<command>, /api/run, /files/<path>, /openapi.json, /mcp and /health"),
+    }
+}
+
+/// The work folder over HTTP: a listing, a file out, a file in.
+fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) -> Reply {
+    match method {
+        "GET" if file.is_dir() => {
+            let mut list: Vec<Value> = std::fs::read_dir(file)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let meta = e.metadata().ok()?;
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    Some(if meta.is_dir() { json!({ "name": name, "folder": true }) } else { json!({ "name": name, "size": meta.len() }) })
+                })
+                .collect();
+            list.sort_by_key(|e| e["name"].as_str().unwrap_or_default().to_lowercase());
+            Reply::json(200, &json!({ "files": list }))
+        }
+        "GET" => match std::fs::read(file) {
+            Ok(body) => Reply { status: 200, content_type: content_type(file), body },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, format!("there is no file {name}")),
+            Err(e) => error(500, format!("{name}: {e}")),
+        },
+        "PUT" if file.is_dir() => error(400, "give the file a name"),
+        "PUT" if file.exists() && !overwrite => error(409, format!("{name} exists; ?overwrite=true replaces it")),
+        "PUT" => match crate::export::write_file(file, overwrite, |out| std::io::Write::write_all(out, body)) {
+            Ok(_) => Reply::json(200, &json!({ "file": name, "size": body.len() })),
+            Err(e) => error(500, format!("{name}: {e}")),
+        },
+        _ => error(405, "GET or PUT"),
+    }
+}
+
+fn content_type(file: &Path) -> &'static str {
+    match file.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "json" | "ifcx" => "application/json",
+        "html" => "text/html; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn openapi() -> Value {
+    let said = |about: &str| json!({ "200": { "description": about, "content": { "application/json": { "schema": { "type": "object" } } } }, "422": { "description": "The command was refused; error says why" } });
+    let mut paths = serde_json::Map::new();
+    for c in mcp::described() {
+        let id = c["id"].as_str().unwrap_or_default();
+        paths.insert(
+            format!("/api/{id}"),
+            json!({ "post": {
+                "operationId": id, "summary": c["about"],
+                "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": c["params"], "required": c["required"] } } } },
+                "responses": said("What the command gives"),
+            } }),
+        );
+    }
+    paths.insert("/api/run".into(), json!({ "post": {
+        "operationId": "run", "summary": "Runs commands one after another until the first that fails; model.* commands that follow one another are one step to take back",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["commands"], "properties": { "commands": { "type": "array", "items": {
+            "type": "object", "required": ["id"], "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } } } } } } } } },
+        "responses": said("results: what each command gives"),
+    } }));
+    let path = json!([{ "name": "path", "in": "path", "required": true, "schema": { "type": "string" } }]);
+    paths.insert("/files/{path}".into(), json!({
+        "get": { "operationId": "getFile", "summary": "A file of the work folder, or what is in a folder of it", "parameters": path, "responses": { "200": { "description": "The file" } } },
+        "put": { "operationId": "putFile", "summary": "Puts a file in the work folder", "parameters": path, "requestBody": { "content": { "application/octet-stream": {} } }, "responses": { "200": { "description": "Written" }, "409": { "description": "It exists" } } },
+    }));
+    json!({
+        "openapi": "3.1.0",
+        "info": { "title": "Open BIM Suite", "version": crate::shell::VERSION },
+        "security": [{ "token": [] }],
+        "components": { "securitySchemes": { "token": { "type": "http", "scheme": "bearer" } } },
+        "paths": paths,
+    })
+}
+
+// ---- the program --------------------------------------------------------------------------------
+
+struct Options {
+    file: Option<PathBuf>,
+    host: IpAddr,
+    port: u16,
+    folder: PathBuf,
+    product: Product,
+    language: Option<Language>,
+    size: Size,
+}
+
+const USAGE: &str = "open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR] [--product modeller] [--language en|nl] [--size 1600x1000]\n\
+The token clients send is OPEN_BIM_TOKEN, or one made at the start.";
+
+fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut o = Options {
+        file: None,
+        host: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 8765,
+        folder: PathBuf::from("."),
+        product: Product::Modeller,
+        language: None,
+        size: Size::new(1600.0, 1000.0),
+    };
+    let mut args = args;
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--port" => o.port = value()?.parse().map_err(|_| "--port is a number up to 65535 (0: a free one)")?,
+            "--host" => o.host = value()?.parse().map_err(|_| "--host is an IP address, such as 0.0.0.0")?,
+            "--folder" => o.folder = PathBuf::from(value()?),
+            "--product" => o.product = value().map(|v| Product::parse(&v))?.filter(|p| p.built()).ok_or("this build has no such product")?,
+            "--language" => o.language = Some(value().map(|v| Language::from_code(&v))?.ok_or("--language en|nl")?),
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v.split_once('x').and_then(|(w, h)| Some((w.parse::<u16>().ok()?, h.parse::<u16>().ok()?))).filter(|(w, h)| (640..=8192).contains(w) && (400..=8192).contains(h)).ok_or("--size is WIDTHxHEIGHT, from 640x400 to 8192x8192")?;
+                o.size = Size::new(w.into(), h.into());
+            }
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}\n{USAGE}")),
+            file => o.file = Some(PathBuf::from(file)),
+        }
+    }
+    if !o.folder.is_dir() {
+        return Err(format!("--folder {}: there is no such folder", o.folder.display()));
+    }
+    Ok(o)
+}
+
+/// The app as it starts here: its product shown, and in the Modeller a project to work in.
+fn studio(product: Product, language: Option<Language>) -> Studio {
+    let mut studio = Studio::new(crate::app::App::default()).with_edition(Edition::Studio);
+    studio.set_look(None, language);
+    studio.set_product(product);
+    studio
+}
+
+pub fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return;
+    }
+    if args.iter().any(|a| a == "--version") {
+        println!("{}", crate::shell::VERSION);
+        return;
+    }
+    if let Err(e) = options(args.into_iter()).and_then(serve) {
+        eprintln!("error: {e}");
+        std::process::exit(2);
+    }
+}
+
+fn serve(o: Options) -> Result<(), String> {
+    crate::app::wiring::install();
+    openaec_ui::fonts::install_fallback();
+    for font in [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(openaec_ui::fonts::FILES.iter().copied()) {
+        iced::advanced::graphics::text::font_system().write().map_err(|e| e.to_string())?.load_font(std::borrow::Cow::Borrowed(font));
+    }
+    // the token leaves the environment before a child process can read it
+    let given = std::env::var("OPEN_BIM_TOKEN").ok().filter(|t| !t.is_empty());
+    let file = o.file.as_ref().map(|f| std::path::absolute(f).map_err(|e| e.to_string())).transpose()?;
+    // (no other thread runs yet)
+    std::env::remove_var("OPEN_BIM_TOKEN");
+    std::env::set_var("OPENAEC_MAP", &o.folder);
+    crate::managed::fix_work_folder(true);
+    let token = given.clone().unwrap_or_else(crate::remote::new_token);
+    let config = mcp::HttpConfig::new(o.host, o.port, token.clone())?;
+    let mut app = studio(o.product, o.language);
+    app.app.pending_open = file;
+    let (runner, line) = Runner::new(app, o.size)?;
+    #[cfg(unix)]
+    super::stop_on_sigterm();
+    let api = line.clone();
+    let port = config
+        .serve_with(
+            move |body| mcp::handle_text(body, mcp::Names::Commands, &mut |cmd: &str, args: &Value, timeout| line.call(cmd, args, timeout)),
+            Some(std::sync::Arc::new(move |method: &str, target: &str, body: &[u8]| answer(&api, method, target, body))),
+        )
+        .map_err(|e| format!("{}:{}: {e}", o.host, o.port))?;
+    let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(o.host, port)), "folder": crate::managed::work_folder() });
+    if given.is_none() {
+        started["token"] = json!(token);
+    }
+    println!("{started}");
+    runner.run();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server in this process: the app on a thread of its own, as `main` has it.
+    fn started() -> Line {
+        let (tell, line) = mpsc::channel();
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let (runner, line) = Runner::new(studio(Product::Modeller, Some(Language::English)), Size::new(1200.0, 800.0)).unwrap();
+                tell.send(line).unwrap();
+                runner.run();
+            })
+            .unwrap();
+        line.recv_timeout(Duration::from_secs(60)).unwrap()
+    }
+
+    fn post(line: &Line, target: &str, body: Value) -> (u16, Value) {
+        let reply = answer(line, "POST", target, body.to_string().as_bytes());
+        (reply.status, serde_json::from_slice(&reply.body).unwrap())
+    }
+
+    #[test]
+    fn a_model_and_its_drawing_are_made_over_http_without_a_window() {
+        let line = started();
+        assert_eq!(post(&line, "/api/file.new", json!({ "level": "Ground" })).0, 200);
+        let (status, added) = post(&line, "/api/model.add", json!({ "kind": "wall", "at": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "width": 0.3 }));
+        assert_eq!(status, 200, "{added}");
+        let (status, done) = post(&line, "/api/run", json!({ "commands": [
+            { "id": "model.list", "params": {} },
+            { "id": "drawings", "params": { "action": "new_sheet", "name": "Plans" } },
+            { "id": "drawings", "params": { "action": "list" } },
+        ] }));
+        assert_eq!((status, done["results"].as_array().unwrap().len()), (200, 3), "{done}");
+        let plan = done["results"][2]["plans"][0]["name"].as_str().unwrap().to_string();
+        let (status, placed) = post(&line, "/api/drawings", json!({ "action": "place", "sheet": "Plans", "view": plan }));
+        assert_eq!(status, 200, "{placed}");
+        let file = std::env::temp_dir().join(format!("headless-{}.pdf", std::process::id()));
+        let (status, written) = post(&line, "/api/export_sheets", json!({ "action": "export", "format": "pdf", "path": file.display().to_string() }));
+        let bytes = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(status, 200, "{written}");
+        assert!(bytes.unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn a_wrong_request_is_told_what_is_wrong() {
+        let line = started();
+        let (status, said) = post(&line, "/api/model.nothing", json!({}));
+        assert_eq!(status, 404, "{said}");
+        let (status, said) = post(&line, "/api/model.add", json!({ "kind": "wall" }));
+        assert_eq!(status, 422);
+        assert!(!said["error"].as_str().unwrap().is_empty());
+        assert_eq!(answer(&line, "POST", "/api/model.add", b"[1]").status, 400);
+        assert_eq!(answer(&line, "POST", "/api/model.add", b"{").status, 400);
+        assert_eq!(answer(&line, "GET", "/api/model.add", b"").status, 405);
+        assert_eq!(answer(&line, "GET", "/elsewhere", b"").status, 404);
+        assert_eq!(answer(&line, "GET", "/files/%zz", b"").status, 400);
+    }
+
+    #[test]
+    fn every_command_is_in_the_description_and_can_be_called() {
+        let description = openapi();
+        let paths = description["paths"].as_object().unwrap();
+        for id in ["model.add", "file.new", "file.open", "file.save", "drawings", "export_sheets", "edit.undo"] {
+            assert!(paths.contains_key(&format!("/api/{id}")) && mcp::is_command(id), "{id}");
+        }
+        assert!(!mcp::is_command("model.nothing") && !mcp::is_command("command_run"));
+    }
+
+    #[test]
+    fn files_go_in_and_out_and_none_is_replaced_unasked() {
+        let dir = std::env::temp_dir().join(format!("headless-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a b.txt");
+        assert_eq!(files("GET", "a b.txt", &file, b"", false).status, 404);
+        assert_eq!(files("PUT", "a b.txt", &file, b"one", false).status, 200);
+        assert_eq!(files("PUT", "a b.txt", &file, b"two", false).status, 409);
+        assert_eq!(files("GET", "a b.txt", &file, b"", false).body, b"one");
+        assert_eq!(files("PUT", "a b.txt", &file, b"two", true).status, 200);
+        assert_eq!(files("GET", "a b.txt", &file, b"", false).body, b"two");
+        assert_eq!(files("DELETE", "a b.txt", &file, b"", false).status, 405);
+        let list: Value = serde_json::from_slice(&files("GET", "", &dir, b"", false).body).unwrap();
+        assert_eq!(list["files"], json!([{ "name": "a b.txt", "size": 3 }]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(decoded("/files/a%20b.txt").as_deref(), Some("/files/a b.txt"));
+    }
+
+    #[test]
+    fn options_are_read_and_wrong_ones_refused() {
+        let read = |list: &[&str]| options(list.iter().map(|s| s.to_string()));
+        let o = read(&["--port", "0", "--host", "0.0.0.0", "--size", "800x600", "--language", "nl", "house.ifcx"]).unwrap();
+        assert_eq!((o.port, o.host.to_string(), o.size, o.file), (0, "0.0.0.0".into(), Size::new(800.0, 600.0), Some(PathBuf::from("house.ifcx"))));
+        for bad in [&["--port", "x"][..], &["--size", "9x9"], &["--folder", "/no/such/folder"], &["--what"], &["--port"]] {
+            assert!(read(bad).is_err(), "{bad:?}");
+        }
+    }
+}

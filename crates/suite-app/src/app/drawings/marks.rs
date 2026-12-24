@@ -12,6 +12,7 @@ use crate::measure::hover::Screen;
 use crate::theme::Palette;
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
+use crate::signs::place::SignKind;
 use openaec_ui::design::a11y::action::button;
 use iced::widget::{container, text, text_input, Row};
 use iced::{alignment, keyboard, mouse, Center, Color, Element, Point, Rectangle, Size};
@@ -120,7 +121,37 @@ pub enum MarkPick {
     Section(usize),
     /// An image laid on the floor plan (its index).
     Image(usize),
+    /// A sign of the view (its index): see [`crate::signs`].
+    Sign(usize),
+    /// A region filled by hand on the view (its index).
+    Fill(usize),
+    /// The crop of the view.
+    Crop,
 }
+
+/// What a drag has hold of on the picked dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimensionGrip {
+    /// Its line: that moves off or towards what it measures.
+    Line,
+    /// One of the points it measures.
+    Reference(usize),
+}
+
+/// A grip of a dimension being dragged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DimensionDrag {
+    pub dimension: usize,
+    pub grip: DimensionGrip,
+    /// Where it was taken, on screen and in the drawing.
+    pressed: Point,
+    from: [f64; 2],
+    /// Where the pointer has it now; none until it left the spot it was taken at.
+    to: Option<[f64; 2]>,
+}
+
+/// How far the pointer goes before a press on a dimension is a drag (logical pixels).
+const DRAG: f32 = 3.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceChoice(pub usize, pub [f64; 2]);
@@ -153,14 +184,16 @@ pub enum DrawKind {
     Region,
     /// A closed outline through every click that hides what the view draws within it.
     Mask,
+    /// A sign of the drawing: a text with its leader, the mark of a net or a section, bars.
+    Sign(SignKind),
 }
 
 impl DrawKind {
     pub const ALL: [DrawKind; 8] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Region, DrawKind::Mask];
 
-    /// Whether it goes through as many clicks as it is given, until it is ended or closed.
-    pub fn through(self) -> bool {
-        matches!(self, DrawKind::Polyline | DrawKind::Region | DrawKind::Mask)
+    /// The tools of the signs, in the order of their group.
+    pub fn signs() -> impl Iterator<Item = DrawKind> {
+        SignKind::ALL.into_iter().map(DrawKind::Sign)
     }
 
     /// Whether what it draws is a closed outline that is filled.
@@ -181,6 +214,7 @@ impl DrawKind {
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
+            DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
         }
     }
 
@@ -195,6 +229,7 @@ impl DrawKind {
             DrawKind::Ellipse => "draw.ellipse",
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
+            DrawKind::Sign(sign) => super::sign_tools::command(sign),
         }
     }
 
@@ -210,6 +245,7 @@ impl DrawKind {
             // an outline, as the polyline and the rectangle are
             DrawKind::Region => "draw.polyline",
             DrawKind::Mask => "draw.rectangle",
+            DrawKind::Sign(sign) => super::sign_tools::icon(sign),
         }
     }
 
@@ -233,6 +269,7 @@ impl DrawKind {
                 "Klik de hoeken van de maskering. Enter of een klik op het eerste punt sluit haar; wat eronder ligt is niet meer te zien.",
                 "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
             ),
+            DrawKind::Sign(sign) => super::sign_tools::hint(sign, l),
         }
     }
 
@@ -242,6 +279,7 @@ impl DrawKind {
             DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle => Some(2),
             DrawKind::Arc | DrawKind::Ellipse => Some(3),
             DrawKind::Polyline | DrawKind::Region | DrawKind::Mask => None,
+            DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
         }
     }
 
@@ -249,7 +287,7 @@ impl DrawKind {
     pub fn shape(self) -> Option<crate::document::ShapeKind> {
         use crate::document::ShapeKind;
         match self {
-            DrawKind::Line => None,
+            DrawKind::Line | DrawKind::Sign(_) => None,
             DrawKind::Polyline => Some(ShapeKind::Polyline),
             DrawKind::Rectangle => Some(ShapeKind::Rectangle),
             DrawKind::Circle => Some(ShapeKind::Circle),
@@ -266,7 +304,7 @@ impl DrawKind {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
             (_, [] | [_]) => Vec::new(),
-            (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask, points) => chain(points),
+            (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
             (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
@@ -323,7 +361,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Region | DrawKind::Mask => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
                 (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
@@ -446,7 +484,64 @@ impl DrawingFrame {
     }
 }
 
+/// The elements selected on a view, each with its loops in the drawing.
+pub type SelectedOutlines = Arc<Vec<(u64, Vec<Vec<[f64; 2]>>)>>;
+
+/// The outlines last worked out, and what they were worked out for: the model, the view with what
+/// it shows, and the elements.
+pub type OutlinesSeen = Arc<std::sync::Mutex<Option<((usize, u64, String, [f64; 11], Vec<u64>), SelectedOutlines)>>>;
+
 impl App {
+    /// The elements selected as `view` sees them from outside, those it shows by a symbol or
+    /// that stand outside what it shows left out.
+    pub fn selected_outlines(&self, view: &str) -> SelectedOutlines {
+        let picked: Vec<u64> = self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect();
+        let (Some(model), Some(frame)) = (self.model.as_ref().filter(|_| !picked.is_empty()), self.drawing_frame(view)) else { return Default::default() };
+        // how far the view looks: along `way` from its origin
+        let plan = self.document.plan(view);
+        let (way, near, far) = match (plan, self.document.section(view)) {
+            (Some(plan), _) => {
+                let (low, high) = self.document.plan_range(plan).unwrap_or((f64::MIN, f64::MAX));
+                (Vec3::Z, low - f64::from(frame.origin.z), high - f64::from(frame.origin.z))
+            }
+            (None, Some(s)) if s.level().is_none() && !s.is_isometric() => (Vec3::Z.cross(frame.u), 0.0, s.depth),
+            _ => (Vec3::Z, f64::MIN, f64::MAX),
+        };
+        let [o, u, v] = [frame.origin, frame.u, frame.v].map(|p| p.to_array().map(f64::from));
+        let key = (Arc::as_ptr(model) as usize, model.id, view.to_string(), [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2], near, far], picked);
+        let mut seen = self.outlines_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, outlines)) = seen.as_ref().filter(|(of, _)| *of == key) {
+            return outlines.clone();
+        }
+        let outline = |id: u64| {
+            if plan.is_some_and(|p| p.symbol_hits.iter().any(|h| h.element == id)) {
+                return None;
+            }
+            let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+            let mut triangles = Vec::new();
+            for (l, first, count) in model.element_ranges(id) {
+                let layer = &model.layers[l];
+                for t in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]).chunks_exact(3) {
+                    let corner = |i: u32| layer.positions.get(3 * i as usize..3 * i as usize + 3).map(|p| Vec3::new(p[0], p[1], p[2]) - frame.origin);
+                    let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
+                    triangles.push([a, b, c].map(|p| {
+                        let d = f64::from(p.dot(way));
+                        (lo, hi) = (lo.min(d), hi.max(d));
+                        glam::DVec2::new(p.dot(frame.u).into(), p.dot(frame.v).into())
+                    }));
+                }
+            }
+            if triangles.is_empty() || hi < near || lo > far {
+                return None;
+            }
+            let loops = bim_core::silhouette::silhouette(&triangles);
+            Some((id, loops.into_iter().map(|ring| ring.into_iter().map(|p| p.to_array()).collect()).collect()))
+        };
+        let outlines: SelectedOutlines = Arc::new(key.4.iter().filter_map(|id| outline(*id)).collect());
+        *seen = Some((key, outlines.clone()));
+        outlines
+    }
+
     /// The drawing of a view in the model: a floor plan at its cut, x and y; a section along its
     /// line, u from its start and v up.
     pub fn drawing_frame(&self, path: &str) -> Option<DrawingFrame> {
@@ -512,22 +607,36 @@ impl App {
         let is_plan = self.document.plan(view).is_some();
         let rules = self.view_rules(view);
         let style = &self.document.view_presentation(view)["drawingStyle"];
+        // a view that says itself how its grid lines and levels look draws them as signs, on paper
+        // and over the model alike
+        let own = self.own_look().map(|_| super::grid_runs::OwnLook {
+            look: self.document.view_presentation(view)["look"].clone(),
+            scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
+            runs: crate::signs::runs(&self.document, view, &self.view_datums(view)),
+            editable: self.annotates && self.modeller.in_modeller,
+        });
+        // (a grid line picked is drawn apart, over the others)
+        let picked = self.picked_grid_names();
+        let all: Vec<_> = self.view_datums(view).into_iter().filter(|d| d.level.is_some() || !picked.contains(&d.name)).collect();
+        let (art, sign_parts) = crate::signs::art_by_sign(&self.document, view, self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE), &all);
         Some(ViewMarks {
             view: Arc::from(view),
             frame,
+            marks_crop: self.document.marks_crop(view),
             camera: self.camera,
             scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
             styles: self.document.dimension_styles().to_vec(),
-            dimensions: dimensions.to_vec(),
+            dimensions: dimensions.iter().enumerate().filter(|(i, _)| self.crew.dimension_shown(view, *i)).map(|(_, d)| d.clone()).collect(),
             // its own texts and lines, then what the model says and draws on it by itself
             notes: self.document.view_notes(view)?.iter().chain(self.document.view_tags(view)).cloned().collect(),
             lines: self.document.view_lines(view).iter().chain(self.document.view_symbols(view)).copied().collect(),
             images: self.document.view_images(view).to_vec(),
-            image: self.document.plan(view).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(self.document.view_marks(view).and_then(|(_, crop)| crop), |q| q)),
+            image: self.document.plan(view).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(self.document.view_marks(view).and_then(|(_, crop)| crop), |q| q))
+                .or_else(|| self.cuts.get(view)?.shade.as_ref()?.placed(crop, |q| q)),
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
             crop,
-            crop_frame: self.crop_shown,
+            crop_frame: self.crop_shown || self.mark_pick == Some(MarkPick::Crop),
             splitting: self.modeller.split,
             measuring: self.dimension_tool,
             chain: self.modeller.dimension_chain.as_ref().filter(|(path, i)| path.as_ref() == view && self.dimension_tool && *i < dimensions.len()).map(|(_, i)| *i),
@@ -549,33 +658,57 @@ impl App {
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
             grid: rules.grid,
             note_height: self.document.view_note_height(view),
-            // Preserve the usual screen weights until the view has explicit paper weights.
-            paper_weights: [style["cut_mm"].as_f64().map(|_| rules.cut.width), style["beyond_mm"].as_f64().map(|_| rules.beyond.width)],
-            hatch: style["hatched"].as_bool().unwrap_or(true),
+            // as wide as on paper, as its grid lines and dimensions are; zoomed out no thinner than
+            // can be seen, unless the view has weights of its own
+            pens_of_cut: [
+                (rules.cut.width, if style["cut_mm"].is_number() { 0.25 } else { LEAST_CUT }),
+                (rules.beyond.width, if style["beyond_mm"].is_number() { 0.25 } else { LEAST_BEYOND }),
+            ],
+            // (in perspective the 3D view fills what is cut)
+            hatch: self.camera.ortho && style["hatched"].as_bool().unwrap_or(true),
             word: l.text("Doorsnede", "Section"),
             pick: self.mark_pick,
             more: self.lines_picked(),
+            also: self.marks_picked(),
             snaps: self.modeller.snaps,
             tracking: (self.modeller.in_modeller && is_plan).then_some(self.modeller.angles),
             shift: self.modifiers.shift(),
             // (a dimension lands on them in a section and an elevation too)
-            snap_grids: if (is_plan && self.draw_tool.is_some() || self.dimension_tool || self.reference_target.is_some()) && self.modeller.snaps.grid {
+            snap_grids: if (is_plan && self.draw_tool.is_some() || self.dimension_tool || self.reference_target.is_some() || matches!(self.mark_pick, Some(MarkPick::Dimension(_)))) && self.modeller.snaps.grid {
                 self.view_datums(view).into_iter().flat_map(|g| g.points().windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>()).collect()
             } else { Vec::new() },
             palette: p,
-            on_paper: self.drawing_on_paper,
+            on_paper: self.on_paper(),
             // on paper the view draws its grid lines and levels itself; over the model the
             // viewport does
-            datums: if self.drawing_on_paper { self.view_datums(view) } else { Vec::new() },
+            art,
+            sign_parts,
+            picked_sign: match self.mark_pick {
+                Some(MarkPick::Sign(k)) => self.document.view_signs(view).get(k).map(|s| crate::signs::edit::resolved(&self.document, s)),
+                _ => None,
+            },
+            own_fills: self.document.own_fills(view).len(),
+            edits: self.annotates,
+            datums: match (&own, self.on_paper()) {
+                (_, false) => Vec::new(),
+                (None, true) => self.view_datums(view),
+                (Some(own), true) => {
+                    let level = self.picked_level_now().map(|l| l.name.clone());
+                    own.runs.iter().filter(|r| r.level.is_some() && Some(&r.name) == level.as_ref()).map(|r| crate::drawing2d::Datum2 { name: r.name.clone(), a: r.ends[0], b: r.ends[1], level: r.level, via: Vec::new(), bare: [false; 2] }).collect()
+                }
+            },
+            own,
             picked_grids: self.picked_grid_names(),
             locked_grids: self.locked_grid_names(),
-            grid_grips: if is_plan && self.drawing_on_paper { self.grid_end_grips() } else { Vec::new() },
+            grid_grips: if is_plan && self.on_paper() { self.grid_end_grips() } else { Vec::new() },
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
+            sign_ready: self.sign_ready(view),
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
             transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
+            outlines: self.selected_outlines(view),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
     }
@@ -585,7 +718,7 @@ impl App {
     /// dimension or text picked on it, what can be done with that.
     pub fn view_mark_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let view = self.shown_view()?;
-        let (on_paper, laid) = (self.drawing_on_paper, self.projected.contains(view));
+        let (on_paper, laid) = (self.on_paper(), self.projected.contains(view));
         let hint = |line: &'static str| text(line).size(12).color(p.text_secondary);
         let is_plan = self.document.plan(view).is_some();
         let tool = |label: &'static str, on: bool, message: Message| -> Element<'static, Message> {
@@ -626,6 +759,9 @@ impl App {
             )));
         } else if let Some(kind) = self.draw_tool.filter(|_| self.annotates) {
             rows = rows.push(hint(kind.hint(l)));
+            if let DrawKind::Sign(sign) = kind {
+                rows = self.sign_rows(rows, view, &self.sign_draft(sign), p, l);
+            }
         } else if let Some(all) = self.label_tool.filter(|_| self.annotates && is_plan) {
             let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
             let chosen = Some(if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() });
@@ -647,14 +783,14 @@ impl App {
                 rows = rows.push(self.spot_basis_choice(p, l, self.spot_basis.unwrap_or(self.document.level_basis()), |b| Message::SpotBasis(Some(b))));
             }
         } else if self.annotates && self.note_tool {
-            rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
+            rows = rows.push(crate::app::view_props::said_field(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]), l.text("Tekst", "Text"), &self.note_text));
             rows = rows.push(hint(l.text("Klik waar de tekst komt.", "Click where the text goes.")));
         }
         // a fillet's radius or a chamfer's distance, typed here
         if let Some(e) = self.modeller.pair_edit.as_ref().filter(|e| e.kind.sized()) {
             let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
             rows = rows.push(hint(name));
-            rows = rows.push(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]));
+            rows = rows.push(crate::app::view_props::said_field(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]), name, &e.size));
         }
         match self.mark_pick.filter(|_| self.annotates) {
             Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {}
@@ -671,11 +807,13 @@ impl App {
                 rows = rows.push(tool(l.text("Maat verwijderen", "Remove mark"), false, Message::RemoveMark));
             }
             Some(MarkPick::Note(_)) => {
-                rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
+                rows = rows.push(crate::app::view_props::said_field(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]), l.text("Tekst", "Text"), &self.note_text));
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
             }
+            Some(pick @ (MarkPick::Sign(_) | MarkPick::Fill(_) | MarkPick::Crop)) => rows = rows.push(self.mark_fields(view, pick, p, l)),
             Some(MarkPick::Dimension(k)) => {
                 rows = rows.push(self.dimension_value_field(view, k)).push(self.reference_controls(view, k, l));
+                rows = rows.push(self.figure_rows(view, k, p, l));
                 rows = rows.push(self.dimension_type_controls(view, k, p, l));
                 rows = rows.push(choices(vec![tool(l.text("Andere kant", "Other side"), false, Message::FlipDimension), tool(l.text("Maat verwijderen", "Remove dimension"), false, Message::RemoveMark)]));
             }
@@ -683,8 +821,9 @@ impl App {
                 if let Some(section) = self.document.sections().get(k) {
                     let depth = self.modeller.section_depth.clone().unwrap_or_else(|| section.depth.to_string());
                     rows = rows.push(text(section.name.clone()).size(12));
-                    rows = rows.push(hint(l.text("Kijkdiepte (mm)", "View depth (mm)")));
-                    rows = rows.push(text_input("", &crate::document::shown_mm(&depth)).on_input(|s| Message::SectionDepth(crate::document::typed_mm(&s))).on_submit(Message::SectionDepthApply).size(12).padding([3, 6]));
+                    let (named, shown) = (l.text("Kijkdiepte (mm)", "View depth (mm)"), crate::document::shown_mm(&depth));
+                    rows = rows.push(hint(named));
+                    rows = rows.push(crate::app::view_props::said_field(text_input("", &shown).on_input(|s| Message::SectionDepth(crate::document::typed_mm(&s))).on_submit(Message::SectionDepthApply).size(12).padding([3, 6]), named, &shown));
                     rows = rows.push(choices(vec![
                         tool(l.text("Andere kijkrichting", "Flip direction"), false, Message::FlipSection(k)),
                         tool(l.text("Doorsnede openen", "Open section"), false, Message::OpenSection(k)),
@@ -725,7 +864,7 @@ impl App {
                 // Offset on: its distance, typed here
                 if let Some(typed) = &self.modeller.offset {
                     rows = rows.push(hint(l.text("Afstand van de offset (mm)", "Offset distance (mm)")));
-                    rows = rows.push(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]));
+                    rows = rows.push(crate::app::view_props::said_field(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]), l.text("Afstand van de offset (mm)", "Offset distance (mm)"), typed));
                 }
             }
             // a level picked: its properties come first
@@ -777,10 +916,73 @@ impl App {
         self.more_marks = lines[1..].to_vec();
     }
 
-    /// The lines and shapes drawn on the view shown that a selection box takes, each by its first
-    /// line: drawn to the right those that lie in it whole, to the left those it touches too.
-    pub(crate) fn lines_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
-        let Some(marks) = self.marks_layer(self.theme.palette(), crate::app::standalone_language()) else { return Vec::new() };
+    /// The dimensions and texts picked on the view shown: the one picked by a click, and those a
+    /// selection box took.
+    pub fn marks_picked(&self) -> Vec<MarkPick> {
+        let (Some(view), Some(pick)) = (self.shown_view(), self.mark_pick) else { return Vec::new() };
+        let dimensions = self.document.view_marks(view).map_or(0, |(d, _)| d.len());
+        let notes = self.document.view_notes(view).map_or(0, |n| n.len());
+        let mut picked = Vec::new();
+        for mark in std::iter::once(pick).chain(self.boxed_marks.iter().copied()) {
+            let there = match mark {
+                MarkPick::Dimension(k) => k < dimensions,
+                MarkPick::Note(k) => k < notes,
+                _ => false,
+            };
+            if there && !picked.contains(&mark) {
+                picked.push(mark);
+            }
+        }
+        picked
+    }
+
+    /// Picks the lines, and the dimensions and texts, a selection box took.
+    pub(crate) fn set_marks_picked(&mut self, lines: Vec<usize>, marks: Vec<MarkPick>) {
+        if !matches!(self.mark_pick, Some(MarkPick::Section(_) | MarkPick::Image(_))) || !lines.is_empty() || !marks.is_empty() {
+            self.mark_pick = marks.first().copied();
+        }
+        if !lines.is_empty() {
+            self.set_lines_picked(lines);
+        } else {
+            self.more_marks.clear();
+        }
+        self.reference_target = None;
+        self.modeller.dimension_value = None;
+        self.modeller.dimension_type_name = None;
+        // the field of a text shows the one picked
+        if let (Some(MarkPick::Note(k)), Some(view)) = (self.mark_pick, self.shown_view()) {
+            if let Some(note) = self.document.view_notes(view).and_then(|n| n.get(k)) {
+                self.note_text = note.text.clone();
+            }
+        }
+        self.boxed_marks = marks;
+    }
+
+    /// Removes the dimensions and texts picked on the view shown. False when none is.
+    pub fn remove_marks_picked(&mut self) -> bool {
+        let mut marks = self.marks_picked();
+        let Some(view) = self.shown_view().map(str::to_string).filter(|_| !marks.is_empty() && self.active_doc_sheet.is_none()) else { return false };
+        // from the last on, so the others keep their place
+        marks.sort_unstable_by_key(|m| match m { MarkPick::Dimension(k) | MarkPick::Note(k) => std::cmp::Reverse(*k), _ => std::cmp::Reverse(0) });
+        for mark in marks {
+            match mark {
+                MarkPick::Dimension(k) => { self.document.remove_dimension(&view, k); }
+                MarkPick::Note(k) => { self.document.remove_note(&view, k); }
+                _ => {}
+            }
+        }
+        if !matches!(self.mark_pick, Some(MarkPick::Line(_))) {
+            self.mark_pick = None;
+        }
+        self.boxed_marks.clear();
+        true
+    }
+
+    /// What is drawn on the view shown that a selection box takes: the lines and shapes, each by
+    /// its first line, and the dimensions and texts. Drawn to the right those that lie in it
+    /// whole, to the left those it touches too.
+    pub(crate) fn marks_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> (Vec<usize>, Vec<MarkPick>) {
+        let Some(marks) = self.marks_layer(self.theme.palette(), crate::app::standalone_language()) else { return Default::default() };
         let screen = marks.screen(Rectangle::new(Point::ORIGIN, Size::new(width.max(1.0), height.max(1.0))));
         let (lo, hi) = (rect.0.min(rect.1), rect.0.max(rect.1));
         let touching = rect.1.x < rect.0.x;
@@ -790,20 +992,40 @@ impl App {
             let side = |p: Point, q: Point, r: Point| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
             side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
         };
+        let takes = |ends: &[(Point, Point)]| {
+            let whole = !ends.is_empty() && ends.iter().all(|(a, b)| inside(*a) && inside(*b));
+            whole || touching && ends.iter().any(|(a, b)| inside(*a) || inside(*b) || (0..4).any(|c| crosses(*a, *b, corners[c], corners[(c + 1) % 4])))
+        };
+        // (a view that is only looked at has nothing to pick)
+        let mut drawn = Vec::new();
+        for k in 0..marks.dimensions.len() {
+            let mut lines: Vec<_> = marks.witness_lines(&screen, k).into_iter().flatten().map(|[a, b]| (a, b)).collect();
+            lines.extend(marks.dimension_line(&screen, k));
+            if takes(&lines) {
+                drawn.push(MarkPick::Dimension(k));
+            }
+        }
+        // the texts of its own: a tag goes with its element
+        let texts = self.document.view_notes(&marks.view).map_or(0, |n| n.len());
+        for k in 0..texts {
+            let Some(b) = marks.note_box(&screen, k) else { continue };
+            let c = [Point::new(b.x, b.y), Point::new(b.x + b.width, b.y), Point::new(b.x + b.width, b.y + b.height), Point::new(b.x, b.y + b.height)];
+            if takes(&[(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])]) {
+                drawn.push(MarkPick::Note(k));
+            }
+        }
         let own = marks.own_lines.min(marks.lines.len());
         let mut taken = Vec::new();
         let mut k = 0;
         while k < own {
             let run = marks.run_of(k);
             let ends: Vec<(Point, Point)> = marks.lines[run.start..run.end.min(own)].iter().filter_map(|g| marks.px(&screen, g[0]).zip(marks.px(&screen, g[1]))).collect();
-            let whole = !ends.is_empty() && ends.len() == run.len() && ends.iter().all(|(a, b)| inside(*a) && inside(*b));
-            let touched = ends.iter().any(|(a, b)| inside(*a) || inside(*b) || (0..4).any(|c| crosses(*a, *b, corners[c], corners[(c + 1) % 4])));
-            if whole || (touching && touched) {
+            if (touching || ends.len() == run.len()) && takes(&ends) {
                 taken.push(run.start);
             }
             k = run.end.max(k + 1);
         }
-        taken
+        (taken, drawn)
     }
 
     /// Removes the lines and shapes drawn on the view shown that are picked. False when none is.
@@ -840,6 +1062,17 @@ impl App {
             )).size(11));
         }
         if let Some(dimension) = self.document.view_marks(view).and_then(|(dims, _)| dims.get(index)) {
+            // whether it follows the model, or stands where it was put
+            if self.modeller.in_modeller {
+                let held = dimension.holds_on();
+                controls = controls.push(text(if held {
+                    l.text("Vast aan het model: de meetpunten gaan mee met de elementen. Verplaatsen schuift de maatlijn.", "Fixed to the model: the points measured go with the elements. Move shifts the dimension line.")
+                } else {
+                    l.text("Los van het model: Verplaatsen neemt de hele maat mee.", "Loose from the model: Move takes the whole dimension along.")
+                }).size(11));
+                controls = controls.push(button(text(if held { l.text("Losmaken", "Release") } else { l.text("Vastmaken aan het model", "Fix to the model") }).size(12))
+                    .on_press(Message::HoldDimension(path.clone(), index, !held)));
+            }
             let choices: Vec<_> = dimension.references().enumerate().map(|(i, (at, _))| ReferenceChoice(i, at)).collect();
             if choices.len() > 2 {
                 controls = controls.push(button(text(l.text("Totaalmaat buiten ketting", "Add outside overall dimension")).size(12))
@@ -867,6 +1100,7 @@ impl App {
             Said(Tick::Slash, l.text("Streepje", "Slash")),
             Said(Tick::Arrow, l.text("Pijl", "Arrow")),
             Said(Tick::Dot, l.text("Stip", "Dot")),
+            Said(Tick::Ring, l.text("Ring", "Ring")),
             Said(Tick::None, l.text("Geen eindteken", "No end mark")),
         ];
         let units = DimensionUnit::ALL.map(|u| Said(u, u.key()));
@@ -877,8 +1111,8 @@ impl App {
         let name: Element<'static, Message> = if at == 0 {
             text(style.name.clone()).size(12).into()
         } else {
-            text_input("", self.modeller.dimension_type_name.as_ref().unwrap_or(&style.name))
-                .on_input(Message::DimensionTypeName).on_submit(Message::DimensionTypeNameApply).size(12).padding([3, 6]).into()
+            let now = self.modeller.dimension_type_name.as_ref().unwrap_or(&style.name);
+            crate::app::view_props::said_field(text_input("", now).on_input(Message::DimensionTypeName).on_submit(Message::DimensionTypeNameApply).size(12).padding([3, 6]), l.text("Naam", "Name"), now).into()
         };
         let step = |word: &'static str, edit: LookEdit| button(text(word).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit));
         let height = style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"));
@@ -891,6 +1125,7 @@ impl App {
             line(l.text("Lettertype", "Typeface"), pick_list(DIMENSION_FACES.to_vec(), face, |f| Message::DimensionLook(LookEdit::Font(f))).placeholder(l.text("Standaard", "Default")).text_size(12).into()),
             line(l.text("Letterhoogte", "Text height"), iced::widget::row![step("A−", LookEdit::Smaller), text(height).size(12), step("A+", LookEdit::Larger)].spacing(6).align_y(Center).into()),
             line(l.text("Cijfers", "Figures"), pick_list(reads.to_vec(), reads.into_iter().find(|r| r.0 == style.aligned_text), |r| Message::DimensionLook(LookEdit::Aligned(r.0))).text_size(12).into()),
+            self.dimension_size_rows(style, p, l),
         ].spacing(6).into()
     }
 
@@ -901,6 +1136,22 @@ impl App {
         let Some((view, k)) = self.picked_dimension() else { return };
         if let Some(at) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) {
             self.document.rename_dimension_style(at, &name);
+        }
+    }
+
+    /// Moves what is picked on the view with `pick`: all a selection box took, when that is among it.
+    pub fn shift_marks(&mut self, view: &str, pick: MarkPick, d: [f64; 2]) {
+        self.shift_mark(view, pick, d);
+        let others = self.marks_picked();
+        if others.contains(&pick) || matches!(pick, MarkPick::Line(_)) {
+            for other in others.into_iter().filter(|m| *m != pick) {
+                self.shift_mark(view, other, d);
+            }
+            if !matches!(pick, MarkPick::Line(_)) {
+                if let Some(first) = self.lines_picked().first().copied() {
+                    self.shift_mark(view, MarkPick::Line(first), d);
+                }
+            }
         }
     }
 
@@ -917,7 +1168,7 @@ impl App {
                 }
             }
             MarkPick::Dimension(k) => {
-                if let Some(dim) = self.document.dimension_mut(view,k) { dim.shift_baseline(d); }
+                if let Some(dim) = self.document.dimension_mut(view,k) { dim.shift(d); }
             }
             MarkPick::Note(k) => {
                 let Some(notes) = self.document.view_notes(view) else { return };
@@ -928,6 +1179,25 @@ impl App {
                 }
             }
             MarkPick::Section(_) => {}
+            MarkPick::Sign(k) => {
+                if let Some(sign) = self.document.view_signs(view).get(k).map(|s| crate::signs::edit::mapped(s, &translate)) {
+                    self.document.set_sign(view, k, sign);
+                }
+            }
+            MarkPick::Fill(k) => {
+                if let Some(mut fill) = self.document.own_fills(view).get(k).cloned() {
+                    fill.loops.iter_mut().flatten().for_each(|q| *q = translate(*q));
+                    self.document.set_fill(view, k, Some(fill));
+                }
+            }
+            MarkPick::Crop => {
+                if let Some((lo, hi)) = self.document.view_marks(view).and_then(|(_, crop)| crop) {
+                    if self.document.set_crop(view, Some((translate(lo), translate(hi)))) {
+                        self.tag_plans();
+                        self.fit_plan_section(view);
+                    }
+                }
+            }
             MarkPick::Image(k) => {
                 if let Some([lo, hi]) = self.document.view_images(view).get(k).map(|i| i.bounds) {
                     self.document.place_view_image(view, k, [translate(lo), translate(hi)]);
@@ -949,7 +1219,11 @@ impl App {
             self.let_go_level();
         }
         self.more_marks.clear();
+        self.boxed_marks.clear();
         self.modeller.dimension_value = None;
+        self.modeller.mark_typed = None;
+        self.modeller.dimension_typed = None;
+        self.modeller.figure_typed = None;
         self.modeller.dimension_type_name = None;
         if let (Some(MarkPick::Note(k)), Some(view)) = (pick, self.shown_view()) {
             if let Some(note) = self.document.view_notes(view).and_then(|n| n.get(k)) {
@@ -1087,6 +1361,18 @@ impl App {
             }
             Some(MarkPick::Image(k)) => {
                 self.document.remove_view_image(&view, k);
+            }
+            Some(MarkPick::Sign(k)) => {
+                self.document.remove_sign(&view, k);
+            }
+            Some(MarkPick::Fill(k)) => {
+                self.document.set_fill(&view, k, None);
+            }
+            // (the view shows all again, and cropped anew it has this crop)
+            Some(MarkPick::Crop) => {
+                if self.shown_crop().is_some() {
+                    self.toggle_crop_view();
+                }
             }
             // a section is removed with its own button, not with Delete over its mark
             Some(pick @ MarkPick::Section(_)) => self.mark_pick = Some(pick),
@@ -1297,6 +1583,8 @@ pub struct ViewMarks {
     pub fills: Vec<crate::document::Fill>,
     /// The view's lines, to snap to.
     pub cut: Option<Arc<Cut>>,
+    /// How far its texts and lines reach.
+    pub marks_crop: Option<([f64; 2], [f64; 2])>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// The crop stands as a frame, with a grip on each side that a drag takes along.
@@ -1347,6 +1635,17 @@ pub struct ViewMarks {
     /// The grid lines and levels the view draws itself, on its drawing: those of a view shown on
     /// paper.
     pub datums: Vec<crate::drawing2d::Datum2>,
+    /// The grid lines and levels of a view that says itself how they look.
+    pub own: Option<super::grid_runs::OwnLook>,
+    /// What its grid lines and levels and then its signs draw, and the part of each sign of that.
+    pub art: Vec<crate::signs::Op>,
+    pub sign_parts: Vec<std::ops::Range<usize>>,
+    /// The sign picked.
+    pub picked_sign: Option<serde_json::Value>,
+    /// How many of `fills` were filled by hand (the first ones): those can be picked.
+    pub own_fills: usize,
+    /// Whether what is picked can be dragged.
+    pub edits: bool,
     /// The names of the grid lines picked and of those locked (the modelled project's): they show so on the drawing.
     pub picked_grids: Vec<String>,
     pub locked_grids: Vec<String>,
@@ -1356,18 +1655,26 @@ pub struct ViewMarks {
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
     pub note_height: f64,
-    pub paper_weights: [Option<f64>; 2],
+    /// The pens of what it cuts and of what it sees beyond: millimetres on paper, and the least
+    /// width on screen (pixels).
+    pub pens_of_cut: [(f64, f32); 2],
     pub hatch: bool,
-    /// The elements selected: what the view cuts of them shows as a whole in the accent colour.
+    /// The elements selected: what the view cuts of them is outlined in the accent colour.
     pub selected: Vec<u64>,
+    /// The whole of each of them as the view sees it, in the drawing: its loops.
+    pub outlines: SelectedOutlines,
     /// The lines picked beside `pick`, each shape by its first line.
     pub more: Vec<usize>,
+    /// The dimensions and texts picked, the one a click picked among them.
+    pub also: Vec<MarkPick>,
     pub snaps: crate::app::kinds::modeller::snaps::Snaps,
     pub tracking: Option<crate::app::kinds::modeller::snaps::AngleSettings>,
     pub shift: bool,
     pub snap_grids: Vec<[[f64; 2]; 2]>,
     /// The drawing tool that is on.
     pub drawing: Option<DrawKind>,
+    /// The sign that tool places, as it is set, and the way the view it is of looks.
+    pub sign_ready: Option<(serde_json::Value, Option<[f64; 2]>)>,
     /// How many of `lines` are the view's own (the first ones): those can be picked.
     pub own_lines: usize,
     pub symbol_hits: Vec<crate::document::SymbolHit>,
@@ -1387,11 +1694,20 @@ pub struct MarksState {
     pub first: Option<[f64; 2]>,
     pub aim: Option<[f64; 2]>,
     pub drag: Option<(usize, [f64; 2])>,
+    /// Where that text or tag comes when it is let go: none until the pointer left its spot.
+    pub drag_to: Option<[f64; 2]>,
     /// A section's mark being dragged: its place, which part of it and where the pointer was last.
     pub section_drag: Option<(usize, SectionGrip, [f64; 2])>,
     /// An end of the picked level's line being dragged: the level, whether it is its right end,
     /// and how far along the section it is now.
     pub level_drag: Option<(Arc<str>, bool, f64)>,
+    /// An end of the grid lines picked being dragged on a view with a look of its own: the line
+    /// taken, its low end (0) or its high one (1), and how far along the lines that end went.
+    pub run_drag: Option<(String, usize, f64)>,
+    /// What is picked on the drawing being dragged, or a point of it.
+    pub mark_drag: Option<super::sign_marks::MarkDrag>,
+    /// Where a click last picked a mark, the marks lying there, and which of them Tab went on to.
+    pub cycle: Option<([f64; 2], Vec<MarkPick>, usize)>,
     /// The mark picked by the last click and when: a second click on it soon after is a double click.
     pub last_click: Option<(std::time::Instant, MarkPick)>,
     /// The side of the crop's frame a drag has hold of.
@@ -1399,6 +1715,8 @@ pub struct MarksState {
     /// The picked image being dragged: its index, the corner taken (none: all of it) and where
     /// its lower left corner is from the pointer.
     pub image_drag: Option<(usize, Option<usize>, [f64; 2])>,
+    /// A grip of the picked dimension being dragged.
+    pub dimension_drag: Option<DimensionDrag>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -1424,10 +1742,23 @@ const GRIP: f32 = 10.0;
 /// How far about all a view draws its crop first stands (metres).
 const CROP_MARGIN: f64 = 0.5;
 
+/// The least width on screen of what a view cuts and of what it sees beyond, and of a cut line
+/// with a pen of its own (pixels): zoomed out, a line as thin as on paper would fade away.
+const LEAST_CUT: f32 = 1.1;
+const LEAST_BEYOND: f32 = 0.5;
+const LEAST_INKED: f32 = 0.8;
+
+/// How wide a pen of a view (its millimetres on paper, its least pixels) is on screen where a
+/// millimetre of paper is `px_per_mm` pixels.
+pub(crate) fn line_px((mm, least): (f64, f32), px_per_mm: f32) -> f32 {
+    (mm as f32 * px_per_mm.max(2.0)).max(least)
+}
+
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
 pub(crate) struct CutUnder {
-    pub paper_weights: [Option<f64>; 2],
+    /// See [`ViewMarks::pens_of_cut`].
+    pub pens: [(f64, f32); 2],
     pub hatch: bool,
     pub frame: DrawingFrame,
     pub camera: crate::viewport::camera::Camera,
@@ -1468,7 +1799,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
             [(x.x - o.x) / per_metre, (x.y - o.y) / per_metre, (y.x - o.x) / per_metre, (y.y - o.y) / per_metre].map(|v| (v * 1e4).round())
         });
         crate::kept_canvas::key(
-            &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b, self.paper_weights[0].unwrap_or_default() as f32, self.paper_weights[1].unwrap_or_default() as f32, u8::from(self.hatch) as f32],
+            &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b, self.pens[0].0 as f32, self.pens[0].1, self.pens[1].0 as f32, self.pens[1].1, u8::from(self.hatch) as f32],
             &format!("{:?}{:?}{:?}{:?}{}{:?}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(|c| c.stamp.0), self.on_paper, (!self.camera.ortho).then_some(self.camera), self.fills),
         )
     }
@@ -1478,30 +1809,20 @@ impl crate::kept_canvas::Drawing for CutUnder {
         Some([o.distance(x), o.x, o.y])
     }
 
-    fn draw(&self, frame: &mut Frame, size: iced::Size) {
+    fn draw(&self, pen: &mut dyn crate::pen::Pen, size: iced::Size) {
         let (screen, ink) = (self.screen(size), self.ink);
         // the regions filled in one colour, under the model's lines and hatch: black is the ink of the drawing
         for fill in &self.fills {
-            let outline = Path::new(|path| {
-                for points in &fill.loops {
-                    // within the view's crop, as on a sheet
-                    let points = &match self.crop {
-                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
-                        None => points.clone(),
-                    };
-                    let on: Vec<Point> = points.iter().filter_map(|p| self.px(&screen, *p)).collect();
-                    if on.len() < 3 || on.len() != points.len() {
-                        continue;
-                    }
-                    path.move_to(on[0]);
-                    for q in &on[1..] {
-                        path.line_to(*q);
-                    }
-                    path.close();
-                }
-            });
+            let outline: Vec<Vec<Point>> = fill.loops.iter().filter_map(|points| {
+                // within the view's crop, as on a sheet
+                let points = match self.crop {
+                    Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                    None => points.clone(),
+                };
+                points.iter().map(|p| self.px(&screen, *p)).collect()
+            }).collect();
             let color = if fill.color == [0, 0, 0] { ink } else { Color::from_rgb8(fill.color[0], fill.color[1], fill.color[2]) };
-            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+            pen.area(&outline, color);
         }
         let Some(cut) = &self.cut else { return };
         // the cut faces in their hatch, over the model's own cut fill
@@ -1509,39 +1830,38 @@ impl crate::kept_canvas::Drawing for CutUnder {
             (Some(a), Some(b)) => a.distance(b),
             _ => 0.0,
         });
+        let px_per_mm = per_metre * self.scale as f32 / 1000.0;
         if self.hatch {
-            crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
+            crate::app::hatch::draw_fills(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
         }
         // off paper the 3D view draws the lines, but not over fills laid on it, and no circles
         if !self.on_paper && self.fills.is_empty() {
-            crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, 1.1, ink);
+            crate::app::hatch::draw_rounds(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, 1.1, ink);
             return;
         }
         // its lines within its crop: what is seen beyond the cut thin and grey, the cut itself in
         // ink, then those the view's filters give a pen of their own
         let mut stroke = |segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
-            let path = crate::app::hatch::run_on(segments.iter().filter_map(|s| {
+            let mut lines = segments.iter().filter_map(|s| {
                 let (a, b) = (s[0].map(f64::from), s[1].map(f64::from));
                 let (a, b) = match self.crop {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
                     None => (a, b),
                 };
                 Some((self.px(&screen, a)?, self.px(&screen, b)?))
-            }));
-            frame.stroke(&path, crate::app::hatch::rounded(Stroke::default().with_color(color).with_width(width)));
+            });
+            pen.lines(&mut lines, crate::pen::Line::round(color, width));
         };
         let beyond = Color { a: 0.55, ..ink };
-        let px_per_mm = (per_metre * self.scale as f32 / 1000.0).max(2.0);
-        let [cut_px, beyond_px] = self.paper_weights.map(|pen| pen.map(|mm| (mm as f32 * px_per_mm).max(0.25)));
-        let (cut_px, beyond_px) = (cut_px.unwrap_or(1.1), beyond_px.unwrap_or(0.5));
+        let [cut_px, beyond_px] = self.pens.map(|pen| line_px(pen, px_per_mm));
         stroke(&cut.below, beyond, beyond_px);
         stroke(&cut.segments, ink, cut_px);
         for inked in &cut.inked {
             let (plain, width) = if inked.cut { (ink, cut_px) } else { (beyond, beyond_px) };
             let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
-            stroke(&inked.lines, color, inked.ink.wide(width, inked.cut));
+            stroke(&inked.lines, color, inked.ink.wide(width, inked.cut).max(if inked.cut { LEAST_INKED } else { 0.0 }));
         }
-        crate::app::hatch::draw_rounds(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, cut_px, ink);
+        crate::app::hatch::draw_rounds(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, cut_px, ink);
     }
 }
 
@@ -1553,7 +1873,7 @@ impl ViewMarks {
         let paper_color = if dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
         // the cut in its hatch and its lines: a layer of its own under the marks, kept while the
         // view only moves or zooms
-        let under = CutUnder { paper_weights: self.paper_weights, hatch: self.hatch, frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
+        let under = CutUnder { pens: self.pens_of_cut, hatch: self.hatch, frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
         // the photo under the view, then the images laid on it, each within the view's crop
         let crop = self.crop;
         let images: Vec<crate::raster::PlacedImage> = self.image.iter().cloned().chain(self.images.iter().filter_map(|i| i.placed(crop, |q| q))).collect();
@@ -1622,7 +1942,7 @@ impl ViewMarks {
     /// grid line about as near as a face goes first. None while no dimension is being made.
     fn snap_on_line(&self, screen: &Screen, pointer: Point) -> Option<[f64; 2]> {
         use glam::DVec2;
-        if !(self.measuring || self.reference_index.is_some()) || !self.snaps.line {
+        if !(self.measuring || self.reference_index.is_some() || matches!(self.pick, Some(MarkPick::Dimension(_)))) || !self.snaps.line {
             return None;
         }
         let at = DVec2::from_array(self.at(screen, pointer)?);
@@ -1648,7 +1968,12 @@ impl ViewMarks {
     /// what a metre of the model is on screen there.
     pub(crate) fn paper(&self, screen: &Screen, q: [f64; 2]) -> f32 {
         match (self.px(screen, q), self.px(screen, [q[0] + 1.0, q[1]])) {
-            (Some(a), Some(b)) => a.distance(b) * self.scale as f32,
+            (Some(a), Some(b)) => {
+                let paper = a.distance(b) * self.scale as f32;
+                // in perspective what lies near the eye would fill the screen: there the writing,
+                // the bubbles and the pens grow no larger than they are read at
+                if self.camera.ortho { paper } else { paper.min(LARGEST_IN_PERSPECTIVE) }
+            }
             _ => 0.0,
         }
     }
@@ -1667,7 +1992,7 @@ impl ViewMarks {
     pub fn look(&self, screen: &Screen, q: [f64; 2], style: usize) -> DimensionLook<'_> {
         let paper = self.paper(screen, q);
         let style = self.styles.get(style).unwrap_or(&self.styles[0]);
-        DimensionLook { offset: paper * OFFSET as f32, paper, size: if style.label_family().is_some() { paper * style.paper_font_size() as f32 } else { (paper * style.size as f32).max(SMALLEST) }, style }
+        DimensionLook { offset: paper * OFFSET as f32, paper, size: if style.label_family().is_some() { paper * style.paper_font_size() as f32 } else { (paper * style.size as f32).max(SMALLEST) }, shift: 0.0, behind: None, style }
     }
 
     /// The ends of dimension `k`'s line on screen, [`OFFSET`] on paper to the left of what it
@@ -1685,7 +2010,7 @@ impl ViewMarks {
     }
 
     /// The witness lines of dimension `k` on screen (see [`witnesses`]).
-    fn witness_lines(&self, screen: &Screen, k: usize) -> Vec<Option<[Point; 2]>> {
+    pub(crate) fn witness_lines(&self, screen: &Screen, k: usize) -> Vec<Option<[Point; 2]>> {
         self.dimensions.get(k).map_or(Vec::new(), |d| witnesses(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32))
     }
 
@@ -1693,6 +2018,39 @@ impl ViewMarks {
     pub(crate) fn witness_hit(&self, screen: &Screen, k: usize, pointer: Point) -> Option<usize> {
         let d = self.dimensions.get(k)?;
         witness_at(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32, pointer)
+    }
+
+    /// The grips of dimension `d` on screen: one on every point it measures and one on the middle
+    /// of its line.
+    fn grips_of(&self, screen: &Screen, d: &Dimension) -> Vec<(DimensionGrip, Point)> {
+        let lines = witnesses(d, &|q| self.px(screen, q), self.paper(screen, d.from) * d.paper_offset() as f32);
+        let middle = lines.first().copied().flatten().zip(lines.last().copied().flatten())
+            .map(|([_, a], [_, b])| (DimensionGrip::Line, Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)));
+        lines.iter().enumerate().filter_map(|(i, l)| Some((DimensionGrip::Reference(i), (*l)?[0]))).chain(middle).collect()
+    }
+
+    /// The grips of the picked dimension; none while a tool is on, its witness lines are edited or
+    /// more is picked than it.
+    pub fn dimension_grips(&self, screen: &Screen) -> Option<(usize, Vec<(DimensionGrip, Point)>)> {
+        let Some(MarkPick::Dimension(k)) = self.pick else { return None };
+        if self.busy() || self.transforming || self.reference_index.is_some() || self.also.len() > 1 {
+            return None;
+        }
+        Some((k, self.grips_of(screen, self.dimensions.get(k)?)))
+    }
+
+    /// Dimension `k` as the drag has it now.
+    fn dimension_dragged(&self, state: &MarksState, k: usize) -> Option<Dimension> {
+        let drag = state.dimension_drag.filter(|d| d.dimension == k)?;
+        let (d, to) = (self.dimensions.get(k)?, drag.to?);
+        match drag.grip {
+            DimensionGrip::Line => {
+                let mut d = d.clone();
+                d.shift_baseline([to[0] - drag.from[0], to[1] - drag.from[1]]);
+                Some(d)
+            }
+            DimensionGrip::Reference(i) => d.with_reference(i, to, None),
+        }
     }
 
     /// Where text `k` is on screen: from its point to the right and up.
@@ -1705,47 +2063,48 @@ impl ViewMarks {
 
     /// The text or dimension under the pointer, the texts first.
     pub fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
-        let note = (0..self.notes.len()).rev().find(|&k| {
+        self.marks_at(screen, pointer).into_iter().next()
+    }
+
+    /// The texts under the pointer, the one on top first.
+    pub(crate) fn notes_at(&self, screen: &Screen, pointer: Point) -> Vec<MarkPick> {
+        (0..self.notes.len()).rev().filter(|&k| {
             let note = &self.notes[k];
             self.px(screen, note.at).is_some_and(|at| note_contains(note, at, self.note_font_size(screen, note), pointer, PICK))
-        });
-        if note.is_none() && !self.symbol_hits.is_empty() {
-            if let Some(q) = self.at(screen, pointer) {
-                let tolerance = f64::from(PICK) * self.scale / f64::from(self.paper(screen,q).max(1.));
-                if self.symbol_hits.iter().any(|h| h.contains(q, tolerance)) { return None; }
-            }
-        }
-        note.map(MarkPick::Note).or_else(|| {
-            (0..self.dimensions.len())
-                .find(|&k| self.dimension_line(screen, k).is_some_and(|(a, b)| near(a, b, pointer) <= PICK))
-                .map(MarkPick::Dimension)
-        })
-        .or_else(|| {
-            // At high zoom a true curve can be many pixels away from its chord.
-            if let Some(q)=self.at(screen,pointer) {
-                for s in &self.shapes {
-                    if !matches!(s.kind,crate::document::ShapeKind::Circle|crate::document::ShapeKind::Arc) { continue; }
-                    let Some(c)=self.lines.get(s.run()).and_then(crate::document::Circular::from_edges) else { continue };
-                    let angle=(q[1]-c.center[1]).atan2(q[0]-c.center[0]);
-                    let part=((angle-c.start)*c.sweep.signum()).rem_euclid(std::f64::consts::TAU);
-                    if part<=c.sweep.abs()+1e-8 && self.px(screen,c.point(part/c.sweep.abs())).is_some_and(|p| p.distance(pointer)<=PICK) {
-                        return Some(MarkPick::Line(s.first));
-                    }
+        }).map(MarkPick::Note).collect()
+    }
+
+    /// The dimensions and the view's own lines within reach of the pointer and how far each is,
+    /// nearest first: a shape once, by one of its lines.
+    pub(crate) fn lines_at(&self, screen: &Screen, pointer: Point) -> Vec<(f32, MarkPick)> {
+        let mut out: Vec<(f32, MarkPick)> = (0..self.dimensions.len())
+            .filter_map(|k| Some((self.dimension_near(screen, k, pointer)?, MarkPick::Dimension(k))))
+            .collect();
+        // At high zoom a true curve can be many pixels away from its chord.
+        if let Some(q) = self.at(screen, pointer) {
+            for s in &self.shapes {
+                if !matches!(s.kind, crate::document::ShapeKind::Circle | crate::document::ShapeKind::Arc) { continue; }
+                let Some(c) = self.lines.get(s.run()).and_then(crate::document::Circular::from_edges) else { continue };
+                let angle = (q[1] - c.center[1]).atan2(q[0] - c.center[0]);
+                let part = ((angle - c.start) * c.sweep.signum()).rem_euclid(std::f64::consts::TAU);
+                if part <= c.sweep.abs() + 1e-8 {
+                    out.extend(self.px(screen, c.point(part / c.sweep.abs())).map(|p| (p.distance(pointer), MarkPick::Line(s.first))));
                 }
             }
-            // a line drawn on the view: the nearest within reach
-            (0..self.own_lines.min(self.lines.len()))
-                .filter_map(|k| Some((k, near(self.px(screen, self.lines[k][0])?, self.px(screen, self.lines[k][1])?, pointer))))
-                .filter(|(_, d)| *d <= PICK)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(k, _)| MarkPick::Line(k))
-        })
-        .or_else(|| self.section_at(screen, pointer).map(|(k, _)| MarkPick::Section(k)))
-        // an image last: what is drawn over it is picked before it; of images, the one on top
-        .or_else(|| {
-            let q = self.at(screen, pointer)?;
-            (0..self.images.len()).rev().find(|&k| self.images[k].contains(q)).map(MarkPick::Image)
-        })
+        }
+        out.extend((0..self.own_lines.min(self.lines.len()))
+            .filter_map(|k| Some((near(self.px(screen, self.lines[k][0])?, self.px(screen, self.lines[k][1])?, pointer), MarkPick::Line(k)))));
+        out.retain(|(d, _)| *d <= PICK);
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut runs = Vec::new();
+        out.retain(|(_, m)| {
+            let MarkPick::Line(k) = m else { return true };
+            let start = self.run_of(*k).start;
+            let new = !runs.contains(&start);
+            runs.push(start);
+            new
+        });
+        out
     }
 
     /// The corners of the picked image, in the drawing: lower left, lower right, upper right,
@@ -1825,15 +2184,15 @@ impl ViewMarks {
     /// is closed. One point alone is let go.
     pub(crate) fn end_polyline(&self, state: &mut MarksState, closed: bool) -> Option<canvas::Action<Message>> {
         let mut points = std::mem::take(&mut state.points);
-        let kind = self.drawing.filter(|k| k.through()).unwrap_or(DrawKind::Polyline);
+        let kind = self.drawing.filter(|_| self.goes_through()).unwrap_or(DrawKind::Polyline);
         // a region or a mask is always closed, and has three corners at least
-        if points.len() < if kind.fills() { 3 } else { 2 } {
+        if points.len() < self.least_points() {
             return Some(canvas::Action::request_redraw().and_capture());
         }
         if closed || kind.fills() {
             points.push(points[0]);
         }
-        Some(canvas::Action::publish(Message::AddShape(self.view.clone(), kind, kind.shape_lines(&points))).and_capture())
+        Some(self.drew(kind, &points))
     }
 
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
@@ -1851,7 +2210,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Region | DrawKind::Mask));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area)));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {
@@ -2158,6 +2517,9 @@ impl canvas::Program<Message> for ViewMarks {
             MarkPick::Note(k) => Some((self.view.clone(), k, 0, 1)),
             MarkPick::Dimension(k) => Some((self.view.clone(), k, 0, 2)),
             MarkPick::Line(k) => Some((self.view.clone(), k, 0, 3)),
+            MarkPick::Sign(k) => Some((self.view.clone(), k, 0, 4)),
+            MarkPick::Fill(k) => Some((self.view.clone(), k, 0, 5)),
+            MarkPick::Crop => Some((self.view.clone(), 0, 0, 6)),
             _ => None,
         });
         if let Some(a) = state.movement.update(event, pointer, target, |p| self.at(&screen,p),
@@ -2196,13 +2558,34 @@ impl canvas::Program<Message> for ViewMarks {
                     state.section_drag = Some((k, grip, q));
                     return Some(canvas::Action::publish(Message::SetSectionLine(k, from, to)).and_capture());
                 }
+                // a grip of the picked dimension: it shows where it comes, and changes when let go
+                if let (Some(drag), Some(p)) = (state.dimension_drag.as_mut(), pointer) {
+                    if drag.to.is_some() || drag.pressed.distance(p) > DRAG {
+                        drag.to = if drag.grip == DimensionGrip::Line { self.at(&screen, p) } else { self.snap(&screen, p) };
+                    }
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((_, _, u)), Some(p)) = (state.level_drag.as_mut(), pointer) {
                     *u = self.level_end_at(&screen, p)?;
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                if let (Some((name, end, by)), Some(p)) = (state.run_drag.as_mut(), pointer) {
+                    *by = self.run_moved_by(&screen, name, *end, p)?;
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                if let (Some(drag), Some(p)) = (state.mark_drag.as_mut(), pointer) {
+                    self.haul(&screen, drag, p)?;
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let (Some((k, grip)), Some(p)) = (state.drag, pointer) {
                     let q = self.at(&screen, p)?;
-                    return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, [q[0] + grip[0], q[1] + grip[1]])).and_capture());
+                    // it shows where it comes; it is moved once, when it is let go
+                    let to = [q[0] + grip[0], q[1] + grip[1]];
+                    let far = self.notes.get(k).and_then(|n| self.px(&screen, n.at)).zip(self.px(&screen, to)).is_some_and(|(a, b)| a.distance(b) > DRAG);
+                    if state.drag_to.is_some() || far {
+                        state.drag_to = Some(to);
+                    }
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if self.reference_index.is_some() {
                     state.aim = pointer.and_then(|p| self.snap(&screen, p));
@@ -2239,6 +2622,19 @@ impl canvas::Program<Message> for ViewMarks {
                     state.crop_drag = Some(side);
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                // a grip of the picked dimension; clicked twice, its witness lines are edited
+                if let Some((k, grips)) = self.dimension_grips(&screen) {
+                    let near = grips.into_iter().filter(|(_, at)| at.distance(p) <= GRIP).min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p)));
+                    if let (Some((grip, _)), Some(from)) = (near, self.at(&screen, p)) {
+                        let again = state.last_click.replace((std::time::Instant::now(), MarkPick::Dimension(k)))
+                            .is_some_and(|(when, last)| last == MarkPick::Dimension(k) && when.elapsed() < std::time::Duration::from_millis(500));
+                        if again {
+                            return Some(canvas::Action::publish(Message::ArmDimensionReference(Some((self.view.clone(), k)))).and_capture());
+                        }
+                        state.dimension_drag = Some(DimensionDrag { dimension: k, grip, pressed: p, from, to: None });
+                        return Some(canvas::Action::request_redraw().and_capture());
+                    }
+                }
                 // a corner of the picked image, or the image itself: a drag takes it along
                 if let Some((k, corners)) = self.image_corners() {
                     let q = self.at(&screen, p)?;
@@ -2258,18 +2654,18 @@ impl canvas::Program<Message> for ViewMarks {
                 if let Some(kind) = self.drawing {
                     let (q, _) = self.draw_snap(&screen, p, &state.points)?;
                     // a polyline: a click on its last point ends it, one on its first closes it
-                    if kind.through() {
+                    if self.goes_through() {
                         let on = |a: [f64; 2]| self.px(&screen, a).zip(self.px(&screen, q)).is_some_and(|(a, b)| a.distance(b) <= 2.0 * PICK);
                         let (first, last) = (state.points.first().copied(), state.points.last().copied());
-                        if state.points.len() >= 2 && last.is_some_and(on) {
+                        if state.points.len() >= self.least_points() && last.is_some_and(on) {
                             return self.end_polyline(state, false);
                         }
-                        if state.points.len() >= 3 && first.is_some_and(on) {
+                        if state.points.len() >= 3 && self.closes() && first.is_some_and(on) {
                             return self.end_polyline(state, true);
                         }
                     }
                     state.points.push(q);
-                    if Some(state.points.len()) != kind.clicks() {
+                    if self.takes().is_none_or(|n| state.points.len() < n) {
                         return Some(canvas::Action::request_redraw().and_capture());
                     }
                     let points = std::mem::take(&mut state.points);
@@ -2277,7 +2673,7 @@ impl canvas::Program<Message> for ViewMarks {
                     if kind == DrawKind::Line {
                         state.points.push(q);
                     }
-                    return Some(canvas::Action::publish(Message::AddShape(self.view.clone(), kind, kind.shape_lines(&points))).and_capture());
+                    return Some(self.drew(kind, &points));
                 }
                 if let (true, Some(i)) = (self.measuring, self.chain) {
                     return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
@@ -2320,7 +2716,24 @@ impl canvas::Program<Message> for ViewMarks {
                     state.level_drag = Some((path, right, self.at(&screen, at)?[0]));
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
-                match self.mark_at(&screen, p) {
+                // a grip of the grid lines picked, on a view with a look of its own: the same
+                if let Some((name, end, _)) = self.run_grips(&screen).into_iter().find(|(.., at)| at.distance(p) <= GRIP) {
+                    state.run_drag = Some((name, end, 0.0));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // a side of the crop picked, or a point of what else is picked
+                if let Some(side) = self.crop_hold(&screen, p) {
+                    state.crop_drag = Some(side);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                if let Some(drag) = self.hold(&screen, p, None) {
+                    state.mark_drag = Some(drag);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                let all = self.marks_at(&screen, p);
+                let under = all.first().copied();
+                state.cycle = self.at(&screen, p).filter(|_| !all.is_empty()).map(|q| (q, all, 0));
+                match under {
                     Some(MarkPick::Section(k)) => {
                         let again = state.last_click.is_some_and(|(when, last)| last == MarkPick::Section(k) && when.elapsed() < std::time::Duration::from_millis(500));
                         state.last_click = Some((std::time::Instant::now(), MarkPick::Section(k)));
@@ -2345,9 +2758,24 @@ impl canvas::Program<Message> for ViewMarks {
                             state.last_click = None;
                             return Some(canvas::Action::publish(Message::EditNote(k)).and_capture());
                         }
+                        // one on the sign of a section or a detail goes to that view
+                        if let (true, MarkPick::Sign(_), Some(of)) = (again && self.pick == Some(pick), pick, self.picked_sign.as_ref().and_then(|s| s["view"].as_str())) {
+                            state.last_click = None;
+                            return Some(canvas::Action::publish(Message::OpenPlan(Arc::from(of))).and_capture());
+                        }
+                        // one on a dimension edits its witness lines; a drag takes its line along
+                        if let (MarkPick::Dimension(k), Some(from)) = (pick, self.at(&screen, p)) {
+                            if again && self.pick == Some(pick) {
+                                return Some(canvas::Action::publish(Message::ArmDimensionReference(Some((self.view.clone(), k)))).and_capture());
+                            }
+                            state.dimension_drag = Some(DimensionDrag { dimension: k, grip: DimensionGrip::Line, pressed: p, from, to: None });
+                        }
+                        // on another mark that was picked already: a drag takes it along
+                        state.mark_drag = self.hold(&screen, p, Some(pick));
                         if let (MarkPick::Note(k), Some(q)) = (pick, self.at(&screen, p)) {
                             let at = self.notes[k].at;
                             state.drag = Some((k, [at[0] - q[0], at[1] - q[1]]));
+                            state.drag_to = None;
                         }
                         Some(canvas::Action::publish(Message::PickMark(Some(pick))).and_capture())
                     }
@@ -2364,8 +2792,37 @@ impl canvas::Program<Message> for ViewMarks {
                 if let Some((path, right, u)) = state.level_drag.take() {
                     return Some(canvas::Action::publish(Message::LevelEnd(self.view.clone(), path, right, u)).and_capture());
                 }
-                let dragged = state.section_drag.take().is_some() | state.crop_drag.take().is_some() | state.image_drag.take().is_some();
+                if let Some((_, end, by)) = state.run_drag.take() {
+                    return Some(if by == 0.0 { canvas::Action::request_redraw() } else { canvas::Action::publish(Message::GridRun(self.view.clone(), end, by)) }.and_capture());
+                }
+                if let Some(drag) = state.mark_drag.take() {
+                    return Some(match drag.by {
+                        Some(by) => canvas::Action::publish(Message::DragMark(self.view.clone(), drag.pick, drag.grip, by)).and_capture(),
+                        None => canvas::Action::request_redraw(),
+                    });
+                }
+                if let Some(drag) = state.dimension_drag.take() {
+                    let view = self.view.clone();
+                    return Some(match (drag.to, drag.grip) {
+                        (Some(to), DimensionGrip::Line) => canvas::Action::publish(Message::ShiftDimensionLine(view, drag.dimension, [to[0] - drag.from[0], to[1] - drag.from[1]])).and_capture(),
+                        (Some(to), DimensionGrip::Reference(i)) => canvas::Action::publish(Message::MoveDimensionReference(view, drag.dimension, i, to)).and_capture(),
+                        (None, _) => canvas::Action::request_redraw(),
+                    });
+                }
+                if let (Some((k, _)), Some(to)) = (state.drag, state.drag_to.take()) {
+                    state.drag = None;
+                    return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, to)).and_capture());
+                }
+                // (the crop follows the pointer: all of that is one step)
+                if state.crop_drag.take().is_some() {
+                    return Some(canvas::Action::publish(Message::DragDone));
+                }
+                let dragged = state.section_drag.take().is_some() | state.image_drag.take().is_some();
                 state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Tab), modifiers, .. })
+                if pointer.is_some() && !modifiers.command() && !modifiers.alt() && !modifiers.shift() => {
+                self.next_mark(state, &screen, bounds.size()).map(|m| canvas::Action::publish(m).and_capture())
             }
             // the right button and Enter end the witness lines being edited, the chain being
             // made, or the polyline being drawn
@@ -2373,14 +2830,16 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.reference_index.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing.is_some_and(DrawKind::through) && !state.points.is_empty() => self.end_polyline(state, false),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.goes_through() && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.goes_through() && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
+                let text = state.drag_to.take().is_some() && state.drag.take().is_some();
+                if state.dimension_drag.take().is_some_and(|d| d.to.is_some()) || text { return Some(canvas::Action::request_redraw().and_capture()); }
                 if self.level_copying { return Some(canvas::Action::publish(Message::LevelCopyCancel).and_capture()); }
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
                 if self.chain.is_some() { return Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()); }
                 // Esc keeps the polyline drawn so far, and lets go of any other shape begun
-                if self.drawing.is_some_and(DrawKind::through) && state.points.len() >= 2 {
+                if self.goes_through() && state.points.len() >= 2 {
                     return self.end_polyline(state, false);
                 }
                 if !state.points.is_empty() {
@@ -2496,14 +2955,32 @@ impl canvas::Program<Message> for ViewMarks {
             }
         }
         for (k, d) in self.dimensions.iter().enumerate() {
+            let dragged = self.dimension_dragged(state, k);
+            let d = dragged.as_ref().unwrap_or(d);
             let lost = d.references().filter_map(|(_, a)| a).any(|a| a.lost);
-            let color = if self.pick == Some(MarkPick::Dimension(k)) { p.accent } else if lost { Color::from_rgb8(200, 40, 40) } else { ink };
+            let color = if self.pick == Some(MarkPick::Dimension(k)) || self.also.contains(&MarkPick::Dimension(k)) { p.accent } else if lost { Color::from_rgb8(200, 40, 40) } else { ink };
             for (i, (actual, [from, to])) in d.intervals().enumerate() {
                 let [Some(a), Some(b)] = [from, to].map(|q| self.px(&screen, q)) else { continue };
                 let [Some(first), Some(last)] = actual.map(|q| self.px(&screen, q)) else { continue };
                 let mut look = self.look(&screen, from, d.style);
                 look.offset = look.paper * d.paper_offset() as f32;
+                look.shift = look.paper * d.figure_shift(i) as f32;
+                look.behind = Some(if !self.on_paper { p.viewport } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
                 draw_interval_px(&mut frame, a, b, [first, last], i == 0, d.interval_value(from,to,look.style), color, look);
+            }
+        }
+        // the grips of the picked dimension: a square on every point it measures (filled where that
+        // holds on to the model), a round one on its line
+        if let Some((k, grips)) = self.dimension_grips(&screen) {
+            let dragged = self.dimension_dragged(state, k);
+            let held: Vec<bool> = self.dimensions[k].references().map(|(_, a)| a.is_some_and(|a| !a.lost)).collect();
+            for (grip, at) in dragged.map_or(grips, |d| self.grips_of(&screen, &d)) {
+                let (shape, full) = match grip {
+                    DimensionGrip::Line => (Path::circle(at, 5.0), true),
+                    DimensionGrip::Reference(i) => (Path::rectangle(Point::new(at.x - 4.5, at.y - 4.5), Size::new(9.0, 9.0)), held.get(i) == Some(&true)),
+                };
+                frame.fill(&shape, if full { p.accent } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+                frame.stroke(&shape, Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
         // the picked image: its frame, and a grip on each corner
@@ -2530,10 +3007,32 @@ impl canvas::Program<Message> for ViewMarks {
                 frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
-        // what is selected: the whole of each cut face of it, filled and outlined
+        // what is selected: the whole of it filled and outlined, whether the view cuts it or not
+        for (_, loops) in self.outlines.iter() {
+            let whole = Path::new(|path| {
+                for points in loops {
+                    let points = match self.crop {
+                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                        None => points.clone(),
+                    };
+                    let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, *q)).collect();
+                    if on.len() < 3 || on.len() != points.len() {
+                        continue;
+                    }
+                    path.move_to(on[0]);
+                    for q in &on[1..] {
+                        path.line_to(*q);
+                    }
+                    path.close();
+                }
+            });
+            frame.fill(&whole, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
+            frame.stroke(&whole, Stroke::default().with_color(p.accent).with_width(2.0));
+        }
+        // and its cut faces outlined (filled too where it has no outline of its own)
         if let Some(cut) = self.cut.as_ref().filter(|_| !self.selected.is_empty()) {
-            let picked = Path::new(|path| {
-                for fill in cut.fills.iter().filter(|f| f.element.is_some_and(|e| self.selected.contains(&e))) {
+            let faces = |filled: bool| Path::new(|path| {
+                for fill in cut.fills.iter().filter(|f| f.element.is_some_and(|e| self.selected.contains(&e) && filled == !self.outlines.iter().any(|(id, _)| *id == e))) {
                     for points in &fill.loops {
                         let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, q.map(f64::from))).collect();
                         if on.len() < 3 || on.len() != points.len() {
@@ -2547,10 +3046,14 @@ impl canvas::Program<Message> for ViewMarks {
                     }
                 }
             });
-            frame.fill(&picked, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
-            frame.stroke(&picked, Stroke::default().with_color(p.accent).with_width(2.0));
+            frame.fill(&faces(true), canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
+            for filled in [true, false] {
+                frame.stroke(&faces(filled), Stroke::default().with_color(p.accent).with_width(2.0));
+            }
         }
-        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.marks_crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        draw_art(&mut frame, &self.art, ink, if !self.on_paper { p.viewport } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        self.draw_picked_runs(&mut frame, &screen, state.run_drag.as_ref().map(|(_, end, by)| (*end, *by)));
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
         // where the pointer is
         let through = |lines: &[[[f64; 2]; 2]]| {
@@ -2573,10 +3076,20 @@ impl canvas::Program<Message> for ViewMarks {
             let run = self.run_of(k);
             let path = self.shapes.iter().find(|s| s.first==run.start)
                 .and_then(|s| curve_path(s,&self.lines,self.crop,&|q| self.px(&screen,q)))
-                .unwrap_or_else(|| through(&self.lines[run.start..run.end.min(self.lines.len())]));
+                .unwrap_or_else(|| {
+                    // no further than the view shows them
+                    let shown: Vec<_> = self.lines[run.start..run.end.min(self.lines.len())].iter().filter_map(|&[a, b]| match self.crop {
+                        Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi).map(|(a, b)| [a, b]),
+                        None => Some([a, b]),
+                    }).collect();
+                    through(&shown)
+                });
             frame.stroke(&path, Stroke::default().with_color(p.accent).with_width(2.5));
         }
-        if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty()) {
+        self.draw_picked_mark(&mut frame, &screen, state.mark_drag.as_ref());
+        if let Some(aim) = state.aim.filter(|_| self.sign_ready.is_some()) {
+            self.draw_sign_ready(&mut frame, &screen, &state.points, aim);
+        } else if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty()) {
             let mut points = state.points.clone();
             points.push(aim);
             frame.stroke(&through(&kind.shape_lines(&points)), Stroke::default().with_color(p.accent).with_width(1.5));
@@ -2615,13 +3128,19 @@ impl canvas::Program<Message> for ViewMarks {
             }
         }
         for (k, note) in self.notes.iter().enumerate() {
+            // one being dragged shows where it comes, a level mark with the height it has there
+            let moved = state.drag.filter(|(i, _)| *i == k).and(state.drag_to).map(|at| {
+                let text = if note.level { bim_core::nap::level_label(at[1], self.heights.0, crate::document::level_text_basis(&note.text)) } else { note.text.clone() };
+                Note { at, text, ..note.clone() }
+            });
+            let note = moved.as_ref().unwrap_or(note);
             let Some(at) = self.px(&screen, note.at) else { continue };
-            let picked = self.pick == Some(MarkPick::Note(k));
+            let picked = self.pick == Some(MarkPick::Note(k)) || self.also.contains(&MarkPick::Note(k));
             let size = self.note_font_size(&screen, note);
             let at = if note.level { draw_level_mark(&mut frame, at, size, if picked { p.accent } else { ink }) } else { at };
             draw_paper_note(&mut frame, at, note, size, if picked { p.accent } else { ink }, note.angle as f32);
             if picked {
-                if let Some(b) = self.note_box(&screen, k) {
+                if let Some(b) = self.px(&screen, note.at).map(|at| note_bounds(note, at, size)) {
                     frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
                 }
             }
@@ -2676,9 +3195,9 @@ impl canvas::Program<Message> for ViewMarks {
     fn mouse_interaction(&self, state: &MarksState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         // nothing (the viewport's own) unless on a dimension or text, so the viewport still zooms
         // and pans under the tools
-        match (state.drag, state.hover && !self.busy() && cursor.is_over(bounds)) {
-            (Some(_), _) => mouse::Interaction::Grabbing,
-            (None, true) => mouse::Interaction::Pointer,
+        match (state.drag.is_some() || state.mark_drag.is_some(), state.hover && !self.busy() && cursor.is_over(bounds)) {
+            (true, _) => mouse::Interaction::Grabbing,
+            (false, true) => mouse::Interaction::Pointer,
             _ => mouse::Interaction::None,
         }
     }
@@ -2690,6 +3209,10 @@ pub struct DimensionLook<'a> {
     pub offset: f32,
     pub paper: f32,
     pub size: f32,
+    /// How far its figure was moved along the line.
+    pub shift: f32,
+    /// The colour behind its figure, for a style that lets nothing show there.
+    pub behind: Option<Color>,
     pub style: &'a DimensionStyle,
 }
 
@@ -2711,15 +3234,26 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     let (nx, ny) = (uy, -ux);
     let off = |q: Point, d: f32| Point::new(q.x + nx * d, q.y + ny * d);
     let (a2, b2) = (off(a, look.offset), off(b, look.offset));
+    // on past its ends as its style says, and under a figure that was moved off it
+    let content = style.figure(length);
+    let half = style.label_family().map_or(content.chars().count() as f32 * 0.6, |family| crate::signs::em_width(&content, &family, false, false) as f32) * look.size / 2.0;
+    let over = style.overshoot as f32 * look.paper;
+    let middle = run / 2.0 + look.shift;
+    let (low, high) = if look.shift == 0.0 { (-over, run + over) } else { ((-over).min(middle - half), (run + over).max(middle + half)) };
     let lines = Path::new(|path| {
         for (q, mark) in witnesses.into_iter().zip([a2,b2]).skip(usize::from(!first_witness)) {
+            if !style.witness_lines {
+                path.move_to(off(mark, -extension));
+                path.line_to(off(mark, extension));
+                continue;
+            }
             let distance = (mark.x - q.x) * nx + (mark.y - q.y) * ny;
             let side = if distance < 0.0 { -1.0 } else { 1.0 };
             path.move_to(off(q, gap.min(distance.abs()) * side));
             path.line_to(off(mark, extension * side));
         }
-        path.move_to(a2);
-        path.line_to(b2);
+        path.move_to(Point::new(a2.x + ux * low, a2.y + uy * low));
+        path.line_to(Point::new(a2.x + ux * high, a2.y + uy * high));
         if style.tick == Tick::Slash {
             let (sx, sy) = ((ux + nx) * tick, (uy + ny) * tick);
             for q in [a2, b2].into_iter().skip(usize::from(!first_witness)) {
@@ -2729,7 +3263,7 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
         }
     });
     let weight = crate::drawing2d::Pen::Dimension.weight_mm() as f32 * look.paper / 1000.0;
-    frame.stroke(&lines, Stroke::default().with_color(color).with_width(weight));
+    frame.stroke(&lines, Stroke::default().with_color(color).with_width(crate::pen::thin(weight)));
     match style.tick {
         Tick::Arrow => {
             // the point on the end of the line, the head lying on the line
@@ -2749,23 +3283,37 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
                 frame.fill(&Path::circle(q, tick / 2.0), color);
             }
         }
+        Tick::Ring => {
+            for q in [a2, b2].into_iter().skip(usize::from(!first_witness)) {
+                frame.stroke(&Path::circle(q, tick / 2.0), Stroke::default().with_color(color).with_width(weight));
+            }
+        }
         Tick::Slash | Tick::None => {}
     }
     // the length beside the line, clear of it whichever way the line runs
-    let content = style.figure(length);
     if style.aligned_text {
         let angle = style.label_angle(f64::from(ux), f64::from(-uy)) as f32;
         let (sin, cos) = angle.sin_cos();
-        let gap = crate::document::DimensionStyle::ALIGNED_LABEL_GAP as f32 * look.paper;
-        let middle = Point::new((a2.x+b2.x)/2.0, (a2.y+b2.y)/2.0);
+        let gap = style.label_gap as f32 * look.paper;
+        let middle = Point::new((a2.x+b2.x)/2.0 + ux*look.shift, (a2.y+b2.y)/2.0 + uy*look.shift);
         let at = Point::new(middle.x-sin*gap, middle.y-cos*gap);
+        if let Some(paper) = look.behind.filter(|_| style.opaque) {
+            let on = |x: f32, y: f32| Point::new(at.x + x*cos - y*sin, at.y - x*sin - y*cos);
+            let (foot, head) = (-0.25 * look.size, 1.08 * look.size);
+            let round = Path::new(|path| {
+                path.move_to(on(-half, foot));
+                for q in [on(half, foot), on(half, head), on(-half, head)] { path.line_to(q); }
+                path.close();
+            });
+            frame.fill(&round, paper);
+        }
         let face = style.label_family().as_deref().map_or_else(crate::typeface::Face::default, crate::typeface::Face::of);
         draw_note_in(frame, at, &content, look.size, color, Align::Center, angle, &face);
         return;
     }
     let (w, h) = (content.chars().count() as f32 * look.size * 0.6, look.size);
     let clear = nx.abs() * w / 2.0 + ny.abs() * h / 2.0 + look.paper * 0.0015;
-    frame.fill_text(canvas::Text {
+    crate::typeface::fill_text(frame, canvas::Text {
         content,
         position: off(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), look.offset + clear),
         align_x: alignment::Horizontal::Center.into(),
@@ -2775,6 +3323,66 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
         font: style.label_family().as_deref().map_or(openaec_ui::fonts::MEDIUM, |name| crate::typeface::Face::of(name).font()),
         ..canvas::Text::default()
     });
+}
+
+/// What the signs of a view draw, in their order: nothing of the view shows within a mask of
+/// theirs but the `paper`. Black is the ink of the drawing.
+pub(crate) fn draw_art(frame: &mut Frame, ops: &[crate::signs::Op], ink: Color, paper: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
+    use crate::signs::Op;
+    let shade = |c: [u8; 3]| if c == [0; 3] { ink } else { Color::from_rgb8(c[0], c[1], c[2]) };
+    let area = |points: &[[f64; 2]]| -> Option<Path> {
+        let on = points.iter().map(|q| to(*q)).collect::<Option<Vec<_>>>()?;
+        Some(Path::new(|path| {
+            for (k, q) in on.iter().enumerate() {
+                if k == 0 { path.move_to(*q) } else { path.line_to(*q) }
+            }
+            path.close();
+        }))
+    };
+    // lines of one pen that follow each other are one path
+    let pen = |op: &Op| if let Op::Line(_, _, width, color) = op { Some((*width, *color)) } else { None };
+    let mut rest = ops;
+    while let Some(first) = rest.first() {
+        if let Some((width, color)) = pen(first) {
+            let run = rest.iter().take_while(|op| pen(op) == Some((width, color))).count();
+            let lines = Path::new(|path| {
+                for op in &rest[..run] {
+                    let Op::Line(a, b, ..) = op else { continue };
+                    if let (Some(a), Some(b)) = (to(*a), to(*b)) {
+                        path.move_to(a);
+                        path.line_to(b);
+                    }
+                }
+            });
+            frame.stroke(&lines, Stroke::default().with_color(shade(color)).with_width((width as f32 * px_per_mm).max(0.25)));
+            rest = &rest[run..];
+            continue;
+        }
+        match first {
+            Op::Mask(points) => {
+                if let Some(path) = area(points) { frame.fill(&path, paper); }
+            }
+            Op::Area(points, color) => {
+                if let Some(path) = area(points) { frame.fill(&path, shade(*color)); }
+            }
+            Op::Text(t) => {
+                // its height on screen by that of a point as far over it
+                let over = [t.at[0], t.at[1] + t.height];
+                if let (Some(at), Some(over)) = (to(t.at), to(over)) {
+                    let mut face = t.family.as_deref().map_or_else(crate::typeface::Face::default, crate::typeface::Face::of);
+                    (face.bold, face.italic) = (t.bold, t.italic);
+                    let align = match t.align {
+                        crate::drawing2d::Align::Left => Align::Left,
+                        crate::drawing2d::Align::Center => Align::Center,
+                        crate::drawing2d::Align::Right => Align::Right,
+                    };
+                    draw_note_in(frame, at, &t.text, at.distance(over), t.color.map_or(ink, shade), align, t.angle as f32, &face);
+                }
+            }
+            Op::Line(..) => {}
+        }
+        rest = &rest[1..];
+    }
 }
 
 fn curve_path(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop: Option<([f64;2],[f64;2])>,
@@ -2823,11 +3431,13 @@ pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shap
         });
         frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
     };
-    let base = crate::drawing2d::Pen::Detail.weight_mm() as f32 * px_per_mm;
+    let base = crate::pen::thin(crate::drawing2d::Pen::Detail.weight_mm() as f32 * px_per_mm);
     let mut start = 0;
     for (range, [r, g, b], width) in pens {
         draw(start..range.start, ink, base);
-        draw(range.clone(), Color::from_rgb8(*r, *g, *b), *width as f32 * px_per_mm);
+        // (black is the ink of the paper, which is light on a dark one)
+        let color = if [*r, *g, *b] == [0; 3] { ink } else { Color::from_rgb8(*r, *g, *b) };
+        draw(range.clone(), color, crate::pen::thin(*width as f32 * px_per_mm));
         start = range.end;
     }
     draw(start..lines.len(), ink, base);
@@ -2849,7 +3459,54 @@ pub(crate) fn datum_label(name: &str, level: Option<f64>, heights: (Option<f64>,
 /// A pen of `mm` on paper as wide on screen at `px_per_mm`, never under a pixel: zoomed out, a
 /// line as thin as on paper would fade away.
 pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
-    (mm as f32 * px_per_mm).max(1.0)
+    crate::pen::thin((mm as f32 * px_per_mm).max(1.0))
+}
+
+/// A metre of paper on screen at most, under a camera in perspective: 3.5 pixels a millimetre, so
+/// a grid line's bubble is 28 pixels across.
+const LARGEST_IN_PERSPECTIVE: f32 = 3500.0;
+
+/// The strokes of a line `length` long in `dashes` (a dash, a gap, and so on), each from where to
+/// where: the last one ends at `length` itself, however the lengths before it are rounded. With no
+/// dashes, or more of them than can be told apart, the line whole.
+fn dash_runs(length: f32, dashes: &[f32]) -> Vec<(f32, f32)> {
+    let period: f32 = dashes.iter().sum();
+    if dashes.len() < 2 || !(period > 0.0) || length / period > 2000.0 {
+        return vec![(0.0, length)];
+    }
+    let mut runs = Vec::new();
+    for turn in 0..=(length / period).ceil() as usize {
+        // (counted from the start of its turn, so nothing adds up along the line)
+        let mut from = turn as f32 * period;
+        for pair in dashes.chunks(2) {
+            if from < length - 0.01 {
+                runs.push((from, (from + pair[0]).min(length)));
+            }
+            from += pair.iter().sum::<f32>();
+        }
+    }
+    // the line reaches what stands at its end
+    if let Some(last) = runs.last_mut() {
+        last.1 = length;
+    }
+    runs
+}
+
+/// The stretch of `line` between `from` and `to` along it, with the corners it passes.
+fn stretch(line: &[Point], from: f32, to: f32) -> Vec<Point> {
+    let (mut points, mut walked) = (Vec::new(), 0.0);
+    for w in line.windows(2) {
+        let (a, b, long) = (w[0], w[1], w[0].distance(w[1]));
+        let at = |d: f32| Point::new(a.x + (b.x - a.x) * d / long, a.y + (b.y - a.y) * d / long);
+        if long > 0.0 && walked <= to && walked + long >= from {
+            if points.is_empty() {
+                points.push(at((from - walked).clamp(0.0, long)));
+            }
+            points.push(at((to - walked).clamp(0.0, long)));
+        }
+        walked += long;
+    }
+    points
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2871,15 +3528,18 @@ pub(crate) fn draw_datum(frame: &mut Frame, line: &[Point], name: &str, level: b
     };
     // picked ones are drawn heavier, as in the 3D view
     let weight = if mark.picked { weight * 1.8 } else if mark.locked { weight * 1.3 } else { weight };
-    let mut stroke = Stroke::default().with_color(ink).with_width(weight);
-    stroke.line_dash = canvas::LineDash { segments: &dash, offset: 0 };
-    let path = Path::new(|path| {
-        path.move_to(a);
-        line[1..].iter().for_each(|p| path.line_to(*p));
+    // stroke by stroke: a pattern walked along the line leaves its last dash out at one zoom and
+    // not at the next, and the line then stops short of its bubble
+    let strokes = Path::new(|path| {
+        for (from, to) in dash_runs(length, &dash) {
+            for (k, p) in stretch(line, from, to).into_iter().enumerate() {
+                if k == 0 { path.move_to(p) } else { path.line_to(p) }
+            }
+        }
     });
-    frame.stroke(&path, stroke);
+    frame.stroke(&strokes, Stroke::default().with_color(ink).with_width(weight));
     let label = |frame: &mut Frame, position: Point, align: alignment::Horizontal| {
-        frame.fill_text(canvas::Text {
+        crate::typeface::fill_text(frame, canvas::Text {
             content: name.to_string(),
             position,
             align_x: align.into(),
@@ -2990,6 +3650,9 @@ pub(crate) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::docume
 }
 
 pub(crate) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
+    if !crate::typeface::may_show(frame, at, wording, size) {
+        return;
+    }
     let align_x = match align {
         Align::Left => alignment::Horizontal::Left,
         Align::Center => alignment::Horizontal::Center,
@@ -3076,6 +3739,35 @@ mod tests {
 
 #[cfg(test)]
 mod pen_tests {
+    use super::dash_runs;
+
+    #[test]
+    fn a_grid_line_reaches_its_bubble_at_every_zoom() {
+        let grid = bim_library::drawing::Drawn { width: 0.18, dashes: vec![12.0, 3.0, 0.5, 3.0], colour: None };
+        for step in 0..4000 {
+            let px_per_mm = 0.3 * 1.0021f32.powi(step);
+            let length = 187.3 * px_per_mm;
+            let dash: Vec<f32> = crate::drawing2d::fitted_dashes(&grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
+            let runs = dash_runs(length, &dash);
+            let (first, last) = (runs[0], runs[runs.len() - 1]);
+            assert!(first.0 == 0.0 && last.1 == length, "{px_per_mm}");
+            // it ends in a whole dash, as it begins, and always in as many
+            assert!(((last.1 - last.0) / (first.1 - first.0) - 1.0).abs() < 0.01 && runs.len() == 19, "{px_per_mm}: {} {last:?}", runs.len());
+        }
+        assert_eq!(dash_runs(5.0, &[]), [(0.0, 5.0)]);
+    }
+
+    #[test]
+    fn what_is_cut_stays_as_much_thicker_than_a_grid_line_as_on_paper() {
+        let (cut, beyond) = ((0.5, super::LEAST_CUT), (0.18, super::LEAST_BEYOND));
+        // zoomed in far on a plan at 1:50, 63 pixels to a millimetre of paper
+        let grid = super::pen_px(0.18, 63.0);
+        assert!((super::line_px(cut, 63.0) / grid - 0.5 / 0.18).abs() < 1e-3);
+        assert!((super::line_px(beyond, 63.0) - grid).abs() < 1e-3);
+        // zoomed out they stay to be seen
+        assert_eq!((super::line_px(cut, 0.1), super::line_px(beyond, 0.1)), (super::LEAST_CUT, super::LEAST_BEYOND));
+    }
+
     #[test]
     fn a_pen_is_never_thinner_on_screen_than_a_pixel() {
         // 0.18 mm at 0.5 px per mm (a plan at 1:50, zoomed out) would be 0.09 px

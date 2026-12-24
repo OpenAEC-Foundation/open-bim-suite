@@ -20,7 +20,7 @@ use bim_core::{FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
-const LEAF: f64 = 0.04;
+pub(crate) const LEAF: f64 = 0.04;
 /// How deep an opening is that stands in no wall (metres).
 const FREE: f64 = 0.2;
 /// Openings are placed to this (metres).
@@ -32,7 +32,7 @@ pub const JAMB: f64 = 0.1;
 pub use crate::app::kinds::modeller::openings::Aim;
 
 /// What an opening tool places.
-fn opening_kind(tool: ModelTool) -> OpeningKind {
+pub(crate) fn opening_kind(tool: ModelTool) -> OpeningKind {
     match tool {
         ModelTool::Door => OpeningKind::Door,
         ModelTool::Void => OpeningKind::Void,
@@ -82,11 +82,38 @@ pub impl App {
         best.map(|(_, aim)| aim)
     }
 
+    /// The level slab a click of the Opening tool lands on, when no wall lies in front of it.
+    fn floor_hit(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<FaceHit> {
+        if tool != ModelTool::Void {
+            return None;
+        }
+        let hit = self.cast_in_hit(x, y, width, height)?;
+        self.modeller.model.get(hit.host).filter(|e| crate::voids::is_level_slab(e))?;
+        // a framed wall in front of it takes the opening
+        let to_screen = self.camera.view_proj(width / height) * self.model_matrix();
+        let depth = |q: DVec3| to_screen.project_point3(q.as_vec3()).z;
+        self.opening_at(tool, x, y, width, height).is_none_or(|aim| depth(hit.point) < depth(aim.hit)).then_some(hit)
+    }
+
     /// A click of the Door or Window tool: a door or window is placed, an element of its own. On
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
     fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
         let kind = opening_kind(tool);
+        // an opening clicked on a floor goes down through it
+        if let Some(hit) = self.floor_hit(tool, x, y, width, height) {
+            let s = self.modeller.placement.of(tool);
+            let form = bim_core::VoidForm { draft: s.depth, left: s.mirrored, round: s.round, ..Default::default() };
+            let at = (hit.point.truncate() / ROUND).round() * ROUND;
+            match crate::VoidsExt::void_through(self, hit.host, at, DVec2::new(s.width, s.height.unwrap_or(s.width)), form) {
+                Ok(_) => {
+                    self.modeller.refusal = None;
+                    self.show_modelled();
+                }
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
         let (z, _, level) = self.work_plane();
         let def = match self.opening_at(tool, x, y, width, height) {
             Some(aim) => {

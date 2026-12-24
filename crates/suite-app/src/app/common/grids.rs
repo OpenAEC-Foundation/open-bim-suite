@@ -365,6 +365,10 @@ impl App {
         if !self.grids_shown() || self.document.view_is_schedule(view) || self.document.view_presentation(view)["grids"] == false {
             return Vec::new();
         }
+        // a view that says itself how they look: each as far as it draws it
+        if let Some(lines) = self.own_look().map(|view| self.run_datums(view)) {
+            return lines;
+        }
         if let Some(plan) = self.document.plan(view) {
             // in front of the cut as the plan looks: above it, or below it in a ceiling plan
             let Some(cut) = self.document.cut_height(plan) else { return Vec::new() };
@@ -556,6 +560,15 @@ impl App {
     pub fn set_level_end(&mut self, view: &str, level: &str, right: bool, u: f64) {
         let Some(s) = self.document.section(view).cloned().filter(|_| u.is_finite()) else { return };
         let Some((name, own)) = self.document.level(level).map(|l| (l.name.clone(), l.area)) else { return };
+        // a view that says itself how far its levels run: only there
+        if crate::signs::has_look(&self.document, view) {
+            let runs = crate::signs::runs(&self.document, view, &self.view_datums(view));
+            if let Some(run) = runs.iter().find(|r| r.level.is_some() && r.name == name) {
+                let end = usize::from(right);
+                self.document.set_runs(view, &[run.moved(end, u - run.ends[end][0])]);
+            }
+            return;
+        }
         // where its line runs now
         let Some(now) = self.view_datums(view).into_iter().find(|d| d.level.is_some() && d.name == name) else { return };
         let Some(mut area) = own.or_else(|| self.usual_level_area()) else { return };
@@ -574,6 +587,12 @@ impl App {
         }
     }
 
+    /// Whether a view's tab shows it as on its sheet. Turned into perspective it is no sheet any
+    /// more: the 3D view then draws its lines, which follow the camera without being made again.
+    pub fn on_paper(&self) -> bool {
+        self.drawing_on_paper && self.camera.ortho
+    }
+
     /// The grid under viewport point (x, y) of a viewport of width x height, unless a triangle
     /// lies clearly in front of its line there (`triangle`: the world point of the triangle the
     /// same click hits); `None` while the grid lines are not drawn.
@@ -586,7 +605,7 @@ impl App {
     /// [`Self::grid_under`], with how far from the line still counts (pixels).
     pub fn grid_within(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>, reach: f32) -> Option<usize> {
         // a view on paper draws its lines and bubbles at the size of the paper
-        if self.drawing_on_paper && self.shown_view().is_some() {
+        if self.on_paper() && self.shown_view().is_some() || self.own_look().is_some() {
             let marks = self.marks_layer(self.theme.palette(), crate::app::standalone_language())?;
             let name = marks.grid_at(&marks.screen(iced::Rectangle::new(Point::ORIGIN, iced::Size::new(width, height))), Point::new(x, y), reach)?;
             return self.model.as_ref()?.project.grids.iter().position(|g| g.name == name);
@@ -871,6 +890,9 @@ impl App {
             .push(row(l.text("Hoogte", "Elevation"), if a.z == b.z { format!("{:+.0} mm", a.z * 1000.) } else { format!("{:+.0} → {:+.0} mm", a.z * 1000., b.z * 1000.) }))
             .push(row(l.text("Begin", "Start"), end(a)))
             .push(row(l.text("Eind", "End"), end(b)));
+        if let Some(side) = self.run_heads_choice(p, l) {
+            rows = rows.push(side);
+        }
         if modelled {
             let locked = picked.iter().filter(|&&i| self.modeller.model.grid_locked(i)).count();
             let state = match locked {

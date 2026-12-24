@@ -290,7 +290,7 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
 fn floor_name(e: &bim_core::Element, s: &bim_core::SystemDef, name: &str, top_word: &str) -> String {
     let word = name.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
     let word = if word.is_empty() { name } else { &word };
-    let thick = s.thickness().map_or(String::new(), |t| format!(" d={}", (t * 1000.0).round() as i64));
+    let thick = s.lying_thickness().map_or(String::new(), |t| format!(" d={}", (t * 1000.0).round() as i64));
     let mut said = vec![format!("{word}{thick}"), format!("{top_word} {}", to_level(s.base))];
     said.extend(crate::floor_loads::lines(e, top_word == "b.k."));
     said.join("\n")
@@ -554,6 +554,31 @@ pub impl crate::app::App {
         if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words }
     }
 
+    /// The bars of the whole model as a bending shop orders them: every bar as it is bent and
+    /// cut (see `bim_core::reinforcement::detailing`), equal bars of all elements under one
+    /// mark. Empty when nothing is reinforced.
+    fn bending_marks(&self) -> Vec<bim_core::reinforcement::detailing::Mark> {
+        let rules = self.document.bar_rules();
+        let model = &self.modeller.model;
+        let bars: Vec<_> = model
+            .iter()
+            .filter_map(|e| Some((rules.in_concrete(e.grade.as_deref()), crate::element_props::bars_of(model, e)?.ok()?)))
+            .flat_map(|(rules, rows)| rows.into_iter().flat_map(move |row| row.pieces(&rules)))
+            .collect();
+        bim_core::reinforcement::detailing::marks(&bars)
+    }
+
+    /// The bending schedule as a file a bending machine reads (the BVBS exchange format), named
+    /// after the project; none when nothing is reinforced.
+    fn bar_exchange_impl(&self) -> Option<String> {
+        let schedule = self.bending_marks();
+        if schedule.is_empty() {
+            return None;
+        }
+        let project = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "project".into());
+        Some(bim_core::reinforcement::detailing::bvbs(&project, "1", "", &self.document.bar_rules().steel(), &schedule))
+    }
+
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
     fn first_mark_impl(&self, id: bim_core::ElementId) -> usize {
         let model = &self.modeller.model;
@@ -602,9 +627,10 @@ pub impl crate::app::App {
             Some(Some(pieces)) => std::borrow::Cow::Borrowed(pieces.first()?.rows.as_slice()),
             _ => std::borrow::Cow::Owned(crate::element_props::bars_of(model, e)?.ok()?),
         })));
-        let rows = tables::bar_rows_of(of, &words);
+        let rules = self.document.bar_rules();
+        let rows = tables::bar_rows_of(of, &rules, &words);
         if suite_app::testing::active() {
-            assert!(rows == tables::bar_rows(model, &words), "the bars kept are those of the model");
+            assert!(rows == tables::bar_rows(model, &rules, &words), "the bars kept are those of the model");
         }
         let rows: Vec<_> = rows.into_iter()
             .map(|(id, cells, _)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { vec![id.0] } else { Vec::new() }, ..Default::default() })

@@ -38,11 +38,11 @@ pub impl Message {
             ToggleLayersPanel | TogglePropertiesPanel | Layer(..) | AllLayers(_) | ToggleLayerGroup(_) | LayerGroup(..) |
             LayerFilter(_) | SideTab(_) | LayersQuery(_) | Navigate(_) | Cube(_) | ApplyView(_) | ToggleGrids |
             ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
-            Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickMark(_) |
+            Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickMark(_) | PickUnder { .. } | DragDone |
             ToggleViewsIn3d | ToggleAmbient | CloudColor(_) | Field(_) | ToggleCloudDepth | Analysis(_) | AnalysisScale(_) |
-            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
+            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleThinLines | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
-            SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ScheduleRow(..) |
+            SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ExportBars | ScheduleRow(..) |
             ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) | IfcCards(_) |
             IfcScroll(..) | IfcPick(_) | IfcToggle(_) | IfcRelation(_) | IfcQuery(_) | IfcNext(_) | ToggleSection | ResetSection |
             SectionToSelection | ToggleSectionFill | Section(_) | SectionSlider(..) | SectionTurn(_) | TogglePlane | FlipPlane |
@@ -50,7 +50,7 @@ pub impl Message {
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
             SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ToggleRevealHidden | UnhideSelection | ContextMenu(_) | CloseContextMenu |
-            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements |
+            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | Crew(_) | ClearMeasurements |
             // a drawing the page around the viewer lays under the model
             UnderlayRead(..)
         )
@@ -62,8 +62,8 @@ pub impl Message {
         use Message::*;
         matches!(self,
             NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewSection(..) | NewIsometric(_) | IsometricFrom(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
-            PlaceOnSheet(..) | MoveOnSheet(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
-            DimensionTool(_) | AddDimension(..) | FlipDimension | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
+            PlaceOnSheet(..) | MoveOnSheet(..) | DragOnSheet(..) | MoveTitle(..) | SetTitleType(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
+            DimensionTool(_) | AddDimension(..) | FlipDimension | ShiftDimensionLine(..) | MoveDimensionReference(..) | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
             NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |
             LabelTool(_) | LabelType(_) | LabelAt(..)
         )

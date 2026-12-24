@@ -70,6 +70,10 @@ pub impl App {
             self.modeller.snap_mark = None;
             self.modeller.aim = self.opening_at(tool, x, y, width, height);
             self.modeller.cursor = self.modeller.aim.as_ref().map(|a| a.hit);
+            // an opening goes through a floor too
+            if let Some(hit) = self.floor_hit(tool, x, y, width, height) {
+                (self.modeller.aim, self.modeller.cursor) = (None, Some(hit.point));
+            }
             return true;
         }
         // a cast-in item aims at the face of the wall or slab under the cursor

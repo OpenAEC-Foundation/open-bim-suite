@@ -1,9 +1,9 @@
 ; Per-user installer of Open BIM Suite; no administrator rights needed.
-; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and open-3d-viewer-mcp.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=validator] installer.nsi
+; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and open-3d-viewer-mcp.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=viewer|modeller|validator|platform] installer.nsi
 ;
-; With PRODUCT=validator it is the installer of the BIM Validator (the Collaborator before): the
-; same program, installed in a folder of its own beside the suite, whose shortcut starts it on that
-; product.
+; With PRODUCT it is the installer of one product: the same program, installed in a folder of its
+; own beside the suite, whose shortcut starts it on that product. The suite and the platform also
+; bring the page of the BIM platform (SOURCE\platform).
 Unicode true
 !include "MUI2.nsh"
 
@@ -18,13 +18,21 @@ Unicode true
 !endif
 
 !ifdef PRODUCT
-  !if "${PRODUCT}" != "validator"
-    !error "PRODUCT is validator or left out"
+  !if "${PRODUCT}" == "viewer"
+    !define TITLE "Open BIM Viewer"
+  !else if "${PRODUCT}" == "modeller"
+    !define TITLE "Open BIM Modeller"
+  !else if "${PRODUCT}" == "validator"
+    !define TITLE "Open BIM Validator"
+  !else if "${PRODUCT}" == "platform"
+    !define TITLE "Open BIM Platform"
+    !define PAGE
+  !else
+    !error "PRODUCT is viewer, modeller, validator or platform, or left out"
   !endif
-  !define TITLE "Open BIM Validator"
-  !define FOLDER "Open BIM Validator"
-  !define ARGS "--product validator"
-  !define SETUP "open-bim-validator_${NUMBER}_x64-setup.exe"
+  !define FOLDER "${TITLE}"
+  !define ARGS "--product ${PRODUCT}"
+  !define SETUP "open-bim-${PRODUCT}_${NUMBER}_x64-setup.exe"
 !else
   !define TITLE "Open BIM Suite"
   ; the folder and the uninstall key keep the name the app had before, so a new version
@@ -32,6 +40,7 @@ Unicode true
   !define FOLDER "Open 3D Viewer Studio"
   !define ARGS ""
   !define SETUP "open-3d-viewer_${NUMBER}_x64-setup.exe"
+  !define PAGE
 !endif
 
 Name "${TITLE} ${NUMBER}"
@@ -67,6 +76,13 @@ Section "Install"
   File "${SOURCE}\open-3d-viewer-mcp.exe"
   File "${SOURCE}\vertex.dll"
   File "icon.ico"
+  !ifdef PAGE
+    ; the page of an earlier version goes first: its files carry other names
+    RMDir /r "$INSTDIR\platform"
+    SetOutPath "$INSTDIR\platform"
+    File /r "${SOURCE}\platform\*"
+    SetOutPath "$INSTDIR"
+  !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   !ifndef PRODUCT
     Delete "$SMPROGRAMS\Open 3D Viewer Studio.lnk"
@@ -88,6 +104,7 @@ Section "Uninstall"
   Delete "$INSTDIR\vertex.dll"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\uninstall.exe"
+  RMDir /r "$INSTDIR\platform"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST}"
 SectionEnd

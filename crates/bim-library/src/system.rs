@@ -41,10 +41,12 @@ pub enum SystemGroup {
     Cladding,
     Floor,
     Ceiling,
+    /// A roof, pitched or flat, from its rafters or its slab to its covering.
+    Roof,
 }
 
 impl SystemGroup {
-    pub const ALL: [SystemGroup; 12] = [
+    pub const ALL: [SystemGroup; 13] = [
         SystemGroup::CurtainWall,
         SystemGroup::Frame,
         SystemGroup::TimberFrame,
@@ -57,6 +59,7 @@ impl SystemGroup {
         SystemGroup::Cladding,
         SystemGroup::Floor,
         SystemGroup::Ceiling,
+        SystemGroup::Roof,
     ];
 
     /// Its name in `lang`, as a type's name starts.
@@ -74,6 +77,7 @@ impl SystemGroup {
             SystemGroup::Cladding => ["Gevelbekleding", "Cladding", "Fassadenbekleidung", "Bardage"],
             SystemGroup::Floor => ["Vloer", "Floor", "Decke", "Plancher"],
             SystemGroup::Ceiling => ["Plafond", "Ceiling", "Unterdecke", "Faux plafond"],
+            SystemGroup::Roof => ["Dak", "Roof", "Dach", "Toiture"],
         };
         match lang {
             Lang::Nl => nl,
@@ -89,16 +93,39 @@ impl SystemGroup {
         matches!(self, SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame)
     }
 
-    /// Whether a type of it lies level (a floor, a ceiling) rather than stands.
+    /// Whether a type of it lies (a floor, a ceiling, a roof) rather than stands.
     pub fn lies(self) -> bool {
-        matches!(self, SystemGroup::Floor | SystemGroup::Ceiling)
+        matches!(self, SystemGroup::Floor | SystemGroup::Ceiling | SystemGroup::Roof)
     }
 
-    /// Whether a type of it carries load, so that a structural plan draws it: a floor, a
+    /// Whether a type of it carries load, so that a structural plan draws it: a floor, a roof, a
     /// timber or steel frame, mass timber, masonry and precast walls do; a curtain wall, a
     /// partition, sandwich panels, cladding and a ceiling hang on the structure.
     pub fn carries(self) -> bool {
-        matches!(self, SystemGroup::Floor | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast)
+        matches!(self, SystemGroup::Floor | SystemGroup::Roof | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast)
+    }
+
+    /// The group of the type called `id`: of a general type its own, of a type of the project the
+    /// one its id was made of ("own.timber-frame.1"). What a file without the group says it by.
+    pub fn of_id(id: &str) -> Option<SystemGroup> {
+        static GENERAL: std::sync::OnceLock<std::collections::HashMap<String, SystemGroup>> = std::sync::OnceLock::new();
+        let general = GENERAL.get_or_init(|| starter().into_iter().map(|t| (t.id, t.group)).collect());
+        general.get(id).copied().or_else(|| {
+            let slug = id.strip_prefix("own.")?.rsplit_once('.')?.0;
+            SystemGroup::ALL.into_iter().find(|g| g.name(Lang::En).to_lowercase().replace(' ', "-") == slug)
+        })
+    }
+
+    /// The IFC class of a system of it (a roof is an `IfcRoof`, as a plain roof is).
+    pub fn ifc_class(self) -> &'static str {
+        match self {
+            SystemGroup::CurtainWall => "IfcCurtainWall",
+            SystemGroup::Frame => "IfcWindow",
+            SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel => "IfcWall",
+            SystemGroup::Cladding | SystemGroup::Ceiling => "IfcCovering",
+            SystemGroup::Floor => "IfcSlab",
+            SystemGroup::Roof => "IfcRoof",
+        }
     }
 
     /// The IFC class of its type and its predefined type.
@@ -111,6 +138,7 @@ impl SystemGroup {
             SystemGroup::Cladding => ("IfcCoveringType", "CLADDING"),
             SystemGroup::Floor => ("IfcSlabType", "FLOOR"),
             SystemGroup::Ceiling => ("IfcCoveringType", "CEILING"),
+            SystemGroup::Roof => ("IfcSlabType", "ROOF"),
         }
     }
 }
@@ -255,7 +283,7 @@ impl Clearance {
 }
 
 /// How a framed face's members lie, as a timber frame's: plates along its foot and its head run
-/// through its length; studs stand between them, one at either end and one at every bay's centre
+/// through its length (those at the head between the end studs when `top_between` says so); studs stand between them, one at either end and one at every bay's centre
 /// counted from where `studs` says (the frame's start, unless it says otherwise); noggins between
 /// the studs at every row up from the foot, where boards meet. As many plates lie on one another
 /// as it says (a double top plate is two). The frame lies inside its face.
@@ -275,6 +303,10 @@ impl Clearance {
 pub struct Framing {
     pub bottom_plates: u8,
     pub top_plates: u8,
+    /// Whether the top plates stand between the end studs, which then run up to the head; else
+    /// they lie over them, through the length. The bottom plates always run through.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub top_between: bool,
     #[serde(default = "Framing::nominal_header")]
     pub header: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,6 +341,7 @@ impl Framing {
     pub const PLATES: Framing = Framing {
         bottom_plates: 1,
         top_plates: 1,
+        top_between: false,
         header: 0.2,
         unit: None,
         wide: [None; 2],
@@ -320,6 +353,11 @@ impl Framing {
 
     fn nominal_header() -> f64 {
         Self::PLATES.header
+    }
+
+    /// This framing with its top plates between its end studs.
+    pub fn between_studs(self) -> Self {
+        Self { top_between: true, ..self }
     }
 
     /// This framing with headers `header` high.
@@ -453,12 +491,17 @@ pub struct SystemLayer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Members>,
     pub panels: Panels,
+    /// Its boards lap, as tiles and slates do: each lies with its foot over the head of the one
+    /// below it, so the layer is twice as deep as they are thick.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lapped: bool,
 }
 
 impl SystemLayer {
     /// How deep it is across the face: its members or its panels, whichever is deeper.
     pub fn depth(&self) -> f64 {
-        self.members.as_ref().map_or(0.0, |m| m.depth).max(self.panels.thickness)
+        let panels = self.panels.thickness * if self.lapped { 2.0 } else { 1.0 };
+        self.members.as_ref().map_or(0.0, |m| m.depth).max(panels)
     }
 }
 
@@ -577,6 +620,9 @@ pub struct SystemType {
     /// How its bays are divided, where not in equal ones (or, slabs, whole from the start).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub division: Option<Division>,
+    /// A roof: the pitch it is usually laid at (degrees); none lies level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
     /// What a delivery asks of it beside its code ([`crate::ils`]); what is none follows from
     /// its group and its code.
     #[serde(default, skip_serializing_if = "crate::ils::Delivery::is_empty")]
@@ -599,10 +645,8 @@ impl SystemType {
     /// the front of its deepest part at the exterior (metres), as `(interior, exterior)`, the
     /// interior negative.
     pub fn extent(&self) -> (f64, f64) {
-        self.faces().fold((0.0_f64, 0.0_f64), |(lo, hi), (offset, _, members, panels)| {
-            let half = members.map_or(0.0, |m| m.depth).max(panels.thickness) / 2.0;
-            (lo.min(offset - half), hi.max(offset + half))
-        })
+        let half = self.members.depth.max(self.panels.thickness) / 2.0;
+        self.layers.iter().fold((-half, half), |(lo, hi), l| (lo.min(l.offset - l.depth() / 2.0), hi.max(l.offset + l.depth() / 2.0)))
     }
 
     /// Its layers by side, each from the face out, as their places in `layers`: those at its
@@ -675,7 +719,7 @@ impl SystemType {
         let outermost = if out { exterior.last() } else { interior.last() }.map(|&k| self.layers[k].clone());
         let (edge, mut layer) = match outermost {
             Some(like) => (side * like.offset + like.depth() / 2.0, like),
-            None => (self.members.depth.max(self.panels.thickness) / 2.0, SystemLayer { offset: 0.0, grid: self.grid, members: None, panels: self.panels.clone() }),
+            None => (self.members.depth.max(self.panels.thickness) / 2.0, SystemLayer { offset: 0.0, grid: self.grid, members: None, panels: self.panels.clone(), lapped: false }),
         };
         layer.offset = side * (edge + layer.depth() / 2.0);
         self.layers.push(layer);
@@ -708,7 +752,7 @@ impl SystemType {
             }
             known(&panels.material)?;
         }
-        if self.lying.is_some_and(|h| !h.is_finite()) || self.trimmer.is_some_and(|t| !t.fits()) || self.lintel.is_some_and(|l| !l.fits()) || self.cores.is_some_and(|c| !c.fits()) {
+        if self.pitch.is_some_and(|p| !(0.0..=85.0).contains(&p)) || self.lying.is_some_and(|h| !h.is_finite()) || self.trimmer.is_some_and(|t| !t.fits()) || self.lintel.is_some_and(|l| !l.fits()) || self.cores.is_some_and(|c| !c.fits()) {
             return Err(LibraryError::NotPositive);
         }
         Ok(())
@@ -760,6 +804,22 @@ impl SystemType {
         } else {
             format!("{} {} {}×{}", capital(material(&self.panels.material)), mm(self.panels.thickness), mm(self.grid.bay), mm(self.grid.row))
         };
+        // a roof by its covering, with the module of its tiles, slates or seams, and then by what
+        // carries it: rafters, joists or slabs ("Dak dakpannen 206×345 hout 71×221 h.o.h. 600")
+        if self.group == SystemGroup::Roof {
+            let covering = self.layers.iter().filter(|l| l.offset > 0.0).max_by(|a, b| a.offset.total_cmp(&b.offset));
+            let covering = covering.map_or(String::new(), |l| match &l.members {
+                Some(seams) => format!("{} {} {} ", material(&seams.material), spacing, mm(l.grid.bay)),
+                None if l.lapped => format!("{} {}×{} ", material(&l.panels.material), mm(l.grid.bay), mm(l.grid.row)),
+                None => format!("{} {} ", material(&l.panels.material), mm(l.panels.thickness)),
+            });
+            let carrier = if self.members.width >= 0.03 {
+                format!("{} {}×{} {spacing} {}", material(&self.members.material), mm(self.members.width), mm(self.members.depth), mm(self.grid.bay))
+            } else {
+                format!("{} {}", material(&self.panels.material), mm(self.panels.thickness))
+            };
+            name = format!("{} {covering}{carrier}", self.group.name(lang));
+        }
         // a sandwich panel by its group and its outer skin first ("Sandwichpaneel staal …")
         if self.group == SystemGroup::SandwichPanel {
             let skin = self.layers.iter().filter(|l| l.offset > 0.0).max_by(|a, b| a.offset.total_cmp(&b.offset));
@@ -813,12 +873,12 @@ pub fn starter() -> Vec<SystemType> {
     use Pattern::*;
     use SystemGroup::*;
     let glass = || Panels::new("glass", 0.024);
-    let upright = |id: &str, group, grid, members, panels| SystemType { id: id.into(), group, grid, members, panels, layers: Vec::new(), corners: Corner::Butt, lying: None, code: None, trimmer: None, lintel: None, whole: false, cores: None, division: None, delivery: Default::default() };
+    let upright = |id: &str, group, grid, members, panels| SystemType { id: id.into(), group, grid, members, panels, layers: Vec::new(), corners: Corner::Butt, lying: None, code: None, trimmer: None, lintel: None, whole: false, cores: None, division: None, pitch: None, delivery: Default::default() };
     // aluminium and PVC frames are mitred at their corners
     let mitred = |t: SystemType| SystemType { corners: Corner::Mitre, ..t };
     // boards of `material` laid edge to edge, `bay` wide and `row` high; membranes come in rolls
     // 1.5 m wide, laid in courses up the face
-    let boards = |offset: f64, material: &str, thickness: f64, bay: f64, row: f64| SystemLayer { offset, grid: Grid::new(bay, row, Stack), members: None, panels: Panels::new(material, thickness) };
+    let boards = |offset: f64, material: &str, thickness: f64, bay: f64, row: f64| SystemLayer { offset, grid: Grid::new(bay, row, Stack), members: None, panels: Panels::new(material, thickness), lapped: false };
     let roll = |offset: f64, material: &str, thickness: f64| boards(offset, material, thickness, 50.0, 1.5);
     // an exterior timber frame as Open BIM Studio's catalogue builds it, from the outside in: a
     // breather membrane; the frame, studs 38 wide and `depth` deep at `centres` between a bottom and
@@ -839,7 +899,7 @@ pub fn starter() -> Vec<SystemType> {
                 roll(depth / 2.0 + membrane / 2.0, "breather-membrane", membrane),
                 boards(inside(0.0, plywood), "plywood", plywood, 2.0 * centres, row),
                 roll(inside(plywood, vapour), "vapour-control-membrane", vapour),
-                SystemLayer { offset: inside(plywood + vapour, service), grid: Grid::new(centres, row, Stack), members: Some(battens), panels: Panels::new("mineral-wool", service) },
+                SystemLayer { offset: inside(plywood + vapour, service), grid: Grid::new(centres, row, Stack), members: Some(battens), panels: Panels::new("mineral-wool", service), lapped: false },
                 boards(inside(plywood + vapour + service, gypsum), "gypsum-board", gypsum, 2.0 * centres, row),
             ],
             ..upright(id, TimberFrame, Grid::new(centres, row, Stack), Members::new(0.038, depth, "timber").framed(Framing::PLATES.with_unit(3.3)), Panels::new("mineral-wool", depth))
@@ -853,8 +913,8 @@ pub fn starter() -> Vec<SystemType> {
         let (membrane, cavity, board) = (0.0005, 0.022, 0.018);
         let out = depth / 2.0 + membrane;
         let battens = Members::new(0.045, cavity, "timber").framed(Framing { bottom_plates: 0, top_plates: 0, ..Framing::PLATES }.with_header(0.045));
-        t.layers.push(SystemLayer { offset: out + cavity / 2.0, grid: Grid::new(0.6, 50.0, Stack), members: Some(battens), panels: Panels::new("air", cavity) });
-        t.layers.push(SystemLayer { offset: out + cavity + board / 2.0, grid: Grid::new(4.8, 0.13, RunningBond), members: None, panels: Panels::new("timber-cladding", board) });
+        t.layers.push(SystemLayer { offset: out + cavity / 2.0, grid: Grid::new(0.6, 50.0, Stack), members: Some(battens), panels: Panels::new("air", cavity), lapped: false });
+        t.layers.push(SystemLayer { offset: out + cavity + board / 2.0, grid: Grid::new(4.8, 0.13, RunningBond), members: None, panels: Panels::new("timber-cladding", board), lapped: false });
         t
     };
     // that frame behind a leaf of brickwork: over its membrane a cavity of 40 and a half-brick
@@ -864,7 +924,7 @@ pub fn starter() -> Vec<SystemType> {
         let (membrane, cavity, leaf) = (0.0005, 0.04, 0.1);
         let out = depth / 2.0 + membrane;
         t.layers.push(boards(out + cavity / 2.0, "air", cavity, 50.0, 50.0));
-        t.layers.push(SystemLayer { offset: out + cavity + leaf / 2.0, grid: Grid::new(0.22, 0.0625, RunningBond), members: Some(Members::new(0.01, 0.09, "mortar")), panels: Panels::new("brick", leaf) });
+        t.layers.push(SystemLayer { offset: out + cavity + leaf / 2.0, grid: Grid::new(0.22, 0.0625, RunningBond), members: Some(Members::new(0.01, 0.09, "mortar")), panels: Panels::new("brick", leaf), lapped: false });
         t.lintel = Some(Lintel::BRICKWORK);
         t
     };
@@ -877,7 +937,7 @@ pub fn starter() -> Vec<SystemType> {
             layers: vec![
                 boards(inner / 2.0 + insulation / 2.0, "mineral-wool", insulation, 0.6, 1.2),
                 boards(inner / 2.0 + insulation + cavity / 2.0, "air", cavity, 50.0, 50.0),
-                SystemLayer { offset: inner / 2.0 + insulation + cavity + leaf / 2.0, grid: Grid::new(0.22, 0.0625, RunningBond), members: Some(Members::new(0.01, 0.09, "mortar")), panels: Panels::new("brick", leaf) },
+                SystemLayer { offset: inner / 2.0 + insulation + cavity + leaf / 2.0, grid: Grid::new(0.22, 0.0625, RunningBond), members: Some(Members::new(0.01, 0.09, "mortar")), panels: Panels::new("brick", leaf), lapped: false },
             ],
             lintel: Some(Lintel::BRICKWORK),
             ..upright(&format!("system.cavity-wall-{}", (insulation * 1000.0).round()), Masonry, Grid::new(0.9, 0.6465, RunningBond), Members::new(0.003, inner, "glue"), Panels::new("sand-lime", inner))
@@ -991,8 +1051,8 @@ pub fn starter() -> Vec<SystemType> {
             layers: vec![
                 boards(out + wool / 2.0, "mineral-wool", wool, 0.6, 1.2),
                 roll(out + wool + membrane / 2.0, "breather-membrane", membrane),
-                SystemLayer { offset: out + wool + membrane + cavity / 2.0, grid: Grid::new(0.6, 50.0, Stack), members: Some(battens), panels: Panels::new("air", cavity) },
-                SystemLayer { offset: out + wool + membrane + cavity + board / 2.0, grid: Grid::new(4.8, 0.13, RunningBond), members: None, panels: Panels::new("timber-cladding", board) },
+                SystemLayer { offset: out + wool + membrane + cavity / 2.0, grid: Grid::new(0.6, 50.0, Stack), members: Some(battens), panels: Panels::new("air", cavity), lapped: false },
+                SystemLayer { offset: out + wool + membrane + cavity + board / 2.0, grid: Grid::new(4.8, 0.13, RunningBond), members: None, panels: Panels::new("timber-cladding", board), lapped: false },
             ],
             ..clt(id, thickness)
         }
@@ -1141,12 +1201,107 @@ pub fn starter() -> Vec<SystemType> {
         division: Some(Division::Centred),
         ..upright("system.ceiling-timber-slats-90", Ceiling, Grid::new(0.09, 0.6, Stack), Members::new(0.03, 0.045, "timber"), Panels::new("air", 0.045))
     });
+    types.extend(roofs());
     types
+}
+
+/// The starter roofs: pitched ones on rafters with a covering of tiles, slates, shingles, reed or
+/// seamed metal, a roof of sandwich panels, and flat ones on joists, steel deck, timber or concrete.
+/// Their layers are named from the carrier out, and lie against one another.
+fn roofs() -> Vec<SystemType> {
+    use Pattern::*;
+    let grid = Grid::new;
+    let layer = |material: &str, thickness: f64, grid: Grid| SystemLayer { offset: 0.0, grid, members: None, panels: Panels::new(material, thickness), lapped: false };
+    // whole, without joints; rolls 1 m wide; boards with staggered ends
+    let whole = |material: &str, thickness: f64| layer(material, thickness, grid(50.0, 50.0, Stack));
+    let roll = |material: &str, thickness: f64| layer(material, thickness, grid(50.0, 1.0, Stack));
+    let boards = |material: &str, thickness: f64, bay: f64, row: f64| layer(material, thickness, grid(bay, row, RunningBond));
+    let battens = |bay: f64, row: f64, width: f64, depth: f64| SystemLayer { members: Some(Members::new(width, depth, "timber")), ..layer("air", depth, grid(bay, row, Stack)) };
+    let lapped = |material: &str, thickness: f64, bay: f64, row: f64, pattern: Pattern| SystemLayer { lapped: true, ..layer(material, thickness, grid(bay, row, pattern)) };
+    // a sheet of metal with seams 25 high standing on it
+    let seamed = |material: &str, bay: f64| [whole(material, 0.0008), SystemLayer { members: Some(Members::new(0.006, 0.025, material)), ..layer("air", 0.025, grid(bay, 50.0, Stack)) }];
+    let roof = |id: &str, pitch: Option<f64>, (bay, row): (f64, f64), members: Members, panels: Panels, above: Vec<SystemLayer>, below: Vec<SystemLayer>| {
+        // (the offsets given here only say the side and the order)
+        let ordered = |layers: Vec<SystemLayer>, side: f64| layers.into_iter().enumerate().map(move |(k, l)| SystemLayer { offset: side * (k + 1) as f64, ..l });
+        let mut t = SystemType {
+            id: format!("system.roof-{id}"),
+            group: SystemGroup::Roof,
+            grid: grid(bay, row, Stack),
+            members,
+            panels,
+            layers: ordered(above, 1.0).chain(ordered(below, -1.0)).collect(),
+            corners: Corner::Butt,
+            lying: Some(3.0),
+            code: None,
+            trimmer: None,
+            lintel: None,
+            whole: false,
+            cores: None,
+            division: None,
+            pitch,
+            delivery: Default::default(),
+        };
+        t.close_up();
+        t
+    };
+    // rafters 71×221 at 600 with mineral wool between them, OSB 18 and a breather membrane on
+    // them, a vapour control layer and gypsum board 12.5 under them
+    let rafters = |id: &str, pitch: f64, covering: Vec<SystemLayer>| {
+        let above = [boards("osb", 0.018, 2.4, 1.2), roll("breather-membrane", 0.0005)].into_iter().chain(covering).collect();
+        roof(id, Some(pitch), (0.6, 4.8), Members::new(0.071, 0.221, "timber"), Panels::new("mineral-wool", 0.221), above, vec![roll("vapour-control-membrane", 0.0002), boards("gypsum-board", 0.0125, 1.2, 2.4)])
+    };
+    // tiles or slates on battens at every row, on counter battens over the rafters
+    let battened = |material: &str, thickness: f64, bay: f64, row: f64, pattern: Pattern| vec![battens(0.6, 50.0, 0.045, 0.022), battens(50.0, row, 0.038, 0.025), lapped(material, thickness, bay, row, pattern)];
+    // on boarding with an air gap under it
+    let seams = |material: &str| [battens(0.6, 50.0, 0.045, 0.022), boards("plywood", 0.018, 2.4, 1.2)].into_iter().chain(seamed(material, 0.53)).collect::<Vec<_>>();
+    // joists 71×196 at 600, open between them, with OSB 18 and a vapour control layer
+    let joists = |id: &str, above: Vec<SystemLayer>| {
+        let above = [boards("osb", 0.018, 2.4, 1.2), roll("vapour-control-membrane", 0.0002)].into_iter().chain(above).collect();
+        roof(id, None, (0.6, 4.8), Members::new(0.071, 0.196, "timber"), Panels::new("air", 0.196), above, Vec::new())
+    };
+    let concrete = |id: &str, above: Vec<SystemLayer>| roof(id, None, (2.4, 7.2), Members::new(0.02, 0.2, "grout"), Panels::new("precast-concrete", 0.2), above, Vec::new());
+    let pir = |thickness: f64| boards("insulation-pir", thickness, 1.2, 0.6);
+    let skin = || layer("steel", 0.0006, grid(1.0, 12.0, Stack));
+    vec![
+        rafters("tiles-clay", 40.0, battened("roof-tile", 0.018, 0.206, 0.345, Stack)),
+        rafters("tiles-concrete", 35.0, battened("concrete-roof-tile", 0.022, 0.3, 0.335, Stack)),
+        rafters("slate", 45.0, battened("natural-stone", 0.006, 0.25, 0.2, RunningBond)),
+        rafters("fibre-cement-slate", 40.0, battened("fibre-cement", 0.005, 0.4, 0.25, RunningBond)),
+        rafters("shingles", 30.0, vec![lapped("bitumen", 0.004, 1.0, 0.145, RunningBond)]),
+        rafters("reed", 50.0, vec![whole("reed", 0.28)]),
+        rafters("zinc-seam", 15.0, seams("zinc")),
+        rafters("aluminium-seam", 15.0, seams("aluminium")),
+        rafters("steel-seam", 15.0, seams("galvanised-steel")),
+        roof("sandwich-steel-pir-100", Some(10.0), (1.0, 12.0), Members::new(0.002, 0.1, "sealant"), Panels::new("insulation-pir", 0.1), vec![skin()], vec![skin()]),
+        joists("flat-bitumen", vec![pir(0.14), roll("bitumen", 0.008)]),
+        joists("flat-epdm", vec![pir(0.14), whole("epdm", 0.0015)]),
+        roof("flat-steel-deck", None, (1.0, 6.0), Members::new(0.002, 0.106, "steel"), Panels::new("steel-deck", 0.106), vec![roll("vapour-control-membrane", 0.0002), pir(0.14), roll("pvc", 0.0015)], Vec::new()),
+        roof("flat-clt", None, (2.4, 12.0), Members::new(0.002, 0.14, "air"), Panels::new("clt", 0.14), vec![roll("vapour-control-membrane", 0.0002), pir(0.14), roll("bitumen", 0.008)], Vec::new()),
+        // an inverted roof: the insulation lies on the roofing, held down by gravel
+        concrete("flat-inverted", vec![roll("bitumen", 0.008), boards("insulation-xps", 0.16, 1.25, 0.6), whole("gravel", 0.05)]),
+        joists("green-sedum", vec![pir(0.14), roll("bitumen", 0.008), whole("drainage-layer", 0.025), whole("roof-substrate", 0.06), whole("sedum", 0.03)]),
+        concrete("green-garden", vec![pir(0.14), roll("bitumen", 0.008), whole("drainage-layer", 0.04), whole("roof-substrate", 0.3), whole("grass", 0.03)]),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_is_told_by_the_id_of_its_type() {
+        for t in starter() {
+            assert_eq!(SystemGroup::of_id(&t.id), Some(t.group), "{}", t.id);
+        }
+        for group in SystemGroup::ALL {
+            let slug = group.name(Lang::En).to_lowercase().replace(' ', "-");
+            assert_eq!(SystemGroup::of_id(&format!("own.{slug}.12")), Some(group));
+            // the class of a system is that of its type, but for a roof
+            let of_type = group.ifc_type().0.strip_suffix("Type").unwrap();
+            assert_eq!(group.ifc_class(), if group == SystemGroup::Roof { "IfcRoof" } else { of_type });
+        }
+        assert_eq!(SystemGroup::of_id("something"), None);
+    }
 
     fn materials() -> Vec<Material> {
         [crate::material::starter(), crate::material::common()].concat()
@@ -1155,10 +1310,10 @@ mod tests {
     #[test]
     fn the_starter_types_check_and_have_names_of_their_own() {
         let types = starter();
-        assert_eq!(types.len(), 77);
+        assert_eq!(types.len(), 94);
         for t in &types {
             t.check(&materials()).unwrap_or_else(|e| panic!("{}: {e}", t.id));
-            // a floor or a ceiling lies, the others stand
+            // a floor, a ceiling or a roof lies, the others stand
             assert_eq!(t.lying.is_some(), t.group.lies(), "{}", t.id);
         }
         for lang in Lang::ALL {
@@ -1197,6 +1352,8 @@ mod tests {
         assert_eq!(name("system.precast-sandwich-150", Lang::Nl), "Prefab beton 150 6000×3600 isolatie PIR 120 prefab beton 70");
         assert_eq!(name("system.sandwich-steel-pir-100", Lang::Nl), "Sandwichpaneel staal isolatie PIR 100 1000×12000");
         assert_eq!(name("system.beam-block-floor-200", Lang::Nl), "Prefab beton 120×200 h.o.h. 600 opstort 50");
+        assert_eq!(name("system.roof-tiles-clay", Lang::Nl), "Dak dakpannen 206×345 hout 71×221 h.o.h. 600");
+        assert_eq!(name("system.roof-zinc-seam", Lang::En), "Roof zinc c/c 530 timber 71×221 c/c 600");
         assert_eq!(name("system.wide-slab-260", Lang::Nl), "Breedplaat 60 2400×7200 opstort 200");
         assert_eq!(name("system.wide-slab-200", Lang::En), "Wide-slab plank 60 2400×7200 structural topping 140");
         assert_eq!(name("system.cladding-zinc-standing-seam-430", Lang::Fr), "Zinc 0,8 430×6000");

@@ -9,14 +9,16 @@
 //! A drawing that is only moved or zoomed is not made again either: a [`moved`] layer keeps it
 //! as it was drawn and has the graphics card shift and scale it, as long as it covers what shows.
 
+use crate::pen::{Pen, Triangles};
 use iced::advanced::graphics::geometry::Renderer as _;
+use iced::advanced::graphics::mesh::{self, Renderer as _};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::Widget;
 use iced::widget::canvas::{Cache, Frame, Geometry};
-use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Size, Theme, Transformation, Vector};
-use std::cell::Cell;
+use iced::{mouse, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, Transformation, Vector};
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 
 #[derive(Default)]
@@ -37,13 +39,15 @@ impl Kept {
     }
 }
 
-/// A key of what `parts` say (numbers by their bits, the rest as it is written out).
+/// A key of what `parts` say (numbers by their bits, the rest as it is written out), and of
+/// whether lines are drawn thin.
 pub fn key(numbers: &[f32], rest: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for n in numbers {
         n.to_bits().hash(&mut hasher);
     }
     rest.hash(&mut hasher);
+    crate::pen::is_thin().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -75,9 +79,9 @@ pub trait Drawing {
     /// Where it lies in a layer of `size`: the pixels of one unit of the drawing, and the pixel
     /// of its origin. `None` for one that cannot be shifted and scaled (seen in perspective).
     fn lie(&self, size: Size) -> Option<[f32; 3]>;
-    /// Draws it as it lies now. The frame reaches a layer's size beyond the layer on every side:
+    /// Draws it as it lies now. The pen reaches a layer's size beyond the layer on every side:
     /// what falls there is drawn too, and shows when the drawing is moved.
-    fn draw(&self, frame: &mut Frame, size: Size);
+    fn draw(&self, pen: &mut dyn Pen, size: Size);
 }
 
 /// How far beyond the layer a drawing is kept, in layers.
@@ -88,6 +92,8 @@ const ZOOM: f32 = 1.6;
 
 #[derive(Default)]
 struct MovedState {
+    /// The drawing kept as the graphics card has it; without one, as a canvas's geometry.
+    mesh: RefCell<Option<mesh::Cache>>,
     cache: Cache,
     /// The key, the lie and the layer's size the kept drawing was drawn with.
     drawn: Cell<Option<(u64, [f32; 3], Size)>>,
@@ -116,6 +122,60 @@ pub fn moved<'a, M: 'a>(drawing: impl Drawing + 'a, paper: Option<Color>) -> Ele
     Element::new(Moved { drawing, paper })
 }
 
+/// A canvas over a drawing that moves as the canvas's own state says: `under` gives the drawing
+/// for that state. The canvas takes the pointer; the drawing is kept as a [`moved`] one is.
+pub fn over<'a, M: 'a, P, D>(under: impl Fn(&P::State) -> D + 'a, canvas: iced::widget::Canvas<P, M>) -> Element<'a, M>
+where
+    P: iced::widget::canvas::Program<M> + 'a,
+    P::State: 'static,
+    D: Drawing + 'a,
+{
+    Element::new(Over { under, canvas: canvas.into(), state: std::marker::PhantomData::<P::State> })
+}
+
+struct Over<'a, M, F, S> {
+    under: F,
+    canvas: Element<'a, M>,
+    state: std::marker::PhantomData<S>,
+}
+
+impl<M, S: 'static, D: Drawing, F: Fn(&S) -> D> Widget<M, Theme, Renderer> for Over<'_, M, F, S> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<MovedState>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(MovedState::default())
+    }
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.canvas)]
+    }
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.canvas));
+    }
+    fn size(&self) -> Size<Length> {
+        self.canvas.as_widget().size()
+    }
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let node = self.canvas.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
+        layout::Node::with_children(node.size(), vec![node])
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn update(&mut self, tree: &mut Tree, event: &iced::Event, layout: Layout<'_>, cursor: mouse::Cursor, renderer: &Renderer, clipboard: &mut dyn iced::advanced::Clipboard, shell: &mut iced::advanced::Shell<'_, M>, viewport: &Rectangle) {
+        if let Some(inner) = layout.children().next() {
+            self.canvas.as_widget_mut().update(&mut tree.children[0], event, inner, cursor, renderer, clipboard, shell, viewport);
+        }
+    }
+    fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &Renderer) -> mouse::Interaction {
+        layout.children().next().map_or_else(Default::default, |inner| self.canvas.as_widget().mouse_interaction(&tree.children[0], inner, cursor, viewport, renderer))
+    }
+    fn draw(&self, tree: &Tree, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle) {
+        let Some(inner) = layout.children().next() else { return };
+        show(&(self.under)(tree.children[0].state.downcast_ref::<S>()), None, tree.state.downcast_ref::<MovedState>(), renderer, layout.bounds(), viewport);
+        // over the drawing: a layer's triangles and texts are drawn before those of the next
+        renderer.with_layer(layout.bounds(), |renderer| self.canvas.as_widget().draw(&tree.children[0], renderer, theme, style, inner, cursor, viewport));
+    }
+}
+
 struct Moved<D> {
     drawing: D,
     paper: Option<Color>,
@@ -135,37 +195,57 @@ impl<M, D: Drawing> Widget<M, Theme, Renderer> for Moved<D> {
         layout::atomic(limits, Length::Fill, Length::Fill)
     }
     fn draw(&self, tree: &Tree, renderer: &mut Renderer, _theme: &Theme, _style: &renderer::Style, layout: Layout<'_>, _cursor: mouse::Cursor, viewport: &Rectangle) {
-        let _timed = crate::frame_log::canvas(self.drawing.name());
-        let bounds = layout.bounds();
-        let Some(clip) = bounds.intersection(viewport) else { return };
-        let size = bounds.size();
-        let state = tree.state.downcast_ref::<MovedState>();
-        let (key, lie) = (self.drawing.key(size), self.drawing.lie(size));
-        let kept = match (state.drawn.get(), lie) {
-            (Some((k, drawn, s)), Some(now)) if k == key && s == size => kept_as(drawn, now, size, state.last.get() == lie || crate::frame_log::plain()),
-            // one that cannot be moved shows as drawn while nothing changed at all
-            (Some((k, _, s)), None) if k == key && s == size => Some((1.0, Vector::ZERO)),
-            _ => None,
-        };
-        state.last.set(lie);
-        let (k, shift) = kept.unwrap_or_else(|| {
-            state.cache.clear();
-            state.drawn.set(Some((key, lie.unwrap_or([1.0, 0.0, 0.0]), size)));
-            (1.0, Vector::ZERO)
-        });
-        let margin = Vector::new(size.width * MARGIN, size.height * MARGIN);
-        let geometry: Geometry = state.cache.draw(renderer, Size::new(size.width + 2.0 * margin.x, size.height + 2.0 * margin.y), |frame| {
-            frame.translate(margin);
-            self.drawing.draw(frame, size);
-        });
-        renderer.with_layer(clip, |renderer| {
-            if let Some(paper) = self.paper {
-                renderer.fill_quad(renderer::Quad { bounds, ..Default::default() }, paper);
-            }
-            let place = Transformation::translate(bounds.x + shift.x - k * margin.x, bounds.y + shift.y - k * margin.y) * Transformation::scale(k);
-            renderer.with_transformation(place, |renderer| renderer.draw_geometry(geometry));
-        });
+        show(&self.drawing, self.paper, tree.state.downcast_ref::<MovedState>(), renderer, layout.bounds(), viewport);
     }
+}
+
+/// Shows `drawing` in `bounds` as `state` keeps it, drawn again where that no longer does.
+fn show(drawing: &impl Drawing, paper: Option<Color>, state: &MovedState, renderer: &mut Renderer, bounds: Rectangle, viewport: &Rectangle) {
+    let _timed = crate::frame_log::canvas(drawing.name());
+    let Some(clip) = bounds.intersection(viewport) else { return };
+    let size = bounds.size();
+    let (key, lie) = (drawing.key(size), drawing.lie(size));
+    let kept = match (state.drawn.get(), lie) {
+        (Some((k, drawn, s)), Some(now)) if k == key && s == size => kept_as(drawn, now, size, state.last.get() == lie || crate::frame_log::plain()),
+        // one that cannot be moved shows as drawn while nothing changed at all
+        (Some((k, _, s)), None) if k == key && s == size => Some((1.0, Vector::ZERO)),
+        _ => None,
+    };
+    state.last.set(lie);
+    let margin = Vector::new(size.width * MARGIN, size.height * MARGIN);
+    let wide = Size::new(size.width + 2.0 * margin.x, size.height + 2.0 * margin.y);
+    // the graphics card takes triangles; a renderer without one draws a canvas's geometry
+    let card = matches!(renderer, Renderer::Primary(_));
+    let (k, shift) = kept.unwrap_or_else(|| {
+        state.cache.clear();
+        state.drawn.set(Some((key, lie.unwrap_or([1.0, 0.0, 0.0]), size)));
+        if card {
+            let mut pen = Triangles::within(Rectangle::new(Point::new(-margin.x, -margin.y), wide));
+            drawing.draw(&mut pen, size);
+            *state.mesh.borrow_mut() = pen.mesh(margin, wide).map(|mesh| mesh::Cache::new([mesh].into()));
+        }
+        (1.0, Vector::ZERO)
+    });
+    let geometry: Option<Geometry> = (!card).then(|| {
+        state.cache.draw(renderer, wide, |frame| {
+            frame.translate(margin);
+            drawing.draw(frame, size);
+        })
+    });
+    renderer.with_layer(clip, |renderer| {
+        if let Some(paper) = paper {
+            renderer.fill_quad(renderer::Quad { bounds, ..Default::default() }, paper);
+        }
+        let place = Transformation::translate(bounds.x + shift.x - k * margin.x, bounds.y + shift.y - k * margin.y) * Transformation::scale(k);
+        renderer.with_transformation(place, |renderer| match geometry {
+            Some(geometry) => renderer.draw_geometry(geometry),
+            None => {
+                if let Some(mesh) = state.mesh.borrow().as_ref() {
+                    renderer.draw_mesh_cache(mesh.clone());
+                }
+            }
+        });
+    });
 }
 
 #[cfg(test)]

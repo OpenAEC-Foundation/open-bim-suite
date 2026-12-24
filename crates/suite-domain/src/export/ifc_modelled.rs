@@ -47,7 +47,7 @@ pub(super) struct Void {
 pub(super) struct OwnVoid {
     pub name: String,
     pub properties: Vec<(String, String)>,
-    /// Its body when it has a draft (world): it is no box then.
+    /// Its body when it is no box across a wall: with a draft, round, or down through a floor (world).
     pub tapered: Option<bim_core::Solid>,
 }
 
@@ -149,6 +149,7 @@ impl Modelled {
                 });
                 let own = void.and_then(|e| self.own_void(e, wall, thickness));
                 let volume = match void.and_then(|e| e.void_form().map(|f| (e, f))) {
+                    Some((e, form)) if form.round => self.model.void_solid(e.id, wall, 0.0).map_or(0.0, |s| s.volume()),
                     // between its clear opening and its wide face, no lower than the wall
                     Some((e, form)) => match &e.shape {
                         Shape::Point(d) => {
@@ -173,6 +174,25 @@ impl Modelled {
                 });
             }
         }
+        // those that go down through a floor
+        for slab in self.model.iter().filter(|e| e.tilt.is_none()) {
+            let Some(&host) = self.shown.get(&slab.id) else { continue };
+            for id in self.model.floor_voids(slab) {
+                let Some(e) = self.model.get(id) else { continue };
+                let (Shape::Point(p), Some(solid)) = (e.shape_in_project(&self.grid), self.model.void_solid(id, slab, 0.0)) else { continue };
+                out.push(Void {
+                    host,
+                    filler: None,
+                    origin: p.at,
+                    along: DVec2::from_angle(p.rotation),
+                    width: p.size.x,
+                    depth: p.size.y,
+                    height: p.size.z,
+                    volume: solid.volume(),
+                    own: self.own_void(e, slab, p.size.z),
+                });
+            }
+        }
         out.sort_by_key(|v| (v.host, v.filler));
         out
     }
@@ -182,11 +202,13 @@ impl Modelled {
         let form = e.void_form()?;
         let Shape::Point(p) = &e.shape else { return None };
         let origin = self.grid.origin(wall.tile);
-        let tapered = (form.draft > 0.0).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
+        let tapered = (form.draft > 0.0 || form.round || form.lying).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
         let mm = |v: f64| format!("{:.1} mm", v * 1000.0);
-        let mut properties = vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(p.size.z)), ("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))];
+        // (across a floor its other size lies in plan)
+        let mut properties = if form.round { vec![("Diameter".to_string(), mm(p.size.x))] } else { vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(if form.lying { p.size.y } else { p.size.z }))] };
+        properties.extend([("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))]);
         if form.draft > 0.0 {
-            properties.push(("WideSide".to_string(), if form.left { "interior" } else { "exterior" }.to_string()));
+            properties.push(("WideSide".to_string(), match (form.lying, form.left) { (false, true) => "interior", (false, false) => "exterior", (true, true) => "underside", (true, false) => "top" }.to_string()));
         }
         if let Some(frame) = form.around.and_then(|id| self.model.get(id)) {
             properties.extend([("Clearance".to_string(), mm(form.clearance)), ("Follows".to_string(), frame.name.clone())]);

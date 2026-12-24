@@ -79,11 +79,18 @@ pub fn svg(d: &Drawing2d) -> String {
         };
         let color = t.color.map_or_else(|| "#000".to_owned(), |[r,g,b]| format!("#{r:02x}{g:02x}{b:02x}"));
         let weight = if t.bold { "bold" } else { "normal" };
+        let slant = if t.italic { r#" font-style="italic""# } else { "" };
         let size = num(t.height * k / if t.family.is_some() { 1.0 } else { CAPITALS });
-        let family = escape(t.family.as_deref().unwrap_or("Inter, sans-serif"));
+        // (a condensed cut may stand in its file as a width of its family: named by both; a family
+        // that is not there is set in the app's own)
+        let family = match t.family.as_deref() {
+            Some(crate::typeface::ARIAL_NARROW) => "Arial Narrow, Arial, Inter, sans-serif\" font-stretch=\"condensed".to_string(),
+            Some(family) => format!("{}, Inter, sans-serif", escape(family)),
+            None => "Inter, sans-serif".to_string(),
+        };
         // the page's y runs down: a turn counter-clockwise is a negative one there
         let turn = if t.angle == 0.0 { String::new() } else { format!(r#" transform="rotate({} {x} {y})""#, num(-t.angle.to_degrees())) };
-        let _ = write!(s, r##"<text x="{x}" y="{y}" font-family="{family}" font-size="{size}" text-anchor="{anchor}" font-weight="{weight}" fill="{color}"{turn}>{}</text>"##, escape(&t.text));
+        let _ = write!(s, r##"<text x="{x}" y="{y}" font-family="{family}" font-size="{size}" text-anchor="{anchor}" font-weight="{weight}" fill="{color}"{slant}{turn}>{}</text>"##, escape(&t.text));
     }
     s.push_str("</svg>");
     s
@@ -98,16 +105,19 @@ pub fn png(d: &Drawing2d, dpi: f64) -> Result<Vec<u8>, String> {
     }
     let used = |family: &str, bold: bool| d.texts.iter().any(|t| t.family.as_deref() == Some(family) && t.bold == bold)
         || (!bold && d.dimensions.iter().any(|dim| dim.style.label_family().as_deref() == Some(family)));
-    if used(crate::typeface::ARIAL_NARROW, false) {
-        if let Some(font) = crate::typeface::arial_narrow() { fonts.load_font_data(font.to_vec()); }
-    }
     if used(crate::typeface::SWISS_CONDENSED, false) {
         if let Some(font) = crate::typeface::swiss_condensed() { fonts.load_font_data(font.to_vec()); }
     }
     for bold in [false, true] {
+        if used(crate::typeface::ARIAL_NARROW, bold) {
+            if let Some(font) = crate::typeface::arial_narrow(bold) { fonts.load_font_data(font.to_vec()); }
+        }
         if used("Segoe UI", bold) {
             if let Some(font) = crate::typeface::segoe_ui(bold) { fonts.load_font_data(font.to_vec()); }
         }
+    }
+    if d.texts.iter().any(|t| t.italic && t.family.as_deref() == Some("Segoe UI")) {
+        if let Some(font) = crate::typeface::segoe_ui_of(false, true) { fonts.load_font_data(font.to_vec()); }
     }
     let options = usvg::Options { fontdb: Arc::new(fonts), ..usvg::Options::default() };
     let tree = usvg::Tree::from_str(&svg(d), &options).map_err(|e| format!("Cannot draw the drawing: {e}"))?;
@@ -151,7 +161,7 @@ mod tests {
             space: Space::Paper,
             paper: Some(paper),
             lines: vec![Line2d::new(Pen::Cut, [0.05, 0.05], [0.30, 0.05]), Line2d::new(Pen::Beyond, [0.05, 0.10], [0.30, 0.10])],
-            texts: vec![Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.05, 0.2], height: 0.005, text: "A & <B> ë".into(), align: Align::Left, angle: 0.0 }],
+            texts: vec![Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.05, 0.2], height: 0.005, text: "A & <B> ë".into(), align: Align::Left, angle: 0.0 }],
             dimensions: Vec::new(),
         }
     }

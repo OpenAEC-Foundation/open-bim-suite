@@ -326,6 +326,7 @@ pub fn common() -> Vec<Material> {
         m("planting", "beplanting", "planting", "Bepflanzung", "plantation", Generic, [80, 130, 70]),
         // a roof and what grows on it
         m("roof-tile", "dakpannen", "roof tiles", "Dachziegel", "tuiles", Brick, [165, 85, 60]),
+        m("concrete-roof-tile", "betonpannen", "concrete roof tiles", "Betondachsteine", "tuiles en béton", Generic, [88, 90, 94]),
         m("reed", "riet", "reed", "Reet", "chaume", Generic, [190, 165, 110]),
         m("sedum", "sedum", "sedum", "Sedum", "sedum", Generic, [110, 150, 90]),
         m("roof-substrate", "daktuinsubstraat", "roof garden substrate", "Dachsubstrat", "substrat de toiture", Generic, [120, 95, 75]),
@@ -451,7 +452,7 @@ mod tests {
     #[test]
     fn the_common_kinds_of_material_are_in_the_general_library_each_once() {
         let common = common();
-        assert_eq!(common.len(), 56);
+        assert_eq!(common.len(), 57);
         let library = crate::Library::starter();
         assert_eq!(library.materials.len(), starter().len() + common.len());
         let mut keys: Vec<&str> = library.materials.iter().map(|m| m.key.as_str()).collect();
@@ -490,7 +491,7 @@ mod tests {
         let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
         assert_eq!(
             without,
-            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "grout", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
+            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "grout", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
         );
         // every sign a material names is a hatch of the catalogue
         assert!(library.materials.iter().all(|m| m.sign.is_none() || m.catalogue_hatch().is_some()));

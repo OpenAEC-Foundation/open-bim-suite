@@ -1206,9 +1206,50 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
     language: crate::Language,
 ) -> Element<'a, M> {
     let c = look.color;
+    let tabs = tabs.to_vec();
+    let messages: Vec<[M; 3]> = (0..tabs.len()).map(|i| [on_select(i), on_close(i), on_menu(i)]).collect();
+    let line = iced::widget::responsive(move |size| tab_line(look, &tabs, &messages, active, close_icon, language, size.width));
+    container(line).height(shell::DOCUMENT_TABS).width(Length::Fill).clip(true).style(move |_| container::Style { background: fill(c.docbar), ..Default::default() }).into()
+}
+
+/// The tabs that fit in `room` pixels, from the first on, or as many as end with the active one
+/// when that lies further. An arrow at either end goes to the next tab out of sight.
+fn tabs_in_sight(widths: &[f32], active: usize, room: f32) -> std::ops::Range<usize> {
+    if widths.iter().sum::<f32>() <= room {
+        return 0..widths.len();
+    }
+    let room = room - 2.0 * TAB_ARROW;
+    let mut from = 0;
+    while from < active && widths[from..=active].iter().sum::<f32>() > room {
+        from += 1;
+    }
+    let mut to = active.min(widths.len().saturating_sub(1)) + 1;
+    while to < widths.len() && widths[from..=to].iter().sum::<f32>() <= room {
+        to += 1;
+    }
+    from..to
+}
+
+/// The width of an arrow beside the tabs, with its space.
+const TAB_ARROW: f32 = 24.0;
+
+fn tab_line<'a, M: Clone + 'a>(look: Look, tabs: &[DocumentTab<'a>], messages: &[[M; 3]], active: usize, close_icon: &'static str, language: crate::Language, room: f32) -> Element<'a, M> {
+    let c = look.color;
+    // (a little wider than the letters are on average: a tab too few is better than half a tab)
+    let widths: Vec<f32> = tabs.iter().map(|t| shorten(t.title, TAB_TITLE_MAX).chars().count() as f32 * look.text.body * 0.6 + if t.pinned { 24.0 } else { 46.0 } + if t.dirty { 12.0 } else { 0.0 }).collect();
+    let shown = tabs_in_sight(&widths, active, room - 16.0);
+    let arrow = |sign: &'static str, name: &'static str, to: usize| {
+        let press = iced_button(text(sign).size(look.text.body).color(c.text)).height(look.text.row - 4.0).padding([0, 6]).on_press(messages[to][0].clone());
+        let press = press.style(move |_, status| iced_button::Style { background: if status == iced_button::Status::Hovered { fill(c.hover) } else { None }, text_color: c.text, ..Default::default() });
+        a11y::named(focusable(look, press, true, radius::SMALL), Role::Button, name)
+    };
     let mut line = row![].spacing(4).padding(Padding { top: 6.0, right: 8.0, bottom: 0.0, left: 8.0 }).height(Length::Fill);
-    for (i, tab) in tabs.iter().enumerate() {
+    if shown.start > 0 {
+        line = line.push(arrow("‹", if language == crate::Language::Dutch { "Vorig tabblad" } else { "Previous tab" }, shown.start - 1));
+    }
+    for (i, tab) in tabs.iter().enumerate().take(shown.end).skip(shown.start) {
         let on = i == active;
+        let [select, close, menu] = messages[i].clone();
         let fg = if on { c.workspace_text } else { c.text_secondary };
         let mut inner = row![].spacing(6).align_y(Alignment::Center);
         if tab.dirty {
@@ -1222,7 +1263,7 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
         let tab_dirty = tab.dirty;
         let title = shorten(full_title, TAB_TITLE_MAX);
         let shortened = title.len() != full_title.len();
-        inner = inner.push(text(title).size(look.text.body).font(if on { fonts::STRONG } else { fonts::BODY }).color(fg));
+        inner = inner.push(text(title).size(look.text.body).font(if on { fonts::STRONG } else { fonts::BODY }).color(fg).wrapping(iced::widget::text::Wrapping::None));
         // The 16 px close button is its own button inside the tab.
         let hover_bg = if on { mix(c.workspace_text, 0.12, c.workspace) } else { c.pressed };
         if !tab.pinned {
@@ -1231,7 +1272,7 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
                 .width(16)
                 .height(16)
                 .padding(0)
-                .on_press(on_close(i))
+                .on_press(close)
                 .style(move |_, status| iced_button::Style { snap: false,
                     background: if status == iced_button::Status::Hovered && !look.high_contrast() { fill(hover_bg) } else { None },
                     text_color: fg,
@@ -1243,7 +1284,7 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
         ));
         }
         let workspace = c.workspace;
-        let tab = iced_button(inner).height(look.text.row - 4.0).padding([0, 10]).on_press(on_select(i)).style(move |_, status| iced_button::Style { snap: false,
+        let tab = iced_button(inner).height(look.text.row - 4.0).padding([0, 10]).on_press(select).style(move |_, status| iced_button::Style { snap: false,
             background: if on { fill(workspace) } else if status == iced_button::Status::Hovered && !look.high_contrast() { fill(c.hover) } else { None },
             text_color: fg,
             border: Border {
@@ -1256,9 +1297,12 @@ pub fn document_tabs_in<'a, M: Clone + 'a>(
         let tab = a11y::node(focusable(look, tab, true, radius::MEDIUM), Node::new(Role::Tab, full_title).selected(on).description(if tab_dirty { "Niet opgeslagen wijzigingen" } else { "" }));
         // A shortened title shows in full on hover and keyboard focus.
         let tab = if shortened { with_tooltip(look, tab, full_title, None) } else { tab };
-        line = line.push(mouse_area(tab).on_right_press(on_menu(i)));
+        line = line.push(mouse_area(tab).on_right_press(menu));
     }
-    container(group(line, Axis::Horizontal)).height(shell::DOCUMENT_TABS).width(Length::Fill).style(move |_| container::Style { background: fill(c.docbar), ..Default::default() }).into()
+    if shown.end < tabs.len() {
+        line = line.push(arrow("›", if language == crate::Language::Dutch { "Volgend tabblad" } else { "Next tab" }, shown.end));
+    }
+    group(line, Axis::Horizontal).into()
 }
 
 /// The status bar (22 px). It follows the theme with a line above it, unless the
@@ -1301,7 +1345,21 @@ pub fn empty_state<'a, M: 'a>(look: Look, icon: &'static str, title: &'a str, ex
 
 #[cfg(test)]
 mod tests {
-    use super::shorten;
+    use super::{shorten, tabs_in_sight};
+
+    #[test]
+    fn the_active_tab_is_in_sight_whatever_the_room() {
+        let widths = [100.0; 8];
+        assert_eq!(tabs_in_sight(&widths, 7, 800.0), 0..8);
+        assert_eq!(tabs_in_sight(&widths, 0, 400.0), 0..3);
+        assert_eq!(tabs_in_sight(&widths, 7, 400.0), 5..8);
+        for active in 0..8 {
+            for room in [0.0, 60.0, 250.0, 700.0] {
+                assert!(tabs_in_sight(&widths, active, room).contains(&active));
+            }
+        }
+        assert_eq!(tabs_in_sight(&[], 0, 10.0), 0..0);
+    }
 
     #[test]
     fn shorten_keeps_short_text_and_ends_long_text_with_an_ellipsis() {

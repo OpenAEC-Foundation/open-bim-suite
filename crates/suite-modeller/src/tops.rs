@@ -34,7 +34,7 @@ pub(crate) fn has_top(shape: &Shape) -> bool {
 }
 
 /// Where `shape` stands and how high its top is: (base, top), in its own coordinates.
-pub(crate) fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
+pub fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
     if !has_top(shape) {
         return None;
     }

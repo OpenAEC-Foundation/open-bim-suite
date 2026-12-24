@@ -60,16 +60,13 @@ impl Document {
         self.section(path).map(|s| &s.notes[..])
     }
 
-    /// What a floor plan or a section says by itself (see [`PlanView::tags`]).
+    /// What a view says and draws by itself (see [`PlanView::tags`] and [`OwnMarks`]).
     pub fn view_tags(&self, path: &str) -> &[Note] {
-        match self.plan(path) {
-            Some(p) => &p.tags,
-            None => self.section(path).map_or(&[], |s| &s.tags),
-        }
+        self.plan(path).map(|p| &p.tags[..]).or_else(|| self.section(path).map(|s| &s.own.tags[..])).unwrap_or(&[])
     }
 
     pub fn view_symbols(&self, path: &str) -> &[[[f64; 2]; 2]] {
-        self.plan(path).map_or(&[], |p| &p.symbols[..])
+        self.plan(path).map(|p| &p.symbols[..]).or_else(|| self.section(path).map(|s| &s.own.symbols[..])).unwrap_or(&[])
     }
 
     pub(super) fn notes_mut(&mut self, path: &str) -> Option<&mut Vec<Note>> {

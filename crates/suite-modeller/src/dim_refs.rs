@@ -289,6 +289,20 @@ pub impl App {
         self.hold_at(view, q).map_or((q, None), |(at, anchor)| (at, Some(anchor)))
     }
 
+    /// Every point of a dimension of `view` holds on to what lies there, or lets go of it and
+    /// stays where it is.
+    fn hold_dimension(&mut self, view: &str, index: usize, on: bool) {
+        let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return };
+        let points: Vec<_> = d.references().map(|(q, _)| if on { self.hold_reference(view, q) } else { (q, None) }).collect();
+        let Some(d) = self.document.dimension_mut(view, index) else { return };
+        for (i, (at, anchor)) in points.into_iter().enumerate() {
+            if let Some((q, held)) = d.reference_mut(i) {
+                (*q, *held) = (at, anchor);
+            }
+        }
+        d.order_references();
+    }
+
     /// Where an anchor's end lies now; `None` when its element (or grid line) is gone.
     fn anchored(&self, plane: Plane, anchor: &Anchor) -> Option<[f64; 2]> {
         let [a, b] = anchor.offset;

@@ -70,7 +70,7 @@ mod tests {
     fn a_system_is_made_once_and_again_when_anything_of_it_changes() {
         let library = bim_library::Library::starter();
         let of = library.system_type("system.hollow-core-200").unwrap();
-        let plain = SystemDef { start: DVec2::new(1234.5, 0.0), end: DVec2::new(1240.5, 0.0), base: 3.0, height: 7.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        let plain = SystemDef { start: DVec2::new(1234.5, 0.0), end: DVec2::new(1240.5, 0.0), base: 3.0, height: 7.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None, pitch: 0.0 };
         let mut s = plain.laid(of).unwrap();
         let made = Cell::new(0);
         let count = |s: &SystemDef| {

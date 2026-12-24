@@ -57,7 +57,7 @@ impl PairKind {
     /// What to click next: the first line, or the second.
     pub fn hint(self, l: Language, first: bool) -> &'static str {
         match (self, first) {
-            (PairKind::Trim, true) => l.text("Klik de lijn waartegen getrimd wordt · Esc: stoppen", "Click the line to trim against · Esc: stop"),
+            (PairKind::Trim, true) => l.text("Klik de lijn waartegen getrimd wordt, of een wand of balk aan de kant die blijft · Esc: stoppen", "Click the line to trim against, or a wall or beam on the side that stays · Esc: stop"),
             (PairKind::Trim, false) => l.text("Klik het deel van een lijn dat weg moet · Esc: opnieuw", "Click the part of a line that goes · Esc: start again"),
             (PairKind::Extend, true) => l.text("Klik de lijn waar naartoe verlengd wordt · Esc: stoppen", "Click the line to extend to · Esc: stop"),
             (PairKind::Extend, false) => l.text("Klik de lijn die verlengd wordt · Esc: opnieuw", "Click the line that is extended · Esc: start again"),
@@ -72,6 +72,8 @@ impl PairKind {
 pub struct PairEdit {
     pub kind: PairKind,
     pub first: Option<(usize, [f64; 2])>,
+    /// The wall or member clicked first in place of a line, and where.
+    pub element: Option<(bim_core::ElementId, [f64; 2])>,
     pub size: String,
 }
 
@@ -266,13 +268,13 @@ impl App {
         self.modeller.transform = None;
         self.modeller.offset = None;
         self.draw_tool = None;
-        self.modeller.pair_edit = Some(PairEdit { kind, first: None, size: if kind.sized() { OFFSET_DEFAULT.to_string() } else { String::new() } });
+        self.modeller.pair_edit = Some(PairEdit { kind, first: None, element: None, size: if kind.sized() { OFFSET_DEFAULT.to_string() } else { String::new() } });
     }
 
     /// Esc: the first line clicked goes, else the tool. False when none was on.
     pub fn escape_pair_edit(&mut self) -> bool {
         match self.modeller.pair_edit.as_mut() {
-            Some(e) if e.first.is_some() => e.first = None,
+            Some(e) if e.first.is_some() || e.element.is_some() => (e.first, e.element) = (None, None),
             Some(_) => self.modeller.pair_edit = None,
             None => return false,
         }
@@ -286,14 +288,24 @@ impl App {
         let (Some(p), Some(aside)) = (self.plane_point(x, y, width, height, z), self.plane_point(x + 8.0, y, width, height, z)) else { return };
         let Some(view) = self.shown_view().filter(|v| self.document.plan(v).is_some()).map(str::to_string) else { return };
         let (p, reach) = ([p.x, p.y], p.distance(aside));
-        // the line under the click: the nearest within eight pixels
+        let Some(k) = self.drawn_line_at(p, reach) else { return };
+        let Some(edit) = self.modeller.pair_edit.clone() else { return };
+        self.pair_line(edit, &view, k, p);
+    }
+
+    /// The drawn line of the plan shown nearest to `p`, within `reach` of it.
+    pub fn drawn_line_at(&self, p: [f64; 2], reach: f64) -> Option<usize> {
+        let view = self.shown_view().filter(|v| self.document.plan(v).is_some())?;
         let away = |l: &[[f64; 2]; 2]| {
             let (dx, dy) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
             let t = (((p[0] - l[0][0]) * dx + (p[1] - l[0][1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
             (p[0] - l[0][0] - dx * t).hypot(p[1] - l[0][1] - dy * t)
         };
-        let Some((k, _)) = self.document.view_lines(&view).iter().map(away).enumerate().filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)) else { return };
-        let Some(edit) = self.modeller.pair_edit.clone() else { return };
+        self.document.view_lines(view).iter().map(away).enumerate().filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    }
+
+    /// Line `k` of `view`, clicked at `p`, is the first of a tool of two clicks, or its second.
+    fn pair_line(&mut self, edit: PairEdit, view: &str, k: usize, p: [f64; 2]) {
         let Some((first, at)) = edit.first.filter(|(first, _)| *first != k) else {
             if let Some(e) = self.modeller.pair_edit.as_mut() {
                 e.first = Some((k, p));
@@ -302,19 +314,19 @@ impl App {
             return;
         };
         let size = edit.size.trim().replace(',', ".").parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm >= 0.0).map_or(0.0, |mm| mm / 1000.0);
-        let lines = self.document.view_lines(&view);
+        let lines = self.document.view_lines(view);
         let Some((changed, between)) = pair_edit(edit.kind, lines[first], at, lines[k], p, size) else { return };
         // a line of a shape changed is a line of its own from here on
         for (index, line) in [first, k].into_iter().zip(changed) {
             if let Some(line) = line {
-                self.document.explode_view_shape(&view, index);
-                self.document.set_view_line(&view, index, line);
+                self.document.explode_view_shape(view, index);
+                self.document.set_view_line(view, index, line);
             }
         }
         if between.len() > 1 {
-            self.document.add_view_shape(&view, crate::document::ShapeKind::Arc, &between);
+            self.document.add_view_shape(view, crate::document::ShapeKind::Arc, &between);
         } else {
-            self.document.add_view_lines(&view, &between);
+            self.document.add_view_lines(view, &between);
         }
         self.mark_pick = None;
         if let Some(e) = self.modeller.pair_edit.as_mut() {
@@ -325,6 +337,14 @@ impl App {
     /// What a tool of two clicks waits for, in the banner.
     pub fn pair_hint(&self, l: Language) -> Option<String> {
         let e = self.modeller.pair_edit.as_ref()?;
+        if e.element.is_some() {
+            let next = if e.kind == PairKind::Trim {
+                l.text("Klik de tweede wand of balk, aan de kant die blijft · Esc: opnieuw", "Click the second wall or beam, on the side that stays · Esc: start again")
+            } else {
+                l.text("Klik de wand of balk die verlengd wordt · Esc: opnieuw", "Click the wall or beam that is extended · Esc: start again")
+            };
+            return Some(format!("{}: {next}", e.kind.label(l)));
+        }
         Some(format!("{}: {}", e.kind.label(l), e.kind.hint(l, e.first.is_none())))
     }
 

@@ -63,6 +63,7 @@ pub fn cad_document(d: &Drawing2d) -> Document {
         style.dimtsz = 0.0;
         match dim.style.tick {
             crate::document::Tick::Slash => style.dimtsz = dim.style.tick_size * unit,
+            crate::document::Tick::Ring => style.dimblk_name = "_DOTBLANK".into(),
             crate::document::Tick::Dot => style.dimblk_name = "_DOT".into(),
             crate::document::Tick::None => style.dimblk_name = "_NONE".into(),
             crate::document::Tick::Arrow => {}
@@ -70,6 +71,8 @@ pub fn cad_document(d: &Drawing2d) -> Document {
         style.dimexo = dim.style.gap * unit;
         style.dimexe = dim.style.extension * unit;
         style.dimgap = 0.001 * unit;
+        style.dimse1 = !dim.style.witness_lines;
+        style.dimse2 = !dim.style.witness_lines;
         style.dimdec = dim.style.decimals as i16;
         // (the drawing is in millimetres)
         style.dimlfac = dim.style.unit.per_metre() / 1000.0;
@@ -175,8 +178,8 @@ mod tests {
                 Line2d::new(Pen::Cut, [8.0, 0.0], [8.0, 5.0]),
                 Line2d::new(Pen::Beyond, [1.0, 1.0], [7.0, 1.0]),
             ],
-            texts: vec![Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [1.0, 2.0], height: 0.25, text: "Kamer ë".into(), align: Align::Left, angle: 0.0 }],
-            dimensions: vec![Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() }],
+            texts: vec![Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [1.0, 2.0], height: 0.25, text: "Kamer ë".into(), align: Align::Left, angle: 0.0 }],
+            dimensions: vec![Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() }],
         }
     }
 
@@ -227,7 +230,7 @@ mod tests {
             paper: Some([0.42, 0.297]),
             lines: Vec::new(),
             texts: Vec::new(),
-            dimensions: vec![Dim2d { first_witness: true, units_per_paper_metre: 1., witnesses: [[0.1, 0.1], [0.18, 0.1]], from: [0.1, 0.1], to: [0.18, 0.1], value: 8.0, offset: 0.006, text_height: 0.0025, style: crate::document::DimensionStyle::standard() }],
+            dimensions: vec![Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: 1., witnesses: [[0.1, 0.1], [0.18, 0.1]], from: [0.1, 0.1], to: [0.18, 0.1], value: 8.0, offset: 0.006, text_height: 0.0025, style: crate::document::DimensionStyle::standard() }],
         };
         for (bytes, format) in [(dwg(&d).unwrap(), &opencaddocument::Dwg as &dyn Format), (dxf(&d).unwrap(), &opencaddocument::Dxf)] {
             let (read, _) = format.read(&bytes).unwrap();
@@ -242,7 +245,7 @@ mod tests {
     #[test]
     fn texts_and_dimension_texts_stand_where_they_are_drawn() {
         let mut d = drawing();
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [8.0, 6.0], height: 0.25, text: "Noord".into(), align: Align::Right, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [8.0, 6.0], height: 0.25, text: "Noord".into(), align: Align::Right, angle: 0.0 });
         let doc = cad_document(&d);
         let right = doc.entities().find_map(|e| match e {
             EntityType::Text(t) if t.value == "Noord" => Some(t.clone()),

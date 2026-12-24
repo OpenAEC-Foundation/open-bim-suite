@@ -111,6 +111,7 @@ pub(super) fn choose(
             Message::SavePicked(save(&["ifcx", "ifc"])?)
         }
         Message::RenderDialog => Message::RenderPicked(save(&["png"])?),
+        Message::Crew(crate::app::common::crew::CrewMessage::FilmDialog) => Message::Crew(crate::app::common::crew::CrewMessage::FilmPicked(save(&["mp4"])?)),
         Message::BuildFilmDialog => Message::BuildFilmPicked(save(&["mp4", "usda"])?),
         Message::OpenDialog | Message::AddDialog => {
             open()?;

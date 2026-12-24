@@ -151,7 +151,7 @@ fn a_hollow_core_floor_gets_its_laying_plan_and_its_table_on_a_sheet() {
     app.modeller.in_modeller = true;
     let level = app.work_plane().2;
     let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
-    let floor = |x: f64, wide: f64, long: f64| SystemDef { grid: None, start: DVec2::new(x, 0.0), end: DVec2::new(x + wide, 0.0), base: 0.0, height: long, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
+    let floor = |x: f64, wide: f64, long: f64| SystemDef { grid: None, start: DVec2::new(x, 0.0), end: DVec2::new(x + wide, 0.0), base: 0.0, height: long, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 }.laid(&t).unwrap();
     app.add_element("Floor", level.clone(), Shape::System(floor(5.0, 2.4, 4.0))).unwrap();
     let id = app.add_element("Floor", level, Shape::System(floor(0.0, 4.2, 6.0))).unwrap();
     app.select_modelled(id);
@@ -195,7 +195,7 @@ fn a_laying_plan_too_wide_for_its_table_beside_it_gets_the_table_on_the_next_she
     app.modeller.in_modeller = true;
     let level = app.work_plane().2;
     let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
-    let floor = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(162.0, 0.0), base: 0.0, height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
+    let floor = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(162.0, 0.0), base: 0.0, height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 }.laid(&t).unwrap();
     let id = app.add_element("Floor", level, Shape::System(floor)).unwrap();
     app.select_modelled(id);
     app.keep_model_history();

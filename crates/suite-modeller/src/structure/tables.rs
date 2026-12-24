@@ -1,10 +1,12 @@
 //! The tables on the sheet of an assembly, made again from the model with every change of it: the
-//! bending schedule of the bars in its elements and the list of what is cast in them; and that of
-//! the precast planks of a level on its laying plan. Each is a view of its own that shows nothing
-//! of the model (`schedule` in its presentation says which table, of which group, element or
-//! level), so it stands on a sheet and moves there as any view.
+//! bending schedule of the bars in its elements and the list of what is cast in them; what an
+//! element is, on its own drawing; and that of the precast planks of a level on its laying plan.
+//! Each is a view of its own that shows nothing of the model (`schedule` in its presentation says
+//! which table, of which group, element or level), so it stands on a sheet and moves there as any
+//! view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
+use bim_core::reinforcement::detailing::Detailing;
 use bim_core::{Element, ElementId, Model, Shape};
 use bim_library::bolt::{Bolt, Kind};
 use openaec_ui::Language;
@@ -19,18 +21,22 @@ const PAD: f64 = 1.5;
 const TITLE: f64 = 0.0035;
 
 /// The rows of the bending schedule: per row its element, its cells and its weight (kg). They are
-/// marked 1, 2, 3 … through the project.
-pub fn bar_rows(model: &Model, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
-    bar_rows_of(model.iter().filter_map(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))), words)
+/// marked 1, 2, 3 … through the project, and are the bars as the shop makes them: cut to the
+/// length of their centre line round their bends, and one longer than the stock as the pieces that
+/// lap (3a, 3b, …), by `rules` in the concrete of the element itself when it names one.
+pub fn bar_rows(model: &Model, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+    bar_rows_of(model.iter().filter_map(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))), rules, words)
 }
 
 /// As `bar_rows`, of elements whose bars are counted already.
-pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
+pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Iterator<Item = (&'a Element, R)>, rules: &Detailing, words: &[&'static str; 22]) -> Vec<(ElementId, [String; 10], f64)> {
     use bim_core::reinforcement::{BarKind, BarShape};
     let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-    let mut rows = Vec::new();
+    let (mut rows, mut mark) = (Vec::new(), 0);
     for (e, bars) in of {
+        let rules = rules.in_concrete(e.grade.as_deref());
         for bar in bars.as_ref() {
+            mark += 1;
             // (an extra by what it is for: additional bars, a starter net)
             let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
             let kind = match bar.kind {
@@ -45,6 +51,9 @@ pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Ite
                 BarKind::Side => crate::app::widgets::standalone_language().text("Flankstaaf", "Side bar"),
                 BarKind::Standing => words[21],
             };
+            // (of an area: with its name)
+            let kind = sort.unwrap_or(kind);
+            let kind = bar.area.and_then(|k| e.bar_areas.get(k)).map_or(kind.to_string(), |a| format!("{kind} {}", a.name));
             let (form, legs) = match bar.shape {
                 BarShape::Straight => (words[16], None),
                 BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
@@ -52,19 +61,24 @@ pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Ite
                 BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
                 BarShape::Starter(a, b) => (words[19], Some((a, b))),
             };
-            let cells = [
-                e.name.clone(),
-                (rows.len() + 1).to_string(),
-                sort.unwrap_or(kind).to_string(),
-                mm(bar.diameter),
-                bar.count.to_string(),
-                form.to_string(),
-                legs.map_or(String::new(), |(a, _)| mm(a)),
-                legs.map_or(String::new(), |(_, b)| mm(b)),
-                mm(bar.length),
-                format!("{:.1}", bar.weight()),
-            ];
-            rows.push((e.id, cells, bar.weight()));
+            let pieces = bar.pieces(&rules);
+            for (k, (piece, count)) in pieces.iter().enumerate() {
+                let marked = if pieces.len() > 1 { format!("{mark}{}", (b'a' + (k as u8).min(25)) as char) } else { mark.to_string() };
+                let weight = piece.weight() * f64::from(*count);
+                let cells = [
+                    e.name.clone(),
+                    marked,
+                    kind.clone(),
+                    mm(bar.diameter),
+                    count.to_string(),
+                    form.to_string(),
+                    legs.map_or(String::new(), |(a, _)| mm(a)),
+                    legs.map_or(String::new(), |(_, b)| mm(b)),
+                    mm(piece.length()),
+                    format!("{weight:.1}"),
+                ];
+                rows.push((e.id, cells, weight));
+            }
         }
     }
     rows
@@ -204,7 +218,7 @@ fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -
     for e in model.iter() {
         let Some(k) = kind(e) else { continue };
         grades[k].extend(e.grade.clone());
-        covers[k].extend(e.reinforcement.as_ref().map(|r| r.cover).or(e.nets.as_ref().map(|n| n.cover)).map(|c| (c * 1000.0).round() as i64));
+        covers[k].extend(e.bar_covers().into_iter().map(|c| (c * 1000.0).round() as i64));
     }
     for (k, name) in kinds.into_iter().enumerate() {
         if grades[k].is_empty() {
@@ -221,18 +235,27 @@ fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -
 }
 
 /// The table view `plan` is, when it is one: its texts and its lines; `planks` gives the title and
-/// the rows of the precast planks of a level. A table higher than its view says it may be
-/// (`table_high`, millimetres on paper) goes on beside itself, under the same heads. Its crop is
-/// made as large as the table, from the upper left corner at the origin.
-pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str; 22], planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+/// the rows of the precast planks of a level, `said` what an element is, row by row. A table higher
+/// than its view says it may be (`table_high`, millimetres on paper) goes on beside itself, under
+/// the same heads. Its crop is made as large as the table, from the upper left corner at the origin.
+#[allow(clippy::too_many_arguments)]
+pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>, planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
     let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
+    // a part of the drawing of a framed element, no table
+    if what == "element" && of["part"].is_string() {
+        return None;
+    }
+    // of one element, of those of a group, or of a level
     let element = of["element"].as_u64().map(ElementId);
     if group.is_none() && level.is_none() && element.is_none() {
         return None;
     }
     let l = crate::app::widgets::standalone_language();
-    let members = group.and_then(|g| model.group(g)).map(|g| g.members.clone()).unwrap_or_default();
+    let members = match element {
+        Some(id) => vec![id],
+        None => group.and_then(|g| model.group(g)).map(|g| g.members.clone()).unwrap_or_default(),
+    };
     let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if let ("planks", Some(level)) = (what.as_str(), &level) {
         let (title, rows) = planks(level);
         (title, rows, &[2, 3, 4, 5, 6])
@@ -241,10 +264,10 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
         (l.text("Algemene opmerkingen", "General notes"), general_rows(model, zero, &own, l), &[])
     } else if what == "bars" {
         // by its mark first: that is what the labels in the plan say
-        let own: Vec<_> = match element {
-            // the sheet of one piece: its own bars, counted from 1
-            Some(id) => bar_rows_of(model.get(id).and_then(|e| Some((e, crate::element_props::bars_of(model, e)?.ok()?))).into_iter(), words),
-            None => bar_rows(model, words).into_iter().filter(|(id, ..)| members.contains(id)).collect(),
+        let own: Vec<_> = match element.and_then(|id| model.get(id)).filter(|e| e.mark.is_some()) {
+            // the sheet of a piece with a mark: its own bars, counted from 1
+            Some(e) => bar_rows_of(crate::element_props::bars_of(model, e).and_then(|b| b.ok()).map(|b| (e, b)).into_iter(), rules, words),
+            None => bar_rows(model, rules, words).into_iter().filter(|(id, ..)| members.contains(id)).collect(),
         };
         let total: f64 = own.iter().map(|r| r.2).sum();
         let mut rows = vec![vec![words[2], words[1], words[3], words[4], words[5], words[6], words[7], words[8], words[9], words[10]].into_iter().map(str::to_string).collect::<Vec<_>>()];
@@ -255,13 +278,26 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
         let mut last = vec![String::new(); 10];
         (last[1], last[9]) = (l.text("totaal", "total").to_string(), format!("{total:.1}"));
         rows.push(last);
-        (words[0], rows, &[3, 4, 6, 7, 8, 9])
+        if element.is_some() {
+            // the bars of one element: which one it is, is not said in every row
+            for row in &mut rows {
+                let was = row.remove(1);
+                if row[0].is_empty() {
+                    row[1] = was;
+                }
+            }
+            (words[0], rows, &[2, 3, 5, 6, 7, 8])
+        } else {
+            (words[0], rows, &[3, 4, 6, 7, 8, 9])
+        }
+    } else if what == "element" {
+        (l.text("Elementgegevens", "Element data"), element.map(said).unwrap_or_default().into_iter().map(|r| r.to_vec()).collect(), &[])
     } else {
         let mut rows = vec![[l.text("Soort", "Kind"), l.text("Aanduiding", "Designation"), l.text("Lengte (mm)", "Length (mm)"), l.text("Aantal", "Number"), l.text("In", "In")].map(str::to_string).to_vec()];
         rows.extend(cast_in_rows(model, &members, l));
         (l.text("Instortvoorzieningen", "Cast-in items"), rows, &[2, 3])
     };
-    if rows.len() == 1 {
+    if rows.is_empty() || rows.len() == 1 && what != "element" {
         rows.push(vec![l.text("geen", "none").to_string()]);
     }
     let face = crate::typeface::Face::default();
@@ -280,7 +316,10 @@ pub fn assembly_table(model: &Model, plan: &mut PlanView, words: &[&'static str;
     // the heads and at least one row under them
     let high = plan.presentation["table_high"].as_str().and_then(|t| t.trim().replace(',', ".").parse::<f64>().ok()).filter(|h| *h > 0.0);
     let most = high.map_or(usize::MAX, |high| (((high - top) / ROW).floor() as usize).max(2) - 1);
-    let parts: Vec<&[Vec<String>]> = rows[1..].chunks(most.min(rows.len())).collect();
+    let mut parts: Vec<&[Vec<String>]> = rows[1..].chunks(most.min(rows.len())).collect();
+    if parts.is_empty() {
+        parts.push(&[]);
+    }
     let (mut left, mut bottom) = (0.0, top);
     for part in &parts {
         for (r, row) in std::iter::once(&rows[0]).chain(part.iter()).enumerate() {

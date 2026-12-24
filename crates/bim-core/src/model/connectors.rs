@@ -618,7 +618,7 @@ mod tests {
 
     fn floor_of(kind: &str, length: f64, span: f64) -> SystemDef {
         let library = bim_library::Library::starter();
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height: span, spacing: DVec2::ONE, member: DVec2::splat(0.05), panel: 0.1, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height: span, spacing: DVec2::ONE, member: DVec2::splat(0.05), panel: 0.1, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None, pitch: 0.0 };
         s.laid(library.system_type(kind).unwrap()).unwrap()
     }
 

@@ -160,7 +160,7 @@ in the right pane, with a drawing of what it makes above its fields.
   its IFC attributes; a changed profile is a profile of the steel table only when it is named
   as one and is that one. IFCX has no schema for profiles yet, so the attribute is the suite's.
 - **Systems** (curtain walls, frames, timber and steel frames, metal stud partitions, mass timber,
-  masonry, precast walls, sandwich panels, cladding, floors, ceilings), `src/app/systems.rs`: the Project page lists them a group at a time, under
+  masonry, precast walls, sandwich panels, cladding, floors, ceilings, roofs), `src/app/systems.rs`: the Project page lists them a group at a time, under
   the build-ups, each with how deep it is. The editor has the face as the kernel generates it,
   a section, and the type's parts from the exterior (or the top) in: the face and the layers
   across it. One part is open at a time and shows its fields: panels (material, thickness), grid

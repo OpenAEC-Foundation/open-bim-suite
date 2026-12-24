@@ -55,6 +55,8 @@ pub mod objects;
 pub use objects::ObjectsExt;
 pub mod online;
 pub use online::OnlineExt;
+pub mod free_shape;
+
 pub mod profiles;
 pub use profiles::ProfilesExt;
 pub mod services;

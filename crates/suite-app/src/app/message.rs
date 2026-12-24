@@ -205,6 +205,13 @@ pub enum Message {
     PlaceOnSheet(Arc<str>, Arc<str>),
     /// Move a placed view: sheet, its index on the sheet, its new middle (paper metres).
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
+    /// The same while it is dragged: one for every move of the pointer, one step together.
+    DragOnSheet(Arc<str>, usize, [f64; 2]),
+    /// Move the title of a placed view: sheet, the view's index on it, how far from its place
+    /// under the view (paper metres).
+    MoveTitle(Arc<str>, usize, [f64; 2]),
+    /// Give the title of a placed view a type, by name.
+    SetTitleType(Arc<str>, usize, String),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
     /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
@@ -256,6 +263,12 @@ pub enum Message {
     /// An end of a level's line on a section was dragged: the view, the level, whether it is the
     /// right end, and where it is along the section.
     LevelEnd(Arc<str>, Arc<str>, bool, f64),
+    /// The low end (0) or the high one (1) of the grid lines picked was dragged on a view that says
+    /// itself how far they run: the view, the end, and how far along them (metres).
+    GridRun(Arc<str>, usize, f64),
+    /// Where the grid lines picked have their bubble on the view shown: at the low end, at the high
+    /// one.
+    GridRunHeads([bool; 2]),
     /// A level reaches as far as the building again.
     LevelAreaReset(Arc<str>),
     /// Let go of the copy of a level under way.
@@ -277,8 +290,35 @@ pub enum Message {
     AddLines(Arc<str>, Vec<[[f64; 2]; 2]>),
     /// What a drawing tool drew on a view: its lines, one shape together.
     AddShape(Arc<str>, marks::DrawKind, Vec<[[f64; 2]; 2]>),
+    /// A sign's tool was clicked on a view, at these points of its drawing.
+    AddSign(Arc<str>, crate::signs::place::SignKind, Vec<[f64; 2]>),
+    /// One leader more for the text picked.
+    AddLeader,
+    /// A view of what the picked detail frame of the view shown stands round, larger.
+    MakeDetail,
+    /// A view that shows nothing of the model, to draw on, called this; with the table of lap
+    /// lengths of reinforcement on it.
+    NewEmptyView(&'static str, bool),
+    /// Typed or switched for how a view looks (its path).
+    ViewLook(Arc<str>, crate::drawing::view_look::Field, String),
+    /// Typed for a size of the type of the picked dimension (millimetres on paper).
+    DimensionSize(crate::app::drawings::view_looks::DimensionSize, String),
+    /// Typed for how far a figure of a dimension of a view (the dimension, the figure) stands
+    /// from the middle of what it measures, along the line, in millimetres on paper.
+    FigureShift(Arc<str>, usize, usize, String),
+    /// Typed for where a view (its place among the sheet's) stands on a sheet, in millimetres
+    /// from the lower left corner: across, or up.
+    PlacedTyped(Arc<str>, usize, bool, String),
     /// Pick a dimension or text on the view shown in its tab (`None`: nothing).
     PickMark(Option<marks::MarkPick>),
+    /// Picks in the model at this point of the viewport, under the marks of the drawing there.
+    PickUnder { x: f32, y: f32, width: f32, height: f32 },
+    /// What is picked on a view, or one point of it, was dragged this far (metres of the drawing).
+    DragMark(Arc<str>, marks::MarkPick, Option<usize>, [f64; 2]),
+    /// A drag that changed something at every move ended: the next one is a step of its own.
+    DragDone,
+    /// Typed for the sign or the filled region picked.
+    TypeMark(crate::signs::edit::Field, String),
     /// Remove what is picked on the view shown in its tab.
     RemoveMark,
     /// The shape picked on the floor plan shown becomes loose lines.
@@ -291,6 +331,12 @@ pub enum Message {
     PairSize(String),
     /// Put the picked dimension on the other side of what it measures.
     FlipDimension,
+    /// The line of a dimension of a view moves by this; what it measures stays.
+    ShiftDimensionLine(Arc<str>, usize, [f64; 2]),
+    /// A point a dimension of a view measures (its place among them) goes there.
+    MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
+    /// A dimension of a view holds on to the model where its points lie, or lets go of it.
+    HoldDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
@@ -345,6 +391,8 @@ pub enum Message {
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
     ToggleLevels3d,
+    /// The drawings show with thin lines, or with the widths they have on paper.
+    ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.
     ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
     /// A parallel view cuts the model at the eye, or not.
@@ -375,6 +423,10 @@ pub enum Message {
     /// Give a sheet another paper (width, height in metres).
     SetPaper(Arc<str>, [f64; 2]),
     SheetField(Arc<str>, bim_library::house::Field, String),
+    /// Type into a field of a sheet's title block, on the sheet itself: all it says is selected.
+    TypeTitle(Arc<str>, bim_library::house::Field),
+    /// Done typing there: what was typed stays, or (false) the field says again what it did.
+    TitleTyped(bool),
     ProjectAddress(String),
     SheetRevision(Arc<str>, usize, bool, String),
     /// The cut height being typed, and its use.
@@ -415,6 +467,10 @@ pub enum Message {
     CloseSchedule(usize),
     /// Writes the schedules to an Excel workbook, asked where.
     ExportSchedules,
+    /// Writes the bending schedule as a file for the bending machine, asked where.
+    ExportBars,
+    /// Details the reinforcement of the project with these rules (concrete, stock length, laps).
+    BarRules(bim_core::reinforcement::detailing::Detailing),
     /// Select the elements of a schedule row: schedule, row.
     ScheduleRow(usize, usize),
     ScheduleScroll(scrollable::Viewport),
@@ -678,6 +734,8 @@ pub enum Message {
     ElementDrawing(Language),
     /// Make the laying plan of the level of the floor selected, on a sheet of its own, and show it.
     LayingSheet(Language),
+    /// Makes the element's drawing on this sheet again from the model.
+    RemakeDrawing(Arc<str>, Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
     Void(crate::app::kinds::modeller::voids::VoidMessage),
     /// Flip each selected member about its own axis: its left side becomes its right.
@@ -708,6 +766,10 @@ pub enum Message {
     SetDivision(bim_core::Division),
     /// The element drawings of the selected system: ask for a folder, then write them there.
     ElementDrawings(openaec_ui::Language),
+    /// The same drawings on sheets of the project.
+    ElementSheets(openaec_ui::Language),
+    /// The whole drawing set of the project's framed building on sheets.
+    FramedSet(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
     Top(crate::app::kinds::modeller::tops::TopMessage),
@@ -721,6 +783,19 @@ pub enum Message {
     GridTool,
     /// Switches a reinforcement tool on or off.
     RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
+    /// Of area reinforcement.
+    Area(crate::app::kinds::modeller::rebar::AreaMessage, openaec_ui::Language),
+    /// The cover the Cover tool gives a face, typed in millimetres.
+    CoverDepth(String),
+    /// The exposure class the Cover tool gives a face; the same again: none.
+    CoverClass(String),
+    /// The faces of the selected slab or wall get the cover their exposure class asks.
+    CoverByClass,
+    /// This side of the selected slab or wall has the cover of its sides again.
+    CoverSideClear(usize),
+    /// The nets of the selected slab or wall get a cover of their own, or lie inside that of
+    /// their element again.
+    CoverOwn(bool),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
@@ -744,6 +819,12 @@ pub enum Message {
     SwapJoin,
     /// Give the selected join of planar elements (walls, slabs) another edge finish.
     JoinFinish(bim_core::EdgeFinish),
+    /// Give the selected join of walls a gap of this width, or none.
+    JoinGap(Option<f64>),
+    /// Whether the end that stops at a gap is square to its own wall.
+    JoinSquareEnd(bool),
+    /// Whether the gap of the selected join is filled.
+    JoinFilled(bool),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
     JoinPlanes(&'static str),
     /// Join the three or more walls selected where they meet: the first picked runs through, the
@@ -767,6 +848,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// The agents seen at work.
+    Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,
 }
 

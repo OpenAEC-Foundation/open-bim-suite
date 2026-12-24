@@ -89,6 +89,22 @@ fn an_opening_is_placed_with_its_draft_and_changed_by_its_properties() {
 }
 
 #[test]
+fn an_opening_is_put_at_a_typed_place_along_its_wall_or_in_its_floor() {
+    let mut app = walled();
+    app.select_modelled_all(&[WALL]);
+    let _ = app.update(Message::Void(VoidMessage::In(false)));
+    let [id] = voids(&app)[..] else { panic!() };
+    let before = volume(&app);
+    assert_eq!(app.void_field_text(app.modeller.model.get(id).unwrap(), ElementField::VoidAlong).as_deref(), Some("3.000"));
+    typed(&mut app, ElementField::VoidAlong, "1.25");
+    let p = point(&app, id);
+    assert!((p.at.x - 1.25).abs() < 1e-9 && p.at.y.abs() < 1e-9);
+    assert!((volume(&app) - before).abs() < 1e-9, "it still goes through its wall");
+    let _ = app.update(Message::Undo);
+    assert!((point(&app, id).at.x - 3.0).abs() < 1e-9, "one step");
+}
+
+#[test]
 fn an_opening_made_for_a_window_follows_it_and_is_one_step() {
     let (mut app, window) = with_window();
     let before = volume(&app);
@@ -162,4 +178,102 @@ fn an_opening_is_kept_in_the_file_and_is_an_opening_in_ifc() {
         assert_eq!(back.modeller.model.get(id), app.modeller.model.get(id));
     }
     assert_eq!(voids(&back).len(), 2);
+}
+
+/// The wall with a floor of 6 by 4 m under it.
+fn with_floor() -> (App, ElementId) {
+    let mut app = walled();
+    let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+    let level = app.modeller.model.get(WALL).unwrap().level.clone();
+    let slab = Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+    let grid = app.modeller.model.grid;
+    let id = app.modeller.model.add(bim_core::Element::in_project(&grid, "Floor", level, slab)).unwrap();
+    app.show_modelled();
+    let _ = app.update(Message::Escape);
+    (app, id)
+}
+
+#[test]
+fn an_opening_is_chosen_for_the_wall_or_the_floor_selected_and_is_one_step() {
+    let (mut app, floor) = with_floor();
+    let solid = |app: &App, id: ElementId| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    for (host, round) in [(floor, false), (floor, true), (WALL, false), (WALL, true)] {
+        let whole = solid(&app, host);
+        let count = voids(&app).len();
+        app.sel.clear();
+        app.select_modelled_all(&[host]);
+        assert!(app.element_properties(app.theme.palette(), openaec_ui::Language::English).is_some());
+        let _ = app.update(Message::Void(VoidMessage::In(round)));
+        assert_eq!(app.modeller.refusal, None);
+        let [id] = app.selected_modelled()[..] else { panic!("the opening is selected") };
+        let form = app.modeller.model.get(id).unwrap().void_form().unwrap();
+        assert_eq!((form.lying, form.round), (host == floor, round));
+        let p = point(&app, id);
+        let area = if round { std::f64::consts::PI * p.size.x * p.size.x / 4.0 } else { p.size.x * if form.lying { p.size.y } else { p.size.z } };
+        let gone = whole - solid(&app, host);
+        assert!((gone - area * form.through(p.size)).abs() < 0.003 * gone, "{host:?} {round}: {gone}");
+        // what is shown is what is modelled: the floor on screen has the hole too
+        let _ = app.update(Message::Undo);
+        assert_eq!(voids(&app).len(), count);
+        assert!((solid(&app, host) - whole).abs() < 1e-9, "one step back");
+        let _ = app.update(Message::Redo);
+        assert_eq!(voids(&app).len(), count + 1);
+    }
+    // the second in a host stands beside the first
+    let made = voids(&app);
+    let (a, b) = (point(&app, made[0]), point(&app, made[1]));
+    assert!(a.at.truncate().distance(b.at.truncate()) >= (a.size.x + b.size.x) / 2.0);
+}
+
+#[test]
+fn an_opening_in_a_floor_is_changed_kept_in_the_file_and_an_opening_in_ifc() {
+    let (mut app, floor) = with_floor();
+    let told = crate::remote::openings::openings(&mut app, &json!({ "action": "place", "floor": floor.0, "x": 2.0, "y": 1.5, "width": 700, "height": 400, "draft": 10, "wide": "underside" })).unwrap();
+    assert_eq!((told["openings"][0]["in"].as_str(), told["openings"][0]["wide"].as_str(), told["openings"][0]["walls"][0].as_u64(), told["openings"][0]["length"].as_f64()), (Some("floor"), Some("underside"), Some(floor.0), Some(200.0)), "{told}");
+    let id = voids(&app)[0];
+    app.sel.clear();
+    app.select_modelled_all(&[id]);
+    typed(&mut app, ElementField::Depth, "0.9");
+    assert!((point(&app, id).size.y - 0.9).abs() < 1e-9);
+    let _ = app.update(Message::Void(VoidMessage::Round(true)));
+    typed(&mut app, ElementField::Width, "0.3");
+    let p = point(&app, id);
+    assert!((p.size - DVec3::new(0.3, 0.3, 0.2)).length() < 1e-9, "{:?}", p.size);
+    let scene = app.model.clone().unwrap();
+    let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document_now(), "floor.ifc").unwrap()).unwrap();
+    assert_eq!((ifc.matches("IFCOPENINGELEMENT(").count(), ifc.matches("IFCRELVOIDSELEMENT(").count()), (1, 1));
+    assert!(ifc.contains("'Diameter'") && ifc.contains("underside") && !ifc.contains("IFCBUILDINGELEMENTPROXY("));
+    let bytes = crate::export::to_bytes(&scene, &app.document_now(), "floor.ifcx").unwrap();
+    let source = crate::loaders::Source::Bytes { name: "floor.ifcx".into(), data: std::sync::Arc::new(bytes) };
+    let mut back = App::default();
+    back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap()));
+    assert_eq!(back.modeller.model.get(id), app.modeller.model.get(id));
+}
+
+#[test]
+fn the_opening_tool_clicks_through_a_floor() {
+    let (mut app, floor) = with_floor();
+    app.set_model_tool(Some((ModelTool::Void, "Opening")));
+    let _ = app.update(Message::Place(PlaceMessage::Round(true)));
+    click(&mut app, 3.0, 2.0);
+    assert_eq!(app.modeller.refusal, None);
+    let [id] = voids(&app)[..] else { panic!("{:?}", voids(&app)) };
+    let form = app.modeller.model.get(id).unwrap().void_form().unwrap();
+    assert!(form.lying && form.round);
+    assert!((point(&app, id).at.truncate() - glam::DVec2::new(3.0, 2.0)).length() < 0.06);
+    assert_eq!(app.modeller.model.standing_in(floor), [id]);
+}
+
+#[test]
+fn a_framed_wall_in_front_of_a_floor_takes_the_opening_clicked_on_it() {
+    let (mut app, floor) = with_floor();
+    let s = bim_core::SystemDef { start: glam::DVec2::new(0.0, 2.0), end: glam::DVec2::new(6.0, 2.0), base: 0.0, height: 2.7, pitch: 0.0, spacing: glam::DVec2::splat(1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let frame = app.add_element("Frame", None, Shape::System(s)).unwrap();
+    app.select_modelled(frame);
+    assert_eq!(app.assign_system_type("system.timber-frame-140"), 1);
+    app.set_model_tool(Some((ModelTool::Void, "Opening")));
+    click(&mut app, 3.0, 2.0);
+    assert!(app.modeller.model.floor_voids(app.modeller.model.get(floor).unwrap()).is_empty(), "the floor stays whole");
+    click(&mut app, 3.0, 3.0);
+    assert_eq!(app.modeller.model.floor_voids(app.modeller.model.get(floor).unwrap()).len(), 1);
 }

@@ -51,7 +51,7 @@ pub struct Space {
 pub use crate::app::kinds::modeller::spaces::Room;
 
 /// Whether `p` lies inside `ring`.
-pub(crate) fn inside(ring: &[DVec2], p: DVec2) -> bool {
+pub fn inside(ring: &[DVec2], p: DVec2) -> bool {
     let n = ring.len();
     let mut within = false;
     for k in 0..n {
@@ -171,7 +171,7 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
                 let p = if end == 0 { ends[i].0 } else { ends[i].1 };
                 let t = (p - c).dot(r) / (length * length);
                 let foot = c + r * t;
-                if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].half + REACH {
+                if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
                     if end == 0 {
                         ends[i].0 = foot;
                     } else {
@@ -332,9 +332,14 @@ pub impl App {
         // the walls of each level (those on none together), with the height they stand at
         let mut by_level: Vec<(Option<String>, f64, Vec<Bound>)> = Vec::new();
         for e in self.modeller.model.iter() {
+            let mut reach = 0.0_f64;
             let (a, b, base, half) = match e.shape_in_project(&grid) {
                 Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => (start, end, base, p.total_thickness() / 2.0),
-                Shape::System(s) if !s.lies() => (s.start, s.end, s.base, s.member.max_element() / 2.0),
+                Shape::System(s) if !s.lies() => {
+                    let layers = s.system_type.iter().flat_map(|t| &t.layers);
+                    reach = layers.map(|l| l.offset.abs() + l.depth() / 2.0).fold(0.0, f64::max);
+                    (s.start, s.end, s.base, s.member.max_element() / 2.0)
+                }
                 // a door or a window closes the gap it stands in as a wall does: one placed
                 // between the ends of two walls (and not in a wall) does not leave the room open
                 Shape::Point(bim_core::PointDef { at, rotation, size, opening: Some(_), .. }) => {
@@ -343,7 +348,7 @@ pub impl App {
                 }
                 _ => continue,
             };
-            let bound = Bound { a, b, half };
+            let bound = Bound { a, b, half, reach: reach.max(half) };
             match by_level.iter_mut().find(|(level, ..)| *level == e.level) {
                 Some((_, _, walls)) => walls.push(bound),
                 None => by_level.push((e.level.clone(), base, vec![bound])),
@@ -446,6 +451,7 @@ pub impl App {
     /// plan the labels of its beams and columns and the numbers of its piles instead (see
     /// `structure`). Called after every change of the model and when a plan is made.
     fn tag_plans_impl(&mut self) {
+        use crate::drawing::{workshop as office, workshop_views as office_views, substructure};
         use crate::document::{Align, Note, NOTE_HEIGHT};
         let spaces = self.spaces();
         let grid = self.modeller.model.grid;
@@ -482,9 +488,104 @@ pub impl App {
         let bar_words = self.bar_words();
         let plank_words = self.plank_words();
         let zero = self.document.reference_height();
+        let standard = &self.standard;
+        // what the elements are that have a table of it on their drawing
+        let l = crate::app::widgets::standalone_language();
+        let said: std::collections::HashMap<_, _> = self.document.plans().iter().map(|p| &p.presentation["schedule"]).filter(|s| s["of"] == "element")
+            .filter_map(|s| s["element"].as_u64().map(bim_core::ElementId)).map(|id| (id, self.element_rows(id, l))).collect();
+        let said = |id| said.get(&id).cloned().unwrap_or_default();
+        // the workshop's drawings of an element, made once for all the views that show one
+        let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::widgets::standalone_language());
+        let workshop: std::cell::RefCell<std::collections::HashMap<u64, Vec<crate::drawing2d::Drawing2d>>> = Default::default();
+        let named = |key: &str| library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
+        // the framed systems, when a view shows them in the office's layout
+        let of_office = |p: &serde_json::Value| p["workshop"].is_object() || matches!(p["schedule"]["of"].as_str(), Some("timber" | "sheets" | "base" | "totals" | "cover")) || p["schedule"]["part"].as_str().is_some_and(|part| office::PARTS.contains(&part));
+        let wanted = self.document.plans().iter().any(|p| of_office(&p.presentation)) || self.document.sections().iter().any(|s| of_office(&s.presentation));
+        let (framed, plain) = if wanted { (office::Framed::all(model), office_views::Plain::all(model)) } else { Default::default() };
+        let base = if wanted { substructure::Base::of(model) } else { None };
+        let ties = base.as_ref().map(|b| b.ties.as_slice()).unwrap_or_default();
+        let project = self.document.sheets().first().map(|s| self.document.title_value(s, bim_library::house::Field::Project).to_string()).unwrap_or_default();
+        let about = office::About {
+            project: project.clone(),
+            number: self.document.sheets().first().map(|s| self.document.title_value(s, bim_library::house::Field::ProjectNumber).to_string()).unwrap_or_default(),
+            address: library.template_known(bim_library::template::UNIT_SHEET).and_then(|t| Some(t.sheet.as_ref()?.address.clone())).unwrap_or_default(),
+        };
+        let ui = crate::app::widgets::standalone_language();
+        let say = |nl: &'static str, en: &'static str| ui.text(nl, en);
+        let height = |plan: &crate::document::PlanView| levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e) + plan.cut;
+        let details: Vec<office_views::Callout> = if wanted {
+            self.document.sections().iter().filter_map(office_views::Callout::of_section).chain(self.document.plans().iter().filter_map(|p| office_views::Callout::of_plan(p, height(p)))).collect()
+        } else {
+            Vec::new()
+        };
+        let sheets: Vec<[String; 4]> = if wanted {
+            use bim_library::house::Field;
+            self.document.sheets().iter().map(|s| [Field::Number, Field::Title, Field::Date, Field::Status].map(|f| self.document.title_value(s, f).to_string())).collect()
+        } else {
+            Vec::new()
+        };
+        // a structural section says its floors, columns and beams
+        let structural = |s: &crate::document::SectionView| s.is_upright() && s.drawing.as_deref() == Some(super::structure::section_tags::KIND) && standard.kind(super::structure::section_tags::KIND).is_some();
+        // the heights of the levels it shows, at the left of their lines: their names stand right
+        let heights = (zero, self.document.level_basis());
+        let levels_at: std::collections::HashMap<String, Vec<([f64; 2], String)>> = self.document.sections().iter().filter(|s| structural(s)).map(|s| {
+            let left = self.view_datums(&s.path).into_iter().filter_map(|d| Some((if d.a[0] <= d.b[0] { d.a } else { d.b }, bim_core::nap::level_label(d.level?, heights.0, heights.1)))).collect();
+            (s.path.clone(), left)
+        }).collect();
+        self.document.set_section_marks(|s| {
+            if structural(s) {
+                let mut tags = super::structure::section_tags::section_tags(model, s, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                    s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
+                }));
+                let paper = s.scale * NOTE_HEIGHT;
+                tags.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
+                    at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None,
+                }));
+                return crate::document::OwnMarks { tags, ..Default::default() };
+            }
+            let Some(asked) = office_views::Asked::read(&s.presentation) else { return Default::default() };
+            let made = office_views::annotate(&framed, &plain, ties, &office_views::Lens::section(s), s.scale, s.crop, &asked, &details, &say, &named);
+            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills }
+        });
+        let rules = self.document.bar_rules();
         self.document.set_plan_tags(|plan| {
-            if let Some(table) = super::structure::tables::assembly_table(model, plan, &bar_words, |level| super::structure::plank_table(kept, model, library, level, &plank_words), zero) {
+            let made = if let Some(asked) = office_views::Asked::read(&plan.presentation) {
+                Some(office_views::annotate(&framed, &plain, ties, &office_views::Lens::plan(height(plan)), plan.scale, plan.crop, &asked, &details, &say, &named))
+            } else {
+                let of = &plan.presentation["schedule"];
+                match of["of"].as_str() {
+                    Some("timber") => Some(office::quantities(&framed, &say, &named)),
+                    Some("sheets") => Some(office::sheet_list(&sheets, &say)),
+                    Some("base") => base.as_ref().and_then(|b| substructure::part(b, of["part"].as_str()?, &say)),
+                    Some("totals") => Some(substructure::totals(base.as_ref(), &framed, &say, &named)),
+                    Some("cover") => Some(substructure::cover(&project, &sheets, &say)),
+                    Some("element") => (|| {
+                        let f = framed.iter().find(|f| Some(f.id.0) == of["element"].as_u64())?;
+                        office::part(f, &framed, (of["unit"].as_u64()? as usize).checked_sub(1)?, of["part"].as_str()?, plan.scale, &about, &say, &named)
+                    })(),
+                    _ => None,
+                }
+            };
+            if let Some(made) = made {
+                plan.crop = Some((made.lo, made.hi));
+                plan.symbol_pens = made.pens;
+                plan.symbol_fills = made.fills;
+                return (made.notes, made.lines);
+            }
+            if let Some(table) = super::structure::tables::assembly_table(model, &rules, plan, &bar_words, &said, |level| super::structure::plank_table(kept, model, library, level, &plank_words), zero) {
                 return table;
+            }
+            if plan.presentation["schedule"]["of"] == "element" {
+                let of = &plan.presentation["schedule"];
+                let (Some(id), Some(part)) = (of["element"].as_u64(), of["part"].as_str()) else { return Default::default() };
+                let Some(element) = model.get(bim_core::ElementId(id)) else { return Default::default() };
+                let mut made = workshop.borrow_mut();
+                let drawings = made.entry(id).or_insert_with(|| crate::element_drawing::element_drawings(model, element, &named));
+                let Some(drawing) = drawings.iter().find(|d| crate::element_drawing::part_of(d, element) == part) else { return Default::default() };
+                let marks = crate::element_drawing::marks(drawing, element);
+                plan.crop = Some((marks.lo, marks.hi));
+                plan.symbol_pens = marks.pens;
+                return (marks.notes, marks.lines);
             }
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
@@ -557,7 +658,9 @@ pub impl App {
             let on = |level: &Option<String>| level.as_deref().is_none_or(|l| l == own_level);
             let line = plan.scale * NOTE_HEIGHT * 1.6;
             let mut notes = Vec::new();
-            for s in spaces.iter().filter(|s| on(&s.level)) {
+            // (a plan with the spaces off says no names of them either)
+            let named = plan.layers.get("IfcSpace") != Some(&false);
+            for s in spaces.iter().filter(|s| named && on(&s.level)) {
                 let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
                 let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None };
                 // (dragged on this plan: the two keep together)
@@ -601,28 +704,6 @@ pub impl App {
                 }
             }
             (notes, lines)
-        });
-        // a structural section: its floors, columns and beams
-        let model = &self.modeller.model;
-        let standard = &self.standard;
-        let structural = |s: &crate::document::SectionView| s.is_upright() && s.drawing.as_deref() == Some(super::structure::section_tags::KIND) && standard.kind(super::structure::section_tags::KIND).is_some();
-        // the heights of the levels it shows, at the left of their lines: their names stand right
-        let heights = (self.document.reference_height(), self.document.level_basis());
-        let levels_at: std::collections::HashMap<String, Vec<([f64; 2], String)>> = self.document.sections().iter().filter(|s| structural(s)).map(|s| {
-            let left = self.view_datums(&s.path).into_iter().filter_map(|d| Some((if d.a[0] <= d.b[0] { d.a } else { d.b }, bim_core::nap::level_label(d.level?, heights.0, heights.1)))).collect();
-            (s.path.clone(), left)
-        }).collect();
-        self.document.set_section_tags(|s| if structural(s) {
-            let mut notes = super::structure::section_tags::section_tags(model, s, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
-                s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
-            }));
-            let paper = s.scale * NOTE_HEIGHT;
-            notes.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
-                at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None,
-            }));
-            notes
-        } else {
-            Vec::new()
         });
         // what the labels say, of the model as it is
         self.apply_followed_drawing_sets();
@@ -693,7 +774,7 @@ mod tests {
     use super::*;
 
     fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     fn areas(bounds: &[Bound]) -> Vec<f64> {
@@ -705,7 +786,7 @@ mod tests {
     #[test]
     fn a_cavity_is_no_space_and_a_thin_wall_going_on_as_a_thick_one_steps_the_outline() {
         let leaf = |x0: f64, y0: f64, x1: f64, y1: f64, half: f64| {
-            [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))].map(|(a, b)| Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half })
+            [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))].map(|(a, b)| Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half, reach: half })
         };
         // an outer leaf round an inner leaf, a cavity of 5 cm between them: one room, not a
         // second one around it
@@ -713,14 +794,14 @@ mod tests {
         house.extend(leaf(0.2, 0.2, 5.8, 3.8, 0.1));
         assert_eq!(areas(&house), vec![5.4 * 3.4]);
         // and with a tie across the cavity, which makes a closed strip of it
-        house.push(Bound { a: DVec2::new(0.0, 2.0), b: DVec2::new(0.2, 2.0), half: 0.05 });
-        house.push(Bound { a: DVec2::new(6.0, 2.0), b: DVec2::new(5.8, 2.0), half: 0.05 });
+        house.push(Bound { a: DVec2::new(0.0, 2.0), b: DVec2::new(0.2, 2.0), half: 0.05, reach: 0.05 });
+        house.push(Bound { a: DVec2::new(6.0, 2.0), b: DVec2::new(5.8, 2.0), half: 0.05, reach: 0.05 });
         assert_eq!(areas(&house), vec![5.4 * 3.4]);
         // a side of two walls in one line, 100 and 300 thick: the outline steps, it does not
         // shoot away to where the two faces would cross
         let mut room = vec![wall((6.0, 0.0), (6.0, 4.0)), wall((6.0, 4.0), (0.0, 4.0)), wall((0.0, 4.0), (0.0, 0.0))];
-        room.push(Bound { a: DVec2::new(0.0, 0.0), b: DVec2::new(3.0, 0.0), half: 0.05 });
-        room.push(Bound { a: DVec2::new(3.0, 0.0), b: DVec2::new(6.0, 0.0), half: 0.15 });
+        room.push(Bound { a: DVec2::new(0.0, 0.0), b: DVec2::new(3.0, 0.0), half: 0.05, reach: 0.05 });
+        room.push(Bound { a: DVec2::new(3.0, 0.0), b: DVec2::new(6.0, 0.0), half: 0.15, reach: 0.15 });
         let found = regions(&room);
         assert_eq!(found.len(), 1);
         assert!(found[0].iter().all(|p| p.x > 0.0 && p.x < 6.0 && p.y > 0.0 && p.y < 4.0), "{:?}", found[0]);

@@ -90,8 +90,9 @@ pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
         EdgeFinish::Square => bim_core::EdgeFinish::Square,
         EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
         EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
+        EdgeFinish::Lap => bim_core::EdgeFinish::Lap,
     };
-    bim_core::LineJoin { finish: Some(finish), bevel }
+    bim_core::LineJoin { finish: Some(finish), bevel, ..Default::default() }
 }
 
 /// The recipe of a join of two planar elements: a line join with the finish it is made with, and
@@ -101,6 +102,7 @@ pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
         bim_core::EdgeFinish::Square => EdgeFinish::Square,
         bim_core::EdgeFinish::Mitre => EdgeFinish::Mitre,
         bim_core::EdgeFinish::Bevel => EdgeFinish::Bevel,
+        bim_core::EdgeFinish::Lap => EdgeFinish::Lap,
     };
     Recipe::LineJoin { finish, bevel: c.line.bevel }
 }

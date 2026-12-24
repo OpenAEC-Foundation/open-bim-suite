@@ -44,7 +44,7 @@ pub fn section_tags(model: &Model, s: &SectionView, visible: impl Fn(&bim_core::
     for e in model.iter().filter(|e| visible(e)) {
         match e.shape_in_project(&model.grid) {
             Shape::System(f) if f.lies() && f.system_type.as_ref().is_some_and(|t| !t.ceiling) => {
-                let Some(thick) = f.thickness() else { continue };
+                let Some(thick) = f.lying_thickness() else { continue };
                 let up = (f.end - f.start).normalize_or_zero().perp() * f.height;
                 let ring = if f.outline.len() > 2 { f.outline.clone() } else { vec![f.start, f.end, f.end + up, f.start + up] };
                 floor(&mut notes, &note, &ring, f.base, thick, [left, right], [foot, head], gap, SHORT, &place);

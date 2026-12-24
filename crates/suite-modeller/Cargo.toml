@@ -30,6 +30,8 @@ openaec-ui = { path = "../../vendor/openaec-ui" }
 glam = { version = "0.30", features = ["bytemuck"] }
 # The BIM kernel: f64 geometry in tile frames and the five base elements; headless, in this workspace
 bim-core = { path = "../bim-core" }
+# The extension for the Netherlands: the concrete cover by exposure class
+bim-nl = { path = "../bim-nl" }
 bim-library = { path = "../bim-library" }
 serde_json = "1"
 # the pictures of the connectors (MIT OR Apache-2.0)

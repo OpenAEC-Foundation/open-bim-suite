@@ -105,11 +105,45 @@ jobs:
       - name: Rust tests and the web build
         run: |
           cargo test --release --locked
+          cargo test --release --locked -p bim-platform
           cargo check --release --locked --target wasm32-unknown-unknown --lib --bin open-3d-viewer
+
+  # The page of the BIM platform with the viewer in it, the same files for every system
+  platform:
+    name: BIM platform page
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - *reader-keys
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The viewer for the web, and the page around it
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          web/platform/build-viewer.sh
+          cd web/platform
+          npm ci
+          npm run build
+          test -s dist/index.html -a -s dist/viewer/open-3d-viewer_bg.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-page
+          path: web/platform/dist
+          if-no-files-found: error
 
   linux:
     name: Linux ${{ matrix.arch }}
-    needs: check
+    needs: [check, platform]
     strategy:
       matrix:
         include:
@@ -138,7 +172,13 @@ jobs:
       - name: System libraries and packaging tools
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig1-dev rpm file
       - name: Build the viewer and the MCP server
-        run: cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp
+        run: |
+          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
+          cargo build --release --locked -p bim-platform
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-page
+          path: platform-page
       - name: Package
         run: |
           set -euo pipefail
@@ -160,6 +200,17 @@ jobs:
           [[ "$ARCH" == x64 ]] && vertex=(vendor/vertex/libvertex.so)
           cp "$viewer" "$mcp" "${vertex[@]}" LICENSE README.md "$dir/"
           tar -C "$stage" -czf "$out/open-3d-viewer_${NUMBER}_linux-${ARCH}.tar.gz" "open-3d-viewer_${NUMBER}_linux-${ARCH}"
+          # the suite without a window (docs/headless.md), a download of its own
+          dir="$stage/open-bim-headless_${NUMBER}_linux-${ARCH}"
+          mkdir -p "$dir"
+          cp target/release/open-bim-headless "${vertex[@]}" LICENSE docs/headless.md "$dir/"
+          tar -C "$stage" -czf "$out/open-bim-headless_${NUMBER}_linux-${ARCH}.tar.gz" "open-bim-headless_${NUMBER}_linux-${ARCH}"
+          # the BIM platform in the browser, a download of its own
+          dir="$stage/open-bim-platform_${NUMBER}_linux-${ARCH}"
+          mkdir -p "$dir"
+          cp target/release/open-bim-platform LICENSE docs/platform.md "$dir/"
+          cp -r platform-page "$dir/platform"
+          tar -C "$stage" -czf "$out/open-bim-platform_${NUMBER}_linux-${ARCH}.tar.gz" "open-bim-platform_${NUMBER}_linux-${ARCH}"
           # .deb
           deb="$stage/deb"
           install -Dm755 "$viewer" "$deb/usr/bin/open-3d-viewer"
@@ -233,6 +284,10 @@ jobs:
           path: dist
       - name: labwc, grim and Mesa's software renderers
         run: sudo apt-get update && sudo apt-get install -y labwc grim mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri vulkan-tools
+      - name: A model and a drawing over HTTP, without a window
+        run: |
+          tar -xzf dist/open-bim-headless_*.tar.gz
+          packaging/linux/headless-api-test.sh open-bim-headless_*/open-bim-headless
       # the memory at rest goes to `publish` in this job's artifact (a matrix job has one output)
       - name: Start the extracted AppImage and take screenshots
         run: |
@@ -247,7 +302,7 @@ jobs:
 
   windows:
     name: Windows
-    needs: check
+    needs: [check, platform]
     runs-on: windows-2022
     outputs:
       signed: ${{ steps.report.outputs.signed }}
@@ -265,9 +320,10 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp
+          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
           mkdir -p sign
-          cp target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
+          cargo build --release --locked -p bim-platform
+          cp target/release/open-bim-platform.exe target/release/open-bim-headless.exe target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
       - name: Sign the programs
         continue-on-error: true
         uses: azure/trusted-signing-action@v0.5.0
@@ -284,7 +340,11 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-      - name: Build the installer, with a signed uninstaller
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-page
+          path: sign/platform
+      - name: Build the installers, with a signed uninstaller
         shell: pwsh
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -306,9 +366,9 @@ jobs:
           # below says so, which makes the release a pre-release.
           # @(...) keeps a one-element array: a bare string would be splatted character by character
           $sign = @(if ($env:AZURE_CLIENT_SECRET) { "/DSIGN=$env:GITHUB_WORKSPACE\scripts\windows-sign.ps1" })
-          # the suite, and the BIM Validator: the same program in a folder of its own, started on
-          # that product
-          foreach ($name in @("", "validator")) {
+          # the suite, and one product at a time: the same program in a folder of its own, started
+          # on that product
+          foreach ($name in @("", "viewer", "modeller", "validator", "platform")) {
             $product = @(if ($name) { "/DPRODUCT=$name" })
             & $nsis @nsisArgs @product @sign installer.nsi
             if ($LASTEXITCODE -ne 0 -and $sign) {
@@ -349,14 +409,19 @@ jobs:
           $files = [ordered]@{
             "open-3d-viewer.exe" = "sign\open-3d-viewer.exe"
             "open-3d-viewer-mcp.exe" = "sign\open-3d-viewer-mcp.exe"
+            "open-bim-headless.exe" = "sign\open-bim-headless.exe"
+            "open-bim-platform.exe" = "sign\open-bim-platform.exe"
             "vertex.dll" = "sign\vertex.dll"
             (Split-Path $setup -Leaf) = $setup
             "installed open-3d-viewer.exe" = "$installed\open-3d-viewer.exe"
             "installed open-3d-viewer-mcp.exe" = "$installed\open-3d-viewer-mcp.exe"
             "installed uninstall.exe" = "$installed\uninstall.exe"
           }
-          $validator = "installer\open-bim-validator_$($env:NUMBER)_x64-setup.exe"
-          $files[(Split-Path $validator -Leaf)] = $validator
+          if (-not (Test-Path "$installed\platform\index.html")) { throw "the page of the BIM platform was not installed" }
+          foreach ($name in @("viewer", "modeller", "validator", "platform")) {
+            $one = "installer\open-bim-$($name)_$($env:NUMBER)_x64-setup.exe"
+            $files[(Split-Path $one -Leaf)] = $one
+          }
           $all = $true
           "### Windows: Authenticode" >> $env:GITHUB_STEP_SUMMARY
           foreach ($name in $files.Keys) {
@@ -370,11 +435,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "installer\open-3d-viewer_$($env:NUMBER)_x64-setup.exe", "installer\open-bim-validator_$($env:NUMBER)_x64-setup.exe" dist\
+          Copy-Item "installer\*_$($env:NUMBER)_x64-setup.exe" dist\
           $app = "$env:RUNNER_TEMP\open-3d-viewer_$($env:NUMBER)_windows-x64"
           New-Item -ItemType Directory -Force $app | Out-Null
           Copy-Item sign\open-3d-viewer.exe, sign\open-3d-viewer-mcp.exe, sign\vertex.dll, LICENSE, README.md $app
           Compress-Archive -Path $app -DestinationPath "dist\open-3d-viewer_$($env:NUMBER)_windows-x64.zip"
+          # the suite without a window (docs/headless.md), a download of its own
+          $headless = "$env:RUNNER_TEMP\open-bim-headless_$($env:NUMBER)_windows-x64"
+          New-Item -ItemType Directory -Force $headless | Out-Null
+          Copy-Item sign\open-bim-headless.exe, sign\vertex.dll, LICENSE, docs\headless.md $headless
+          Compress-Archive -Path $headless -DestinationPath "dist\open-bim-headless_$($env:NUMBER)_windows-x64.zip"
+          # the BIM platform in the browser, without the suite around it (docs/platform.md)
+          $platform = "$env:RUNNER_TEMP\open-bim-platform_$($env:NUMBER)_windows-x64"
+          New-Item -ItemType Directory -Force $platform | Out-Null
+          Copy-Item sign\open-bim-platform.exe, LICENSE, docs\platform.md $platform
+          Copy-Item -Recurse sign\platform "$platform\platform"
+          Compress-Archive -Path $platform -DestinationPath "dist\open-bim-platform_$($env:NUMBER)_windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -592,11 +668,15 @@ jobs:
 
           | Systeem | Bestand |
           | --- | --- |
-          | Windows 10/11 x64 | \`open-3d-viewer_${NUMBER}_x64-setup.exe\` (installeert zonder beheerdersrechten) of \`_windows-x64.zip\` |
+          | Windows 10/11 x64, de hele suite | \`open-3d-viewer_${NUMBER}_x64-setup.exe\` (installeert zonder beheerdersrechten) of \`_windows-x64.zip\` |
+          | Windows 10/11 x64, opent als Modeller | \`open-bim-modeller_${NUMBER}_x64-setup.exe\` |
+          | Windows 10/11 x64, opent als viewer | \`open-bim-viewer_${NUMBER}_x64-setup.exe\` |
+          | Windows 10/11 x64, opent als BIM-platform (alfa) | \`open-bim-platform_${NUMBER}_x64-setup.exe\`, of in de browser: \`open-bim-platform_${NUMBER}_windows-x64.zip\` (Linux: \`_linux-x64.tar.gz\`, \`_linux-arm64.tar.gz\`) ([uitleg](https://github.com/OpenAEC-Foundation/open-bim-suite/blob/main/docs/platform.md)) |
           | Windows 10/11 x64, alleen de BIM Validator | \`open-bim-validator_${NUMBER}_x64-setup.exe\`: hetzelfde programma, dat opent als BIM Validator (eerder de Collaborator) |
           | macOS 11+ (Apple silicon en Intel) | \`open-3d-viewer_${NUMBER}_macos-universal.dmg\` |
           | Ubuntu, Linux Mint | \`open-3d-viewer_${NUMBER}_amd64.deb\` (ARM: \`_arm64.deb\`) |
           | Fedora | \`open-3d-viewer_${NUMBER}_x86_64.rpm\` (ARM: \`_aarch64.rpm\`) |
+          | Zonder venster, met een HTTP-API om te modelleren en tekeningen te maken | \`open-bim-headless_${NUMBER}_windows-x64.zip\`, \`_linux-x64.tar.gz\` of \`_linux-arm64.tar.gz\` ([uitleg](https://github.com/OpenAEC-Foundation/open-bim-suite/blob/main/docs/headless.md)) |
           | Elke Linux | \`open-3d-viewer_${NUMBER}_amd64.AppImage\` of \`_linux-x64.tar.gz\` (ARM: \`_arm64.AppImage\` of \`_linux-arm64.tar.gz\`) |
 
           IFC- en Revit-bestanden openen in de desktopapp; in de browser niet.

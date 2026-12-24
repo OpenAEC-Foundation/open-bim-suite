@@ -67,9 +67,19 @@ pub struct PlacedView {
     pub scale: f64,
     /// Overrides the view's default name and scale caption on this placement only.
     pub show_title: Option<bool>,
+    /// The type of its title ([`ViewTitleType`]); none: the standard one.
+    pub title_type: Option<String>,
+    /// How far its title was moved from its place under the view (metres on paper): it goes
+    /// where the view goes.
+    pub title_offset: [f64; 2],
 }
 
 impl PlacedView {
+    /// Where its title stands under its frame, whose lower left corner is at `foot`.
+    pub fn title_place(&self, foot: [f64; 2]) -> [f64; 2] {
+        [foot[0] + self.title_offset[0], foot[1] - 0.009 + self.title_offset[1]]
+    }
+
     pub fn to_paper(&self, origin: [f64; 2], point: [f64; 2]) -> [f64; 2] {
         [self.at[0] + (point[0] - origin[0]) / self.scale, self.at[1] + (point[1] - origin[1]) / self.scale]
     }
@@ -88,15 +98,52 @@ impl Document {
         })
     }
 
-    /// A custom caption is anchored to the placement, in metres on paper.
+    /// Where a custom caption of the view stands, in metres on paper.
+    fn caption_at(&self, v: &PlacedView) -> Option<[f64; 2]> {
+        let offset = self.view_presentation(&v.plan).get("caption")?.get("offset")?;
+        Some([v.at[0] + offset[0].as_f64()? + v.title_offset[0], v.at[1] + offset[1].as_f64()? + v.title_offset[1]])
+    }
+
+    /// What names a placed view in its title, and where a custom caption has it stand (none:
+    /// under the view's frame).
+    pub fn placed_title_words(&self, v: &PlacedView) -> (String, Option<[f64; 2]>) {
+        let c = &self.view_presentation(&v.plan)["caption"];
+        let name = c["text"].as_str().or_else(|| self.view_name(&v.plan)).unwrap_or_default();
+        (format!("{}{name}", c["prefix"].as_str().unwrap_or("")), self.caption_at(v))
+    }
+
+    /// The title of a placed view whose frame has its lower left corner at `foot`; none when it
+    /// has no title, or a custom caption ([`Document::placed_caption`]).
+    pub fn placed_title(&self, v: &PlacedView, foot: [f64; 2]) -> Option<PlacedTitle> {
+        if !self.placed_view_has_title(v) || self.placed_caption(v).is_some() {
+            return None;
+        }
+        let (name, at) = self.placed_title_words(v);
+        Some(PlacedTitle::of(self.view_title_type_of(v), &name, v.scale, at.unwrap_or_else(|| v.title_place(foot))))
+    }
+
+    /// Moves the title of a placed view: `offset` from its place under the view.
+    pub fn move_placed_title(&mut self, sheet: &str, index: usize, offset: [f64; 2]) -> bool {
+        let Some(v) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.views.get_mut(index)) else { return false };
+        if !offset.iter().all(|x| x.is_finite()) {
+            return false;
+        }
+        v.title_offset = offset;
+        true
+    }
+
+    /// A custom caption is anchored to the placement, in metres on paper; a title given a type
+    /// is drawn as that type has it.
     pub fn placed_caption(&self, v: &PlacedView) -> Option<([f64; 2], Note)> {
+        if v.title_type.is_some() {
+            return None;
+        }
         let c = self.view_presentation(&v.plan).get("caption")?;
-        let offset = c.get("offset")?;
-        let at = [v.at[0] + offset[0].as_f64()?, v.at[1] + offset[1].as_f64()?];
+        let at = self.caption_at(v)?;
         let name = c["text"].as_str().or_else(|| self.view_name(&v.plan))?;
-        let text = format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale);
+        let text = if c["scale"] == false { format!("{}{name}", c["prefix"].as_str().unwrap_or("")) } else { format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale) };
         let size = c["size"].as_f64().filter(|s| *s > 0.0).unwrap_or(0.003);
-        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face::of("Segoe UI") }))
+        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face { italic: c["italic"] == true, bold: c["bold"] == true, ..crate::typeface::Face::of("Segoe UI") } }))
     }
 
     pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {
@@ -216,6 +263,33 @@ impl Document {
         }
     }
 
+    /// Whether the sheets are `then`. A view placed on them then that is no longer in the project
+    /// does not count: it left the sheet with the view.
+    pub fn sheets_are(&self, then: &[Sheet]) -> bool {
+        if self.sheets == then {
+            return true;
+        }
+        self.sheets.len() == then.len() && self.sheets.iter().zip(then).all(|(now, was)| *now == self.with_views_there(was))
+    }
+
+    /// Whether the sheets had views `then` that left the project with a drawing.
+    pub fn sheets_lack(&self, then: &[Sheet]) -> bool {
+        then.iter().flat_map(|s| &s.views).any(|v| self.view_name(&v.plan).is_none() && (self.aside.0.iter().any(|p| p.path == v.plan) || self.aside.1.iter().any(|s| s.path == v.plan)))
+    }
+
+    /// Puts back the sheets as they were `then`, with the views that are still in the project and
+    /// those that left it with a drawing.
+    pub fn set_sheets(&mut self, then: &[Sheet]) {
+        self.swap_views(then);
+        self.sheets = then.iter().map(|s| self.with_views_there(s)).collect();
+    }
+
+    fn with_views_there(&self, sheet: &Sheet) -> Sheet {
+        let mut sheet = sheet.clone();
+        sheet.views.retain(|v| self.view_name(&v.plan).is_some());
+        sheet
+    }
+
     /// Removes the sheet at `path`.
     pub fn remove_sheet(&mut self, path: &str) -> bool {
         let before = self.sheets.len();
@@ -230,7 +304,7 @@ impl Document {
         let scale = self.view_scale(plan).unwrap_or(SHEET_SCALE);
         let sheet = self.sheets.iter_mut().find(|s| s.path == sheet)?;
         let at = [sheet.paper[0] / 2.0, sheet.paper[1] / 2.0];
-        sheet.views.push(PlacedView { plan: plan.to_string(), at, scale, show_title: None });
+        sheet.views.push(PlacedView { plan: plan.to_string(), at, scale, show_title: None, title_type: None, title_offset: [0.0; 2] });
         Some(sheet.views.len() - 1)
     }
 

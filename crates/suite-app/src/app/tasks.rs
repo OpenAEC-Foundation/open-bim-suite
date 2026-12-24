@@ -136,6 +136,23 @@ pub fn build_film_dialog_task(model: &Model) -> Task<Message> {
     Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::BuildFilmPicked)
 }
 
+/// Asks where to write the film of the agents at work.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn crew_film_dialog_task(model: Option<&Model>) -> Task<Message> {
+    let picked = |path| Message::Crew(crate::app::common::crew::CrewMessage::FilmPicked(path));
+    let name = model.and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "agents".into());
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Film").set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]);
+    if let Some(dir) = crate::ui::host_io::dialog_folder(model.and_then(|m| m.path.parent()).map(PathBuf::from), crate::ui::host_io::work_folder()) {
+        dialog = dialog.set_directory(dir);
+    }
+    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, picked)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn crew_film_dialog_task(_model: Option<&Model>) -> Task<Message> {
+    Task::done(Message::BuildFilmDone(Err("A film needs the desktop app".into())))
+}
+
 /// Asks where to write the still.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_dialog_task(model: &Model) -> Task<Message> {

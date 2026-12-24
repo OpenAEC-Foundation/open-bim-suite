@@ -1,18 +1,6 @@
 use crate::app::ext::*;
 use super::*;
 
-/// The own shortcuts in `path`; one kept under the id a command had before it moved to another
-/// tab goes to its id now.
-fn read_keymap(path: &std::path::Path) -> Keymap {
-    let moved = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<std::collections::BTreeMap<String, Option<String>>>(&bytes).ok())
-        .map(|map| map.into_iter().map(|(id, shortcut)| (crate::product::current_command_id(&id).to_string(), shortcut)).collect::<std::collections::BTreeMap<_, _>>())
-        .and_then(|map| serde_json::to_string(&map).ok())
-        .and_then(|json| Keymap::from_json(&json).ok());
-    moved.unwrap_or_else(|| Keymap::load(path))
-}
-
 impl Studio {
     /// The product shown: the one chosen last, when this build offers it.
     pub fn product(&self) -> Product {
@@ -194,6 +182,11 @@ impl Studio {
         matches!(self.edition, Edition::Only(_)) || product == Product::Viewer || !self.prefs.extensions_off.iter().any(|key| key == product.key())
     }
 
+    /// Whether the extension of a country ("nl") is switched on.
+    pub fn country_on(&self, country: &str) -> bool {
+        !self.prefs.extensions_off.iter().any(|key| key.strip_prefix("country.") == Some(country))
+    }
+
     /// Puts the extensions that are switched on on the switch; a product shown that is switched
     /// off makes way for the first that is on.
     pub(super) fn apply_extensions(&mut self) {
@@ -214,13 +207,15 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.thin_lines = self.prefs.thin_lines;
         self.app.gizmo_parts = self.prefs.gizmo;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
         let keymap = dir.join("shortcuts.json");
-        self.keymap = read_keymap(&keymap);
+        self.keymap = Keymap::load(&keymap);
         self.keymap_path = Some(keymap);
+        self.keys_changed();
         // groups switched off under the id of a command that has moved to another tab
         for key in &mut self.prefs.ribbon_hidden {
             *key = crate::product::current_command_id(key).to_string();
@@ -413,6 +408,12 @@ impl Studio {
         task
     }
 
+    /// The colours the window is drawn in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn window_theme(&self) -> iced::Theme {
+        self.prefs.theme().iced()
+    }
+
     /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.
     pub fn viewport_in(&self, width: f32, height: f32) -> (f32, f32) {
         use openaec_ui::design::shell::{DOCUMENT_TABS, RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
@@ -456,14 +457,31 @@ impl Studio {
     }
 }
 
-/// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
-/// The page of the BIM platform, when the environment names one in `O3V_PLATFORM_URL`: the
-/// platform tab then shows that page in the web frame, as the web shows it, and not the app's own
-/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server. A
-/// development build without that name takes the page of that server on this computer
+/// The page of the BIM platform (`web/platform`), which the platform tab shows in the web frame
+/// instead of the app's own drawing of it: the one the environment names in `O3V_PLATFORM_URL`,
+/// else the built page beside this program, served from here ([`own_platform`]). A development
+/// build without either takes the page of its development server on this computer
 /// ([`DEV_PLATFORM_URL`]), so the platform shows as it is being built.
 pub(crate) fn platform_url() -> Option<String> {
-    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty()).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
+    let named = std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty());
+    named.or_else(own_platform).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
+}
+
+/// The address of the page this program serves itself, from the first time it is asked for. Only
+/// where there is a web frame to show it in.
+fn own_platform() -> Option<String> {
+    #[cfg(all(windows, feature = "planner", not(test)))]
+    {
+        static SERVED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        SERVED
+            .get_or_init(|| {
+                let (page, projects) = (bim_platform::page_beside_program()?, bim_platform::projects_folder()?);
+                bim_platform::serve(page, projects).map_err(|e| eprintln!("the platform's page: {e}")).ok()
+            })
+            .clone()
+    }
+    #[cfg(not(all(windows, feature = "planner", not(test))))]
+    None
 }
 
 /// Where the development server of `web/platform` serves the page of the BIM platform.

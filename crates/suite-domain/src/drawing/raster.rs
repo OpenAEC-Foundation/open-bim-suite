@@ -24,6 +24,13 @@ impl PartialEq for PlacedImage {
     }
 }
 
+/// A PNG or JPEG as the data URI a house style keeps its logo in; why not when it is neither.
+pub fn data_uri(bytes: &[u8]) -> Result<String, String> {
+    PlacedImage::new(bytes.to_vec(), [[0.0, 0.0], [1.0, 1.0]])?;
+    let kind = if matches!(image::guess_format(bytes), Ok(ImageFormat::Jpeg)) { "jpeg" } else { "png" };
+    Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
 impl PlacedImage {
     pub fn sheet_background(presentation: &Value, paper: [f64; 2]) -> Option<Self> {
         let source = presentation.get("image")?.as_str()?;

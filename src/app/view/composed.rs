@@ -506,6 +506,7 @@ pub impl App {
             let label = l.text("Schaal", "Scale");
             let picked = openaec_ui::design::a11y::menu::pick_list(scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
             rows = rows.push(pick_row(p, label, picked.into()));
+            rows = rows.push(field(l.text("Eigen schaal 1 :", "Own scale 1 :"), ViewField::Scale));
             let rules = self.view_rules(&path);
             rows = rows.push(row(l.text("Lijndiktes", "Line weights"), format!("{} / {} mm", rules.cut.width, rules.beyond.width)));
             // the kind's own fields open under the view's: what is set there holds for every
@@ -518,6 +519,9 @@ pub impl App {
                     .push(text(l.text("Wat je hier instelt, geldt voor elke tekening van deze soort.", "What is set here holds for every drawing of this kind.")).size(11).color(p.text_muted).wrapping(Wrapping::Word))
                     .push(self.standard_pane(p, l));
             }
+        }
+        if self.annotates && self.document.view_3d(&path).is_none() {
+            rows = rows.push(self.look_rows(&path, p, l));
         }
         let own = self.document.view_layers(&path).map_or(0, |o| o.len());
         let own = if own == 0 { l.text("zoals het model", "as the model").to_string() } else { own.to_string() };

@@ -62,12 +62,14 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
 fn reinforcement(element: &Element, mark: Option<usize>) -> Option<String> {
     use bim_core::reinforcement::{Extra, Net};
     let l = crate::app::widgets::standalone_language();
-    let nets = element.nets.as_ref()?;
+    element.plate_bars()?;
     let pitch = |diameter: f64, spacing: f64| format!("Ø{:.0}-{:.0}", diameter * 1000.0, spacing * 1000.0);
     let net = |n: &Net| format!("#{}", pitch(n.diameter, n.spacing));
-    let mut said = mark.map_or(String::new(), |m| format!("({m}) ")) + &net(&nets.bottom);
-    if let Some(top) = &nets.top {
-        said += &format!(" / {}", net(top));
+    let mut said = mark.map_or(String::new(), |m| format!("({m}) "));
+    let both = |bottom: Option<Net>, top: Option<Net>| bottom.iter().chain(top.iter()).map(net).collect::<Vec<_>>().join(" / ");
+    said += &element.nets.map_or(String::new(), |n| both(Some(n.bottom), n.top));
+    for (k, area) in element.bar_areas.iter().enumerate() {
+        said += &format!("{}+ {} {}", if k > 0 || element.nets.is_some() { "\n" } else { "" }, area.name, both(area.bottom, area.top));
     }
     for extra in &element.extras {
         match extra {
@@ -168,7 +170,7 @@ pub fn read_ref(model: &Model, id: u64) -> ReadElement {
 }
 
 /// The corners of element `id` of `model` as the view shows them.
-fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
+pub(crate) fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
     let mut out = Vec::new();
     for (l, first, count) in model.element_ranges(id) {
         let layer = &model.layers[l];
@@ -283,6 +285,16 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
                 code = b.code.clone().unwrap_or_default();
             }
             props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
+        }
+        Shape::System(s) => {
+            if let Some(t) = s.system_type.as_ref().and_then(|t| library.system_type(&t.id)) {
+                type_name = library.system_name(&t.id, lang).unwrap_or_default();
+                code = t.nlsfb();
+            }
+            props.push(("Thickness".into(), format!("{:.3} m", s.thickness())));
+            props.push(("Length".into(), format!("{:.3} m", s.start.distance(s.end))));
+            props.push(("LoadBearing".into(), s.group().carries().to_string()));
+            props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }
         _ => {}
     }

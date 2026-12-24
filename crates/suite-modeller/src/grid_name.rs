@@ -116,8 +116,12 @@ pub impl App {
         }
         let (w, h) = self.viewport_size;
         let picked=self.picked_grid?;
-        let datum=self.datums().into_iter().find(|d|matches!(d.kind,crate::annotations::DatumKind::Grid(i) if i==picked))?;
-        let center=datum.bubbles(&self.camera.view_proj(self.aspect()),(w,h))?[editor.end].0;
+        let center = if self.own_look().is_some() {
+            self.run_bubbles(picked, w, h)?.into_iter().find(|(end, ..)| *end == editor.end)?.1
+        } else {
+            let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(i) if i == picked))?;
+            datum.bubbles(&self.camera.view_proj(self.aspect()), (w, h))?[editor.end].0
+        };
         let label = l.text("Stramiennaam", "Grid name");
         let field = text_input(label, &editor.value)
             .id(FIELD)

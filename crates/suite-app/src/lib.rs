@@ -5,7 +5,7 @@
 
 pub mod view3d;
 // The layers below the interface live in a crate of their own; their paths stay valid here.
-pub use suite_domain::{surface_pattern, align, caps, cloud_color, cloud_detail, cloud_edit, cloud_ortho, cloud_register, cloud_stations, document, drawing, drawing2d, element_class, element_drawing, export, fields, hatching, ifcx_structure, ifcx_cards, loaders, model, phasing, raster, section, sheet_layout, structural, typeface, underlay, views3d, scene, INTER_REGULAR, INTER_SEMIBOLD};
+pub use suite_domain::{surface_pattern, align, caps, cloud_color, cloud_detail, cloud_edit, cloud_ortho, cloud_register, cloud_stations, document, drawing, drawing2d, element_class, element_drawing, export, fields, hatching, ifcx_structure, ifcx_cards, loaders, model, phasing, raster, section, sheet_layout, signs, structural, typeface, underlay, views3d, scene, INTER_REGULAR, INTER_SEMIBOLD};
 pub use suite_domain::{explode, frame_log, history, selection, title_block, units};
 #[cfg(not(target_arch = "wasm32"))]
 pub use suite_domain::project_git;
@@ -15,6 +15,7 @@ pub use ui::b2;
 pub mod app;
 pub use view3d::build_film;
 pub use ui::kept_canvas;
+pub use ui::pen;
 pub use ui::i18n;
 pub use ui::icons;
 pub use view3d::measure;

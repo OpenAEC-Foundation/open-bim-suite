@@ -34,12 +34,19 @@ impl App {
     /// says, and where it runs.
     pub(crate) fn level_hits(&self, view: &str) -> Vec<(String, String, [f64; 2], [f64; 2])> {
         let heights = (self.document.reference_height(), self.document.level_basis());
-        self.view_datums(view)
+        let all = self.view_datums(view);
+        // (as far as the view draws them, where it says that itself)
+        let lines: Vec<_> = if crate::signs::has_look(&self.document, view) {
+            crate::signs::runs(&self.document, view, &all).into_iter().map(|r| (r.name, r.level, r.ends[0], r.ends[1])).collect()
+        } else {
+            all.into_iter().map(|d| (d.name, d.level, d.a, d.b)).collect()
+        };
+        lines
             .into_iter()
-            .filter(|d| d.level.is_some())
-            .filter_map(|d| {
-                let level = self.document.levels().iter().find(|l| l.name == d.name)?;
-                Some((level.path.clone(), datum_label(&d.name, d.level, heights), d.a, d.b))
+            .filter(|(_, height, ..)| height.is_some())
+            .filter_map(|(name, height, a, b)| {
+                let level = self.document.levels().iter().find(|l| l.name == name)?;
+                Some((level.path.clone(), datum_label(&name, height, heights), a, b))
             })
             .collect()
     }
@@ -222,6 +229,22 @@ impl ViewMarks {
     /// The name of the grid line whose bubble or line, as the view on paper draws it, is within
     /// `reach` pixels of the pointer.
     pub(crate) fn grid_at(&self, screen: &Screen, pointer: Point, reach: f32) -> Option<String> {
+        self.grid_near(screen, pointer, reach).map(|(name, _)| name)
+    }
+
+    /// [`Self::grid_at`] and how many pixels off it is.
+    fn grid_near(&self, screen: &Screen, pointer: Point, reach: f32) -> Option<(String, f32)> {
+        if let Some(own) = &self.own {
+            return own.runs.iter()
+                .filter(|r| r.level.is_none())
+                .filter_map(|r| {
+                    let on_head = self.run_heads(screen, r).into_iter().any(|(_, c, radius)| c.distance(pointer) <= radius.max(reach));
+                    Some((&r.name, if on_head { 0.0 } else { near(self.px(screen, r.ends[0])?, self.px(screen, r.ends[1])?, pointer) }))
+                })
+                .filter(|(_, d)| *d <= reach)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(name, d)| (name.clone(), d));
+        }
         self.datums
             .iter()
             .filter(|d| d.level.is_none())
@@ -235,10 +258,11 @@ impl ViewMarks {
             })
             .filter(|(_, d)| *d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(name, _)| name.clone())
+            .map(|(name, d)| (name.clone(), d))
     }
 
-    /// The level whose line, or whose text past its end, is under the pointer: its path.
+    /// The level whose line, or whose text past its end, is under the pointer: its path. None where
+    /// a grid line drawn here is nearer: that one is meant.
     pub(crate) fn level_at(&self, screen: &Screen, pointer: Point) -> Option<Arc<str>> {
         self.level_hits
             .iter()
@@ -254,6 +278,7 @@ impl ViewMarks {
             })
             .filter(|(_, d)| *d <= LEVEL_PICK)
             .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, d)| self.own.is_none() || self.grid_near(screen, pointer, LEVEL_PICK).is_none_or(|(_, g)| g >= *d))
             .map(|(path, _)| Arc::from(path.as_str()))
     }
 }

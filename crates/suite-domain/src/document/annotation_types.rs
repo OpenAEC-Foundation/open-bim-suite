@@ -17,6 +17,10 @@ pub trait NamedType: Clone + PartialEq {
     fn named(self, name: &str) -> Self;
     /// The type every document has.
     fn standard() -> Self;
+    /// The types a new document starts with, the standard one first.
+    fn starters() -> Vec<Self> {
+        vec![Self::standard()]
+    }
     fn to_ifcx(&self) -> Value;
     fn from_ifcx(v: &Value) -> Option<Self>;
 }
@@ -27,7 +31,7 @@ pub struct Types<T: NamedType>(pub(super) Vec<T>);
 
 impl<T: NamedType> Default for Types<T> {
     fn default() -> Self {
-        Self(vec![T::standard()])
+        Self(T::starters())
     }
 }
 
@@ -74,8 +78,12 @@ impl<T: NamedType> Types<T> {
         self.0.iter().map(T::to_ifcx).collect()
     }
 
-    /// Takes the types of a file (the standard one among them replaces ours).
+    /// Takes the types of a file (the standard one among them replaces ours). A starter the file
+    /// does not have was removed there.
     pub(super) fn adopt(&mut self, v: Option<&Value>) {
+        if v.is_some_and(Value::is_array) && *self == Self::default() {
+            self.0.truncate(1);
+        }
         for ty in v.and_then(Value::as_array).into_iter().flatten().filter_map(T::from_ifcx) {
             self.set(ty);
         }
@@ -240,6 +248,91 @@ impl NamedType for GridType {
     }
 }
 
+/// How the title of a view on a sheet looks: the height of its name and of its scale on paper
+/// (a scale of 0 is not written), and the line under the name (its width in millimetres; 0: none).
+/// Which view it names and where it stands are the placed view's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewTitleType {
+    pub name: String,
+    pub size: f64,
+    pub scale_size: f64,
+    pub line: f64,
+    /// The words between its name and its scale where both stand in one row, as the name is
+    /// (", scale 1:"); empty: the scale stands under the name.
+    pub row: String,
+}
+
+impl Default for ViewTitleType {
+    fn default() -> Self {
+        Self::standard()
+    }
+}
+
+impl NamedType for ViewTitleType {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn named(self, name: &str) -> Self {
+        Self { name: name.into(), ..self }
+    }
+    fn standard() -> Self {
+        Self { name: STANDARD_TYPE.into(), size: 0.003, scale_size: 0.0022, line: 0.0, row: String::new() }
+    }
+    fn starters() -> Vec<Self> {
+        vec![Self::standard(), Self { line: 0.35, ..Self::standard().named("With line") }, Self { scale_size: 0.0, ..Self::standard().named("Name only") }]
+    }
+    fn to_ifcx(&self) -> Value {
+        json!({"name": self.name, "size": self.size, "scale_size": self.scale_size, "line": self.line, "row": self.row})
+    }
+    fn from_ifcx(v: &Value) -> Option<Self> {
+        let name = text(v, "name");
+        let from = Self::standard();
+        (!name.trim().is_empty()).then(|| Self {
+            name,
+            size: number(v, "size").filter(|s| *s > 0.0).unwrap_or(from.size),
+            scale_size: number(v, "scale_size").filter(|s| *s >= 0.0).unwrap_or(from.scale_size),
+            line: number(v, "line").filter(|s| *s >= 0.0).unwrap_or(from.line),
+            row: text(v, "row"),
+        })
+    }
+}
+
+/// The title of a placed view as it is drawn on the paper (metres).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedTitle {
+    /// Its rows: where each starts, its height and what it says.
+    pub rows: Vec<([f64; 2], f64, String)>,
+    /// The line under its name, and its width (millimetres).
+    pub line: Option<([f64; 2], [f64; 2], f64)>,
+    /// What it takes up.
+    pub lo: [f64; 2],
+    pub hi: [f64; 2],
+}
+
+impl PlacedTitle {
+    /// The title `name` of a view at 1 : `scale`, its name standing at `at`.
+    pub fn of(ty: &ViewTitleType, name: &str, scale: f64, at: [f64; 2]) -> Self {
+        let wide = |words: &str, size: f64| words.chars().count() as f64 * size * 0.6;
+        let one = ty.scale_size > 0.0 && !ty.row.is_empty();
+        let whole = if one { format!("{name}{}{scale}", ty.row) } else { name.to_string() };
+        let name = whole.as_str();
+        let mut rows = vec![(at, ty.size, name.to_string())];
+        let (mut width, mut foot) = (wide(name, ty.size), at[1]);
+        if ty.scale_size > 0.0 && !one {
+            let words = format!("1:{scale}");
+            width = width.max(wide(&words, ty.scale_size));
+            foot = at[1] - 0.0023 - ty.scale_size;
+            rows.push(([at[0], foot], ty.scale_size, words));
+        }
+        let line = (ty.line > 0.0).then(|| {
+            let y = at[1] - 0.0013;
+            foot = foot.min(y);
+            ([at[0], y], [at[0] + width, y], ty.line)
+        });
+        Self { rows, line, lo: [at[0], foot - 0.001], hi: [at[0] + width, at[1] + ty.size * 1.25] }
+    }
+}
+
 /// The types of the marks of a document, and which type each grid line holds (by the grid's
 /// name; one not named holds the standard type).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -248,6 +341,7 @@ pub struct AnnotationTypes {
     pub line: Types<LineType>,
     pub section: Types<SectionType>,
     pub grid: Types<GridType>,
+    pub view_title: Types<ViewTitleType>,
     pub grid_of: std::collections::BTreeMap<String, String>,
 }
 
@@ -258,7 +352,7 @@ impl AnnotationTypes {
     }
 
     pub(super) fn to_ifcx(&self) -> Value {
-        json!({"text": self.text.to_ifcx(), "line": self.line.to_ifcx(), "section": self.section.to_ifcx(), "grid": self.grid.to_ifcx(), "grid_of": self.grid_of})
+        json!({"text": self.text.to_ifcx(), "line": self.line.to_ifcx(), "section": self.section.to_ifcx(), "grid": self.grid.to_ifcx(), "view_title": self.view_title.to_ifcx(), "grid_of": self.grid_of})
     }
 
     pub(super) fn adopt(&mut self, v: &Value) {
@@ -266,6 +360,7 @@ impl AnnotationTypes {
         self.line.adopt(v.get("line"));
         self.section.adopt(v.get("section"));
         self.grid.adopt(v.get("grid"));
+        self.view_title.adopt(v.get("view_title"));
         if let Some(map) = v.get("grid_of").and_then(Value::as_object) {
             for (grid, ty) in map.iter().filter_map(|(g, t)| Some((g, t.as_str()?))) {
                 self.grid_of.insert(grid.clone(), ty.to_string());
@@ -283,6 +378,37 @@ pub struct Annotations {
     pub types: AnnotationTypes,
     /// Per view: its path, dimensions, texts, labels, line types, and for a section its look.
     pub views: Vec<ViewMarks>,
+    /// What the title blocks of all sheets say of the project (its name, number and client), and
+    /// its address.
+    pub project: (super::TitleFields, String),
+}
+
+/// How far the tags of a floor plan were dragged: of spaces and members, of piles, and of piles
+/// labelled at their corner.
+pub type TagPlaces = (Value, std::collections::BTreeMap<u64, [f64; 2]>, Value);
+
+/// The keys of a plan's presentation that hold where its tags were dragged.
+const TAG_KEYS: [&str; 2] = ["tagOffsets", "pile_label_offsets"];
+
+fn tag_places(p: &PlanView) -> TagPlaces {
+    let [tags, corners] = TAG_KEYS.map(|k| p.presentation.get(k).cloned().unwrap_or(Value::Null));
+    (tags, p.pile_offsets.clone(), corners)
+}
+
+fn tag_places_are(p: &PlanView, then: &TagPlaces) -> bool {
+    let [tags, corners] = TAG_KEYS.map(|k| p.presentation.get(k).unwrap_or(&Value::Null));
+    *tags == then.0 && p.pile_offsets == then.1 && *corners == then.2
+}
+
+fn put_tag_places(p: &mut PlanView, then: &TagPlaces) {
+    p.pile_offsets.clone_from(&then.1);
+    for (key, value) in TAG_KEYS.into_iter().zip([&then.0, &then.2]) {
+        if !value.is_null() {
+            p.presentation[key] = value.clone();
+        } else if let Some(all) = p.presentation.as_object_mut() {
+            all.remove(key);
+        }
+    }
 }
 
 /// The marks of one view.
@@ -293,51 +419,135 @@ pub struct ViewMarks {
     pub notes: Vec<Note>,
     pub labels: Vec<Label>,
     pub line_types: Vec<Option<String>>,
+    /// How far the tags a floor plan makes by itself were dragged off their places.
+    pub tags: TagPlaces,
     /// A section's type, kind, depth and scale.
     pub section: Option<(Option<String>, SectionKind, f64, f64)>,
+    /// What the view says itself of how it looks, for each of [`OWN_MARKS`].
+    pub own: [Value; OWN_MARKS.len()],
+    /// The regions filled in one colour that are no model.
+    pub fills: Vec<Fill>,
+    pub crop: Option<([f64; 2], [f64; 2])>,
 }
+
+/// The keys of a view's presentation that are marks on it: its signs, and how it looks
+/// ([`crate::drawing::view_look::KEYS`]).
+const OWN_MARKS: [&str; 8] = ["signs", "drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
 
 impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
-        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), section: None });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)) });
-        Annotations { dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
+        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
+        Annotations { project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
     }
 
     /// Whether the marks and types are `then` (see [`Document::annotations`]), without copying.
     pub fn annotations_are(&self, then: &Annotations) -> bool {
-        if self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
+        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
             return false;
         }
-        let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None));
-        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale))));
-        plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section), v)| {
+        if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
+            return false;
+        }
+        let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None, &p.presentation, (&p.fills, p.crop)));
+        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
+        plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section, shown, (fills, crop)), v)| {
             let section_same = match (&v.section, section) {
                 (None, None) => true,
                 (Some((ty, kind, depth, scale)), Some((t, k, d, s))) => ty == t && *kind == k && *depth == d && *scale == s,
                 _ => false,
             };
-            *path == v.path && *dims == v.dimensions && *notes == v.notes && *labels == v.labels && *line_types == v.line_types && section_same
+            *path == v.path && *dims == v.dimensions && *notes == v.notes && *labels == v.labels && *line_types == v.line_types && OWN_MARKS.iter().zip(&v.own).all(|(key, then)| shown[*key] == *then) && *fills == v.fills && crop == v.crop && section_same
         })
     }
 
     /// Puts back the marks and types as they were: a view that is still there gets its own as
     /// they were then; one made since keeps what it has.
     pub fn set_annotations(&mut self, then: &Annotations) {
+        (self.project_fields, self.project_address) = then.project.clone();
         self.dimension_styles.0 = then.dimension_styles.clone();
         self.label_types = then.label_types.clone();
         self.annotation_types = then.types.clone();
         for v in &then.views {
+            for (key, own) in OWN_MARKS.into_iter().zip(&v.own) {
+                if self.view_presentation(&v.path)[key] == *own {
+                    continue;
+                }
+                let mut all = self.view_presentation(&v.path).clone();
+                if own.is_null() {
+                    all.as_object_mut().map(|all| all.remove(key));
+                } else {
+                    all[key] = own.clone();
+                }
+                self.set_view_presentation(&v.path, all);
+            }
             if let Some(p) = self.plans.iter_mut().find(|p| p.path == v.path) {
                 (p.dimensions, p.notes, p.labels, p.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
+                (p.fills, p.crop) = (v.fills.clone(), v.crop);
+                put_tag_places(p, &v.tags);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
                 (s.dimensions, s.notes, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.line_types.clone());
+                (s.fills, s.crop) = (v.fills.clone(), v.crop);
                 if let Some((ty, kind, depth, scale)) = &v.section {
                     (s.ty, s.kind, s.depth, s.scale) = (ty.clone(), *kind, *depth, *scale);
                 }
             }
         }
+    }
+
+    // ---- titles of placed views
+
+    pub fn view_title_types(&self) -> &[ViewTitleType] {
+        self.annotation_types.view_title.all()
+    }
+
+    /// The type the title of a placed view holds: the one it names, else the standard one.
+    pub fn view_title_type_of(&self, v: &PlacedView) -> &ViewTitleType {
+        let types = &self.annotation_types.view_title;
+        v.title_type.as_deref().and_then(|name| types.get(name)).unwrap_or(&types.all()[0])
+    }
+
+    /// Gives the title of a placed view a type; a view without a title gets one.
+    pub fn set_placed_title_type(&mut self, sheet: &str, index: usize, name: &str) -> bool {
+        if self.annotation_types.view_title.get(name).is_none() {
+            return false;
+        }
+        let Some(k) = self.sheets.iter().position(|s| s.path == sheet) else { return false };
+        let Some(shown) = self.sheets[k].views.get(index).map(|v| self.placed_view_has_title(v)) else { return false };
+        let v = &mut self.sheets[k].views[index];
+        v.title_type = Some(name.to_string());
+        if !shown {
+            v.show_title = Some(true);
+        }
+        true
+    }
+
+    /// Takes a type of title: in place of the one of its name, else as a new one.
+    pub fn set_view_title_type(&mut self, ty: ViewTitleType) {
+        self.annotation_types.view_title.set(ty);
+    }
+
+    /// Names a type of title otherwise; the titles that hold it follow.
+    pub fn rename_view_title_type(&mut self, from: &str, to: &str) -> bool {
+        if !self.annotation_types.view_title.rename(from, to.trim()) {
+            return false;
+        }
+        for v in self.sheets.iter_mut().flat_map(|s| s.views.iter_mut()).filter(|v| v.title_type.as_deref() == Some(from)) {
+            v.title_type = Some(to.trim().to_string());
+        }
+        true
+    }
+
+    /// Removes a type of title: the titles that held it are of the standard one.
+    pub fn remove_view_title_type(&mut self, name: &str) -> bool {
+        if !self.annotation_types.view_title.remove(name) {
+            return false;
+        }
+        for v in self.sheets.iter_mut().flat_map(|s| s.views.iter_mut()).filter(|v| v.title_type.as_deref() == Some(name)) {
+            v.title_type = None;
+        }
+        true
     }
 
     // ---- texts

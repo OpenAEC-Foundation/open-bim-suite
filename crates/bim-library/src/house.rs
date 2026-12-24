@@ -46,6 +46,9 @@ pub struct Company {
     pub email: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub website: String,
+    /// What the office says of itself, under its logo.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slogan: String,
     /// Its number in the trade register (KvK).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub registration: String,
@@ -242,9 +245,45 @@ pub struct HouseStyle {
     /// none: the one the project's library has chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hatch_standard: Option<String>,
+    /// The house style whose drawing frame its sheets have, whole; none: its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Box<HouseStyle>>,
 }
 
+/// The key of the office whose sheets have a stamp of its own shape.
+const STAMPED: &str = "3bm";
+
 impl HouseStyle {
+    /// The house styles the suite offers: its own, and that of 3BM. An office's address and its
+    /// logo are its own to fill in, or come with its `brand.yaml`.
+    pub fn offered() -> Vec<Self> {
+        vec![Self::starter(), Self::stamped()]
+    }
+
+    /// 3BM's: its colours and the drawing frame with its stamp.
+    fn stamped() -> Self {
+        let mut style = Self::starter();
+        style.key = STAMPED.into();
+        style.company.name = "3BM".into();
+        style.fonts = Fonts { text: "Segoe UI".into(), heading: "Segoe UI".into() };
+        for (key, rgb) in [("primary", [53, 14, 53]), ("secondary", [69, 182, 168]), ("accent", [69, 182, 168]), ("text", [69, 36, 61])] {
+            if let Some(colour) = style.colours.iter_mut().find(|c| c.key == key) {
+                colour.rgb = rgb;
+            }
+        }
+        style
+    }
+
+    /// The house style its sheets are framed in: the one it names, or itself.
+    pub fn framed(&self) -> &HouseStyle {
+        self.frame.as_deref().unwrap_or(self)
+    }
+
+    /// Whether its sheets have 3BM's stamp in place of a title block of rows.
+    pub fn has_stamp(&self) -> bool {
+        self.framed().key.eq_ignore_ascii_case(STAMPED)
+    }
+
     /// The house style a project starts with: the suite's own, neutral, to be made an office's.
     /// Its colours are the suite's interface colours in the light theme; its sheets are the A
     /// formats of ISO 216 in landscape with the margins of ISO 5457 (20 mm at the binding edge,
@@ -279,7 +318,9 @@ impl HouseStyle {
                     row(8.0, &[(Field::DrawnBy, 1.0), (Field::CheckedBy, 1.0)]),
                 ],
             },
-            dimensions: DimensionStyle { terminator: Terminator::Tick, terminator_size: 2.0, text_height: 2.5, gap: 1.5, overshoot: 1.5 },            hatch_standard: None,
+            dimensions: DimensionStyle { terminator: Terminator::Tick, terminator_size: 2.0, text_height: 2.5, gap: 1.5, overshoot: 1.5 },
+            hatch_standard: None,
+            frame: None,
         }
     }
 
@@ -302,13 +343,35 @@ impl HouseStyle {
     /// typefaces, a weight after a hyphen left off ("SpaceGrotesk-Bold" is "SpaceGrotesk"). How
     /// many things it took; refused, and nothing changed, when the style would not hold together.
     pub fn take_brand(&mut self, yaml: &str) -> Result<usize, LibraryError> {
-        let mut next = self.clone();
+        let lines = brand_lines(yaml);
+        // the file of an office the suite has a style of starts from that style, and any other
+        // named one is a style of its own
+        let slug = lines.iter().find(|(section, key, _)| section == "brand" && key == "slug").map(|(.., slug)| slug.to_lowercase());
+        let mut next = match &slug {
+            Some(slug) => {
+                let mut own = Self::offered().into_iter().find(|s| slug.starts_with(&s.key)).unwrap_or_else(|| HouseStyle { key: slug.clone(), ..self.clone() });
+                own.hatch_standard = own.hatch_standard.or_else(|| self.hatch_standard.clone());
+                own
+            }
+            None => self.clone(),
+        };
         let mut taken = 0;
-        for (section, key, value) in brand_lines(yaml) {
+        let mut accent = None;
+        for (section, key, value) in lines {
             match (section.as_str(), key.as_str()) {
+                ("logos", "main") if value.starts_with("data:image/") => next.logo = Some(value),
+                ("contact", "website") => next.company.website = value,
+                ("contact", "email") => next.company.email = value,
+                ("contact", "phone") => next.company.phone = value,
+                // "Street 1 | 1234 AB Town | T. 012 345"
+                ("contact", "address") => take_address(&mut next.company, &value),
                 ("brand", "name") => next.company.name = value,
                 ("colors", key) => {
                     let Some(rgb) = hex_rgb(&value) else { continue };
+                    // the colour a brand accents its text with; its `accent` means "all is well"
+                    if key == "text_accent" {
+                        accent = Some(rgb);
+                    }
                     let own = own_key(key);
                     match next.colours.iter_mut().find(|c| c.key == own) {
                         Some(colour) => colour.rgb = rgb,
@@ -320,6 +383,9 @@ impl HouseStyle {
                 _ => continue,
             }
             taken += 1;
+        }
+        if let (Some(rgb), Some(colour)) = (accent, next.colours.iter_mut().find(|c| c.key == "accent")) {
+            colour.rgb = rgb;
         }
         next.check()?;
         *self = next;
@@ -377,6 +443,12 @@ impl HouseStyle {
                 return bad(format!("the title block fits on sheet {}", sheet.key));
             }
         }
+        if let Some(frame) = &self.frame {
+            if frame.frame.is_some() {
+                return bad("a drawing frame has no other frame".into());
+            }
+            frame.check()?;
+        }
         let d = &self.dimensions;
         if !positive(d.terminator_size) || !positive(d.text_height) || !d.gap.is_finite() || d.gap < 0.0 || !d.overshoot.is_finite() || d.overshoot < 0.0 {
             return bad("dimensions have a text height and a terminator size".into());
@@ -396,9 +468,32 @@ fn own_key(brand: &str) -> String {
     BRAND_KEYS.iter().find(|(_, key)| *key == brand).map_or_else(|| brand.replace('_', "-"), |(own, _)| own.to_string())
 }
 
-/// A typeface without its weight: "Inter-SemiBold" is "Inter".
+/// A typeface without its weight: "Inter-SemiBold" is "Inter", "GothamBook" is "Gotham".
 fn family(font: &str) -> String {
-    font.split('-').next().unwrap_or(font).trim().to_string()
+    let name = font.split('-').next().unwrap_or(font).trim();
+    ["SemiBold", "Bold", "Book", "Medium", "Regular"].into_iter().find_map(|weight| name.strip_suffix(weight)).filter(|rest| !rest.trim().is_empty()).unwrap_or(name).trim().to_string()
+}
+
+/// An address on one line, its parts between bars: the street, the postcode with the town, the
+/// telephone.
+fn take_address(company: &mut Company, line: &str) {
+    let mut parts = line.split('|').map(str::trim).filter(|part| !part.is_empty());
+    let Some(street) = parts.next() else { return };
+    company.address = street.to_string();
+    for part in parts {
+        if let Some(phone) = part.strip_prefix("T.").or_else(|| part.strip_prefix("Tel.")) {
+            company.phone = phone.trim().to_string();
+        } else if let Some((postcode, city)) = part.get(..7).filter(|p| p.as_bytes()[4] == b' ' && p[..4].bytes().all(|b| b.is_ascii_digit())).zip(part.get(7..)) {
+            (company.postcode, company.city) = (postcode.trim().to_string(), city.trim().to_string());
+        } else {
+            company.city = part.to_string();
+        }
+    }
+}
+
+/// The value of `key` under `section` of a `brand.yaml`.
+pub fn brand_value(yaml: &str, section: &str, key: &str) -> Option<String> {
+    brand_lines(yaml).into_iter().find(|(s, k, _)| s == section && k == key).map(|(.., value)| value)
 }
 
 /// A colour as "#RRGGBB".
@@ -518,6 +613,29 @@ mod tests {
         let title = cells.iter().find(|c| c.0 == Field::Title).unwrap().1;
         assert_eq!(title, [0.0, 38.0, 120.0, 12.0]);
         assert_eq!((Field::Title.label(), Field::Logo.label()), (Some(("onderwerp", "title")), None));
+    }
+
+    #[test]
+    fn an_offered_style_holds_together_and_frames_the_sheets_of_another() {
+        let offered = HouseStyle::offered();
+        assert_eq!(offered.iter().map(|s| (s.key.as_str(), s.has_stamp())).collect::<Vec<_>>(), [("openaec", false), ("3bm", true)]);
+        offered.iter().for_each(|s| s.check().unwrap());
+        let framed = HouseStyle { frame: Some(Box::new(offered[1].clone())), ..offered[0].clone() };
+        framed.check().unwrap();
+        assert!(framed.has_stamp() && framed.framed().company.name == "3BM" && framed.company.name == "OpenAEC");
+        assert_eq!(read(&file(&framed, "f", "t", "2026-12-23T00:00:00Z")).unwrap(), vec![framed.clone()]);
+        assert!(HouseStyle { frame: Some(Box::new(framed)), ..offered[0].clone() }.check().is_err());
+    }
+
+    #[test]
+    fn a_brand_file_brings_the_office_whole() {
+        let mut style = HouseStyle::starter();
+        let yaml = "brand:\n  name: \"3BM Example\"\n  slug: \"3bm-example\"\ncolors:\n  primary: \"#40124A\"\n  text_accent: \"#56B49B\"\n  accent: \"#2ECC71\"\nfonts:\n  heading: \"GothamBold\"\n  body: \"GothamBook\"\nlogos:\n  main: \"data:image/png;base64,AAAA\"\ncontact:\n  address: \"Street 1  |  1234 AB Town  |  T. 012 345\"\n";
+        style.take_brand(yaml).unwrap();
+        assert!(style.has_stamp() && style.logo.is_some());
+        assert_eq!((style.key.as_str(), style.fonts.heading.as_str(), style.colour("accent")), ("3bm", "Gotham", Some([0x56, 0xB4, 0x9B])));
+        let c = &style.company;
+        assert_eq!((c.address.as_str(), c.postcode.as_str(), c.city.as_str(), c.phone.as_str()), ("Street 1", "1234 AB", "Town", "012 345"));
     }
 
     #[test]
