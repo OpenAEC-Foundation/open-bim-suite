@@ -342,13 +342,7 @@ impl IfcFacts {
         for set in sets {
             give(set.facet, set.name, set.rows);
         }
-        let mut classes: Vec<(String, String)> = Vec::new();
-        for class in std::iter::once(id).chain(of_type).filter_map(|of| self.classes_of.get(&of)).flatten().filter_map(|class| self.classes.get(class)).map(|row| self.said(row)) {
-            if !classes.contains(&class) {
-                classes.push(class);
-            }
-        }
-        give(Facet::Classification, String::new(), classes);
+        give(Facet::Classification, String::new(), self.classes_of(id));
         // up through what holds it: its assembly, its storey, the building, and its groups
         let mut parts: Vec<(String, String)> = Vec::new();
         let mut at = vec![id];
@@ -368,6 +362,18 @@ impl IfcFacts {
         }
         give(Facet::PartOf, String::new(), parts);
         out
+    }
+
+    /// The classes the file gives the record `id` or its type: the system and the class (its code
+    /// and name). Asked for many elements at once by rules, so without the rest of [`Self::of`].
+    pub fn classes_of(&self, id: u32) -> Vec<(String, String)> {
+        let mut classes: Vec<(String, String)> = Vec::new();
+        for class in std::iter::once(id).chain(self.type_of.get(&id).copied()).filter_map(|of| self.classes_of.get(&of)).flatten().filter_map(|class| self.classes.get(class)).map(|row| self.said(row)) {
+            if !classes.contains(&class) {
+                classes.push(class);
+            }
+        }
+        classes
     }
 
     /// The value of the property `name` of the record `id`: `Set.Property` in that set only, else

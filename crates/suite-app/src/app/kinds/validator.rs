@@ -1122,6 +1122,8 @@ pub struct RuleView {
 pub struct Classification {
     pub name: String,
     pub classes: Vec<ClassDef>,
+    /// Every class that takes an element is one of its classes, not only the first.
+    pub all: bool,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1581,6 +1583,10 @@ pub struct State {
     pub generation: u64,
     /// The elements sorted per classification: for which model, change and rule set.
     pub sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
+    /// The classes the lists of clashes and findings are held to, as codes (`2*`); empty: all.
+    pub filter: String,
+    /// The elements of those classes, for which model, change, rule set and filter.
+    pub filtered: Mutex<Option<((u64, u64, usize, String), Arc<std::collections::HashSet<u64>>)>>,
     /// The classifications and class pairs of a project that was opened, until they are put in
     /// the rule set in use.
     pub pending: Option<Adopting>,
@@ -1613,6 +1619,10 @@ pub enum Event {
     RemoveClass(usize),
     /// A class a place up (-1) or down (1): the first class that takes an element wins.
     MoveClass(usize, i32),
+    /// Whether every class that takes an element counts.
+    All(bool),
+    /// The classes the lists of clashes and findings are held to.
+    Filter(String),
     Code(usize, String),
     ClassName(usize, String),
     Colour(usize, Pick<Option<[u8; 3]>>),
@@ -1644,8 +1654,9 @@ pub enum Event {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-/// Per element, the class and the rule of it that took it.
-pub type Sorted = Arc<HashMap<u64, (usize, usize)>>;
+/// Per element, the classes that took it and the rule of each that did, in the order of the
+/// classes: one, unless the classification lets every class count.
+pub type Sorted = Arc<HashMap<u64, Vec<(usize, usize)>>>;
 }
 
 pub mod cloud {

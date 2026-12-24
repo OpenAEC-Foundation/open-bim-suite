@@ -1248,6 +1248,7 @@ pub mod classify {
     fn ours() -> Classification {
         Classification {
             name: "Ours".into(),
+            all: false,
             classes: vec![
                 ClassDef { code: "21".into(), name: "Walls".into(), colour: Some([200, 80, 60]), rules: vec![ClassRule { take: Selector::classes(&["IfcWall*"]), ..ClassRule::default() }] },
                 ClassDef { code: "5-".into(), name: "Services".into(), colour: None, rules: vec![ClassRule { conditions: vec![Condition { property: "Name".into(), value: "x|e2".into() }], ..ClassRule::default() }] },
@@ -1400,6 +1401,62 @@ pub mod classify {
         app.collab_now(None, None, Some("clash")).unwrap();
         let row = app.collab.clashes.iter().find(|c| c.rule == "Ours: 5* × 2*").unwrap();
         assert_eq!(row.decision, suite_validator::panel::Decision::Accepted);
+    }
+
+    #[test]
+    fn an_element_may_be_in_every_class_that_takes_it() {
+        let mut app = app();
+        app.collab.rules_mut().unwrap().classifications.push(ours());
+        // the last class takes everything
+        app.collab.rules_mut().unwrap().classifications[0].classes[2].rules[0].conditions[0].value = "/./".into();
+        app.classes_changed();
+        let key = key_of("Ours");
+        assert_eq!(app.class_value(1, &key).as_deref(), Some("21 Walls"), "the first wins");
+        let _ = app.classify_handle(Event::All(true));
+        assert_eq!(app.class_value(1, &key).as_deref(), Some("21 Walls; 99 Never"));
+        // either class takes it: selected, counted, and as a property of a set
+        let _ = app.classify_handle(Event::Select(Some(2)));
+        assert_eq!(app.sel.len(), 2);
+        let set = crate::collab::rules::SelectionSet { property: key, value: "99*".into(), ..Default::default() };
+        assert_eq!(app.set_elements(&set).len(), 2);
+        let report = app.classify_command(&serde_json::json!({ "action": "report", "index": 0 })).unwrap();
+        assert_eq!((report["classes"][0]["elements"].as_u64(), report["classes"][2]["elements"].as_u64(), report["unclassified"].as_u64()), (Some(1), Some(2), Some(0)), "{report}");
+        assert_eq!(app.class_labels(&[1, 2]), ["21 Walls", "99 Never", "5- Services"]);
+    }
+
+    #[test]
+    fn a_class_the_ifc_file_gives_is_a_property_rules_can_ask() {
+        use suite_validator::inform::IN_FILE;
+        let step = "ISO-10303-21;\nDATA;\n#1=IFCWALL('0123456789012345678901',$,'Wall',$,$,$,$,$);\n#2=IFCCLASSIFICATION('BSI','1',$,'NL-SfB',$,$,$);\n#3=IFCCLASSIFICATIONREFERENCE($,'22.11','Inner wall',#2,$,$);\n#4=IFCRELASSOCIATESCLASSIFICATION('0123456789012345678902',$,$,$,(#1),#3);\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut model = super::panel::two_blocks();
+        model.project.facts = Some(Arc::new(crate::loaders::ifc_facts::IfcFacts::read(step.as_bytes(), 1.0)));
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let model = app.model.clone().unwrap();
+        assert_eq!(app.inform_value(&model, 1, 0, IN_FILE).as_deref(), Some("22.11 Inner wall"));
+        assert_eq!(app.inform_value(&model, 2, 0, IN_FILE), None, "the file says nothing of it");
+        app.inform_refresh();
+        assert!(app.collab.inform.keys.iter().any(|k| k.key == IN_FILE));
+    }
+
+    #[test]
+    fn the_clashes_are_held_to_a_class() {
+        let mut app = app();
+        app.collab.rules_mut().unwrap().classifications.push(ours());
+        app.collab.rules_mut().unwrap().clashes = vec![crate::collab::rules::ClashRule::default()];
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let list = |app: &mut App, class: &str| app.collab_command("collab_clashes", &serde_json::json!({ "action": "list", "class": class })).unwrap()["total"].as_u64().unwrap();
+        let all = list(&mut app, "");
+        assert!(all > 0);
+        assert_eq!(list(&mut app, "21"), all, "the wall is in each");
+        assert_eq!(list(&mut app, "services"), all, "by its name");
+        assert_eq!(list(&mut app, "99"), 0);
+        // the class changed: the filter follows
+        app.collab.rules_mut().unwrap().classifications[0].classes[0].code = "99".into();
+        app.classes_changed();
+        assert_eq!(list(&mut app, "99"), all);
+        app.classify_handle(Event::Filter("9*".into()));
+        assert_eq!(app.class_filter().map(|ids| ids.len()), Some(1));
     }
 
     #[test]

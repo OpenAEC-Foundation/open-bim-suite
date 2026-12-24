@@ -2,7 +2,7 @@ use crate::ext::validator::*;
 use super::*;
 use crate::inform::{Key, MATERIAL, TYPE};
 use crate::app::kinds::validator::work_packages::{Group, Input, InputStatus, Interface, Member, Package, Stage};
-use crate::collab::rules::{matches, Others, RuleView, Takeoff, ViewRule};
+use crate::collab::rules::{value_matches, Others, RuleView, Takeoff, ViewRule};
 use iced::widget::column;
 use std::collections::BTreeSet;
 
@@ -65,7 +65,7 @@ pub impl App {
                 let take = selector(group);
                 take.takes_element(id, &value(crate::inform::MODEL), &model.layers[layer].name, &value(crate::inform::CLASS))
                     && (take.names.is_empty() || take.takes_name(model.props.get(&id).and_then(|p| field(p, "Name")).unwrap_or("")))
-                    && (group.property.is_empty() || self.inform_value(&model, id, layer, &group.property).is_some_and(|v| matches(if group.value.is_empty() { "*" } else { &group.value }, &v)))
+                    && (group.property.is_empty() || self.inform_value(&model, id, layer, &group.property).is_some_and(|v| value_matches(&group.property, if group.value.is_empty() { "*" } else { &group.value }, &v)))
             })
             .map(|(id, _)| id)
             .collect()

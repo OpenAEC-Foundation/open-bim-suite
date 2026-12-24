@@ -664,6 +664,9 @@ pub impl App {
             .wrap(),
         );
         list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        list = list.push(self.class_filter_field(look, l));
+        // the findings held to the classes asked: those on an element of one of them
+        let filter = self.class_filter();
         for (c, checked) in state.checked.iter().enumerate() {
             let report = match &checked.report {
                 Ok(report) => report,
@@ -685,6 +688,7 @@ pub impl App {
                 ));
             }
             let mut any = false;
+            let in_class = |f: &bim_validator_core::Finding| filter.as_ref().is_none_or(|ids| self.finding_element(checked.model, f.express_id).is_some_and(|id| ids.contains(&id)));
             for (s, spec) in report.specifications.iter().enumerate() {
                 if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
                     any = true;
@@ -700,6 +704,11 @@ pub impl App {
                 if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
+                // held to a class: only the rules an element of it does not meet, and how many
+                let held = filter.as_ref().map(|_| spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)).count());
+                if held == Some(0) {
+                    continue;
+                }
                 any = true;
                 let open = state.open_spec == Some((c, s));
                 let name = spec_name(spec.identifier.as_deref(), &spec.name, l);
@@ -711,7 +720,9 @@ pub impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                        w::secondary(look, if let Some(held) = held {
+                            format!("{held} {}", l.text("in deze klasse", "in this class"))
+                        } else if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
                             l.text("Geen objecten gevonden", "No matching objects").to_string()
                         } else {
                             format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
@@ -730,7 +741,7 @@ pub impl App {
                     }
                     const PAGE: usize = 40;
                     let mut groups = std::collections::BTreeMap::new();
-                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)) {
                         groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
                     let grouped = groups.len() > 1;
@@ -765,7 +776,9 @@ pub impl App {
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
+                list = list.push(w::secondary(look, if filter.is_some() {
+                    l.text("Geen bevindingen in deze klasse.", "No findings in this class.")
+                } else if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         list.into()
@@ -1060,7 +1073,9 @@ pub impl App {
         if accepted > 0 {
             options = options.push(w::checkbox(look, l.text("Geaccepteerde tonen", "Show accepted"), state.show_accepted, Some(|on| go(Event::ShowAccepted(on)))));
         }
-        list = list.push(options);
+        list = list.push(options).push(self.class_filter_field(look, l));
+        let filter = self.class_filter();
+        let in_class = |c: &ClashRow| filter.as_ref().is_none_or(|ids| ids.contains(&c.a) || ids.contains(&c.b));
         // how a clash is said: how far, or that it lies inside, or that it is one element twice
         let says = |clash: &ClashRow| -> (String, Tone) {
             let mm = (clash.distance * 1000.0).round();
@@ -1124,7 +1139,7 @@ pub impl App {
             }
             container(out).padding(iced::Padding { left: indent, ..iced::Padding::ZERO }).into()
         };
-        let hidden = |k: usize| !state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k);
+        let hidden = |k: usize| (!state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k)) || !in_class(&state.clashes[k]);
         let groups = self.collab_groups();
         let (mut rule, mut shown, mut covered): (Option<&str>, usize, usize) = (None, 0, 0);
         for group in &groups {
@@ -1136,8 +1151,10 @@ pub impl App {
             // the clashes of one test under its name
             if rule != Some(first.rule.as_str()) {
                 rule = Some(first.rule.as_str());
-                let of_rule = state.clashes.iter().filter(|c| c.rule == first.rule).count();
-                list = list.push(w::heading(look, format!("{} · {of_rule}", first.rule), 13.0));
+                let of_rule = state.clashes.iter().filter(|c| c.rule == first.rule && in_class(c)).count();
+                if of_rule > 0 {
+                    list = list.push(w::heading(look, format!("{} · {of_rule}", first.rule), 13.0));
+                }
             }
             let visible: Vec<usize> = group.iter().copied().filter(|&k| !hidden(k)).collect();
             if visible.is_empty() {

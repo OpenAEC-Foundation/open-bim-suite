@@ -464,10 +464,16 @@ pub impl App {
             },
             "collab_check" => {
                 self.collab_now(None, None, Some("check"))?;
+                if let Some(class) = text("class") {
+                    let _ = self.classify_handle(crate::classify::Event::Filter(class));
+                }
+                // how many findings are on an element of the class asked
+                let filter = self.class_filter();
+                let held = |model: usize, s: &SpecificationResult| filter.as_ref().map(|ids| s.findings.iter().filter(|f| f.status != ValidationStatus::Passed && self.finding_element(model, f.express_id).is_some_and(|id| ids.contains(&id))).count());
                 Ok(json!({ "models": self.collab.checked.iter().map(|c| match &c.report {
                     Ok(r) => json!({
                         "model": c.name, "status": status_key(r.status),
-                        "rules": r.specifications.iter().map(|s| json!({ "code": s.identifier, "name": s.name, "status": status_key(s.status), "warning": s.severity == Severity::Warning, "passed": s.passed_count, "applicable": s.applicable_count })).collect::<Vec<_>>(),
+                        "rules": r.specifications.iter().map(|s| json!({ "code": s.identifier, "name": s.name, "status": status_key(s.status), "warning": s.severity == Severity::Warning, "passed": s.passed_count, "applicable": s.applicable_count, "in_class": held(c.model, s) })).collect::<Vec<_>>(),
                     }),
                     Err(e) => json!({ "model": c.name, "error": e }),
                 }).collect::<Vec<_>>() }))
@@ -486,7 +492,12 @@ pub impl App {
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(500) as usize;
-                    Ok(json!({ "total": self.collab.clashes.len(), "clashes": self.collab.clashes.iter().enumerate().skip(offset).take(limit).map(|(k, c)| json!({
+                    if let Some(class) = text("class") {
+                        let _ = self.classify_handle(crate::classify::Event::Filter(class));
+                    }
+                    let filter = self.class_filter();
+                    let listed: Vec<(usize, &ClashRow)> = self.collab.clashes.iter().enumerate().filter(|(_, c)| filter.as_ref().is_none_or(|ids| ids.contains(&c.a) || ids.contains(&c.b))).collect();
+                    Ok(json!({ "total": listed.len(), "clashes": listed.into_iter().skip(offset).take(limit).map(|(k, c)| json!({
                         "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
                         "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
                         "group_value": (self.collab.grouping == Grouping::Property).then(|| self.clash_group_value(c.a)),

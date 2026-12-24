@@ -8,7 +8,7 @@
 use crate::ext::validator::*;
 use crate::panel::{field, Side};
 use crate::app::{App, Message};
-use crate::collab::rules::{matches, SelectionSet, Takeoff};
+use crate::collab::rules::{value_matches, SelectionSet, Takeoff, BETWEEN_CLASSES};
 use crate::explode::UnitOwner;
 use crate::model::{Model, Schedule, ScheduleRow};
 use crate::selection::Pickable;
@@ -32,6 +32,9 @@ pub const TYPE: &str = "@type";
 /// The material, whatever the file calls it: `Material`, else the first property whose name
 /// says material (`Pset_Pieters.Materiaal`, `Materials`), else the material of its layer.
 pub const MATERIAL: &str = "@material";
+
+/// The classes the IFC file itself gives the element or its type, their code first.
+pub const IN_FILE: &str = "@classes-in-file";
 
 /// The material of an element by its properties, as [`MATERIAL`] reads it.
 pub(crate) fn material_of(props: &str) -> Option<String> {
@@ -163,6 +166,10 @@ pub impl App {
                 (!bare.is_empty()).then(|| bare.to_string())
             }),
             MATERIAL => material_of(props),
+            IN_FILE => {
+                let classes: Vec<String> = self.facts_source().classes(id).into_iter().map(|(_, class)| class).filter(|c| !c.trim().is_empty()).collect();
+                (!classes.is_empty()).then(|| classes.join(BETWEEN_CLASSES))
+            }
             k if k.starts_with(crate::classify::CLASSIFICATION) => self.class_value(id, k),
             _ => prop_value(props, key).filter(|v| !v.trim().is_empty()),
         }
@@ -202,6 +209,8 @@ pub impl App {
         let classified: Vec<Key> = self.collab.rules().map_or_else(Vec::new, |r| r.classifications.iter().map(|c| key(&crate::classify::key_of(&c.name), &format!("{}: {}", l.text("Classificatie", "Classification"), c.name))).collect());
         self.collab.inform.keys = [key("", "—"), key(MODEL, l.text("Model", "Model")), key(LAYER, l.text("Laag", "Layer")), key(CLASS, l.text("Klasse", "Class")), key(TYPE, l.text("Type", "Type")), key(MATERIAL, l.text("Materiaal", "Material"))]
             .into_iter()
+            // what the files say themselves, where one is open that can
+            .chain(self.models.iter().any(|e| e.model.project.facts.is_some()).then(|| key(IN_FILE, l.text("Classificatie in het bestand (IFC)", "Classification in the file (IFC)"))))
             .chain(classified)
             .chain(found.into_iter().map(|(k, _)| key(&k, &k)))
             .collect();
@@ -226,7 +235,8 @@ pub impl App {
             let mut ids: Vec<Vec<u64>> = vec![Vec::new(); classification.classes.len()];
             let mut without = Vec::new();
             for (id, _) in Self::inform_elements(&model) {
-                match sorted.get(&id) {
+                // one with more classes is shown in the first of them
+                match sorted.get(&id).and_then(|took| took.first()) {
                     Some(&(c, _)) => ids[c].push(id),
                     None => without.push(id),
                 }
@@ -293,7 +303,7 @@ pub impl App {
         let Some(model) = self.model.clone() else { return Vec::new() };
         let elements = Self::inform_elements(&model);
         if !set.property.is_empty() {
-            return elements.into_iter().filter(|&(id, layer)| self.inform_value(&model, id, layer, &set.property).is_some_and(|v| matches(&set.value, &v))).map(|(id, _)| id).collect();
+            return elements.into_iter().filter(|&(id, layer)| self.inform_value(&model, id, layer, &set.property).is_some_and(|v| value_matches(&set.property, &set.value, &v))).map(|(id, _)| id).collect();
         }
         let wanted: HashSet<&str> = set.keys.iter().map(String::as_str).collect();
         elements.into_iter().map(|(id, _)| id).filter(|&id| wanted.contains(lasting_key(&model, id).as_str())).collect()
@@ -311,7 +321,7 @@ pub impl App {
                 let class = self.inform_value(&model, id, layer, CLASS).unwrap_or_default();
                 takeoff.take.takes_element(id, &file(id), &model.layers[layer].name, &class)
             })
-            .filter(|&(id, layer)| takeoff.property.is_empty() || self.inform_value(&model, id, layer, &takeoff.property).is_some_and(|v| matches(&takeoff.value, &v)))
+            .filter(|&(id, layer)| takeoff.property.is_empty() || self.inform_value(&model, id, layer, &takeoff.property).is_some_and(|v| value_matches(&takeoff.property, &takeoff.value, &v)))
             .collect();
         // each element's quantities, once
         let measure = |id: u64| -> (f32, f32, Option<f32>) {

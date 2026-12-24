@@ -8,7 +8,7 @@ use crate::ext::validator::*;
 use crate::panel::Side;
 use crate::inform::Key;
 use crate::app::{App, Message};
-use crate::collab::rules::{matches, Others, RuleView, ViewRule};
+use crate::collab::rules::{value_matches, Others, RuleView, ViewRule};
 use crate::explode::UnitOwner;
 use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Element, Length, Task};
@@ -93,7 +93,7 @@ pub impl App {
     fn rule_takes(&self, model: &crate::model::Model, id: u64, layer: usize, rule: &ViewRule) -> bool {
         let value = |key: &str| self.inform_value(model, id, layer, key).unwrap_or_default();
         rule.take.takes_element(id, &value(crate::inform::MODEL), &model.layers[layer].name, &value(crate::inform::CLASS))
-            && (rule.property.is_empty() || self.inform_value(model, id, layer, &rule.property).is_some_and(|v| matches(if rule.value.is_empty() { "*" } else { &rule.value }, &v)))
+            && (rule.property.is_empty() || self.inform_value(model, id, layer, &rule.property).is_some_and(|v| value_matches(&rule.property, if rule.value.is_empty() { "*" } else { &rule.value }, &v)))
     }
 
     /// Per element of the model, the first rule of `view` that takes it.
