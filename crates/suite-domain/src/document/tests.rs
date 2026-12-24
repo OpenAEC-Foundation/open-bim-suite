@@ -848,6 +848,15 @@ fn a_section_that_looks_the_other_way_keeps_what_is_drawn_on_it_in_place() {
 }
 
 #[test]
+fn a_section_named_with_its_letter_twice_has_it_once_at_each_end() {
+    let mut doc = Document::default();
+    for (name, mark) in [("Section A", "A"), ("Doorsnede A-A", "A"), ("Section 12-12", "12"), ("Section A-B", "A-B"), ("Section -", "-")] {
+        let path = doc.add_section(name, [0.0, 0.0], [5.0, 0.0], 1.0).expect("a section");
+        assert_eq!(doc.section(&path).unwrap().mark(), mark, "{name}");
+    }
+}
+
+#[test]
 fn a_level_mark_keeps_the_basis_it_was_made_on() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();

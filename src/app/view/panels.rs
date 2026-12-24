@@ -299,6 +299,10 @@ pub impl App {
                 .into()
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
+        // the Grid tool: a straight line or a curved one
+        if let Some(rows) = self.grid_tool_options(p, l) {
+            content = content.push(section(l.text("Stramienas", "Grid axis"))).push(rows).push(rule::horizontal(1));
+        }
         // the spacings of a series of grid lines, asked for by the plus: on top, to type at once
         if let Some(rows) = self.grid_series_options(p, l) {
             content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
@@ -458,6 +462,10 @@ pub impl App {
         // the phase they are made in and the one they go in
         if let Some(rows) = self.phase_rows(p, l) {
             content = content.push(section(l.text("Bouwfase", "Building phase"))).push(rows).push(rule::horizontal(1));
+        }
+        // the loads of the floors selected
+        if let Some(rows) = self.floor_load_rows(p, l) {
+            content = content.push(section(l.text("Belasting", "Load"))).push(rows).push(rule::horizontal(1));
         }
         // several connectors: their sizes together
         if let Some(rows) = self.connectors_together(p, l) {

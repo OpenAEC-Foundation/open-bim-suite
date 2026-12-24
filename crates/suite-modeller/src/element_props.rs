@@ -80,12 +80,11 @@ pub(crate) fn shown_cover(e: &Element) -> bim_core::reinforcement::Cover {
 /// block standing up that is longer than it is high.
 fn basket_of(member: &bim_core::element::LinearDef) -> Option<bim_core::reinforcement::Reinforcement> {
     use bim_core::reinforcement::{Bars, Reinforcement};
-    let up = member.end - member.start;
-    let section = member.profile.profile().ok()?;
-    let size = section.outer().iter().fold(glam::DVec2::NEG_INFINITY, |a, p| a.max(*p)) - section.outer().iter().fold(glam::DVec2::INFINITY, |a, p| a.min(*p));
-    if up.truncate().length() > 1e-6 || size.max_element() <= up.length() {
+    if !bim_core::is_block(member) {
         return None;
     }
+    let section = member.profile.profile().ok()?;
+    let size = section.outer().iter().fold(glam::DVec2::NEG_INFINITY, |a, p| a.max(*p)) - section.outer().iter().fold(glam::DVec2::INFINITY, |a, p| a.min(*p));
     let every = |over: f64| ((over - 0.16) / 0.15 + 1e-9).floor() as u32 + 1;
     Some(Reinforcement {
         cover: 0.05,
@@ -550,6 +549,50 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
 
 #[easy_ext::ext(ElementPropsExt)]
 pub impl App {
+    /// The members selected, two or more, where all that is selected has a strength class.
+    fn selected_graded(&self) -> Vec<bim_core::ElementId> {
+        let ids = self.selected_modelled();
+        let graded = |id: &bim_core::ElementId| self.modeller.model.get(*id).and_then(Element::linear_kind).is_some_and(bim_core::LinearKind::takes_grade);
+        if ids.len() > 1 && ids.iter().all(graded) { ids } else { Vec::new() }
+    }
+
+    /// For several members at once: their strength class, open where they do not share it. It is
+    /// given to all of them on Enter, as one step to take back.
+    fn grades_row(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let ids = self.selected_graded();
+        let first = *ids.first()?;
+        let grade = |id: &bim_core::ElementId| self.modeller.model.get(*id).and_then(|e| e.grade.clone()).unwrap_or_default();
+        let typed = self.modeller.typing.as_ref().filter(|(id, f, _)| *id == first && *f == ElementField::Grade).map(|(_, _, typed)| typed.clone());
+        let shown = typed.unwrap_or_else(|| Some(grade(&first)).filter(|own| ids.iter().all(|id| grade(id) == *own)).unwrap_or_default());
+        Some(field_row(p, l.text("Sterkteklasse", "Grade"), shown, ElementField::Grade))
+    }
+
+    /// Gives every member of `ids` the strength class typed; an empty one takes it away.
+    fn give_grade(&mut self, ids: &[bim_core::ElementId], typed: &str) {
+        let grade = Some(typed.trim().to_string()).filter(|g| !g.is_empty());
+        let changed: Vec<Element> = ids.iter().filter_map(|id| self.modeller.model.get(*id)).filter(|e| e.grade != grade).map(|e| Element { grade: grade.clone(), ..e.clone() }).collect();
+        if changed.is_empty() {
+            return;
+        }
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_modelled_all(ids);
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
+    /// For several elements at once: their drawings, one sheet for every mark among them.
+    fn mark_sheets_row(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let sheets = self.pieces_to_draw().len();
+        if sheets == 0 { return None; }
+        let word = l.text("Merkbladen maken", "Make mark sheets");
+        let make = a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word);
+        let count = if sheets == 1 { l.text("1 blad", "1 sheet").to_string() } else { format!("{sheets} {}", l.text("bladen", "sheets")) };
+        Some(row![make, text(count).size(11).color(p.text_secondary)].spacing(6).align_y(Center).into())
+    }
+
     /// What a field shows: what is being typed in it, else the value in use.
     fn element_field_text(&self, e: &Element, field: ElementField) -> String {
         if let Some((id, f, typed)) = &self.modeller.typing {
@@ -626,6 +669,10 @@ pub impl App {
     /// Commit the new axis once. Intermediate keystrokes must not break existing joints.
     fn finish_element_field(&mut self) {
         if let Some((id, field, typed)) = self.modeller.typing.take() {
+            let several = if field == ElementField::Grade { self.selected_graded() } else { Vec::new() };
+            if several.first() == Some(&id) {
+                return self.give_grade(&several, &typed);
+            }
             if let Some(e) = self.defined().filter(|e| e.id == id).cloned() {
                 let shape = e.shape_in_project(&self.modeller.model.grid);
                 use ElementField as F;
@@ -668,6 +715,14 @@ pub impl App {
         }
         if let ElementField::Asked(k) = field {
             return self.answer(k, typed);
+        }
+        if let ElementField::Load(of) = field {
+            return self.type_floor_load(of, typed);
+        }
+        if let (ElementField::Grade, Some(first)) = (field, self.selected_graded().first().copied()) {
+            self.modeller.refusal = None;
+            self.modeller.typing = Some((first, field, typed));
+            return;
         }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
@@ -1071,6 +1126,19 @@ pub impl App {
         if !changed.is_empty() && self.modeller.model.edit_connected(changed, &[]).is_ok() {
             self.show_modelled();
         }
+    }
+
+    /// The buttons that register the columns among `ids` as piles and that make those columns
+    /// again; each only where there is something for it to do.
+    fn pile_switches(&self, ids: &[bim_core::ElementId], l: Language) -> Vec<Widget<'static, Message>> {
+        let any = |of: &dyn Fn(&bim_core::Element) -> bool| ids.iter().filter_map(|id| self.modeller.model.get(*id)).any(of);
+        let register = any(&|e| e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile));
+        let release = any(&|e| self.may_release_pile(e));
+        [(register, l.text("Opnemen in paalstaat", "Register as pile"), Message::DesignatePiles), (release, l.text("Uit paalstaat halen", "Take out of pile schedule"), Message::ReleasePiles)]
+            .into_iter()
+            .filter(|(shown, ..)| *shown)
+            .map(|(_, label, message)| a11y::named(button(text(label).size(12)).on_press(message), a11y::Role::Button, label))
+            .collect()
     }
 
     /// The button that flips the selected members about their own axis; none when their left and
@@ -1833,7 +1901,11 @@ pub impl App {
             // several loose bars: what they are for, all of them at once
             if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
             if self.selected_modelled().len() > 1 {
-                return self.flip_row(p, l);
+                let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
+                rows.extend(self.grades_row(p, l));
+                rows.extend(self.pile_switches(&self.selected_modelled(), l));
+                rows.extend(self.mark_sheets_row(p, l));
+                return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());
             }
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
@@ -1915,10 +1987,7 @@ pub impl App {
         if let Some(pile) = self.pile_rows(e, p, l).or_else(|| self.zone_rows(e, p, l)) {
             rows = rows.push(pile);
         }
-        if e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile) {
-            let label = l.text("Opnemen in paalstaat", "Register as pile");
-            rows = rows.push(a11y::named(button(text(label).size(12)).on_press(Message::DesignatePiles), a11y::Role::Button, label));
-        }
+        rows = rows.extend(self.pile_switches(&[e.id], l));
         let has = |f: F| value(&shape, f).is_some();
         let fields: [(F, &str); 15] = [
             (F::Height, l.text("Hoogte (m)", "Height (m)")),
@@ -2443,7 +2512,9 @@ pub impl App {
             }
             let add = |label: &str, round: bool| a11y::named(button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::AddRecess(round)), a11y::Role::Button, label);
             rows = rows.push(row![add(l.text("Sparing toevoegen", "Add opening"), false), add(l.text("Ronde sparing toevoegen", "Add round opening"), true)].spacing(6));
-            // the plan its slabs are laid from
+            // the plan its slabs are laid from: on a sheet of the project, or as a file
+            let label = l.text("Legplan op blad", "Laying plan on a sheet");
+            rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::LayingSheet(l)), a11y::Role::Button, label));
             let label = l.text("Legplan…", "Laying plan…");
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, label));
             rows = rows.push(sheets_button(p, l.text("Legplan op blad", "Laying plan on a sheet"), l));

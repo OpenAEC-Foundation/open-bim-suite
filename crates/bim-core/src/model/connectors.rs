@@ -66,10 +66,10 @@ impl Model {
         all
     }
 
-    /// The stretches connection `joint` cuts off the ends of member `id`, up to where it is whole
+    /// The stretches connection `joint` cuts off the ends of member `id` that `of` says, up to where it is whole
     /// again: none where it makes that longer, and none of a round member (its hoops are not cut
     /// lower, nor left out).
-    fn cut_off(&self, id: ElementId, joint: &Element) -> Vec<crate::reinforcement::Tongue> {
+    fn cut_off(&self, id: ElementId, joint: &Element, of: impl Fn(MemberEnd) -> bool) -> Vec<crate::reinforcement::Tongue> {
         let Shape::Connection(c) = &joint.shape else { return Vec::new() };
         let (Ok(def), true) = (self.member(id), c.joins(id)) else { return Vec::new() };
         let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return Vec::new() };
@@ -79,10 +79,19 @@ impl Model {
         if crate::reinforcement::caged(&profile).is_some_and(|(_, round)| round) {
             return Vec::new();
         }
-        let ends = made.trims.iter().filter(|(k, _, plane)| ids.get(*k) == Some(&id) && plane.normal.dot(axes.z).abs() > 1e-3);
+        let ends = made.trims.iter().filter(|(k, end, plane)| ids.get(*k) == Some(&id) && of(*end) && plane.normal.dot(axes.z).abs() > 1e-3);
         ends.map(|(_, end, plane)| {
+            let whole = |from: f64, to: f64, cut: f64| crate::reinforcement::Tongue { from, to, lo: lo.y, hi: hi.y, cut };
             let along = |x: f64, y: f64| (plane.point - axes.origin - axes.x * x - axes.y * y).dot(plane.normal) / plane.normal.dot(axes.z);
             let corners = [along(lo.x, lo.y), along(hi.x, lo.y), along(hi.x, hi.y), along(lo.x, hi.y)].into_iter();
+            // made longer than its line is, as a column that comes up to the pad under a beam
+            let least = match end {
+                MemberEnd::Start => -corners.clone().fold(f64::NEG_INFINITY, f64::max),
+                MemberEnd::End => corners.clone().fold(f64::INFINITY, f64::min) - length,
+            };
+            if least > 1e-3 {
+                return if *end == MemberEnd::Start { whole(-least, 0.0, 0.0) } else { whole(length, length + least, length) };
+            }
             let (from, to) = match end {
                 MemberEnd::Start => (0.0, corners.fold(0.0, f64::max)),
                 MemberEnd::End => (corners.fold(length, f64::min), length),
@@ -102,7 +111,7 @@ impl Model {
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
             if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::ButtToProfile) {
-                for t in self.cut_off(id, e) {
+                for t in self.cut_off(id, e, |_| true) {
                     if t.from + t.to < length { from = from.max(t.to) } else { to = to.min(t.from) }
                 }
             }
@@ -115,7 +124,7 @@ impl Model {
 
     /// What the connectors of concrete member `id` leave of its ends where they halve it: its
     /// reinforcement stays in that. An end cut off by a connection of any kind is a tongue with
-    /// nothing left. Empty for a member that is not cut over its whole width.
+    /// nothing left, one that reaches on past its line a tongue of the whole section. Empty for a member that is not cut over its whole width.
     pub fn tongues(&self, id: ElementId) -> Vec<crate::reinforcement::Tongue> {
         let mut found = Vec::new();
         let halving = |e: &&Element| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.of == bim_library::joint::Material::Precast && !precast::joins_blocks(j.form));
@@ -127,11 +136,28 @@ impl Model {
         let Ok(def) = self.member(id) else { return found };
         let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return found };
         let (lo, hi) = profile.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        // where several cut the same end, one of them does (see `Model::joined`)
+        let mut by: std::collections::HashMap<MemberEnd, (Option<f64>, ElementId)> = Default::default();
+        for e in self.connections_of(id) {
+            let Shape::Connection(c) = &e.shape else { continue };
+            if !c.joins(id) {
+                continue;
+            }
+            let joined = self.join_of(e);
+            let Ok((ids, made)) = joined.as_ref() else { continue };
+            for (_, end, plane) in made.trims.iter().filter(|(k, ..)| ids.get(*k) == Some(&id)) {
+                let at = crate::join::along(&axes, plane);
+                if by.get(end).is_none_or(|(before, _)| crate::join::shorter(*end, *before, at)) {
+                    by.insert(*end, (at, e.id));
+                }
+            }
+        }
+        let cuts = |end: MemberEnd, c: ElementId| by.get(&end).is_some_and(|(_, own)| *own == c);
         for e in others {
             if let Shape::Connection(c) = &e.shape {
                 // (what joins slabs and walls does nothing to the ends of what they lie on)
                 if !matches!(&c.kind, ConnectionKind::Joint(j) if precast::joins_blocks(j.form)) {
-                    found.extend(self.cut_off(id, e));
+                    found.extend(self.cut_off(id, e, |end| cuts(end, e.id)));
                 }
             }
         }
@@ -154,11 +180,11 @@ impl Model {
                 found.push(crate::reinforcement::Tongue { from: a.z, to: b.z, lo: left.0, hi: left.1, cut });
             }
             if found.len() == from {
-                found.extend(self.cut_off(id, e));
+                found.extend(self.cut_off(id, e, |end| cuts(end, e.id)));
                 continue;
             }
             // each as far as the member is left
-            for (_, end, plane) in made.trims.iter().filter(|(k, ..)| own(k)) {
+            for (_, end, plane) in made.trims.iter().filter(|(k, end, _)| own(k) && cuts(*end, e.id)) {
                 let at = (plane.point - axes.origin).dot(axes.z);
                 for t in &mut found[from..] {
                     if *end == MemberEnd::Start { t.from = t.from.max(at) } else { t.to = t.to.min(at) }
@@ -425,14 +451,19 @@ impl Model {
         if j.form == Form::Infill {
             // each beam or wall with the floors on it, and what goes through or stands beside those
             let within = |a: &(ElementId, DVec3, DVec3), b: &(ElementId, DVec3, DVec3)| a.1.truncate().cmplt(b.2.truncate() - 0.005).all() && b.1.truncate().cmplt(a.2.truncate() - 0.005).all();
+            // (asked once of each: over a storey there are a thousand)
+            let floors: std::collections::HashSet<ElementId> = boxes.iter().map(|b| b.0).filter(|id| self.is_floor(*id)).collect();
             return boxes
                 .iter()
-                .filter(|s| self.is_support(s.0))
+                .filter(|s| !floors.contains(&s.0) && self.is_support(s.0))
                 .filter_map(|s| {
                     // under them, or beside them with a ledge
-                    let on: Vec<_> = boxes.iter().filter(|f| self.is_floor(f.0) && within(s, f) && f.1.z > s.1.z + 0.05 && f.1.z < s.2.z + 0.13).collect();
-                    let (lo, hi) = (on.first()?.1.z, on.first()?.2.z);
-                    let more = boxes.iter().filter(|o| o.0 != s.0 && !self.is_floor(o.0) && within(s, o) && o.1.z < hi - 0.02 && o.2.z > lo + 0.02);
+                    let on: Vec<_> = boxes.iter().filter(|f| floors.contains(&f.0) && within(s, f) && f.1.z > s.1.z + 0.05 && f.1.z < s.2.z + 0.13).collect();
+                    on.first()?;
+                    // (floors of more than one height, the shell of a wide slab beside a hollow-core
+                    // one: a column beside any of them counts)
+                    let (lo, hi) = on.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), f| (lo.min(f.1.z), hi.max(f.2.z)));
+                    let more = boxes.iter().filter(|o| o.0 != s.0 && !floors.contains(&o.0) && within(s, o) && o.1.z < hi - 0.02 && o.2.z > lo + 0.02);
                     let group: Vec<ElementId> = std::iter::once(s.0).chain(on.iter().map(|f| f.0)).chain(more.map(|o| o.0)).collect();
                     (group.len() <= usize::from(bim_library::joint::MOST_ON_SUPPORT)).then_some(group)
                 })
@@ -716,14 +747,37 @@ mod tests {
     }
 
     #[test]
+    fn a_hammerhead_along_a_side_a_little_askew_opens_the_core_beside_it() {
+        let sides = entry("precast.hammer.sides").unwrap().joint;
+        let (mut m, ids) = model_of(&sides);
+        let (joint, _) = m.connect_with(&ids, &sides, "Sides").unwrap();
+        // 180 and 400 out of true over the six metres of the slabs
+        for (out, off) in [(0.18, 0.012), (0.4, 0.025)] {
+            let mut floor = m.get(ids[0]).unwrap().clone();
+            let Shape::System(s) = &mut floor.shape else { panic!() };
+            s.outline = [(0.0, 0.0), (3.6, 0.0), (3.6, 6.0), (out, 6.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+            let cores: Vec<f64> = crate::system::planks(s).iter().flat_map(|p| p.cores.clone()).collect();
+            m.edit_connected(vec![floor], &[]).unwrap();
+            let fills: Vec<_> = m.evaluate(joint).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.bounds()).filter(|(lo, _)| lo.x < 1.0).collect();
+            assert_eq!(fills.len(), 2, "{fills:?}");
+            for (_, hi) in &fills {
+                assert!(cores.iter().any(|c| (c + 0.055 - hi.x).abs() < off), "{out}: {hi}: {cores:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_strip_is_cast_on_a_support_between_all_that_lies_on_it() {
         let volume = |m: &Model, id: ElementId| m.evaluate(id).unwrap().iter().filter(|p| p.material.as_deref() == Some("in-situ-concrete")).map(|p| p.solid.volume()).sum::<f64>();
         let bars = |m: &Model, id: ElementId| m.evaluate(id).unwrap().iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).count();
         // two floors with 100 on a beam of 500 wide: 300 between them, over the 10 under them too
         let middle = entry("precast.infill.middle").unwrap().joint;
         let (mut m, ids) = model_of(&middle);
+        let solids = |m: &Model| ids.iter().map(|id| m.evaluate(*id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>()).collect::<Vec<_>>();
+        let alone = solids(&m);
         let (joint, made) = m.connect_with(&[ids[1], ids[0], ids[2]], &middle, "Strip").unwrap();
         assert_eq!(made.members, 3);
+        assert_eq!(solids(&m), alone, "it takes nothing off them");
         let of = |m: &Model, id: ElementId| match &m.get(id).unwrap().shape { Shape::Connection(c) => c.primary, _ => panic!() };
         assert_eq!(of(&m, joint), ids[0], "the beam carries them");
         let long = 1.2 - 2.0 * 0.0015;
@@ -884,6 +938,18 @@ mod tests {
         l.end.z -= 0.15;
         m.edit_connected(vec![short], &[]).unwrap();
         assert!((tops(&m) - whole).abs() < 1e-6, "{} {whole}", tops(&m));
+        // and its bars go up with it, in the model and in the list of them
+        let mut caged = m.get(columns[1]).unwrap().clone();
+        caged.reinforcement = Some(crate::reinforcement::Reinforcement::default());
+        m.edit_connected(vec![caged.clone()], &[]).unwrap();
+        let Shape::Linear(l) = &caged.shape else { panic!() };
+        let (cover, long) = (caged.reinforcement.as_ref().unwrap().cover, l.end.z - l.start.z);
+        let bars = m.evaluate(columns[1]).unwrap().iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds().1.z).fold(0.0, f64::max);
+        assert!((bars - (whole - cover)).abs() < 1e-3, "{bars} {whole}");
+        let tongues = m.tongues(columns[1]);
+        assert!(tongues.len() == 1 && tongues[0].is_left() && (tongues[0].to - long - (whole - l.end.z)).abs() < 1e-6, "{tongues:?}");
+        let rows = caged.reinforcement.as_ref().unwrap().rows_cut(&l.profile.profile().unwrap(), long, &[], &tongues).unwrap();
+        assert!((rows[0].length - (whole - l.start.z - 2.0 * cover)).abs() < 1e-3, "{} {whole}", rows[0].length);
         // a beam over a column has one of its own: at the ends of the row
         let over = m.connector_groups(&ids, &entry("steel.head.one").unwrap().joint);
         assert_eq!(over, [vec![columns[0], beams[0]], vec![columns[3], beams[2]]]);
@@ -906,6 +972,23 @@ mod tests {
         assert!((volume(&m, id, "in-situ-concrete") - 0.12 * 0.2 * 3.0).abs() < 1e-6);
         let bars = m.evaluate(id).unwrap().iter().filter(|p| p.class == "IfcReinforcingBar").count();
         assert_eq!(bars, 2 * 8 + 2, "a pair of loops at every 400, and two bars standing in them");
+    }
+
+    #[test]
+    fn a_strip_between_a_low_shell_and_a_higher_floor_leaves_out_the_column_that_stands_on_the_beam() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let linear = |start: DVec3, end: DVec3, width: f64, height: f64| Shape::Linear(LinearDef { start, end, profile: crate::ProfileDef::Rectangle { width, height }, roll: 0.0, role: Default::default() });
+        let slab = |[x0, x1]: [f64; 2], top: f64, thickness: f64| Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: [(x0, 0.0), (x1, 0.0), (x1, 6.0), (x0, 6.0)].map(DVec2::from).to_vec(), holes: Vec::new(), top, slope: None, bulges: Default::default(), role: Default::default() }, thickness, openings: Vec::new(), build_up: None });
+        // the shell ends 30 over the beam, the other floor 210; the column starts 10 over the beam
+        let picked: Vec<ElementId> = [
+            linear(DVec3::new(0.0, 0.0, 3.46), DVec3::new(0.0, 6.0, 3.46), 0.6, 0.54),
+            slab([-4.0, -0.2], 3.76, 0.06),
+            slab([0.2, 4.0], 3.94, 0.2),
+            linear(DVec3::new(0.0, 3.0, 3.74), DVec3::new(0.0, 3.0, 7.2), 0.4, 0.4),
+        ].into_iter().map(|shape| m.add(Element::in_project(&grid, "e", None, shape)).unwrap()).collect();
+        let groups = m.connector_groups(&picked, &entry("precast.infill.middle").unwrap().joint);
+        assert_eq!(groups, vec![picked]);
     }
 
     #[test]

@@ -236,13 +236,9 @@ pub impl App {
         let Some(end) = self.typed_end() else { return true };
         self.modeller.length_typed.clear();
         if self.modeller.grid_tool {
-            self.modeller.points.clear();
-            match self.add_grid_line(first.truncate(), end.truncate()) {
-                Ok(_) => {
-                    self.modeller.grid_tool = false;
-                    self.modeller.cursor = None;
-                }
-                Err(refusal) => self.modeller.refusal = Some(refusal),
+            // the third point of a curved one: what is typed is how far it bows out
+            if !self.grid_rise_typed(first.distance(end)) {
+                self.grid_end(end);
             }
         } else if let Some((tool, name)) = self.modeller.tool {
             let (_, _, level) = self.work_plane();

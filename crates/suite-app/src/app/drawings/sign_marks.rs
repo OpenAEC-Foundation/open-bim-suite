@@ -149,6 +149,12 @@ impl App {
                     self.document.set_fill(&view, k, Some(crate::document::Fill { color, ..fill }));
                 }
             }
+            MarkPick::Note(k) if field == Field::Turn => {
+                let typed = if typed.trim().is_empty() { Some(0.0) } else { typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) };
+                if let (Some(typed), Some(now)) = (typed, self.document.view_notes(&view).and_then(|n| n.get(k)).map(|n| n.angle)) {
+                    self.document.turn_note(&view, k, typed.to_radians() - now, &|q| q);
+                }
+            }
             _ => return,
         }
         self.modeller.mark_typed = Some((field, typed));
@@ -187,6 +193,7 @@ impl App {
                 (Field::HeadWidth, _) => l.text("Breedte punt (mm)", "Point width (mm)"),
                 (Field::NameRight, _) => l.text("Naam opzij (mm)", "Name aside (mm)"),
                 (Field::NameUp, _) => l.text("Naam omhoog (mm)", "Name up (mm)"),
+                (Field::Turn, _) => l.text("Hoek (°)", "Angle (°)"),
                 (Field::Switch(Switch::Bold), _) => l.text("Vet", "Bold"),
                 (Field::Switch(Switch::Italic), _) => l.text("Cursief", "Italic"),
                 (Field::Switch(Switch::Frame), _) => l.text("Kader", "Box"),
@@ -235,6 +242,12 @@ impl App {
             }
         }
         if switches.is_empty() { rows } else { rows.push(Row::with_children(switches).spacing(4).wrap()) }
+    }
+
+    /// How the text `k` of `view` is turned, to type.
+    pub(crate) fn note_turn_row(&self, view: &str, k: usize, p: Palette, l: Language) -> Element<'static, Message> {
+        let now = self.document.view_notes(view).and_then(|n| n.get(k)).map_or(0.0, |n| n.angle.to_degrees());
+        self.sign_field(column![], l.text("Hoek (°)", "Angle (°)"), Field::Turn, ((now * 100.0).round() / 100.0).to_string(), p).into()
     }
 
     /// A field of the pane to type in, with what is being typed in it.

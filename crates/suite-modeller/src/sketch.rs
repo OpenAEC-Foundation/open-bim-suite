@@ -1124,7 +1124,7 @@ pub impl App {
                 _ => {}
             }
         }
-        lines.extend(self.modeller.model.grids().iter().map(|g| Segment::line(g.start, g.end)));
+        lines.extend(self.modeller.model.grids().iter().map(|g| Segment { a: g.start, b: g.end, bulge: -2.0 * g.rise / g.start.distance(g.end).max(1e-9), curve: false }));
         let reach = |s: &Segment| {
             let (sx, sy) = self.on_screen(s.at(s.along(at)).extend(sketch.top), width, height)?;
             Some((sx - x).hypot(sy - y)).filter(|d| *d <= REACH)
@@ -1169,10 +1169,16 @@ pub impl App {
         let mut guides = FaceGuides::default();
         const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
         if snaps.grid {
-            for (a, b) in self.shown_grid_segments() {
-                let r = b - a;
-                let across = along.perp_dot(r);
-                if across.abs() > 1e-6 * r.length() {
+            for course in self.shown_grid_courses() {
+                let points = course.points();
+                for w in points.windows(2) {
+                    let (a, r) = (w[0], w[1] - w[0]);
+                    let across = along.perp_dot(r);
+                    // (a straight one runs on past its ends, a curved one only as far as it goes)
+                    let on = |s: f64| !course.is_curved() || (0.0..=1.0).contains(&s);
+                    if across.abs() <= 1e-6 * r.length() || !on((a - origin).perp_dot(along) / across) {
+                        continue;
+                    }
                     guides.plumb.push(((a - origin).perp_dot(r) / across, ALL));
                 }
             }

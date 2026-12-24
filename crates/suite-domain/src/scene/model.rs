@@ -604,6 +604,46 @@ pub struct GridLine {
     pub name: String,
     pub a: [f32; 3],
     pub b: [f32; 3],
+    /// How far the middle of a curved one lies to the left of the straight line between its ends,
+    /// in plan; 0 for a straight one.
+    pub rise: f32,
+    /// The ends (its first, its second) that show no bubble.
+    pub bare: [bool; 2],
+}
+
+impl GridLine {
+    /// The way it runs in plan.
+    pub fn course(&self) -> bim_core::Course {
+        let flat = |p: [f32; 3]| glam::DVec2::new(f64::from(p[0]), f64::from(p[1]));
+        bim_core::Course { start: flat(self.a), end: flat(self.b), rise: f64::from(self.rise) }
+    }
+
+    pub fn is_curved(&self) -> bool {
+        self.rise != 0.0 && self.course().is_curved()
+    }
+
+    /// The piece of it from part `from` to part `to` of its length; both may lie beyond its ends.
+    pub fn part(&self, from: f64, to: f64) -> GridLine {
+        let (a, b) = (glam::Vec3::from_array(self.a), glam::Vec3::from_array(self.b));
+        let mut line = GridLine { a: a.lerp(b, from as f32).to_array(), b: a.lerp(b, to as f32).to_array(), ..self.clone() };
+        if self.is_curved() {
+            let piece = self.course().part(from, to);
+            (line.a[0], line.a[1]) = (piece.start.x as f32, piece.start.y as f32);
+            (line.b[0], line.b[1]) = (piece.end.x as f32, piece.end.y as f32);
+            line.rise = piece.rise as f32;
+        }
+        line
+    }
+
+    /// The points it is drawn through: its two ends, or those of its arc.
+    pub fn points(&self) -> Vec<[f32; 3]> {
+        if !self.is_curved() {
+            return vec![self.a, self.b];
+        }
+        let points = self.course().points();
+        let last = (points.len() - 1) as f32;
+        points.iter().enumerate().map(|(k, p)| [p.x as f32, p.y as f32, self.a[2] + (self.b[2] - self.a[2]) * k as f32 / last]).collect()
+    }
 }
 
 /// A room: number, name, level and the values of the project's own room parameters.
@@ -1660,6 +1700,14 @@ pub fn split_points(mut layer: Layer, max: usize) -> Vec<Layer> {
     }
     parts.reverse();
     parts
+}
+
+/// The name of the layer that `name` is a part of: without the " (part n/m)" of a split layer.
+pub fn unsplit_layer(name: &str) -> &str {
+    match name.rfind(" (part ") {
+        Some(i) if name.ends_with(')') => &name[..i],
+        _ => name,
+    }
 }
 
 /// Splits a layer that is too big for one GPU buffer into parts named "Name (part n)".

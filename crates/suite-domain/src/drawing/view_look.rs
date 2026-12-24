@@ -34,6 +34,8 @@ pub enum Field {
     /// Its dimensions and its levels: as its template says, until the view says it itself.
     Dimensions,
     Levels,
+    /// A frame round it on a sheet, where it is cropped.
+    Frame,
     /// A caption of its own on a sheet, and what that says.
     Caption,
     CaptionText,
@@ -126,7 +128,7 @@ impl ClassLook {
 }
 
 /// The keys of a view's presentation these fields are kept under.
-pub const KEYS: [&str; 10] = [CLASSES, "drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade"];
+pub const KEYS: [&str; 11] = [CLASSES, "drawingStyle", "look", "grids", "section_marks", "sheet_frame", "dimensions", "levels", "caption", "sheet_caption", "shade"];
 
 /// Where a view keeps what its drawing template says of its dimensions and levels.
 pub const BY_TEMPLATE: &str = "template_writes";
@@ -170,6 +172,8 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::SectionMarks => flag(shown["section_marks"] != false),
         Field::Dimensions => flag(writes(shown, "dimensions")),
         Field::Levels => flag(writes(shown, "levels")),
+        // (which views have one by themselves: `Document::view_has_sheet_frame`)
+        Field::Frame => flag(shown["sheet_frame"] != false),
         Field::Caption => flag(caption.is_object()),
         Field::CaptionText => caption["text"].as_str().unwrap_or("").to_string(),
         Field::CaptionRight => millimetres(&caption["offset"][0], 0.0),
@@ -239,6 +243,7 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
             set(&mut out, &[what], if own { on.into() } else { Value::Null });
             return Some(out);
         }
+        Field::Frame => (&["sheet_frame"], on.into()),
         Field::Caption if on == captioned => return Some(shown.clone()),
         Field::Caption => {
             // (its own takes the place of the one a sheet gives every view)
@@ -325,7 +330,7 @@ mod tests {
     #[test]
     fn a_field_of_a_view_s_look_is_set_and_read_back() {
         let mut shown = Value::Null;
-        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::Detail, "coarse"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
+        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::Detail, "coarse"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Frame, ""), (Field::Frame, "on"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
             shown = retyped(&shown, &field, text, &[]).unwrap_or_else(|| panic!("{field:?}"));
             assert_eq!(typed(&shown, &field), text, "{field:?}");
         }

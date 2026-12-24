@@ -182,7 +182,7 @@ impl Document {
         let bare = |shown: &Value| {
             let mut out = shown.clone();
             if let Some(all) = out.as_object_mut() {
-                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_caption" | "template") || key == crate::drawing::view_look::CLASSES);
+                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_frame" | "sheet_caption" | "template") || key == crate::drawing::view_look::CLASSES);
                 if let Some(look) = all.get_mut("look").and_then(Value::as_object_mut) {
                     look.remove("runs");
                 }
@@ -525,6 +525,15 @@ impl Document {
         }
     }
 
+    /// Takes these elements out of the lists of piles of the legends: they are piles no longer.
+    pub fn leave_out_of_legends(&mut self, ids: &[u64]) {
+        for plan in &mut self.plans {
+            if let Some(listed) = plan.presentation.pointer_mut("/legend/elementIds").and_then(|v| v.as_array_mut()) {
+                listed.retain(|v| v.as_u64().is_none_or(|id| !ids.contains(&id)));
+            }
+        }
+    }
+
     /// Gives every floor plan what it says and draws by itself: `of` makes them for a plan.
     pub fn set_plan_tags(&mut self, of: impl Fn(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
         for p in &mut self.plans {
@@ -655,6 +664,12 @@ impl Document {
     }
 
     /// Store drawing overrides alongside the existing crop, symbols and source metadata.
+    /// Whether the lines of view `path` leave room for the texts on it: on a structural plan, where
+    /// nearly every text stands on beams and grid lines.
+    pub fn clears_texts(&self, path: &str) -> bool {
+        self.plan(path).is_some_and(|p| p.kind == super::PlanKind::Structural && !p.presentation["schedule"].is_object() && !p.presentation["legend"].is_object())
+    }
+
     pub fn set_view_presentation(&mut self, path: &str, value: Value) -> bool {
         let target = if let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) {
             &mut plan.presentation

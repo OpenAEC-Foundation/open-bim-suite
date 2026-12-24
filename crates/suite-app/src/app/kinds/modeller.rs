@@ -165,6 +165,8 @@ pub struct Modeller {
     pub bar_schedule: String,
     /// The name the bolt schedule has now; empty while there is none.
     pub bolt_schedule: String,
+    /// The name the pile cap schedule has now; empty while there is none.
+    pub cap_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
     pub plank_schedule: String,
@@ -186,6 +188,10 @@ pub struct Modeller {
     pub lock_new_grids: bool,
     /// The length being typed for the picked grid lines, in metres; `None`: showing theirs.
     pub grid_length: Option<String>,
+    /// How far out it bows as it is typed for the picked grid lines; `None`: showing theirs.
+    pub grid_rise: Option<String>,
+    /// The Grid tool draws a curved line: a third point gives its arc.
+    pub grid_curved: bool,
     /// The name being typed for the picked grid line; `None`: showing its own.
     pub grid_name: Option<String>,
     /// The tool on the grid of curtain walls that is on (see `curtain`).
@@ -648,6 +654,9 @@ pub struct Kept {
     pub library: Option<bim_library::Library>,
     /// What each element shows, a piece per layer it is drawn on (the first has its properties).
     pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
+    /// The properties of those of which something was said anew since they were made (a mark, a
+    /// load), in the place of the ones they were made with.
+    pub said: std::collections::HashMap<ElementId, String>,
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,
@@ -750,8 +759,9 @@ pub struct Shown {
 }
 
 /// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
-/// millimetres, and whether it spans along the project's y axis.
-pub type PlankBox = (glam::DVec2, [i64; 3], bool);
+/// millimetres, and the way it spans, as a text along it is turned (radians, read from the foot or
+/// from the right of the sheet).
+pub type PlankBox = (glam::DVec2, [i64; 3], f64);
 
 pub const SERVICE_HEIGHT: f64 = 2.6;
 
@@ -1127,6 +1137,8 @@ pub enum ElementField {
     ZoneCone,
     /// A member's strength class (S235, C30/37), as text; empty: not given.
     Grade,
+    /// A load on a floor (kN/m²).
+    Load(bim_core::FloorLoad),
     /// A wall's, curtain wall's or object's height.
     Height,
     /// A wall's or slab's thickness, a curtain wall's panel thickness.

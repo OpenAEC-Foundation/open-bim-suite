@@ -339,6 +339,10 @@ impl Studio {
             Command::new("model.cut", l.text("Uitsparen", "Cut"), go(Message::Connect(bim_core::ConnectionKind::Cut, l.text("Uitsparing", "Cut-out"))))
                 .icon(small("edit.cut"), large("edit.cut"))
                 .enabled(app.selected_bodies() == 2),
+            Command::new("model.join-again", l.text("Opnieuw verbinden", "Join again"), go(Message::JoinAgain))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_linear() > 0)
+                .detail(l.text("Verbindt de geselecteerde staven met alles waar ze op aansluiten; een poer blijft heel en de balk stopt ertegen", "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it")),
             Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_linear() == 2),

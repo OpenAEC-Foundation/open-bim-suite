@@ -1,7 +1,9 @@
 //! The tables on the sheet of an assembly, made again from the model with every change of it: the
-//! bending schedule of the bars in its elements and the list of what is cast in them. Each is a
-//! view of its own that shows nothing of the model (`schedule` in its presentation says which
-//! table, of which group or element), so it stands on a sheet and moves there as any view.
+//! bending schedule of the bars in its elements and the list of what is cast in them; what an
+//! element is, on its own drawing; and that of the precast planks of a level on its laying plan.
+//! Each is a view of its own that shows nothing of the model (`schedule` in its presentation says
+//! which table, of which group, element or level), so it stands on a sheet and moves there as any
+//! view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
 use bim_core::reinforcement::detailing::Detailing;
@@ -12,6 +14,8 @@ use std::collections::BTreeMap;
 
 /// The height of a row, and the room before and after a text (millimetres on paper).
 const ROW: f64 = 5.0;
+/// Between a table and where it goes on beside itself.
+const BESIDE: f64 = 5.0;
 const PAD: f64 = 1.5;
 /// The height of the title (metres on paper).
 const TITLE: f64 = 0.0035;
@@ -104,6 +108,59 @@ pub fn bar_rows_of<'a, R: AsRef<[bim_core::reinforcement::BarRow]>>(of: impl Ite
     rows
 }
 
+/// What the columns of the pile cap schedule are called.
+pub fn cap_columns(l: Language) -> [&'static str; 9] {
+    [
+        l.text("Merk", "Mark"),
+        l.text("Aantal", "Number"),
+        l.text("Lengte (mm)", "Length (mm)"),
+        l.text("Breedte (mm)", "Width (mm)"),
+        l.text("Hoogte (mm)", "Height (mm)"),
+        l.text("Onderkant", "Underside"),
+        l.text("Sterkteklasse", "Grade"),
+        l.text("Wapening", "Reinforcement"),
+        l.text("Beton (m³)", "Concrete (m³)"),
+    ]
+}
+
+/// The rows of the pile cap schedule: the equal caps together (the standing blocks with a basket
+/// for reinforcement) under their mark, those without one last, the smallest first; and their
+/// total. `level` says a height as the project does.
+pub fn cap_rows(model: &Model, level: impl Fn(f64) -> String, l: Language) -> Vec<([String; 9], Vec<u64>)> {
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    // (a mark by its letters and then its number: PO2 before PO10)
+    let order = |mark: &str| {
+        let letters = mark.trim_end_matches(|c: char| c.is_ascii_digit());
+        (mark.is_empty(), letters.to_string(), mark[letters.len()..].parse::<u64>().unwrap_or(0))
+    };
+    let mut kinds: BTreeMap<_, (f64, Vec<u64>)> = BTreeMap::new();
+    for e in model.iter() {
+        let Some(bars) = e.reinforcement.filter(|r| r.basket && !e.is_pile()) else { continue };
+        let Shape::Linear(line) = e.shape_in_project(&model.grid) else { continue };
+        let Ok(profile) = line.profile.profile() else { continue };
+        let (lo, hi) = profile.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (size, high) = (hi - lo, line.start.distance(line.end));
+        let mark = e.mark.clone().unwrap_or_default();
+        let key = (order(&mark), mm(size.max_element()), mm(size.min_element()), mm(high), mm(line.start.z.min(line.end.z)), mark, e.grade.clone().unwrap_or_default(), crate::app::common::bars::bars_text(&bars));
+        let (volume, of) = kinds.entry(key).or_default();
+        *volume += profile.area() * high;
+        of.push(e.id.0);
+    }
+    let all: (usize, f64) = kinds.values().fold((0, 0.0), |(n, v), (volume, of)| (n + of.len(), v + volume));
+    let mut rows: Vec<([String; 9], Vec<u64>)> = kinds
+        .into_iter()
+        .map(|((_, long, wide, high, foot, mark, grade, bars), (volume, of))| {
+            ([mark, of.len().to_string(), long.to_string(), wide.to_string(), high.to_string(), level(foot as f64 / 1000.0), grade, bars, format!("{volume:.1}")], of)
+        })
+        .collect();
+    if rows.len() > 1 {
+        let mut last: [String; 9] = Default::default();
+        (last[0], last[1], last[8]) = (l.text("totaal", "total").to_string(), all.0.to_string(), format!("{:.1}", all.1));
+        rows.push((last, Vec::new()));
+    }
+    rows
+}
+
 /// What the columns of the bolt schedule are called.
 pub fn bolt_columns(l: Language) -> [&'static str; 9] {
     [
@@ -185,26 +242,131 @@ fn cast_in_rows(model: &Model, members: &[ElementId], l: Language) -> Vec<Vec<St
     }).collect()
 }
 
-/// The table view `plan` is, when it is one: its texts and its lines. Its crop is made as large as
-/// the table, from the upper left corner at the origin. `bars` gives
-/// the rows of the bending schedule, `said` what an element is, row by row.
-pub fn assembly_table<'a>(model: &Model, bars: &dyn Fn() -> &'a [BarLine], plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
+/// The rows of the table of the precast `planks` of a level: a row per mark, called `name` by what
+/// it is, with how many there are of it and their area together (m²).
+pub(super) fn plank_rows(planks: &[super::Plank], words: &[&'static str; 8], l: Language, name: impl Fn(ElementId) -> String) -> Vec<Vec<String>> {
+    let mut marks: BTreeMap<usize, (&super::Plank, usize)> = BTreeMap::new();
+    for p in planks {
+        marks.entry(p.mark).or_insert((p, 0)).1 += 1;
+    }
+    let area = |p: &super::Plank, count: usize| p.sizes[0] as f64 * p.sizes[1] as f64 / 1e6 * count as f64;
+    let mut rows = vec![vec![words[2], words[3], words[4], words[5], words[6], words[7], "m²"].into_iter().map(str::to_string).collect::<Vec<_>>()];
+    rows.extend(marks.iter().map(|(mark, (p, count))| {
+        vec![format!("P{mark}"), name(p.floor), p.sizes[0].to_string(), p.sizes[1].to_string(), p.sizes[2].to_string(), count.to_string(), format!("{:.1}", area(p, *count))]
+    }));
+    if !planks.is_empty() {
+        let mut last = vec![String::new(); 7];
+        (last[1], last[5], last[6]) = (l.text("totaal", "total").to_string(), planks.len().to_string(), format!("{:.1}", planks.iter().map(|p| area(p, 1)).sum::<f64>()));
+        rows.push(last);
+    }
+    rows
+}
+
+/// The rows of the general notes: how sizes and heights are given (`zero` is where the project's
+/// zero lies on NAP), what strength each kind of member of the model has and how much concrete
+/// covers its bars; then the lines typed there.
+fn general_rows(model: &Model, zero: Option<f64>, own: &[String], l: Language) -> Vec<Vec<String>> {
+    use bim_core::element::PlanarForm;
+    use bim_core::LinearKind;
+    let mut rows = vec![
+        vec![l.text("Maten", "Sizes").to_string(), l.text("in millimetres", "in millimetres").to_string()],
+        vec![l.text("Hoogten", "Heights").to_string(), l.text("ten opzichte van peil", "from the project's zero").to_string()],
+    ];
+    if zero.is_some() {
+        rows.push(vec![l.text("Peil", "Zero").to_string(), bim_core::nap::level_label(0.0, zero, bim_core::LevelBasis::Nap)]);
+    }
+    // the kinds in the order they are built
+    let kinds = [l.text("Palen", "Piles"), l.text("Wanden", "Walls"), l.text("Kolommen", "Columns"), l.text("Balken", "Beams"), l.text("Vloeren", "Floors")];
+    let kind = |e: &Element| match &e.shape {
+        Shape::Linear(_) if e.is_pile() => Some(0),
+        Shape::Linear(_) => match e.linear_kind()? {
+            LinearKind::Column => Some(2),
+            LinearKind::Beam => Some(3),
+            _ => None,
+        },
+        Shape::Planar(p) => match p.form {
+            PlanarForm::Wall { .. } => Some(1),
+            PlanarForm::Slab { .. } => Some(4),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (mut grades, mut covers) = (vec![std::collections::BTreeSet::new(); kinds.len()], vec![std::collections::BTreeSet::new(); kinds.len()]);
+    for e in model.iter() {
+        let Some(k) = kind(e) else { continue };
+        grades[k].extend(e.grade.clone());
+        covers[k].extend(e.bar_covers().into_iter().map(|c| (c * 1000.0).round() as i64));
+    }
+    for (k, name) in kinds.into_iter().enumerate() {
+        if grades[k].is_empty() {
+            continue;
+        }
+        let mut said = grades[k].iter().cloned().collect::<Vec<_>>().join(", ");
+        if !covers[k].is_empty() {
+            said += &format!(" · {} {}", l.text("dekking", "cover"), covers[k].iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
+        }
+        rows.push(vec![name.to_string(), said]);
+    }
+    rows.extend(own.iter().enumerate().map(|(k, line)| vec![(k + 1).to_string(), line.clone()]));
+    rows
+}
+
+/// What schedule `s` says, its columns' names first: a cell for every column.
+fn schedule_cells(s: &crate::model::Schedule) -> Vec<Vec<String>> {
+    let cells = |row: &crate::model::ScheduleRow| (0..s.columns.len()).map(|c| row.cells.get(c).cloned().flatten().unwrap_or_default()).collect();
+    std::iter::once(s.columns.clone()).chain(s.rows.iter().map(cells)).collect()
+}
+
+/// The columns of `rows` (their names first) that hold figures alone.
+fn figures(rows: &[Vec<String>]) -> Vec<usize> {
+    let figure = |t: &str| t.replace(',', ".").trim().parse::<f64>().is_ok();
+    (0..rows.first().map_or(0, Vec::len)).filter(|c| {
+        let mut said = rows[1..].iter().map(|r| r[*c].as_str()).filter(|t| !t.is_empty()).peekable();
+        said.peek().is_some() && said.all(figure)
+    }).collect()
+}
+
+/// The table view `plan` is, when it is one: its texts and its lines; `listed` is the schedule it
+/// lists, `bars` gives the rows of the bending schedule of the whole project, `planks` gives the title and the rows of the precast planks of a level, `said` what an element is, row by row. A table higher
+/// than its view says it may be (`table_high`, millimetres on paper) goes on beside itself, under
+/// the same heads. Its crop is made as large as the table, from the upper left corner at the origin.
+#[allow(clippy::too_many_arguments)]
+pub fn assembly_table<'a>(model: &Model, bars: &dyn Fn() -> &'a [BarLine], rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>, planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), listed: Option<&crate::model::Schedule>, zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
     let of = &plan.presentation["schedule"];
-    let what = of["of"].as_str()?.to_string();
+    let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
     // a part of the drawing of a framed element, no table
     if what == "element" && of["part"].is_string() {
         return None;
     }
-    // of one element, or of those of a group
+    // of one element, of those of a group, or of a level
     let element = of["element"].as_u64().map(ElementId);
+    if group.is_none() && level.is_none() && element.is_none() && what != "list" {
+        return None;
+    }
     let l = crate::app::widgets::standalone_language();
     let members = match element {
         Some(id) => vec![id],
-        None => model.group(of["group"].as_u64()?).map(|g| g.members.clone()).unwrap_or_default(),
+        None => group.and_then(|g| model.group(g)).map(|g| g.members.clone()).unwrap_or_default(),
     };
-    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "bars" {
+    let own_numbers: Vec<usize>;
+    let (title, mut rows, numbers): (&str, Vec<Vec<String>>, &[usize]) = if what == "list" {
+        // one of the schedules as it is listed: (one that is gone leaves its name)
+        let rows = listed.map(schedule_cells).unwrap_or_default();
+        own_numbers = figures(&rows);
+        (listed.map_or(of["name"].as_str().unwrap_or_default(), |s| &s.title), rows, &own_numbers)
+    } else if let ("planks", Some(level)) = (what.as_str(), &level) {
+        let (title, rows) = planks(level);
+        (title, rows, &[2, 3, 4, 5, 6])
+    } else if what == "notes" {
+        let own: Vec<String> = of["lines"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(str::to_string).collect();
+        (l.text("Algemene opmerkingen", "General notes"), general_rows(model, zero, &own, l), &[])
+    } else if what == "bars" {
         // by its mark first: that is what the labels in the plan say
-        let own: Vec<_> = bars().iter().filter(|(id, ..)| members.contains(id)).cloned().collect();
+        let own: Vec<_> = match element.and_then(|id| model.get(id)).filter(|e| e.mark.is_some()) {
+            // the sheet of a piece with a mark: its own bars, counted from 1
+            Some(e) => bar_rows_of(crate::element_props::bars_of(model, e).and_then(|b| b.ok()).map(|b| (e, b)).into_iter(), rules, words),
+            None => bars().iter().filter(|(id, ..)| members.contains(id)).cloned().collect(),
+        };
         let total: f64 = own.iter().map(|r| r.2).sum();
         let mut rows = vec![vec![words[2], words[1], words[3], words[4], words[5], words[6], words[7], words[8], words[9], words[10]].into_iter().map(str::to_string).collect::<Vec<_>>()];
         rows.extend(own.into_iter().map(|(_, mut cells, _)| {
@@ -253,19 +415,32 @@ pub fn table_drawing(plan: &mut PlanView, title: &str, rows: &[Vec<String>], num
     let at = |x: f64, y: f64| [x * unit, -y * unit];
     let note = |x: f64, y: f64, text: &str, size: f64, align: Align| Note { at: at(x, y), text: text.to_string(), size, align, angle: 0.0, level: false, ty: None, rule: None, face: face.clone() };
     let mut notes = vec![note(0.0, 5.0, title, TITLE, Align::Left)];
+    let mut lines: Vec<[[f64; 2]; 2]> = Vec::new();
     let top = 8.0;
-    let bottom = top + rows.len() as f64 * ROW;
-    for (r, row) in rows.iter().enumerate() {
-        let foot = top + (r + 1) as f64 * ROW - 1.4;
-        for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
-            // (figures stand under each other by their last)
-            let (x, align) = if numbers.contains(&c) { (edge[c + 1] - PAD, Align::Right) } else { (edge[c] + PAD, Align::Left) };
-            notes.push(note(x, foot, text, NOTE_HEIGHT, align));
-        }
+    // the heads and at least one row under them
+    let high = plan.presentation["table_high"].as_str().and_then(|t| t.trim().replace(',', ".").parse::<f64>().ok()).filter(|h| *h > 0.0);
+    let most = high.map_or(usize::MAX, |high| (((high - top) / ROW).floor() as usize).max(2) - 1);
+    let mut parts: Vec<&[Vec<String>]> = rows[1..].chunks(most.min(rows.len())).collect();
+    if parts.is_empty() {
+        parts.push(&[]);
     }
-    let mut lines: Vec<[[f64; 2]; 2]> = edge.iter().map(|x| [at(*x, top), at(*x, bottom)]).collect();
-    lines.extend((0..=rows.len()).map(|r| top + r as f64 * ROW).map(|y| [at(0.0, y), at(full, y)]));
+    let (mut left, mut bottom) = (0.0, top);
+    for part in &parts {
+        for (r, row) in std::iter::once(&rows[0]).chain(part.iter()).enumerate() {
+            let foot = top + (r + 1) as f64 * ROW - 1.4;
+            for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
+                // (figures stand under each other by their last)
+                let (x, align) = if numbers.contains(&c) { (edge[c + 1] - PAD, Align::Right) } else { (edge[c] + PAD, Align::Left) };
+                notes.push(note(left + x, foot, text, NOTE_HEIGHT, align));
+            }
+        }
+        let foot = top + (part.len() + 1) as f64 * ROW;
+        lines.extend(edge.iter().map(|x| [at(left + x, top), at(left + x, foot)]));
+        lines.extend((0..=part.len() + 1).map(|r| top + r as f64 * ROW).map(|y| [at(left, y), at(left + full, y)]));
+        bottom = f64::max(bottom, foot);
+        left += full + BESIDE;
+    }
     // (a hair of room, so the outer lines are not cut by the crop)
-    plan.crop = Some((at(-0.2, bottom + 0.2), at(full + 0.2, 0.0)));
+    plan.crop = Some((at(-0.2, bottom + 0.2), at(left - BESIDE + 0.2, 0.0)));
     (notes, lines)
 }

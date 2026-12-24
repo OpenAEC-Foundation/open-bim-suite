@@ -220,7 +220,11 @@ impl App {
         }
         rows = rows.push(self.class_look_rows(path, p, l));
         rows = rows.push(heading(l.text("Onderschrift op een blad", "Caption on a sheet")));
-        rows = rows.push(wrap(vec![flag(l.text("Eigen onderschrift", "Own caption").to_string(), Field::Caption)]));
+        let framed = {
+            let key = key.clone();
+            switch(p, l.text("Kader om uitsnede", "Frame round the crop").to_string(), self.document.view_has_sheet_frame(path), move |next| Message::ViewLook(key.clone(), Field::Frame, next))
+        };
+        rows = rows.push(wrap(vec![flag(l.text("Eigen onderschrift", "Own caption").to_string(), Field::Caption), framed]));
         if self.look_shown(path, &Field::Caption) == "on" {
             rows = rows
                 .push(typed(l.text("Tekst (leeg: de naam)", "Text (empty: the name)"), Field::CaptionText))

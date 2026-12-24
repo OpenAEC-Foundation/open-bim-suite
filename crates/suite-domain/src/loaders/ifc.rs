@@ -230,7 +230,7 @@ impl IfcLoader {
         let zero = building_z - anchor[2];
         let ground = levels.iter().map(|l| l.1 as f64).min_by(|a, b| (a - zero).abs().total_cmp(&(b - zero).abs())).unwrap_or(zero);
         let to_scene = |p: [f64; 3]| [(p[0] - anchor[0]) as f32, (p[1] - anchor[1]) as f32, ground as f32];
-        let mut grids: Vec<GridLine> = grid_lines(header, scale).into_iter().map(|(name, a, b)| GridLine { name, a: to_scene(a), b: to_scene(b) }).collect();
+        let mut grids: Vec<GridLine> = grid_lines(header, scale).into_iter().map(|(name, a, b, rise)| GridLine { name, a: to_scene(a), b: to_scene(b), rise: rise as f32, bare: [false; 2] }).collect();
         // one grid per storey (as Revit writes them) is the same grid: once, to the millimetre
         let mut seen = std::collections::HashSet::new();
         let mm = |p: [f32; 3]| [(p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64];
@@ -532,7 +532,7 @@ fn curve_colour(decoder: &mut ifc_lite_core::EntityDecoder, style: u32) -> Optio
     }
 }
 
-fn grid_lines(content: &[u8], scale: f64) -> Vec<(String, [f64; 3], [f64; 3])> {
+fn grid_lines(content: &[u8], scale: f64) -> Vec<(String, [f64; 3], [f64; 3], f64)> {
     use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
     let mut scanner = EntityScanner::new(content);
     let mut decoder = EntityDecoder::new(content);
@@ -553,8 +553,11 @@ fn grid_lines(content: &[u8], scale: f64) -> Vec<(String, [f64; 3], [f64; 3])> {
             for id in grid.get_refs(list).unwrap_or_default() {
                 let Ok(axis) = decoder.decode_by_id(id) else { continue };
                 let tag = axis.get_string(0).map(|s| decode_ifc_string(s).trim().to_string()).unwrap_or_default();
-                let Some((a, b)) = axis.get_ref(1).and_then(|curve| curve_ends(&mut decoder, curve)) else { continue };
-                out.push((tag, world(a), world(b)));
+                let Some((a, b, via)) = axis.get_ref(1).and_then(|curve| curve_ends(&mut decoder, curve)) else { continue };
+                let (a, b) = (world(a), world(b));
+                let flat = |p: [f64; 3]| glam::DVec2::new(p[0], p[1]);
+                let rise = via.and_then(|v| bim_core::Course::through(flat(a), flat(world(v)), flat(b))).map_or(0.0, |c| c.rise);
+                out.push((tag, a, b, rise));
             }
         }
     }
@@ -562,8 +565,10 @@ fn grid_lines(content: &[u8], scale: f64) -> Vec<(String, [f64; 3], [f64; 3])> {
 }
 
 /// The two ends of a grid axis's curve in its grid's frame (file units): a polyline's first and
-/// last point, or a trimmed line's trims (points, or parameters along its vector).
-fn curve_ends(decoder: &mut ifc_lite_core::EntityDecoder, curve: u32) -> Option<([f64; 3], [f64; 3])> {
+/// last point, or a trimmed line's trims (points, or parameters along its vector); and for a
+/// polyline of an arc the point in its middle.
+#[allow(clippy::type_complexity)]
+fn curve_ends(decoder: &mut ifc_lite_core::EntityDecoder, curve: u32) -> Option<([f64; 3], [f64; 3], Option<[f64; 3]>)> {
     use ifc_lite_core::IfcType;
     let point = |decoder: &mut ifc_lite_core::EntityDecoder, id: u32| -> Option<[f64; 3]> {
         let p = decoder.decode_by_id(id).ok()?;
@@ -574,7 +579,8 @@ fn curve_ends(decoder: &mut ifc_lite_core::EntityDecoder, curve: u32) -> Option<
     match curve.ifc_type {
         IfcType::IfcPolyline => {
             let points = curve.get_refs(0)?;
-            Some((point(decoder, *points.first()?)?, point(decoder, *points.last()?)?))
+            let via = if points.len() > 4 { point(decoder, points[points.len() / 2]) } else { None };
+            Some((point(decoder, *points.first()?)?, point(decoder, *points.last()?)?, via))
         }
         IfcType::IfcTrimmedCurve => {
             let line = decoder.decode_by_id(curve.get_ref(0)?).ok()?;
@@ -596,7 +602,7 @@ fn curve_ends(decoder: &mut ifc_lite_core::EntityDecoder, curve: u32) -> Option<
                 let t = items.iter().find_map(|v| v.as_float())?;
                 Some((origin + along * t).to_array())
             };
-            Some((trim(1)?, trim(2)?))
+            Some((trim(1)?, trim(2)?, None))
         }
         _ => None,
     }

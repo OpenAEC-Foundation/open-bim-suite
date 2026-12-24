@@ -234,7 +234,8 @@ pub struct PlanView {
 }
 
 impl SectionView {
-    /// What its mark on a floor plan says: a section its letter (the last word of "Section A"),
+    /// What its mark on a floor plan says: a section its letter (the last word of "Section A", and
+    /// of "Section A-A" the A that stands at each end),
     /// an elevation the side it looks at (the first word of "North elevation").
     pub fn mark(&self) -> String {
         if let Some(mark) = self.presentation["mark"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -244,7 +245,12 @@ impl SectionView {
             SectionKind::Section => self.name.rsplit(' ').next(),
             SectionKind::Elevation | SectionKind::Isometric => self.name.split(' ').next(),
         };
-        word.unwrap_or(&self.name).to_string()
+        let word = word.unwrap_or(&self.name);
+        // its letter stands at both ends of its line: "A-A" says it for the two of them
+        match word.split_once('-') {
+            Some((one, other)) if one == other && !one.is_empty() && self.kind == SectionKind::Section => one.to_string(),
+            _ => word.to_string(),
+        }
     }
 }
 

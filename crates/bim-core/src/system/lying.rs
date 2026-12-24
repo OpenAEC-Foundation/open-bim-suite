@@ -86,6 +86,17 @@ fn body(s: &SystemDef) -> Option<Block> {
     Some(Block::new(outline, middle - s.panel / 2.0, middle + s.panel / 2.0))
 }
 
+impl SystemDef {
+    /// How thick a lying system is: the slabs themselves where they are hollow ones, else from the
+    /// underside of its slabs to its top. None for a standing one.
+    pub fn lying_thickness(&self) -> Option<f64> {
+        if self.system_type.as_ref().is_some_and(|t| t.cores.is_some()) && self.lies() {
+            return Some(self.panel);
+        }
+        body(self).map(|b| self.base - b.bottom)
+    }
+}
+
 /// The openings of lying system `s` in plan, each as the rectangle about it.
 pub fn deck_holes(s: &SystemDef) -> Vec<Vec<DVec2>> {
     let Some(dir) = (s.end - s.start).try_normalize().filter(|_| s.lies()) else { return Vec::new() };

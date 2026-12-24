@@ -27,6 +27,8 @@ pub struct CutJob {
     /// The units (see [`ExplodeIndex`]) the view leaves out, and those it draws in halftone.
     pub units: Vec<bool>,
     pub halftone: Vec<bool>,
+    /// The units of floors laid of parts, for a structural plan (see [`Shown::floors`]).
+    pub laid: Vec<bool>,
     pub index: Option<Arc<ExplodeIndex>>,
     pub kind: CutKind,
     pub axes: Vec<[glam::DVec3; 2]>,
@@ -57,7 +59,7 @@ impl CutJob {
         self.kind == other.kind && self.scale == other.scale && self.joints == other.joints && self.solid == other.solid && self.whole == other.whole && self.dots == other.dots && self.one_piece == other.one_piece
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
-            && self.halftone == other.halftone && self.axes == other.axes
+            && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes
             && self.signs == other.signs && self.bars == other.bars && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -73,7 +75,9 @@ impl CutJob {
     }
 
     fn cut(self) -> Cut {
-        let CutJob { axes, model, layers, units, halftone, index, kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
+        // a core smaller than this on paper (metres) is not drawn at a small scale
+        const CORE: f64 = 0.0035;
+        let CutJob { axes, model, layers, units, halftone, laid, index, kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -84,6 +88,8 @@ impl CutJob {
             (&CutKind::Plan { low, high, .. }, Some(ix)) => Some(crate::drawing::between(&model, |id| ix.unit_bounds(ix.element_unit(id)? as u32), low as f32, high as f32)),
             _ => None,
         };
+        let floors = index.clone().filter(|_| laid.contains(&true));
+        let floors = floors.as_ref().map(|ix| |l: usize, v: u32| laid.get(ix.unit(l, v)).copied().unwrap_or(false));
         let index = index.clone().filter(|_| units.iter().chain(&halftone).any(|u| *u));
         // reinforcing bars are left out as solids: a section draws signs for those it cuts, and a
         // reinforcement drawing has its own
@@ -96,11 +102,10 @@ impl CutJob {
         steps.done("storeys");
         let pieces = if one_piece { crate::hatching::pieces_alike(&model, bim_library::DrawingStandard::Nen47) } else { crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47) };
         steps.done("pieces");
-        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: &[], joints: true };
+        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: floors.as_ref().map(|f| f as &(dyn Fn(usize, u32) -> bool + Sync)), joints };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
         let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
-        let floors: Vec<bool> = model.layers.iter().map(|l| l.name.contains("IfcSlab › ")).collect();
-        let shown = Shown { layers: &layers, floors: &floors, joints, ..shown };
+        let shown = Shown { layers: &layers, ..shown };
         let made = |shown: Shown| match &kind {
             &CutKind::Section(plane) => cut_along(&model, shown, plane),
             CutKind::Isometric(view) => isometric_at(&model, shown, view),
@@ -117,6 +122,10 @@ impl CutJob {
         // what a plan passes over would have given nothing
         if near.is_some() && crate::testing::active() {
             assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
+        }
+        // drawn small, the cores of a slab would run into one black: its thickness alone
+        if matches!(kind, CutKind::Section(_)) && scale > crate::app::layers::BARS_TO {
+            cut.fill_voids(|f| model.layers.get(f.layer).is_some_and(|l| l.name.rsplit(" / ").next().unwrap_or_default().starts_with("IfcSlab")), (CORE * scale) as f32);
         }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_as(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref(), whole);

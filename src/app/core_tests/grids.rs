@@ -13,7 +13,7 @@ pub mod tests {
         let source = |name: &str, x: f32, grid: &str| {
             let layer = Layer { name: name.into(), positions: vec![x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 0.0], indices: vec![0, 1, 2], elements: vec![(1, 0, 3)], ..Layer::default() };
             let mut model = Model::new(name.into(), "OBJ", vec![layer]);
-            model.project.grids = vec![GridLine { name: grid.into(), a: [x, -5.0, 0.0], b: [x, 5.0, 0.0] }];
+            model.project.grids = vec![GridLine { name: grid.into(), a: [x, -5.0, 0.0], b: [x, 5.0, 0.0], rise: 0.0, bare: [false; 2] }];
             std::sync::Arc::new(model)
         };
         let mut app = App::default();
@@ -31,7 +31,7 @@ pub mod tests {
 
     #[test]
     fn grids_that_run_the_same_way_are_dimensioned_in_a_chain_and_over_all() {
-        let g = |name: &str, a: [f32; 3], b: [f32; 3]| GridLine { name: name.into(), a, b };
+        let g = |name: &str, a: [f32; 3], b: [f32; 3]| GridLine { name: name.into(), a, b, rise: 0.0, bare: [false; 2] };
         // three lines along y at x = 0, 5.4 and 9, and two along x
         let grids = [g("1", [0.0, 0.0, 0.0], [0.0, 10.0, 0.0]), g("3", [9.0, 10.0, 0.0], [9.0, 0.0, 0.0]), g("2", [5.4, 0.0, 0.0], [5.4, 10.0, 0.0]), g("A", [-1.0, 2.0, 0.0], [10.0, 2.0, 0.0]), g("B", [-1.0, 8.0, 0.0], [10.0, 8.0, 0.0])];
         let dims = grid_dimensions(&grids);
@@ -75,8 +75,8 @@ pub mod tests {
         };
         let mut model = Model::new(PathBuf::from("grids.rvt"), "Revit", vec![layer]);
         model.project.grids = vec![
-            GridLine { name: "A".into(), a: [-10.0, 0.0, 0.0], b: [10.0, 0.0, 0.0] },
-            GridLine { name: "1".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] },
+            GridLine { name: "A".into(), a: [-10.0, 0.0, 0.0], b: [10.0, 0.0, 0.0], rise: 0.0, bare: [false; 2] },
+            GridLine { name: "1".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0], rise: 0.0, bare: [false; 2] },
         ];
         let mut app = App::default();
         app.set_model(Arc::new(model));
@@ -161,7 +161,7 @@ pub mod tests {
         let layer = Layer { name: "Walls".into(), positions, indices, elements: vec![(10, 0, 24), (20, 24, 6)], ..Layer::default() };
         let mut model = Model::new(PathBuf::from("room.rvt"), "Revit", vec![layer]);
         model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
-        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         model.project.grids = vec![grid("1", [0.0, -1.0], [0.0, 6.0]), grid("2", [8.0, -1.0], [8.0, 6.0]), grid("A", [-1.0, 0.0], [9.0, 0.0])];
         let mut app = App::default();
         app.set_model(Arc::new(model));

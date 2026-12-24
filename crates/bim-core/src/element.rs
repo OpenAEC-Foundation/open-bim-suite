@@ -1915,6 +1915,9 @@ pub struct Element {
     /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<crate::tilt::Tilt>,
+    /// The loads a floor is laid out for, when they are given: what its structural plan says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loads: Option<FloorLoads>,
     pub shape: Shape,
 }
 
@@ -1934,6 +1937,50 @@ impl Phased {
     }
 }
 
+/// A load on a floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FloorLoad {
+    /// What its use puts on it.
+    Imposed,
+    /// Light partitions, spread over it.
+    Partitions,
+    /// Its finish: a screed, tiles, a ceiling under it.
+    Finish,
+}
+
+/// The loads on a floor besides its own weight (kN/m²), 0 where there is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FloorLoads {
+    pub imposed: f64,
+    pub partitions: f64,
+    pub finish: f64,
+}
+
+impl FloorLoads {
+    pub fn of(&self, load: FloorLoad) -> f64 {
+        match load {
+            FloorLoad::Imposed => self.imposed,
+            FloorLoad::Partitions => self.partitions,
+            FloorLoad::Finish => self.finish,
+        }
+    }
+
+    pub fn with(mut self, load: FloorLoad, value: f64) -> Self {
+        match load {
+            FloorLoad::Imposed => self.imposed = value,
+            FloorLoad::Partitions => self.partitions = value,
+            FloorLoad::Finish => self.finish = value,
+        }
+        self
+    }
+
+    /// Whether there is no load at all.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl Element {
     /// An element whose `shape` is given in project coordinates: it is placed in the tile that
     /// holds its placement origin, its coordinates turned into that tile's frame. Its id is set
@@ -1941,7 +1988,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
@@ -1982,7 +2029,7 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), ties: self.ties.clone(), paint: self.paint.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), ties: self.ties.clone(), paint: self.paint.clone(), tilt: self.tilt, loads: self.loads, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.

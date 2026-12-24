@@ -115,13 +115,13 @@ fn levels_and_grids(grids: &[Grid]) -> (Vec<(String, f32)>, Vec<GridLine>) {
         if let Some((y0, y1)) = span(&g.y) {
             for (name, x) in &g.x {
                 let x = o[0] + x;
-                lines.push(GridLine { name: name.clone(), a: [x as f32 * MM, (o[1] + y0 - e[0]) as f32 * MM, z], b: [x as f32 * MM, (o[1] + y1 + e[1]) as f32 * MM, z] });
+                lines.push(GridLine { name: name.clone(), a: [x as f32 * MM, (o[1] + y0 - e[0]) as f32 * MM, z], b: [x as f32 * MM, (o[1] + y1 + e[1]) as f32 * MM, z], rise: 0.0, bare: [false; 2] });
             }
         }
         if let Some((x0, x1)) = span(&g.x) {
             for (name, y) in &g.y {
                 let y = o[1] + y;
-                lines.push(GridLine { name: name.clone(), a: [(o[0] + x0 - e[2]) as f32 * MM, y as f32 * MM, z], b: [(o[0] + x1 + e[3]) as f32 * MM, y as f32 * MM, z] });
+                lines.push(GridLine { name: name.clone(), a: [(o[0] + x0 - e[2]) as f32 * MM, y as f32 * MM, z], b: [(o[0] + x1 + e[3]) as f32 * MM, y as f32 * MM, z], rise: 0.0, bare: [false; 2] });
             }
         }
     }

@@ -434,7 +434,7 @@ pub struct ViewMarks {
 
 /// The keys of a view's presentation that are marks on it: its signs, how it looks
 /// ([`crate::drawing::view_look::KEYS`]), its colour scheme and which drawing template it follows.
-const OWN_MARKS: [&str; 18] = ["signs", "schedule", super::dependent::DEPENDENT, super::phases::PHASE, crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend", "drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade", "template", crate::drawing::view_look::BY_TEMPLATE];
+const OWN_MARKS: [&str; 19] = ["signs", "schedule", super::dependent::DEPENDENT, super::phases::PHASE, crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend", "drawingStyle", "look", "grids", "section_marks", "sheet_frame", "dimensions", "levels", "caption", "sheet_caption", "shade", "template", crate::drawing::view_look::BY_TEMPLATE];
 
 impl Document {
     /// The marks and types of the document, for the history.

@@ -66,11 +66,32 @@ fn only_bars(now: &Element, was: &Element) -> bool {
     same == *now
 }
 
+/// Whether `now` and `was` differ in what is only said of them (the name, the mark, the loads of
+/// a floor) and in nothing else: no solid follows from those. Of a connection its members say it
+/// too, so it is none of these.
+pub(crate) fn only_words(now: &Element, was: &Element) -> bool {
+    if matches!(now.shape, Shape::Connection(_)) || now == was {
+        return false;
+    }
+    let mut same = was.clone();
+    (same.name, same.mark, same.loads) = (now.name.clone(), now.mark.clone(), now.loads);
+    same == *now
+}
+
 impl Model {
     /// The elements of this model whose solids, or whose connections, may differ from those they
     /// had in `before`: what was added or changed, what is near it or joined to it, and what a
     /// cutter among those cuts. `None` when everything may (another tile grid).
     pub fn touched_since(&self, before: &Model) -> Option<BTreeSet<ElementId>> {
+        self.touched_and_said_since(before).map(|(mut touched, mut said)| {
+            touched.append(&mut said);
+            touched
+        })
+    }
+
+    /// The same in two: those whose solids or connections may differ, and those that kept theirs
+    /// and of which only what is said of them (the name, the mark, the loads) is another.
+    pub fn touched_and_said_since(&self, before: &Model) -> Option<(BTreeSet<ElementId>, BTreeSet<ElementId>)> {
         if self.grid != before.grid {
             return None;
         }
@@ -83,11 +104,13 @@ impl Model {
             })
             .chain(before.iter().filter(|old| self.get(old.id).is_none()).map(|old| (None, Some(old))))
             .collect();
+        let (said, changed): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(now, was)| now.zip(*was).is_some_and(|(now, was)| only_words(now, was)));
+        let mut said: BTreeSet<ElementId> = said.iter().filter_map(|(now, _)| now.map(|e| e.id)).collect();
         // of what differs in its bars alone nothing but itself is made again
         let (bars, changed): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(now, was)| now.zip(*was).is_some_and(|(now, was)| only_bars(now, was)));
         let mut touched: BTreeSet<ElementId> = bars.iter().filter_map(|(now, _)| now.map(|e| e.id)).collect();
         if changed.is_empty() {
-            return Some(touched);
+            return Some((touched, said));
         }
         let mut boxes: Vec<(DVec3, DVec3)> = Vec::new();
         // a wall up to a roof or a floor that changed (or went) is made again
@@ -142,7 +165,8 @@ impl Model {
             }
         }
         touched.retain(|id| self.get(*id).is_some());
-        Some(touched)
+        said.retain(|id| !touched.contains(id));
+        Some((touched, said))
     }
 }
 
@@ -181,6 +205,16 @@ mod tests {
         e.nets = Some(crate::reinforcement::Nets { cover: Some(0.03), bottom: crate::reinforcement::Net { diameter: 0.008, spacing: 0.15 }, top: None, cages: None });
         reinforced.replace(e.clone()).unwrap();
         assert_eq!(reinforced.touched_since(&m), Some([a].into()));
+        // so is its mark
+        let mut marked = m.clone();
+        marked.replace(Element { mark: Some("W1".into()), ..m.get(a).unwrap().clone() }).unwrap();
+        assert_eq!(marked.touched_since(&m), Some([a].into()));
+        assert_eq!(marked.touched_and_said_since(&m), Some((BTreeSet::new(), [a].into())));
+        // unless something near it changed as well
+        let mut both = marked.clone();
+        both.replace(Element { shape: wall((5.0, 0.0), (5.0, 5.0)), ..m.get(b).unwrap().clone() }).unwrap();
+        assert_eq!(both.touched_and_said_since(&m), Some(([a, b].into(), BTreeSet::new())));
+        assert!(only_words(marked.get(a).unwrap(), m.get(a).unwrap()) && !only_words(&e, m.get(a).unwrap()));
         // with something else of it changed too, its neighbours are made again
         e.shape = m.get(b).unwrap().shape.clone();
         reinforced.replace(e).unwrap();

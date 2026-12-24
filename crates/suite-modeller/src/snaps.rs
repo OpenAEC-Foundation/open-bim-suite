@@ -69,7 +69,7 @@ pub impl App {
                 Shape::Point(_) | Shape::Connection(_) => {}
             }
         }
-        lines.extend(self.shown_grid_segments());
+        lines.extend(self.shown_grid_courses().into_iter().filter(|c| !c.is_curved()).map(|c| (c.start, c.end)));
         lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
         lines
     }
@@ -185,8 +185,8 @@ pub impl App {
     /// the view shows of the files open beside it (a Revit or an IFC file's own grids), but not
     /// those of a model that is switched off. A line of the project that the view shows too is
     /// there once.
-    fn shown_grid_segments(&self) -> Vec<(DVec2, DVec2)> {
-        let mut lines: Vec<(DVec2, DVec2)> = self.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
+    fn shown_grid_courses(&self) -> Vec<bim_core::Course> {
+        let mut lines: Vec<bim_core::Course> = self.modeller.model.grids().iter().map(|g| g.course()).collect();
         let Some(scene) = self.model.as_ref().filter(|_| self.grids_shown()) else { return lines };
         // the grids of several models stand in the order of the models, each model's together
         let off: Vec<bool> = self.models.iter().flat_map(|e| std::iter::repeat(!e.visible).take(e.model.project.grids.len())).collect();
@@ -195,14 +195,30 @@ pub impl App {
             if off.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            let (a, b) = (DVec2::new(g.a[0] as f64, g.a[1] as f64), DVec2::new(g.b[0] as f64, g.b[1] as f64));
+            let (course, a, b) = (g.course(), g.course().start, g.course().end);
             // (a file's grid is kept in single precision: within a millimetre is the same line)
-            let same = |l: &(DVec2, DVec2)| (l.0.distance(a) < 1e-3 && l.1.distance(b) < 1e-3) || (l.0.distance(b) < 1e-3 && l.1.distance(a) < 1e-3);
+            let same = |l: &bim_core::Course| ((l.start.distance(a) < 1e-3 && l.end.distance(b) < 1e-3) || (l.start.distance(b) < 1e-3 && l.end.distance(a) < 1e-3)) && l.at(0.5).distance(course.at(0.5)) < 2e-3;
             if !lines.iter().any(same) {
-                lines.push((a, b));
+                lines.push(course);
             }
         }
         lines
+    }
+
+    /// The curved grid lines a click can land on, in the short straight pieces they are drawn in;
+    /// a point on one of them is put on the arc itself by [`SnapsExt::on_curved_grid`].
+    fn curved_grid_pieces(&self) -> Vec<(DVec2, DVec2)> {
+        self.shown_grid_courses().into_iter().filter(|c| c.is_curved()).flat_map(|c| c.points().windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect()
+    }
+
+    /// Point `p`, on the arc of a curved grid line where it lies within two millimetres of one.
+    fn on_curved_grid(&self, p: DVec2) -> DVec2 {
+        self.shown_grid_courses()
+            .into_iter()
+            .filter(|c| c.is_curved())
+            .map(|c| c.at(c.nearest(p)))
+            .find(|q| q.distance(p) < 2e-3)
+            .unwrap_or(p)
     }
 }
 

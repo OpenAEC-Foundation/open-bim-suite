@@ -1111,7 +1111,7 @@ impl ScenePipeline {
     fn upload_datum(&mut self, device: &wgpu::Device, primitive: &ScenePrimitive) {
         let segments: Vec<DatumSegment> = match (&primitive.datum, &primitive.model) {
             (Some(datum), _) => datum.to_vec(),
-            (None, Some(model)) => model.project.grids.iter().map(|g| [g.a, g.b]).collect(),
+            (None, Some(model)) => model.project.grids.iter().flat_map(|g| g.points().windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>()).collect(),
             (None, None) => Vec::new(),
         };
         if segments == self.datum_source && (self.datum.is_some() || segments.is_empty()) {

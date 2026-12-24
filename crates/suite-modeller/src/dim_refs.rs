@@ -328,12 +328,13 @@ pub impl App {
             .grids()
             .iter()
             .enumerate()
-            .map(|(i, g)| (i, g, off_segment(q, g.start, g.end)))
+            .map(|(i, g)| (i, g, g.course().at(g.course().nearest(q)).distance(q)))
             .filter(|(_, _, off)| *off <= reach)
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        let along = (g.end - g.start).try_normalize()?;
-        let t = (q - g.start).dot(along).clamp(0.0, (g.end - g.start).length());
-        let at = g.start + along * t;
+        let course = g.course();
+        let part = course.nearest(q);
+        // (how far along it, in metres)
+        let (at, t) = (course.at(part), part * course.length());
         Some((at.to_array(), Anchor { element: index as u64, point: 0, offset: [t, 0.0], lost: false, side: 0, grid: true }))
     }
 
@@ -370,8 +371,9 @@ pub impl App {
             if plane != Plane::Plan {
                 return Some([self.grid_across(plane, g)?, b]);
             }
-            let along = (g.end - g.start).try_normalize()?;
-            return Some((g.start + along * a + along.perp() * b).to_array());
+            let course = g.course();
+            let part = a / course.length().max(1e-9);
+            return Some((course.at(part) + course.way(part).perp() * b).to_array());
         }
         let e = self.modeller.model.get(ElementId(anchor.element))?;
         let shape = e.shape_in_project(&self.modeller.model.grid);

@@ -59,12 +59,16 @@ pub impl App {
         let segments = Arc::new(
             datums
                 .iter()
-                .map(|d| match d.kind {
-                    crate::annotations::DatumKind::Grid(_) if d.clipped.is_none() => {
-                        let (a, b) = crate::annotations::extended(d.line.a, d.line.b);
-                        [a, b]
+                .flat_map(|d| {
+                    let line = d.drawn();
+                    if !line.is_curved() {
+                        return vec![[line.a, line.b]];
                     }
-                    _ => [d.line.a, d.line.b],
+                    // a curve in its own dashes: each is short enough to be drawn whole
+                    let points: Vec<glam::Vec3> = line.points().into_iter().map(glam::Vec3::from_array).collect();
+                    let mut dashes = Vec::new();
+                    crate::annotations::path_strokes(&points, |a, b| dashes.push([a.to_array(), b.to_array()]));
+                    dashes
                 })
                 .collect::<Vec<_>>(),
         );

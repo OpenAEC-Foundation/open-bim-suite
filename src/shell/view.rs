@@ -25,7 +25,7 @@ impl Studio {
         let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
-        let selected = self.app.selection.len() + self.app.structural.selected.len();
+        let selected = self.app.sel.len() + self.app.structural.selected.len();
         if selected > 0 {
             left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
         }
@@ -315,7 +315,7 @@ impl Studio {
         // connection is one element, and what this lists are its kinds.
         let connection = || {
             let ids = vec![
-                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.keep-flush", "model.walls-through",
+                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.join-again", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.keep-flush", "model.walls-through",
                 "model.walls-mitre",
             ];
             (l.text("Verbinding", "Connection"), vec![RibbonPart::Menu(RibbonMenu { key: "connection", label: l.text("Verbinding ▾", "Connection ▾"), icon: "grid.end-couple", ids })])

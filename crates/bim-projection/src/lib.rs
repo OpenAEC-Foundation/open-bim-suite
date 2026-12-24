@@ -165,6 +165,58 @@ impl<S> Cut<S> {
         join(self, &|a, b| looks[a] == looks[b]);
     }
 
+    /// Draws the faces that `of` picks without their voids smaller than `small` (metres of the
+    /// drawing), as at a small scale, where the cores of a slab would run into one black: solid,
+    /// with nothing seen in the voids or through them.
+    pub fn fill_voids(&mut self, of: impl Fn(&Fill) -> bool, small: f32) {
+        type Bounds = ([f32; 2], [f32; 2]);
+        let bounds = |ring: &[[f32; 2]]| -> Bounds { ring.iter().fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])) };
+        let within = |a: &Bounds, b: &Bounds| (0..2).all(|k| a.0[k] >= b.0[k] && a.1[k] <= b.1[k]);
+        let (mut voids, mut solids): (Vec<Bounds>, Vec<(Bounds, Vec<[f32; 2]>)>) = Default::default();
+        for fill in self.fills.iter_mut().filter(|f| f.loops.len() > 1 && of(f)) {
+            let all: Vec<Bounds> = fill.loops.iter().map(|r| bounds(r)).collect();
+            let void = |k: usize| (0..2).all(|i| all[k].1[i] - all[k].0[i] < small) && (0..all.len()).any(|j| j != k && within(&all[k], &all[j]) && !within(&all[j], &all[k]));
+            let gone: Vec<bool> = (0..all.len()).map(void).collect();
+            for (k, ring) in fill.loops.iter().enumerate() {
+                if gone[k] {
+                    voids.push(all[k]);
+                } else if (0..all.len()).any(|j| gone[j] && within(&all[j], &all[k])) {
+                    solids.push((all[k], ring.clone()));
+                }
+            }
+            let mut k = 0;
+            fill.loops.retain(|_| {
+                k += 1;
+                !gone[k - 1]
+            });
+        }
+        if voids.is_empty() {
+            return;
+        }
+        // (its own edge lies in a void too)
+        const EDGE: f32 = 0.002;
+        voids.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let in_void = |b: &Bounds| {
+            let from = voids.partition_point(|v| v.0[0] < b.0[0] - small - EDGE);
+            voids[from..].iter().take_while(|v| v.0[0] <= b.0[0] + EDGE).any(|v| within(b, &(v.0.map(|x| x - EDGE), v.1.map(|x| x + EDGE))))
+        };
+        let in_solid = |s: &Segment| {
+            let m = [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
+            solids.iter().any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
+        };
+        for fill in &mut self.fills {
+            fill.loops.retain(|r| !in_void(&bounds(r)));
+        }
+        self.fills.retain(|f| !f.loops.is_empty());
+        for lines in [&mut self.segments, &mut self.faint_segments].into_iter().chain(self.inked.iter_mut().filter(|i| i.cut).map(|i| &mut i.lines)) {
+            lines.retain(|s| !in_void(&bounds(s)));
+        }
+        let beyond = [&mut self.below, &mut self.hidden, &mut self.faint_below, &mut self.faint_hidden];
+        for lines in beyond.into_iter().chain(self.inked.iter_mut().filter(|i| !i.cut).map(|i| &mut i.lines)) {
+            lines.retain(|s| !in_solid(s));
+        }
+    }
+
     /// Every face it cuts in one colour, whatever it is of, without a hatch.
     pub fn plain_faces(&mut self, color: [u8; 3]) {
         for fill in &mut self.fills {
@@ -272,9 +324,9 @@ pub struct Shown<'a> {
     /// come into the drawing at all, the others lying wholly outside the depth it looks through:
     /// a plan of one storey does not go through the triangles of the whole building. `None`: all.
     pub near: Option<&'a [Vec<std::ops::Range<usize>>]>,
-    /// The layers of floors laid of parts: a structural plan draws none of their covered edges
+    /// The triangles of floors laid of parts, by their layer and first vertex: a structural plan draws none of their covered edges
     /// dashed (the cores of a slab, its foot), only what carries them.
-    pub floors: &'a [bool],
+    pub floors: Option<&'a (dyn Fn(usize, u32) -> bool + Sync)>,
     /// Whether it draws the edges of those floors that are seen: their joints.
     pub joints: bool,
 }
@@ -287,7 +339,7 @@ fn none_hidden(_: usize, _: u32) -> bool {
 impl<'a> Shown<'a> {
     /// The layers that are on, with no element hidden.
     pub fn layers(layers: &'a [bool]) -> Self {
-        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: &[], joints: true }
+        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: None, joints: true }
     }
 
     /// Every layer, with no element hidden.
@@ -371,10 +423,10 @@ pub fn plan_at<S>(scene: &Scene, shown: Shown, low: f32, high: f32) -> Cut<S> {
 pub fn structural_at<S>(scene: &Scene, shown: Shown, low: f32, high: f32) -> Cut<S> {
     let map = move |p: [f32; 3]| [p[0], p[1], high - p[2]];
     let depth = high - low;
-    let floor = |l: usize| shown.floors.get(l).copied().unwrap_or(false);
-    let carrying = |l: usize, v: u32| floor(l) || (shown.hidden)(l, v);
-    let laid = |l: usize, v: u32| !floor(l) || (shown.hidden)(l, v);
-    let floors = shown.floors.contains(&true);
+    let floor = |l: usize, v: u32| shown.floors.is_some_and(|of| of(l, v));
+    let carrying = |l: usize, v: u32| floor(l, v) || (shown.hidden)(l, v);
+    let laid = |l: usize, v: u32| !floor(l, v) || (shown.hidden)(l, v);
+    let floors = shown.floors.is_some();
     let ((edges, joints), (mut cut, faces)) = crate::parallel::both(
         || {
             let joints = if floors && shown.joints { feature_edges(scene, Shown { hidden: &laid, ..shown }, map, 0.0, depth) } else { Vec::new() };
@@ -2065,11 +2117,11 @@ mod tests {
         let long = |lines: &[Segment]| lines.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
         let all = structural_at(&model, Shown::all(), 1.0, 3.0);
         assert!((long(&all.hidden) - 4.6 - 7.4).abs() < 0.05, "the beam and the core: {}", long(&all.hidden));
-        let floors = [true, true, false];
-        let laid = structural_at(&model, Shown { floors: &floors, ..Shown::all() }, 1.0, 3.0);
+        let floors = |l: usize, _: u32| l < 2;
+        let laid = structural_at(&model, Shown { floors: Some(&floors), ..Shown::all() }, 1.0, 3.0);
         assert!((long(&laid.hidden) - 4.6).abs() < 0.05, "the beam alone: {}", long(&laid.hidden));
         assert_eq!(long(&laid.below), long(&all.below), "what is seen of the floor stays");
-        let bare = structural_at(&model, Shown { floors: &floors, joints: false, ..Shown::all() }, 1.0, 3.0);
+        let bare = structural_at(&model, Shown { floors: Some(&floors), joints: false, ..Shown::all() }, 1.0, 3.0);
         assert!(bare.below.is_empty() && bare.hidden.len() == laid.hidden.len(), "{:?}", bare.below);
     }
 
@@ -2181,6 +2233,26 @@ mod tests {
         let (lo, hi) = half.extent.expect("the lower half of the wall");
         assert!(lo[0].abs() < 0.01 && lo[1].abs() < 0.01 && (hi[0] - 4.0).abs() < 0.01 && (hi[1] - 1.5).abs() < 0.01, "{lo:?} {hi:?}");
         assert!(length(&half) < length(&whole));
+    }
+
+    #[test]
+    fn a_slab_drawn_small_loses_its_cores_and_what_is_seen_through_them() {
+        let square = |x: f32, y: f32, w: f32, h: f32| vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let sides = |l: &[[f32; 2]]| (0..4).map(|k| [l[k], l[(k + 1) % 4]]).collect::<Vec<Segment>>();
+        // a slab with two cores, the second filled over a part; a wall with a niche as large
+        let slab = Fill { layer: 0, loops: vec![square(0.0, 0.0, 1.2, 0.26), square(0.1, 0.04, 0.18, 0.18), square(0.5, 0.04, 0.18, 0.18)], ..Fill::default() };
+        let plug = Fill { layer: 1, loops: vec![square(0.5, 0.04, 0.18, 0.18)], ..Fill::default() };
+        let wall = Fill { layer: 2, loops: vec![square(3.0, 0.0, 1.0, 1.0), square(3.4, 0.4, 0.18, 0.18)], ..Fill::default() };
+        let segments: Vec<Segment> = [&slab, &plug, &wall].iter().flat_map(|f| f.loops.iter().flat_map(|l| sides(l))).collect();
+        let below: Vec<Segment> = vec![[[0.12, 0.1], [0.2, 0.1]], [[3.45, 0.5], [3.5, 0.5]], [[0.0, -1.0], [1.2, -1.0]]];
+        let mut cut = Cut { segments, below, fills: vec![slab, plug, wall], ..Cut::default() };
+        let whole = cut.clone();
+        cut.fill_voids(|f| f.layer == 0, 0.1);
+        assert_eq!(cut, whole, "cores large enough on paper stay");
+        cut.fill_voids(|f| f.layer == 0, 0.3);
+        assert_eq!(cut.fills.iter().map(|f| (f.layer, f.loops.len())).collect::<Vec<_>>(), [(0, 1), (2, 2)]);
+        assert_eq!(cut.segments.len(), 4 + 8, "the slab's edge and the wall with its niche");
+        assert_eq!(cut.below, whole.below[1..]);
     }
 
     /// Triangles without a place, a layer without any and a scene without layers draw nothing.

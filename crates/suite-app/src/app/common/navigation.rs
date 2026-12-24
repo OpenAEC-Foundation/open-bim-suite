@@ -155,8 +155,7 @@ impl App {
             let mut bounds = crate::model::Bounds::empty();
             for index in self.grids_picked() {
                 if let Some(line) = grids.get(index) {
-                    bounds.extend(line.a);
-                    bounds.extend(line.b);
+                    line.points().into_iter().for_each(|p| bounds.extend(p));
                 }
             }
             return bounds.is_valid().then(|| Vec3::from_array(bounds.center()));

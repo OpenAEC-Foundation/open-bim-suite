@@ -16,6 +16,9 @@ pub const GAP: f64 = 0.012;
 pub const PAD: f64 = 0.010;
 /// Space under a view for its name and scale (paper metres).
 pub const LABEL: f64 = 0.010;
+/// How far under a view's frame its name stands (paper metres), and how high its letters are.
+pub const TITLE_UNDER: f64 = 0.009;
+const NAME: f64 = 0.004;
 /// The band at the bottom of the frame kept for the sheet's number and name, which stand at
 /// its lower right (paper metres).
 pub const TITLE: f64 = 0.014;
@@ -29,6 +32,8 @@ pub struct Item {
     pub foot: f64,
     /// What stands around it at a size of its own on paper.
     pub reaches: Vec<Reach>,
+    /// Set on a table, which is as large on paper at every scale: the scale its box is given at.
+    pub sized_at: Option<f64>,
 }
 
 /// Something on a view whose size is that on paper at every scale: a point of the view (model
@@ -42,11 +47,12 @@ pub struct Reach {
 
 impl Item {
     pub fn new(lo: [f64; 2], hi: [f64; 2]) -> Self {
-        Self { lo, hi, foot: lo[1], reaches: Vec::new() }
+        Self { lo, hi, foot: lo[1], reaches: Vec::new(), sized_at: None }
     }
 
     /// Its box around its place on the paper at 1 : `scale`, without its name.
     fn bounds(&self, scale: f64) -> ([f64; 2], [f64; 2]) {
+        let scale = self.sized_at.unwrap_or(scale);
         let mut lo = self.lo.map(|x| x / scale - PAD);
         let mut hi = self.hi.map(|x| x / scale + PAD);
         for r in &self.reaches {
@@ -71,9 +77,11 @@ impl Item {
     }
 
     /// How far its name goes down from its place under the frame, to stand clear of what reaches
-    /// under the view (paper metres).
+    /// under the view (paper metres): the top of its letters under the lowest of it.
     pub fn name_drop(&self, scale: f64) -> f64 {
-        (self.foot / scale - PAD - self.bounds(scale).0[1]).max(0.0)
+        let scale = self.sized_at.unwrap_or(scale);
+        let low = self.reaches.iter().map(|r| r.at[1] / scale - r.paper[1]).fold(self.lo[1] / scale, f64::min);
+        (self.foot / scale - low + NAME - TITLE_UNDER).max(0.0)
     }
 }
 
@@ -126,8 +134,12 @@ pub fn fit(items: &[Item], scale: f64, (lo, hi): ([f64; 2], [f64; 2])) -> Option
 }
 
 /// One scale for all the items (the first of `scales`, largest drawing first, at which they
-/// fit) and their places; when none fits, the last scale, its places as far as they go.
+/// fit) and their places; when none fits, the last scale, its places as far as they go. Tables
+/// alone keep the scale they have: no other makes them fit better.
 pub fn arrange(items: &[Item], area: ([f64; 2], [f64; 2]), scales: &[f64]) -> (f64, Vec<[f64; 2]>) {
+    let kept: Option<Vec<f64>> = items.iter().map(|i| i.sized_at).collect();
+    let kept = kept.and_then(|s| s.first().copied()).map(|s| [s]);
+    let scales = kept.as_ref().map_or(scales, |s| &s[..]);
     for &scale in scales {
         if let Some(places) = fit(items, scale, area) {
             return (scale, places);
@@ -191,8 +203,11 @@ mod tests {
         let mut marked = room();
         marked.reaches = vec![Reach { at: [0.0, -5.5], paper: [0.004, 0.008, 0.004, 0.0] }, Reach { at: [5.0, 2.5], paper: [0.0, 0.002, 0.040, 0.002] }];
         assert_eq!(room().name_drop(50.0), 0.0);
-        // 3 m at 1:50 is 60 mm, and the bubble 8 mm more; 10 mm of that was kept already
-        assert!((marked.name_drop(50.0) - 0.058).abs() < 1e-9);
+        // 3 m at 1:50 is 60 mm, and the bubble 8 mm more; the name, 4 mm high, stands 9 mm under
+        // the frame of itself
+        assert!((marked.name_drop(50.0) - 0.063).abs() < 1e-9);
+        let top = marked.foot / 50.0 - TITLE_UNDER - marked.name_drop(50.0) + NAME;
+        assert!(top <= -5.5 / 50.0 - 0.008 + 1e-9, "its letters touch nothing above them");
         let a3 = area(A3_LANDSCAPE);
         let (scale, at) = arrange(&[marked.clone(), room()], a3, &SCALES);
         let right = at[0][0] + 5.0 / scale + 0.040;
@@ -209,6 +224,22 @@ mod tests {
 
     fn inside((lo, hi): ([f64; 2], [f64; 2]), (alo, ahi): ([f64; 2], [f64; 2])) -> bool {
         lo[0] >= alo[0] - 1e-9 && lo[1] >= alo[1] - 1e-9 && hi[0] <= ahi[0] + 1e-9 && hi[1] <= ahi[1] + 1e-9
+    }
+
+    #[test]
+    fn a_table_is_as_large_on_paper_at_every_scale() {
+        // 200 x 150 mm on paper, given at 1:200, beside a room and alone
+        let table = Item { sized_at: Some(200.0), ..Item::new([0.0, -30.0], [40.0, 0.0]) };
+        let a3 = area(A3_LANDSCAPE);
+        let (scale, at) = arrange(&[room(), table.clone()], a3, &SCALES);
+        assert_eq!(scale, 100.0, "beside a table that wide the room fits at 1:100");
+        assert!(at[1][0] + 0.2 <= a3.1[0] && at[1][1] - 0.15 >= a3.0[1], "inside the paper: {at:?}");
+        assert_eq!(arrange(std::slice::from_ref(&table), a3, &SCALES).0, 200.0);
+        assert_eq!(table.name_drop(50.0), 0.0);
+        // one too high for any sheet begins at the top of it
+        let long = Item { sized_at: Some(200.0), ..Item::new([0.0, -200.0], [40.0, 0.0]) };
+        let (scale, at) = arrange(&[long], a3, &SCALES);
+        assert!(scale == 200.0 && (at[0][1] - (a3.1[1] - PAD)).abs() < 1e-9, "{at:?}");
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub impl App {
         self.dimension_tool = false;
         self.note_tool = false;
         self.section_tool = false;
+        self.draw_tool = None;
     }
 
     /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
@@ -44,6 +45,7 @@ pub impl App {
                 || app.note_tool
                 || app.dimension_tool
                 || app.section_tool
+                || app.draw_tool.is_some()
         };
         if !self.modeller.in_modeller || !runs(self) {
             return false;
@@ -73,6 +75,7 @@ pub impl App {
             && !self.dimension_tool
             && !self.note_tool
             && !self.section_tool
+            && self.draw_tool.is_none()
             && !self.plane_picking
     }
 

@@ -257,7 +257,7 @@ pub impl App {
             if self.modeller.model.grids().iter().any(|g| g.name == *name || lies_there(g)) {
                 continue;
             }
-            added |= self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start: *start, end: *end, z_offsets: [0.0; 2], locked: false }).is_ok();
+            added |= self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start: *start, end: *end, z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).is_ok();
         }
         if added {
             self.show_modelled();

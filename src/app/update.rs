@@ -260,6 +260,7 @@ pub impl App {
             Message::Explorer(message) => self.explorer_message(message),
             Message::Top(message) => self.top_message(message),
             Message::Connect(kind, name) => self.connect_selected(kind, name),
+            Message::JoinAgain => self.join_again(),
             Message::ConnectFrame => self.connect_frame(),
             Message::Connector(m) => self.connector_message(m),
             Message::Transform(kind) => self.begin_transform(kind),
@@ -304,6 +305,10 @@ pub impl App {
             Message::GridNameApply => return self.apply_grid_name_edit(),
             Message::GridLength(typed) => self.modeller.grid_length = Some(typed),
             Message::GridLengthDone => self.apply_grid_length(),
+            Message::GridRise(typed) => self.modeller.grid_rise = Some(typed),
+            Message::GridRiseDone => self.apply_grid_rise(),
+            Message::GridBubbles(bare) => self.set_grid_bubbles(bare),
+            Message::GridCurved(on) => self.modeller.grid_curved = on,
             Message::GridName(typed) => self.modeller.grid_name = Some(typed),
             Message::GridNameDone => self.apply_grid_name(),
             Message::CurtainTool(tool) => self.toggle_curtain_tool(tool),
@@ -364,9 +369,14 @@ pub impl App {
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
             Message::PlacePileLegend(sheet, name) => self.place_pile_legend(&sheet, name),
+            Message::PlaceGeneralNotes(sheet, name) => self.place_general_notes(&sheet, name),
+            Message::PlaceSchedule(sheet, name) => self.place_schedule(&sheet, &name),
+            Message::GeneralNote(view, k, text) => self.set_general_note(&view, k, text),
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
             Message::DesignatePiles => self.designate_piles(),
+            Message::ReleasePiles => self.release_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
+            Message::LayingSheet(l) => self.laying_sheet(l),
             Message::RemakeDrawing(sheet, l) => self.remake_drawing(&sheet, l),
             Message::Void(message) => self.void_message(message),
             Message::FlipMembers => self.flip_members(),
@@ -679,7 +689,10 @@ pub impl App {
             Message::PileLegendField(path, field, value) => {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
-            Message::ViewFieldDone => self.view_typing = None,
+            Message::ViewFieldDone => {
+                self.view_typing = None;
+                self.end_typing();
+            }
             Message::ViewDiscipline(value) => {
                 if let Some(path) = self.properties_view() {
                     if self.document.set_view_discipline(&path, value) {
@@ -714,6 +727,7 @@ pub impl App {
             Message::ViewAnnotateNow => {
                 if let Some(path) = self.properties_view() {
                     self.apply_drawing_set(&path);
+                    self.measure_drawing_set(&path);
                     self.tag_plans();
                 }
             }

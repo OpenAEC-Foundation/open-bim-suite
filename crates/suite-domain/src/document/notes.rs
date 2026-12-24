@@ -40,6 +40,33 @@ impl Note {
     }
 }
 
+impl Note {
+    /// The room each of its lines takes when its letters are `size` high: its corners about the
+    /// point it stands at, with y up. (About as wide as it is: close enough to keep free.)
+    pub fn rooms(&self, size: f64) -> Vec<[[f64; 2]; 4]> {
+        // of the height of its letters: a letter's width, the space beside a line, how far it
+        // reaches under its foot and over it, and from one line to the next
+        const LETTER: f64 = 0.54;
+        const BESIDE: f64 = 0.15;
+        const LOW: f64 = 0.2;
+        const HIGH: f64 = 0.8;
+        const LINE: f64 = 1.3;
+        let (sin, cos) = self.angle.sin_cos();
+        self.text.lines().enumerate().filter(|(_, row)| !row.trim().is_empty()).map(|(k, row)| {
+            let width = row.chars().count() as f64 * LETTER * size;
+            let from = match self.align {
+                Align::Left => 0.0,
+                Align::Center => -width / 2.0,
+                Align::Right => -width,
+            };
+            let (left, right) = (from - BESIDE * size, from + width + BESIDE * size);
+            let foot = -(k as f64) * LINE * size;
+            let (low, high) = (foot - LOW * size, foot + HIGH * size);
+            [[left, low], [right, low], [right, high], [left, high]].map(|[x, y]| [x * cos - y * sin, x * sin + y * cos])
+        }).collect()
+    }
+}
+
 /// What a level mark says of height `z` (metres): "+2.700", and "+0.000" at zero.
 pub fn level_text(z: f64) -> String {
     bim_core::nap::signed(z)

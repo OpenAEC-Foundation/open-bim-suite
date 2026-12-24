@@ -2286,7 +2286,7 @@ pub mod standards {
         let _ = app.libraries_update(LibrariesMessage::Category(Category::LineStyles));
         {
             let mut page = crate::app::test_ui_of(iced::Size::new(1300.0, 1200.0), app.libraries_page(app.theme.palette(), Language::English));
-            assert!(page.find("Line styles").is_ok() && page.find("hidden line").is_ok() && page.find("0.18 mm · dashed · Kinds of drawing: 20").is_ok() && page.find("0.5 mm · continuous · Kinds of drawing: 0").is_ok() && page.find("+ Line style").is_ok());
+            assert!(page.find("Line styles").is_ok() && page.find("hidden line").is_ok() && page.find("0.18 mm · dashed · Kinds of drawing: 21").is_ok() && page.find("0.5 mm · continuous · Kinds of drawing: 0").is_ok() && page.find("+ Line style").is_ok());
         }
         let _ = app.libraries_update(LibrariesMessage::Category(Category::LinePatterns));
         {
@@ -2311,7 +2311,7 @@ pub mod standards {
         {
             // the Netherlands shows its kinds of drawing first, a tile each, and one to make another
             let mut page = crate::app::test_ui_of(iced::Size::new(1300.0, 1800.0), app.libraries_page(app.theme.palette(), Language::English));
-            assert!(page.find("Kinds of drawing").is_ok() && page.find("Country · Netherlands · 20").is_ok() && page.find("pile plan").is_ok());
+            assert!(page.find("Kinds of drawing").is_ok() && page.find("Country · Netherlands · 21").is_ok() && page.find("pile plan").is_ok());
             assert!(page.find("PLG · CON · 1:100").is_ok() && page.find("+ Kind of drawing").is_ok() && page.find("First sheet: 300").is_ok());
         }
         let _ = app.libraries_update(LibrariesMessage::Category(Category::LinePatterns));

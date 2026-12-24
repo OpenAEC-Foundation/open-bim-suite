@@ -2521,6 +2521,34 @@ mod tests {
     }
 
     #[test]
+    fn an_end_with_several_connections_is_cut_by_the_one_that_leaves_it_shortest() {
+        let line = |a: DVec3, b: DVec3, width: f64| crate::Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width, height: 0.5 }, roll: 0.0, role: Default::default() });
+        let mut m = crate::Model::default();
+        let grid = m.grid;
+        let add = |m: &mut crate::Model, shape| m.add(crate::Element::in_project(&grid, "Member", None, shape)).unwrap();
+        let through = add(&mut m, line(DVec3::ZERO, DVec3::new(0.0, 6.0, 0.0), 0.6));
+        let other = add(&mut m, line(DVec3::new(-6.0, -1.0, 0.0), DVec3::ZERO, 0.4));
+        let id = add(&mut m, line(DVec3::ZERO, DVec3::new(6.0, 0.0, 0.0), 0.4));
+        let mut e = m.get(id).unwrap().clone();
+        e.reinforcement = Some(Default::default());
+        m.edit_connected(vec![e], &[]).unwrap();
+        // cut at the side of the beam square to it, and joined with the one it runs on in, whichever
+        // of the two is made first: concrete and cage both end at the side of the beam
+        let kinds = [(crate::ConnectionKind::Butt, through), (crate::ConnectionKind::Mitre, other)];
+        for order in [[0, 1], [1, 0]] {
+            let mut m = m.clone();
+            for (kind, with) in order.map(|i| kinds[i]) {
+                add(&mut m, crate::Shape::Connection(crate::ConnectionDef::new(kind, with, id)));
+            }
+            let parts = m.evaluate(id).unwrap();
+            let concrete = parts[0].solid.bounds().0.x;
+            let cage = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds().0.x).fold(f64::INFINITY, f64::min);
+            assert!((concrete - 0.3).abs() < 1e-6 && cage > concrete && cage - concrete < 0.05, "{order:?} {concrete} {cage}");
+            assert!(shared(&parts[0].solid, &m.evaluate(through).unwrap()[0].solid) < 1e-6);
+        }
+    }
+
+    #[test]
     fn precast_beams_rest_on_each_others_end_and_may_turn_a_little() {
         let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(P::Height, 0.413).with(P::Anchor, 0.55).with(P::Gauge, 0.2);
         let ring = ProfileDef::Catalogue { designation: "ring".into(), shape: bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 } };

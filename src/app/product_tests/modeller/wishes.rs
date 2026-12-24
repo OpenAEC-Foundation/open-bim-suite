@@ -451,7 +451,7 @@ fn a_grid_line_in_a_section_has_its_bubble_at_the_top_only() {
     let section = app.document.add_section("Section A", [-1.0, -1.0], [6.0, -1.0], 12.0).unwrap();
     let grids: Vec<_> = app.view_datums(&section).into_iter().filter(|d| d.level.is_none()).collect();
     assert_eq!(grids.len(), 1);
-    assert!(grids[0].one_head && grids[0].b[1] > grids[0].a[1], "{:?}", grids[0]);
+    assert!(grids[0].bare == [true, false] && grids[0].b[1] > grids[0].a[1], "{:?}", grids[0]);
 }
 
 #[test]
@@ -1269,6 +1269,23 @@ fn an_empty_view_and_the_lap_table_are_made_opened_and_placed_on_a_sheet() {
     }
     let at = app.document.sheet(&sheet).unwrap().views[0].at;
     assert!((at[0] - 0.1055).abs() < 1e-9 && (at[1] - 0.08).abs() < 1e-9, "{at:?}");
+}
+
+#[test]
+fn a_text_is_turned_along_what_it_is_about_as_one_step() {
+    use crate::signs::edit::Field;
+    let (mut app, plan, _) = drawn_plan();
+    let _ = app.update(Message::AddNote(plan.clone(), [1.0, 1.0], "expansion joint".into()));
+    let k = app.document.view_notes(&plan).unwrap().len() - 1;
+    app.settle_modelled();
+    let _ = app.update(Message::PickMark(Some(crate::app::marks::MarkPick::Note(k))));
+    let note = |app: &App| app.document.view_notes(&plan).unwrap()[k].clone();
+    for typed in ["-", "-7", "-76", "-76,5"] {
+        let _ = app.update(Message::TypeMark(Field::Turn, typed.into()));
+    }
+    assert!((note(&app).angle.to_degrees() - 283.5).abs() < 1e-9 && note(&app).at == [1.0, 1.0], "{:?}", note(&app));
+    let _ = app.update(Message::Undo);
+    assert_eq!((note(&app).angle, &note(&app).text[..]), (0.0, "expansion joint"), "one step");
 }
 
 #[test]

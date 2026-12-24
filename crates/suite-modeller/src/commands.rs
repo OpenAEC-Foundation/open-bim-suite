@@ -432,7 +432,7 @@ pub impl App {
         let mut names = Vec::new();
         for (name, start, end) in wanted {
             let name = name.unwrap_or_else(|| self.modeller.model.next_grid_name(start, end));
-            let index = self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start, end, z_offsets: [0.0; 2], locked: false }).map_err(|r| r.to_string())?;
+            let index = self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start, end, z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).map_err(|r| r.to_string())?;
             self.lock_if_asked(index);
             names.push(name);
         }

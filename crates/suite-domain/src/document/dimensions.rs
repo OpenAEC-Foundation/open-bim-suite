@@ -1,5 +1,8 @@
 use super::*;
 
+/// How far a new dimension's line runs off what it measures (metres on paper).
+pub const DIMENSION_OFFSET: f64 = 0.006;
+
 /// How the ends of a dimension line are marked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tick {
@@ -504,7 +507,7 @@ impl Dimension {
         let figures = self.references().count() - 1;
         if index >= figures || !shift.is_finite() || self.from == self.to { return false; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         chain.shifts.resize(figures, 0.0);
         chain.shifts[index] = shift;
         if chain.shifts.iter().all(|s| *s == 0.0) { chain.shifts.clear(); }
@@ -512,13 +515,69 @@ impl Dimension {
         true
     }
 
-    pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
+    /// Moves each figure too wide for what it measures, on paper at 1 : `scale`, off to the side
+    /// with the most room beside it: past the end of the line, or over a neighbour that has it.
+    /// A neighbour it would run into moves up. One that has no room on either side stays, and so
+    /// does one moved before.
+    pub fn spread_figures(&mut self, style: &DimensionStyle, scale: f64) {
+        // the least a figure stands off what is beside it (metres on paper)
+        const ROOM: f64 = 0.0006;
+        // and off another figure: nearer than about a digit they read as one
+        const APART: f64 = 0.0016;
+        let points: Vec<[f64; 2]> = self.references().map(|(q, _)| q).collect();
+        let wide = |figure: &str| style.label_family().map_or(figure.chars().count() as f64 * 0.6, |family| crate::signs::em_width(figure, &family, false, false)) * style.paper_font_size();
+        // of each figure what it measures and how wide it is, both on paper
+        let on: Vec<(f64, f64)> = points.windows(2).map(|w| {
+            ((self.station(w[1]) - self.station(w[0])).abs() / scale, wide(&style.figure(self.interval_value(w[0], w[1], style))))
+        }).collect();
+        let fits = |(run, width): (f64, f64)| width + 2.0 * ROOM <= run;
+        // what is left beside the figure of a neighbour, to either side of it
+        let mut left: Vec<[f64; 2]> = on.iter().map(|&(run, width)| [(run - width) / 2.0 - ROOM; 2]).collect();
+        for (i, &(run, width)) in on.iter().enumerate() {
+            if fits((run, width)) || self.figure_shift(i) != 0.0 { continue; }
+            // the room over the neighbour on a side, and how much more there is when it moves up
+            let over = |k: Option<usize>, near: usize| match k {
+                None => (f64::INFINITY, 0.0),
+                Some(k) if !fits(on[k]) => (0.0, 0.0),
+                Some(k) => (left[k][near], if self.figure_shift(k) == 0.0 { left[k][1 - near].max(0.0) } else { 0.0 }),
+            };
+            let (first, next) = (i.checked_sub(1), (i + 1 < on.len()).then_some(i + 1));
+            let (before, after) = (over(first, 1), over(next, 0));
+            let back = before.0 > after.0 || (before.0 == after.0 && before.1 > after.1);
+            let (room, more) = if back { before } else { after };
+            if room + more < width + APART { continue; }
+            if let Some(k) = if back { first } else { next } {
+                let near = usize::from(back);
+                let up = (width + APART - room).max(0.0);
+                if up > 0.0 {
+                    self.set_figure_shift(k, if back { -up } else { up });
+                    left[k][1 - near] -= up;
+                }
+                left[k][near] = 0.0;
+            }
+            self.set_figure_shift(i, (run / 2.0 + ROOM + width / 2.0) * if back { -1.0 } else { 1.0 });
+        }
+    }
+
+    /// How far on paper (metres) its line runs off its first point, to the left of the way it runs.
+    pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(DIMENSION_OFFSET, |c| c.offset) }
+
+    /// Whether its line still runs where a new one's does: nobody moved it.
+    pub fn stands_as_made(&self) -> bool {
+        self.paper_offset() == DIMENSION_OFFSET && self.chain.as_ref().and_then(|c| c.baseline).is_none_or(|b| self.references().any(|(q, _)| q == b))
+    }
+
+    /// Lets its line run `offset` off its points on paper.
+    pub fn set_paper_offset(&mut self, offset: f64) {
+        let axis = self.axis();
+        self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new() }).offset = offset;
+    }
 
     /// Shift the line normal to its axis while retaining its witnesses and anchors.
     pub fn shift_baseline(&mut self, delta: [f64; 2]) {
         if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
         self.touch();
@@ -651,7 +710,7 @@ impl Dimension {
         }
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
-        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty() || keep.is_some() || rule.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts, keep, rule });
+        self.chain = (refs.len() > 2 || offset != DIMENSION_OFFSET || off_axis || baseline.is_some() || !shifts.is_empty() || keep.is_some() || rule.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts, keep, rule });
     }
 
     /// The dimension of a section as it is when the section looks the other way: its points
@@ -821,7 +880,7 @@ impl Document {
         let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
         // points that lie level or plumb already measure the same along their own line: such a
         // dimension is the plain one, as a file gives it back
-        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: DIMENSION_OFFSET, axis, inner: Vec::new(), shifts: Vec::new(), keep: None, rule: None });
         let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };
         dimensions.push(dimension);
@@ -1131,6 +1190,34 @@ mod tests {
         }
         d.lock(false);
         assert_eq!(d.keep(), None);
+    }
+
+    #[test]
+    fn a_figure_too_wide_for_what_it_measures_stands_beside_it() {
+        let style = DimensionStyle::standard();
+        let made = |stations: &[f64]| {
+            let mut doc = Document::default();
+            doc.add_level("Ground floor", 0.0).unwrap();
+            let level = doc.levels()[0].path.clone();
+            let plan = doc.add_plan(&level).unwrap();
+            assert!(doc.add_dimension_chain(&plan, &stations.iter().map(|x| [*x, 0.0]).collect::<Vec<_>>()));
+            let mut d = doc.dimension_mut(&plan, 0).unwrap().clone();
+            d.spread_figures(&style, 100.0);
+            (0..stations.len() - 1).map(|i| (d.figure_shift(i) * 1e6).round() / 1000.0).collect::<Vec<_>>()
+        };
+        // 300 of 3 mm on paper, 4.5 wide: each over the long piece on its own side
+        assert_eq!(made(&[0.0, 5.0, 5.3, 5.6, 10.0]), [0.0, -4.35, 4.35, 0.0]);
+        // past the ends of the line
+        assert_eq!(made(&[0.0, 0.3, 5.0, 5.3]), [-4.35, 0.0, 4.35]);
+        // alone; and with room enough nothing moves
+        assert_eq!(made(&[0.0, 0.3]), [4.35]);
+        assert_eq!(made(&[0.0, 1.2, 2.4]), [0.0, 0.0]);
+        // 16 mm for 1600, 6 wide, has 5 left on either side: it moves up to stand 1.6 off the 200
+        assert_eq!(made(&[0.0, 1.6, 1.8, 3.4]), [0.0, 3.85, 1.7]);
+        // 10 mm for 1000 has no room for both
+        assert_eq!(made(&[0.0, 1.0, 1.2, 2.2]), [0.0; 3]);
+        // between two others as narrow it stays
+        assert_eq!(made(&[0.0, 0.3, 0.6, 0.9]), [-4.35, 0.0, 4.35]);
     }
 
     #[test]

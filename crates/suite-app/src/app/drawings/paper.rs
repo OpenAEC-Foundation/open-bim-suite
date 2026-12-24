@@ -248,6 +248,86 @@ impl App {
         }
     }
 
+    /// Places the general notes at the upper right of `sheet`: a table of what the model is made of
+    /// and the lines typed under it. The sheets share one, so it is written once.
+    pub fn place_general_notes(&mut self, sheet: &str, name: &str) {
+        if self.document.sheet(sheet).is_none() { return; }
+        let existing = self.document.plans().iter().find(|v| v.presentation["schedule"]["of"] == "notes").map(|v| v.path.clone());
+        let path = existing.or_else(|| {
+            let level = self.document.levels().first()?.path.clone();
+            let path = self.document.add_plan_of(&level, crate::document::PlanKind::Floor, name)?;
+            self.document.set_view_name(&path, name);
+            self.document.set_view_presentation(&path, serde_json::json!({ "schedule": { "of": "notes", "level": level, "lines": [] }, "grids": false, "section_marks": false, "sheet_caption": false }));
+            self.tag_plans();
+            Some(path)
+        });
+        let Some(path) = path else { return };
+        let Some(centre) = self.pile_legend_centre(sheet, &path) else { return };
+        if let Some(index) = self.place_view_at(sheet, &path, centre) {
+            self.pick_on_sheet(Some(SheetPick::View(index)));
+        }
+    }
+
+    /// The schedules made of the modelled project: what each is of, and what it is called now (in
+    /// the language of the program).
+    fn made_schedules(&self) -> [(&'static str, &str); 5] {
+        let m = &self.modeller;
+        [("piles", &m.pile_schedule), ("caps", &m.cap_schedule), ("bars", &m.bar_schedule), ("bolts", &m.bolt_schedule), ("planks", &m.plank_schedule)].map(|(of, name)| (of, name.as_str()))
+    }
+
+    /// The schedule the table `shown` (the `schedule` of a view's presentation) lists: one made of
+    /// the model by what it is of, another by its name.
+    pub fn schedule_shown(&self, shown: &serde_json::Value) -> Option<&crate::model::Schedule> {
+        if shown["of"] != "list" {
+            return None;
+        }
+        let name = shown["made"].as_str().and_then(|made| self.made_schedules().into_iter().find(|(of, name)| *of == made && !name.is_empty())).map(|(_, name)| name).or_else(|| shown["name"].as_str())?;
+        self.schedules.iter().find(|s| s.name == name)
+    }
+
+    /// The names of the schedules that can be placed on `sheet`: those that list something and do
+    /// not stand on it.
+    pub fn schedules_to_place(&self, sheet: &crate::document::Sheet) -> Vec<String> {
+        let there: Vec<&str> = sheet.views.iter().filter_map(|v| self.schedule_shown(&self.document.view_presentation(&v.plan)["schedule"])).map(|s| s.name.as_str()).collect();
+        self.schedules.iter().filter(|s| !s.rows.is_empty() && !s.columns.is_empty() && !there.contains(&s.name.as_str())).map(|s| s.name.clone()).collect()
+    }
+
+    /// Places the schedule `name` at the upper right of `sheet` as a table that follows it. The
+    /// sheets share one, as they share a legend.
+    pub fn place_schedule(&mut self, sheet: &str, name: &str) {
+        if self.document.sheet(sheet).is_none() || !self.schedules.iter().any(|s| s.name == name) { return; }
+        let existing = self.document.plans().iter().find(|v| self.schedule_shown(&v.presentation["schedule"]).is_some_and(|s| s.name == name)).map(|v| v.path.clone());
+        let path = existing.or_else(|| {
+            let made = self.made_schedules().into_iter().find(|(_, own)| *own == name).map(|(of, _)| of);
+            let level = self.document.levels().first()?.path.clone();
+            let path = self.document.add_plan_of(&level, crate::document::PlanKind::Floor, name)?;
+            self.document.set_view_name(&path, name);
+            self.document.set_view_presentation(&path, serde_json::json!({ "schedule": { "of": "list", "name": name, "made": made }, "grids": false, "section_marks": false, "sheet_caption": false }));
+            self.tag_plans();
+            Some(path)
+        });
+        let Some(path) = path else { return };
+        let Some(centre) = self.pile_legend_centre(sheet, &path) else { return };
+        if let Some(index) = self.place_view_at(sheet, &path, centre) {
+            self.pick_on_sheet(Some(SheetPick::View(index)));
+        }
+    }
+
+    /// Own line `k` of the general notes `view` says `text`; an empty one is taken out, and one
+    /// past the last is a new one.
+    pub fn set_general_note(&mut self, view: &str, k: usize, text: String) {
+        let mut all = self.document.view_presentation(view)["schedule"].clone();
+        let Some(lines) = all["lines"].as_array_mut() else { return };
+        match (k < lines.len(), text.is_empty()) {
+            (true, true) => { lines.remove(k); }
+            (true, false) => lines[k] = text.into(),
+            (false, true) => return,
+            (false, false) => lines.push(text.into()),
+        }
+        self.present(view, "schedule", all);
+        self.tag_plans();
+    }
+
     /// Centre for placing a legend with 15 mm between its actual crop and the upper and right sheet edges.
     pub fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
         let paper = self.document.sheet(sheet)?.paper;
@@ -257,7 +337,7 @@ impl App {
     }
 
     /// The offset of a cropped drawing's visible centre from its placement anchor, in model metres.
-    pub(crate) fn crop_offset(&self, path: &str) -> [f64; 2] {
+    pub fn crop_offset(&self, path: &str) -> [f64; 2] {
         let Some((_, Some((lo, hi)))) = self.document.view_marks(path) else { return [0.0; 2] };
         let bounds = self.cuts.get(path).and_then(|c| c.extent);
         let origin = self.document.view_origin(path).or_else(|| bounds.map(|(a, b)| [(a[0] + b[0]) as f64 / 2.0, (a[1] + b[1]) as f64 / 2.0])).unwrap_or_default();
@@ -270,7 +350,19 @@ impl App {
         let delta = self.crop_offset(path);
         let scale = self.document.sheet(sheet)?.views[index].scale;
         self.document.put_placed(sheet, index, [centre[0] - delta[0] / scale, centre[1] - delta[1] / scale]);
+        // its name goes under the dimension lines that run below it, as when the sheet is arranged
+        self.drop_title(sheet, index);
         Some(index)
+    }
+
+    /// Puts the name of placed view `index` under all that stands around the view. A caption with
+    /// a place of its own stays there.
+    fn drop_title(&mut self, sheet: &str, index: usize) {
+        let Some(view) = self.document.sheet(sheet).and_then(|s| s.views.get(index)).cloned() else { return };
+        if self.document.placed_title_words(&view).1.is_none() {
+            let item = self.layout_items(std::slice::from_ref(&view.plan)).remove(0);
+            self.document.move_placed_title(sheet, index, [0.0, -item.name_drop(view.scale)]);
+        }
     }
 
     /// Rescaling keeps the visible centre fixed, including crops far from their model origin.
@@ -279,9 +371,34 @@ impl App {
         let delta = self.crop_offset(&view.plan);
         let at = view.at;
         let old = view.scale;
+        let (path, offset) = (view.plan.clone(), view.title_offset);
+        // a name nobody moved keeps under what stands around the view
+        let untouched = (offset[1] + self.layout_items(std::slice::from_ref(&path))[0].name_drop(old)).abs() < 1e-6 && offset[0] == 0.0;
         if self.document.set_scale(sheet, index, scale) {
             let factor = 1.0 / old - 1.0 / scale;
             self.document.put_placed(sheet, index, [at[0] + delta[0] * factor, at[1] + delta[1] * factor]);
+            if untouched {
+                self.drop_title(sheet, index);
+            }
+            self.follow_sheet_scale(sheet);
+        }
+    }
+
+    /// The views that stand on sheet `path` and on no other take the scale they have there: their
+    /// texts and dimensions are sized for the paper they are printed on.
+    fn follow_sheet_scale(&mut self, path: &str) {
+        let Some(sheet) = self.document.sheet(path) else { return };
+        let placed = |plan: &str| self.document.sheets().iter().flat_map(|s| &s.views).filter(|v| v.plan == plan).count();
+        let follow: Vec<(String, f64)> = sheet.views.iter().filter(|v| placed(&v.plan) == 1 && self.document.view_scale(&v.plan).is_some_and(|s| s != v.scale)).map(|v| (v.plan.clone(), v.scale)).collect();
+        if follow.is_empty() {
+            return;
+        }
+        for (view, scale) in &follow {
+            self.document.set_view_scale(view, *scale);
+        }
+        self.tag_plans();
+        for (view, _) in &follow {
+            self.refresh_discipline(view);
         }
     }
 
@@ -433,6 +550,30 @@ impl App {
                 }
             }
         }
+        // the floors laid of parts, that a structural plan looks through
+        let mut laid = Vec::new();
+        if let (true, Some(index)) = (self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural), self.explode_index.as_deref()) {
+            laid.resize(index.len(), false);
+            for unit in 1..index.len() {
+                let Some(crate::explode::UnitOwner::Element(id)) = index.owner(unit) else { continue };
+                let key = model.keys.get(&id);
+                let own = self.models.get(key.map_or(0, |k| k.model as usize)).is_none_or(|entry| Some(entry.model.id) == self.modeller.shown);
+                laid[unit] = own && self.modeller.model.get(bim_core::ElementId(key.map_or(id, |k| k.source))).is_some_and(|e| matches!(&e.shape, bim_core::Shape::System(s) if s.lies()));
+            }
+        }
+        let spans = self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) && self.document.view_presentation(path)["floor_names"] == "span";
+        if let (true, Some(index)) = (spans, self.explode_index.as_deref()) {
+            let modelled = &self.modeller.model;
+            let floor = |id| modelled.get(id).is_some_and(|e| matches!(&e.shape, bim_core::Shape::System(s) if s.lies()));
+            let joints: std::collections::HashSet<u64> = modelled.iter().filter(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if c.members().any(floor))).map(|e| e.id.0).collect();
+            units.resize(index.len().max(units.len()), false);
+            for unit in 1..index.len() {
+                let Some(crate::explode::UnitOwner::Element(id)) = index.owner(unit) else { continue };
+                let key = model.keys.get(&id);
+                let own = self.models.get(key.map_or(0, |k| k.model as usize)).is_none_or(|entry| Some(entry.model.id) == self.modeller.shown);
+                units[unit] |= own && joints.contains(&key.map_or(id, |k| k.source));
+            }
+        }
         let kind = if let Some(s) = self.document.section(path) {
             if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section(s.plane()) }
         } else {
@@ -443,7 +584,7 @@ impl App {
         let mut axes = Vec::new();
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
             units.resize(index.len().max(units.len()), false);
-            for (layer_index, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && l.name.ends_with("IfcReinforcingBar")) {
+            for (layer_index, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && crate::app::layers::holds_bars(&l.name)) {
                 for &(id, first, _) in &layer.elements {
                     let Some(&vertex) = layer.indices.get(first as usize) else { continue };
                     let unit = index.unit(layer_index, vertex);
@@ -464,7 +605,7 @@ impl App {
         // the modelled elements hidden in the view: their bars are too
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
         // (of what kinds of elements the layer with their bars is off)
-        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)).map(|(l, _)| crate::app::layer_group(&l.name).0);
+        let switched = |on: bool| model.layers.iter().zip(&layers).filter(move |(l, shown)| **shown == on && crate::app::layers::holds_bars(&l.name)).map(|(l, _)| crate::app::layer_group(&l.name).0);
         let kinds: Vec<&str> = switched(false).flatten().filter_map(|group| group.rsplit(" / ").next()).collect();
         let without = |app: &App| -> std::collections::HashSet<u64> {
             let of_kinds = app.modeller.model.iter().filter(|e| !kinds.is_empty() && kinds.contains(&e.class())).map(|e| e.id.0);
@@ -497,8 +638,7 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        let joints = self.document.view_presentation(path)["floor_names"] != "span";
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars })
+        Some(CutJob { axes, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -530,11 +670,17 @@ impl App {
                     (Some((low, _)), _) | (None, Some((low, _))) => low[1],
                     (None, None) => lo[1],
                 };
-                let mut item = Item { foot: foot - middle[1], ..Item::new(from_middle(lo), from_middle(hi)) };
+                let sized_at = self.keeps_its_size(view).then(|| self.document.view_scale(view)).flatten();
+                let mut item = Item { foot: foot - middle[1], sized_at, ..Item::new(from_middle(lo), from_middle(hi)) };
                 item.reaches = self.view_reaches(view).into_iter().map(|r| Reach { at: from_middle(r.at), ..r }).collect();
                 item
             })
             .collect()
+    }
+
+    /// Whether a view is a table, which is as large on paper at every scale.
+    fn keeps_its_size(&self, view: &str) -> bool {
+        self.document.view_is_schedule(view) || (self.document.view_presentation(view)["schedule"]["of"].is_string() && !self.is_workshop_view(view))
     }
 
     /// What stands around a view at a size of its own on paper, in the view's own coordinates: its
@@ -594,6 +740,7 @@ impl App {
         for (i, at) in places.into_iter().enumerate() {
             self.put_item(path, i, scale, at, &items[i]);
         }
+        self.follow_sheet_scale(path);
     }
 
     /// The views on no sheet yet: the floor plans from the lowest level up, then the sections
@@ -733,7 +880,7 @@ impl App {
                     art: crate::signs::art(&self.document, &v.plan, v.scale, &self.view_datums(&v.plan)),
                     marks_crop: self.document.marks_crop(&v.plan),
                     datums: if crate::signs::has_look(&self.document, &v.plan) { Vec::new() } else { self.view_datums(&v.plan) },
-                    frame: self.document.view_has_sheet_caption(&v.plan),
+                    frame: if self.cuts.get(&v.plan).is_some_and(|c| crate::drawing::drawn(c).next().is_some()) { self.document.view_has_sheet_frame(&v.plan) } else { self.document.view_has_sheet_caption(&v.plan) },
                     caption: self.document.placed_view_has_title(v),
                     title: self.document.placed_caption(v),
                     title_type: self.document.view_title_type_of(v).clone(),
@@ -741,6 +888,7 @@ impl App {
                     schedule: self.document.view_presentation(&v.plan)["schedule"].is_object(),
                     shapes: self.document.view_shapes(&v.plan).to_vec(),
                     is_plan: self.document.plan(&v.plan).is_some(),
+                    clears_texts: self.document.clears_texts(&v.plan),
                     sections: crate::drawing2d::plan_sections(&self.document, &v.plan),
                     rules: self.view_rules_at(&v.plan, v.scale),
                 }
@@ -1024,6 +1172,19 @@ impl App {
             if let Some(records) = schedule["rows"].as_array() {
                 rows = rows.push(label(&format!("{} {}", records.len(), l.text("rijen", "rows"))));
                 rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
+            } else if let Some(lines) = schedule["lines"].as_array() {
+                // the general notes: what the model says stands there by itself, these are added
+                rows = rows.push(label(l.text("Eigen regels", "Own lines")));
+                let said = lines.iter().map(|t| t.as_str().unwrap_or_default().to_string()).chain([String::new()]);
+                for (k, line) in said.enumerate() {
+                    use openaec_ui::design::a11y::{node, Node, Role};
+                    let of: Arc<str> = Arc::from(view.plan.as_str());
+                    let input = iced::widget::text_input(l.text("Nieuwe regel", "New line"), &line).on_input(move |t| Message::GeneralNote(of.clone(), k, t)).size(12).padding([3, 6]);
+                    rows = rows.push(node(input, Node::new(Role::TextField, &format!("{} {}", l.text("Regel", "Line"), k + 1)).value(line.clone())));
+                }
+                rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
+            } else if schedule.is_object() {
+                rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
             } else {
             rows = rows.push(label(l.text("Schaal", "Scale")));
             // the scales of its kind of drawing, and the one it has
@@ -1115,6 +1276,17 @@ impl App {
                 let name = l.text("Paallegenda", "Pile legend");
                 rows = rows.push(small(name.into(), false, Message::PlacePileLegend(key.clone(), name)));
             }
+            let has_notes = sheet.views.iter().any(|v| self.document.view_presentation(&v.plan)["schedule"]["of"] == "notes");
+            if self.annotates && !has_notes && !self.document.levels().is_empty() {
+                let name = l.text("Algemene opmerkingen", "General notes");
+                rows = rows.push(small(name.into(), false, Message::PlaceGeneralNotes(key.clone(), name)));
+            }
+            let listed = self.schedules_to_place(sheet);
+            if self.annotates && !listed.is_empty() && !self.document.levels().is_empty() {
+                let (label, on) = (l.text("Staat", "Schedule"), key.clone());
+                let picked = openaec_ui::design::a11y::menu::pick_list(listed, None::<String>, move |name: String| Message::PlaceSchedule(on.clone(), name)).label(label).placeholder(l.text("Staat…", "Schedule…")).text_size(12).padding([3, 8]).width(Fill);
+                rows = rows.push(picked);
+            }
             if self.document.plans().is_empty() && self.document.sections().is_empty() {
                 rows = rows.push(text(l.text("maak eerst een plattegrond in Weergaven", "make a floor plan in Views first")).size(12).color(p.text_muted));
             }
@@ -1158,6 +1330,8 @@ pub struct Placed {
     pub art: Vec<crate::signs::Op>,
     /// A floor plan (sections are drawn on these), not a section or elevation.
     pub is_plan: bool,
+    /// Whether what is drawn leaves room for its texts.
+    pub clears_texts: bool,
     pub frame: bool,
     pub caption: bool,
     pub title: Option<([f64; 2], crate::document::Note)>,
@@ -1992,14 +2166,16 @@ impl canvas::Program<Message> for PaperDrawing {
                 }
             }
             for d in &placed.datums {
-                let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
-                let (a, b) = (fit.point(self.to_paper(i, da)), fit.point(self.to_paper(i, db)));
-                crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), d.one_head, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+                let line: Vec<Point> = d.extended(crate::annotations::GRID_EXTENSION as f64).into_iter().map(|q| fit.point(self.to_paper(i, q))).collect();
+                crate::app::marks::draw_datum(&mut frame, &line, &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
             for (k, note) in placed.notes.iter().enumerate() {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() { continue; }
                 let picked = self.is_picked(SheetPick::Note(i, k));
                 let at = fit.point(self.to_paper(i, note.at));
+                if placed.clears_texts {
+                    crate::app::marks::clear_behind(&mut frame, at, note, Self::note_size(&fit, note), paper);
+                }
                 let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { PICKED } else { ink }) } else { at };
                 crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { PICKED } else { ink }, note.angle as f32);
                 if let Some(b) = self.note_box(&fit, i, k).filter(|_| picked) {

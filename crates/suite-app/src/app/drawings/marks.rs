@@ -5,6 +5,7 @@
 //! Delete removes what is picked. They belong to the view, so every sheet it is placed on shows
 //! them too.
 
+use crate::app::common::grids::{GridRow, INSIDE_BUBBLES};
 use crate::app::{App, Message};
 use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
 use crate::drawing::Cut;
@@ -670,6 +671,7 @@ impl App {
             level_copying: self.annotates && self.level_copy.is_some() && self.picked_level.as_ref().is_some_and(|p| self.document.level(p).is_some()),
             cutting: self.section_tool && is_plan,
             sections_move: is_plan,
+            clears_texts: self.document.clears_texts(view),
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
@@ -692,7 +694,7 @@ impl App {
             shift: self.modifiers.shift(),
             // (a dimension lands on them in a section and an elevation too)
             snap_grids: if (is_plan && self.draw_tool.is_some() || self.dimension_tool || self.reference_target.is_some() || matches!(self.mark_pick, Some(MarkPick::Dimension(_)))) && self.modeller.snaps.grid {
-                self.view_datums(view).into_iter().map(|g| [g.a, g.b]).collect()
+                self.view_datums(view).into_iter().flat_map(|g| g.points().windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>()).collect()
             } else { Vec::new() },
             palette: p,
             on_paper: self.on_paper(),
@@ -711,7 +713,7 @@ impl App {
                 (None, true) => self.view_datums(view),
                 (Some(own), true) => {
                     let level = self.picked_level_now().map(|l| l.name.clone());
-                    own.runs.iter().filter(|r| r.level.is_some() && Some(&r.name) == level.as_ref()).map(|r| crate::drawing2d::Datum2 { name: r.name.clone(), a: r.ends[0], b: r.ends[1], level: r.level, one_head: false }).collect()
+                    own.runs.iter().filter(|r| r.level.is_some() && Some(&r.name) == level.as_ref()).map(|r| crate::drawing2d::Datum2 { name: r.name.clone(), a: r.ends[0], b: r.ends[1], level: r.level, via: Vec::new(), bare: [false; 2] }).collect()
                 }
             },
             own,
@@ -831,8 +833,9 @@ impl App {
                 rows = rows.push(self.spot_basis_choice(p, l, basis, move |b| Message::LevelMarkBasis(view.clone(), k, b)));
                 rows = rows.push(tool(l.text("Maat verwijderen", "Remove mark"), false, Message::RemoveMark));
             }
-            Some(MarkPick::Note(_)) => {
+            Some(MarkPick::Note(k)) => {
                 rows = rows.push(crate::app::view_props::said_field(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]), l.text("Tekst", "Text"), &self.note_text));
+                rows = rows.push(self.note_turn_row(view, k, p, l));
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
             }
             Some(pick @ (MarkPick::Sign(_) | MarkPick::Fill(_) | MarkPick::Crop)) => rows = rows.push(self.mark_fields(view, pick, p, l)),
@@ -1494,18 +1497,33 @@ impl App {
     /// Gives a view its standard dimensions, outside its drawing: a floor plan its overall width
     /// below and depth on the left, a section or elevation its overall width below and height on
     /// the left. Where grids (a plan) or grids and levels (a section) divide a side, a chain
-    /// between them goes on first and the overall dimension 1 m further out. A dimension the view
-    /// has already is not made twice. Gives how many were added.
+    /// between them goes on first and the overall dimension 1 m further out. The heights stand clear
+    /// of the figures at the level lines. A cropped view is dimensioned over what it shows, and a
+    /// detail over what is cut in it (see [`Self::detail_dimensions`]). A dimension the view has
+    /// already is not made twice. A pile plan also says where its piles stand, a structural plan how
+    /// the walls of its cores do. Gives how many were added.
     pub fn standard_dimensions(&mut self, view: &str) -> usize {
         self.cut_view(view);
+        if let Some(rows) = self.detail_dimensions(view) {
+            return self.add_dimension_rows(view, rows);
+        }
         let Some((lo, hi)) = self.cuts.get(view).and_then(|c| c.extent) else { return 0 };
-        let (lo, hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
+        let (mut lo, mut hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
+        let crop = self.document.view_marks(view).and_then(|(_, crop)| crop);
+        if let Some((from, to)) = crop {
+            for i in 0..2 {
+                (lo[i], hi[i]) = (lo[i].max(from[i]), hi[i].min(to[i]));
+            }
+            if lo[0] >= hi[0] || lo[1] >= hi[1] {
+                return 0;
+            }
+        }
         let grids = self.model.as_ref().map_or(&[][..], |m| &m.project.grids[..]);
         // where grids (and levels) divide the drawing along u and along v
         let (along_u, along_v): (Vec<f64>, Vec<f64>) = if self.document.plan(view).is_some() {
             let mut xs = Vec::new();
             let mut ys = Vec::new();
-            for g in grids {
+            for g in grids.iter().filter(|g| !g.is_curved()) {
                 let (dx, dy) = ((g.b[0] - g.a[0]) as f64, (g.b[1] - g.a[1]) as f64);
                 let run = dx.hypot(dy);
                 if run < 1e-6 {
@@ -1520,29 +1538,35 @@ impl App {
             (xs, ys)
         } else if let Some(s) = self.document.section(view).filter(|s| s.is_upright()) {
             let (along, _) = s.axes();
-            let us = grids.iter().filter_map(|g| {
-                // where the grid crosses the section's line, as u along it
-                let (p, r) = ([g.a[0] as f64, g.a[1] as f64], [(g.b[0] - g.a[0]) as f64, (g.b[1] - g.a[1]) as f64]);
-                let cross = along[0] * r[1] - along[1] * r[0];
-                if cross.abs() < 1e-9 {
-                    return None;
-                }
-                let w = [p[0] - s.from[0], p[1] - s.from[1]];
-                let t = (w[0] * along[1] - w[1] * along[0]) / cross;
-                (-1e-6..=1.0 + 1e-6).contains(&t).then(|| (w[0] + t * r[0]) * along[0] + (w[1] + t * r[1]) * along[1])
-            });
+            // where the grids cross the section's line, as u along it
+            let us = grids.iter().flat_map(|g| crate::app::common::grids::grid_crossings(s, along, g));
             (us.collect(), self.document.levels().iter().map(|l| l.elevation).collect())
         } else {
             return 0;
         };
+        // where the heights go: left of the drawing, and of the level lines with their figures
+        // (as wide as those are on paper, less how far a dimension stands off what it measures)
+        const FIGURES: f64 = 0.004;
+        let side = self.document.section(view).filter(|s| s.is_upright()).map_or(lo[0], |s| {
+            let (along, _) = s.axes();
+            let levels = self.section_datums(s, &[]).into_iter().filter(|d| matches!(d.kind, crate::annotations::DatumKind::Level(_)));
+            levels.map(|d| (f64::from(d.line.a[0]) - s.from[0]) * along[0] + (f64::from(d.line.a[1]) - s.from[1]) * along[1] - FIGURES * s.scale).fold(lo[0], f64::min)
+        });
         // the divisions within a side (with its ends); none when they are only its ends
+        let past = if crop.is_some() { 0.0 } else { 0.5 };
         let chain = |mut at: Vec<f64>, from: f64, to: f64| -> Vec<f64> {
-            at.retain(|v| (from - 0.5..=to + 0.5).contains(v));
+            at.retain(|v| (from - past..=to + past).contains(v));
             at.extend([from, to]);
             at.sort_by(f64::total_cmp);
             at.dedup_by(|a, b| (*a - *b).abs() < 0.001);
             if at.len() <= 2 { Vec::new() } else { at }
         };
+        // the grid of a building in an arc: the sides of a box about it say nothing
+        let fan = if self.document.plan(view).is_some() { crate::app::common::grids::fanned_dimensions(grids) } else { Vec::new() };
+        if !fan.is_empty() && along_u.len() < 2 && along_v.len() < 2 {
+            let (piles, cores) = (self.pile_rows(view, grids), self.core_rows(view, lo, hi));
+            return self.add_dimension_rows(view, fan.into_iter().chain(piles).chain(cores).collect());
+        }
         let (below, left) = (chain(along_u, lo[0], hi[0]), chain(along_v, lo[1], hi[1]));
         let mut rows = Vec::new();
         if !below.is_empty() {
@@ -1551,20 +1575,192 @@ impl App {
         let y = lo[1] - if below.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[hi[0],y], [lo[0],y]]);
         if !left.is_empty() {
-            rows.push(left.iter().map(|&y| [lo[0],y]).collect());
+            rows.push(left.iter().map(|&y| [side,y]).collect());
         }
-        let x = lo[0] - if left.is_empty() { 0.0 } else { 1.0 };
+        let x = side - if left.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[x,lo[1]], [x,hi[1]]]);
+        let mut rows: Vec<GridRow> = rows.into_iter().map(|r| (r, crate::document::DIMENSION_OFFSET)).collect();
+        // the distances between grid lines that fan out or run about one centre
+        if self.document.plan(view).is_some() {
+            rows.extend(fan);
+            rows.extend(self.pile_rows(view, grids));
+            rows.extend(self.core_rows(view, lo, hi));
+        }
+        self.add_dimension_rows(view, rows)
+    }
+
+    /// How the walls stand that structural plan `view`, which reaches from `lo` to `hi`, cuts
+    /// through and that make a core; nothing for another plan.
+    fn core_rows(&self, view: &str, lo: [f64; 2], hi: [f64; 2]) -> Vec<GridRow> {
+        let plan = self.document.plan(view).filter(|p| p.kind == crate::document::PlanKind::Structural && self.view_kind(view).is_none_or(|kind| kind.key != "pile-plan"));
+        let Some((plan, level)) = plan.and_then(|p| Some((p, self.document.level(&p.level)?))) else { return Vec::new() };
+        let cut = level.elevation + plan.cut;
+        let model = &self.modeller.model;
+        let walls: Vec<_> = model.iter().filter_map(|e| match e.shape_in_project(&model.grid) {
+            bim_core::Shape::Planar(def) => match def.form {
+                bim_core::element::PlanarForm::Wall { start, end, base, height } if base < cut && cut < base + height => {
+                    let open = def.openings.iter().filter(|o| (o.sill..o.sill + o.height).contains(&(cut - base))).map(|o| [o.along, o.along + o.width]).collect();
+                    Some(crate::app::drawings::core_dimensions::PlanWall { start, end, half: def.thickness / 2.0, open })
+                }
+                _ => None,
+            },
+            _ => None,
+        }).filter(|w| [w.start, w.end].iter().any(|p| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y))).collect();
+        crate::app::drawings::core_dimensions::core_dimensions(&walls, [hi[0] - lo[0], hi[1] - lo[1]])
+    }
+
+    /// Where the piles of pile plan `view` stand between `grids`; nothing for another plan.
+    fn pile_rows(&self, view: &str, grids: &[crate::model::GridLine]) -> Vec<GridRow> {
+        let Some(plan) = self.document.plan(view).filter(|_| self.view_kind(view).is_some_and(|kind| kind.key == "pile-plan")) else { return Vec::new() };
+        let shown = |p: &glam::DVec2| plan.crop.is_none_or(|(lo, hi)| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y));
+        let model = &self.modeller.model;
+        let piles: Vec<glam::DVec2> = model.iter().filter(|e| e.is_pile() && e.level.as_deref().is_none_or(|l| l == plan.level))
+            .filter_map(|e| match e.shape_in_project(&model.grid) {
+                bim_core::Shape::Linear(l) => Some(l.start.truncate()),
+                _ => None,
+            }).filter(shown).collect();
+        crate::app::drawings::pile_dimensions::pile_dimensions(&piles, grids, plan.scale)
+    }
+
+    /// The dimensions of a detail, a section made one or cropped so far that no two grid lines and
+    /// no two levels stand in it: below the sides of the elements cut whole in it and the grid line; on
+    /// the left the undersides and tops of those and of the ones that run on to the left, with
+    /// the level; on the right those of the ones that run on to the right. None for another view.
+    fn detail_dimensions(&self, view: &str) -> Option<Vec<GridRow>> {
+        // what is smaller than this has no dimension of its own; sides nearer than that are one
+        const SMALL: f64 = 0.04;
+        const SAME: f64 = 0.005;
+        // how far the figures at a level line reach (metres of paper)
+        const FIGURES: f64 = 0.004;
+        let s = self.document.section(view).filter(|s| s.is_upright())?;
+        let (lo, hi) = s.crop?;
+        let (model, cut) = (self.model.as_ref()?, self.cuts.get(view)?);
+        let (along, _) = s.axes();
+        let mut us: Vec<f64> = model.project.grids.iter().flat_map(|g| crate::app::common::grids::grid_crossings(s, along, g)).filter(|u| (lo[0]..=hi[0]).contains(u)).collect();
+        let mut vs: Vec<f64> = self.document.levels().iter().map(|l| l.elevation).filter(|v| (lo[1]..=hi[1]).contains(v)).collect();
+        if (us.len() > 1 || vs.len() > 1) && s.drawing.as_deref() != Some("structural-detail") {
+            return None;
+        }
+        // how far each element cut reaches
+        let mut reach: std::collections::BTreeMap<u64, ([f64; 2], [f64; 2])> = Default::default();
+        for fill in &cut.fills {
+            let Some(id) = fill.element else { continue };
+            // a connection is what holds the elements, none of them
+            let own = self.modeller.model.get(bim_core::ElementId(model.element_key(id).source));
+            if own.is_some_and(|e| matches!(e.shape, bim_core::Shape::Connection(_))) {
+                continue;
+            }
+            for q in fill.loops.iter().flatten() {
+                let (from, to) = reach.entry(id).or_insert(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]));
+                for i in 0..2 {
+                    (from[i], to[i]) = (from[i].min(f64::from(q[i])), to[i].max(f64::from(q[i])));
+                }
+            }
+        }
+        reach.retain(|_, (from, to)| (0..2).all(|i| from[i] < hi[i] && to[i] > lo[i]));
+        let whole = |from: &[f64; 2], to: &[f64; 2], i: usize| from[i] > lo[i] && to[i] < hi[i] && to[i] - from[i] > SMALL;
+        let mut right = Vec::new();
+        for (from, to) in reach.values() {
+            if whole(from, to, 0) {
+                us.extend([from[0], to[0]]);
+            }
+            if whole(from, to, 1) {
+                let on = if from[0] > lo[0] && to[0] >= hi[0] { &mut right } else { &mut vs };
+                on.extend([from[1], to[1]]);
+            }
+        }
+        let chain = |mut at: Vec<f64>| {
+            at.sort_by(f64::total_cmp);
+            at.dedup_by(|a, b| (*a - *b).abs() < SAME);
+            at
+        };
+        let side = lo[0] - FIGURES * s.scale;
+        let rows = [
+            chain(us).iter().rev().map(|&u| [u, lo[1]]).collect::<Vec<_>>(),
+            chain(vs).iter().map(|&v| [side, v]).collect(),
+            chain(right).iter().rev().map(|&v| [hi[0], v]).collect(),
+        ];
+        Some(rows.into_iter().filter(|r| r.len() > 1).map(|r| (r, crate::document::DIMENSION_OFFSET)).collect())
+    }
+
+    /// Gives floor plan or section `view` the distances between its grid lines (and in a section
+    /// its levels), without the overall sizes. Gives how many were added.
+    pub fn dimension_grids(&mut self, view: &str) -> usize {
+        self.cut_view(view);
+        let grids = self.model.as_ref().map_or(Vec::new(), |m| m.project.grids.clone());
+        let rows = if self.document.plan(view).is_some() {
+            let mut rows = crate::app::common::grids::parallel_dimensions(&grids);
+            rows.extend(crate::app::common::grids::fanned_dimensions(&grids));
+            rows
+        } else if let Some(s) = self.document.section(view).filter(|s| s.is_upright()).cloned() {
+            // over the building, between the axes; a second row from the first to the last
+            let datums = self.section_datums(&s, &grids);
+            let (along, _) = s.axes();
+            let mut us: Vec<f64> = grids.iter().flat_map(|g| crate::app::common::grids::grid_crossings(&s, along, g)).collect();
+            let Some(top) = datums.iter().filter(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(_))).map(|d| f64::from(d.line.b[2])).reduce(f64::max) else { return 0 };
+            if let Some((lo, hi)) = s.crop {
+                us.retain(|u| (lo[0]..=hi[0]).contains(u));
+            }
+            us.sort_by(f64::total_cmp);
+            us.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+            if us.len() > 1 { vec![(us.iter().map(|u| [*u, top]).collect(), INSIDE_BUBBLES)] } else { Vec::new() }
+        } else {
+            Vec::new()
+        };
+        self.add_dimension_rows(view, rows)
+    }
+
+    /// Adds the dimension chains `rows` to `view`, each to what lies under its points; one the view
+    /// has already is not made twice, and goes to its place while nobody moved it. Gives how many
+    /// were added.
+    fn add_dimension_rows(&mut self, view: &str, rows: Vec<GridRow>) -> usize {
+        // how near on paper (metres) one is beside another
+        const BESIDE: f64 = 0.03;
         let mut added = 0;
-        for points in rows {
+        // a chain that measures the same a little beside one of these, made when the view had
+        // another scale, makes room for it
+        let near = BESIDE * self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+        let beside = |d: &crate::document::Dimension| {
+            let refs: Vec<glam::DVec2> = d.references().map(|(q, _)| glam::DVec2::from(q)).collect();
+            let off = |points: &[[f64; 2]], turned: bool| -> Option<f64> {
+                let of = |i: usize| refs[if turned { refs.len() - 1 - i } else { i }] - glam::DVec2::from(points[i]);
+                let along = (glam::DVec2::from(points[points.len() - 1]) - glam::DVec2::from(points[0])).normalize_or_zero();
+                let by = of(0);
+                ((1..points.len()).all(|i| of(i).distance(by) < 0.001) && by.dot(along).abs() < 0.001).then(|| by.length())
+            };
+            let offs: Vec<f64> = rows.iter().map(|(r, _)| r).filter(|r| r.len() > 1 && r.len() == refs.len()).flat_map(|r| [off(r, false), off(r, true)]).flatten().collect();
+            offs.iter().all(|o| *o >= 0.001) && offs.iter().any(|o| *o < near)
+        };
+        let old: Vec<usize> = self.document.view_marks(view).map_or(Vec::new(), |(dims, _)| (0..dims.len()).filter(|&k| beside(&dims[k])).collect());
+        for k in old.into_iter().rev() {
+            self.document.remove_dimension(view, k);
+        }
+        for (points, offset) in rows {
             let close = |p: [f64; 2], q: [f64; 2]| (p[0]-q[0]).hypot(p[1]-q[1]) < 0.001;
-            let exists = self.document.view_marks(view).is_some_and(|(dims,_)| dims.iter().any(|d| {
+            let exists = self.document.view_marks(view).and_then(|(dims,_)| dims.iter().position(|d| {
                 let refs: Vec<_> = d.references().map(|(q,_)| q).collect();
                 refs.len() == points.len() && (refs.iter().zip(&points).all(|(&p,&q)| close(p,q))
                     || refs.iter().rev().zip(&points).all(|(&p,&q)| close(p,q)))
             }));
-            if !exists && self.document.add_dimension_chain(view, &points) {
+            if let Some(k) = exists {
+                // (one turned round was put on its other side by hand)
+                if let Some(d) = self.document.dimension_mut(view, k).filter(|d| d.stands_as_made() && close(d.from, points[0]) && d.paper_offset() != offset) {
+                    d.set_paper_offset(offset);
+                }
+            } else if self.document.add_dimension_chain(view, &points) {
                 self.anchor_last_dimension(view);
+                let last = self.document.view_marks(view).map_or(0, |(dims, _)| dims.len() - 1);
+                let scale = self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE);
+                let style = self.document.view_marks(view).and_then(|(dims, _)| dims.get(last)).map(|d| self.document.dimension_style(d.style).clone());
+                if let Some(d) = self.document.dimension_mut(view, last) {
+                    if d.paper_offset() != offset {
+                        d.set_paper_offset(offset);
+                    }
+                    // figures that do not fit between their marks stand beside them
+                    if let Some(style) = style {
+                        d.spread_figures(&style, scale);
+                    }
+                }
                 added += 1;
             }
         }
@@ -1696,6 +1892,8 @@ pub struct ViewMarks {
     pub sections: Vec<(String, [f64; 2], [f64; 2])>,
     /// The place of each of those sections among the document's.
     pub section_marks: Vec<usize>,
+    /// Whether what is drawn leaves room for its texts.
+    pub clears_texts: bool,
     /// Whether they are moved by dragging them: on a floor plan, not on an elevation.
     pub sections_move: bool,
     /// The sections that have a tab open: their marks show highlighted.
@@ -2976,16 +3174,18 @@ impl canvas::Program<Message> for ViewMarks {
         // the grid lines and levels of the view, as its drawing has them
         for d in &self.datums {
             // a grid line runs on past its ends to its bubbles
-            let (mut da, mut db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+            let mut line = d.extended(crate::annotations::GRID_EXTENSION as f64);
+            let last = line.len() - 1;
             // an end being dragged shows where it is going
             if let Some((_, right, u)) = state.level_drag.as_ref().filter(|_| d.level.is_some() && self.picked_level.as_deref() == Some(d.name.as_str())) {
-                if (da[0] > db[0]) == *right { da[0] = *u } else { db[0] = *u }
+                let end = if (line[0][0] > line[last][0]) == *right { 0 } else { last };
+                line[end][0] = *u;
             }
-            if let (Some(a), Some(b)) = (self.px(&screen, da), self.px(&screen, db)) {
+            if let Some(line) = line.iter().map(|q| self.px(&screen, *q)).collect::<Option<Vec<Point>>>() {
                 let mark = GridMark { picked: if d.level.is_none() { self.picked_grids.contains(&d.name) } else { self.picked_level.as_deref() == Some(d.name.as_str()) }, locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
                 // a level says its name and its height, on the basis the document shows heights on
                 let label = datum_label(&d.name, d.level, self.heights);
-                draw_datum(&mut frame, a, b, &label, d.level.is_some(), d.one_head, self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+                draw_datum(&mut frame, &line, &label, d.level.is_some(), d.bare, self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
             }
         }
         // over the model the viewport draws the levels; the one picked is lit here
@@ -3197,6 +3397,9 @@ impl canvas::Program<Message> for ViewMarks {
             let Some(at) = self.px(&screen, note.at) else { continue };
             let picked = self.pick == Some(MarkPick::Note(k)) || self.also.contains(&MarkPick::Note(k));
             let size = self.note_font_size(&screen, note);
+            if self.clears_texts {
+                clear_behind(&mut frame, at, note, size, if !self.on_paper { p.viewport } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            }
             let at = if note.level { draw_level_mark(&mut frame, at, size, if picked { p.accent } else { ink }) } else { at };
             draw_paper_note(&mut frame, at, note, size, if picked { p.accent } else { ink }, note.angle as f32);
             if picked {
@@ -3573,14 +3776,30 @@ fn dash_runs(length: f32, dashes: &[f32]) -> Vec<(f32, f32)> {
     runs
 }
 
+/// The stretch of `line` between `from` and `to` along it, with the corners it passes.
+fn stretch(line: &[Point], from: f32, to: f32) -> Vec<Point> {
+    let (mut points, mut walked) = (Vec::new(), 0.0);
+    for w in line.windows(2) {
+        let (a, b, long) = (w[0], w[1], w[0].distance(w[1]));
+        let at = |d: f32| Point::new(a.x + (b.x - a.x) * d / long, a.y + (b.y - a.y) * d / long);
+        if long > 0.0 && walked <= to && walked + long >= from {
+            if points.is_empty() {
+                points.push(at((from - walked).clamp(0.0, long)));
+            }
+            points.push(at((to - walked).clamp(0.0, long)));
+        }
+        walked += long;
+    }
+    points
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, one_head: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
-    let length = a.distance(b);
+pub(crate) fn draw_datum(frame: &mut Frame, line: &[Point], name: &str, level: bool, bare: [bool; 2], px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+    let length: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
     }
-    let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
-    let at = |d: f32| Point::new(a.x + ux * d, a.y + uy * d);
+    let (a, b) = (line[0], line[line.len() - 1]);
     // its dashes fitted, so it reaches its bubbles
     let dash: Vec<f32> = crate::drawing2d::fitted_dashes(grid, f64::from(length / px_per_mm)).dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
     let weight = pen_px(grid.width, px_per_mm);
@@ -3597,8 +3816,9 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     // not at the next, and the line then stops short of its bubble
     let strokes = Path::new(|path| {
         for (from, to) in dash_runs(length, &dash) {
-            path.move_to(at(from));
-            path.line_to(at(to));
+            for (k, p) in stretch(line, from, to).into_iter().enumerate() {
+                if k == 0 { path.move_to(p) } else { path.line_to(p) }
+            }
         }
     });
     frame.stroke(&strokes, Stroke::default().with_color(ink).with_width(weight));
@@ -3622,7 +3842,8 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     }
     let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
     let bubble = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
-    for centre in [at(-bubble), at(length + bubble)].into_iter().skip(usize::from(one_head)) {
+    let Some(centres) = bubble_places(line, bubble) else { return };
+    for (centre, _) in centres.into_iter().zip(bare).filter(|(_, bare)| !bare) {
         let circle = Path::circle(centre, bubble);
         frame.fill(&circle, paper);
         frame.stroke(&circle, Stroke::default().with_color(ink).with_width(weight));
@@ -3632,6 +3853,18 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
             crate::annotations::draw_padlock(frame, Point::new(centre.x + bubble * 0.55, centre.y - bubble * 1.15), ink, paper, (bubble / 10.0).max(0.8));
         }
     }
+}
+
+/// Where the bubbles of radius `radius` of a grid line drawn through `line` stand: just past its
+/// first and its last point, the way the line comes there. `None` for a line of no length.
+pub(crate) fn bubble_places(line: &[Point], radius: f32) -> Option<[Point; 2]> {
+    let past = |end: Point, from: Point| {
+        let run = end.distance(from);
+        (run > 0.0).then(|| Point::new(end.x + (end.x - from.x) / run * radius, end.y + (end.y - from.y) / run * radius))
+    };
+    let last = line.len().checked_sub(1)?;
+    let before = |end: usize, mut order: Box<dyn Iterator<Item = usize>>| order.find(|k| line[*k].distance(line[end]) > 0.01).map(|k| line[k]);
+    Some([past(line[0], before(0, Box::new(1..=last))?)?, past(line[last], before(last, Box::new((0..last).rev()))?)?])
 }
 
 /// What a grid line shows besides its drawing: that it is picked (light blue, heavier) or locked
@@ -3688,6 +3921,24 @@ pub(crate) fn note_bounds(note: &Note, at: Point, size: f32) -> Rectangle {
     let w = c.abs()*r.width + s.abs()*r.height;
     let h = s.abs()*r.width + c.abs()*r.height;
     Rectangle::new(Point::new(at.x+c*x+s*y-w/2., at.y-s*x+c*y-h/2.), Size::new(w,h))
+}
+
+/// Leaves out what is drawn behind the lines of a text that stands at `at`, in the colour of the
+/// paper.
+pub(crate) fn clear_behind(frame: &mut Frame, at: Point, note: &Note, size: f32, paper: Color) {
+    // too small to read: nothing to make room for
+    if note.level || size < 3.0 {
+        return;
+    }
+    for corners in note.rooms(f64::from(size)) {
+        let [first, rest @ ..] = corners.map(|[x, y]| Point::new(at.x + x as f32, at.y - y as f32));
+        let room = Path::new(|path| {
+            path.move_to(first);
+            rest.into_iter().for_each(|q| path.line_to(q));
+            path.close();
+        });
+        frame.fill(&room, paper);
+    }
 }
 
 /// A text as [`draw_note`] draws it, set in the typeface its file names.

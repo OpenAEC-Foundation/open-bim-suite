@@ -12,7 +12,8 @@
 
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
-use glam::DVec2;
+use crate::transform::TransformExt;
+use glam::{DVec2, DVec3};
 use suite_app::app::kinds::modeller::base::{PlankBox, Shown};
 
 /// Piles as near in y as this (metres) stand in one row.
@@ -29,6 +30,11 @@ pub struct Pile {
     pub tip: f64,
     pub profile: String,
     pub grade: Option<String>,
+}
+
+/// The lowest of the heights of the levels; nothing lies below it where there are none.
+pub(crate) fn lowest(levels: impl Iterator<Item = f64>) -> f64 {
+    levels.reduce(f64::min).unwrap_or(f64::NEG_INFINITY)
 }
 
 /// How far a profile reaches to its sides and up from its axis (metres); none for a profile the
@@ -69,11 +75,19 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
 /// pile, unless it was made one.
 const SHORTEST_PILE: f64 = 2.0;
 
-/// The piles of `level`, which lies at `elevation`: its columns whose head is not above it,
+/// Whether a column along `l` under its level at `elevation` is taken for a pile without being made
+/// one: its head is not above that level, it is no short post, and it goes into the ground, below
+/// `ground`, the lowest level there is. A column hung under a storey ends on the storey below it.
+fn stands_as_pile(l: &LinearDef, elevation: f64, ground: f64) -> bool {
+    l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE && l.start.z.min(l.end.z) < ground - 1e-6
+}
+
+/// The piles of `level`, which lies at `elevation`: its columns whose head is not above it and
+/// whose tip is below `ground`, the lowest level of the project,
 /// numbered row by row from the top of the drawing down, each row from left to right.
-pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
+pub fn piles(model: &Model, level: &str, elevation: f64, ground: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6 && (l.end.z - l.start.z).abs() >= SHORTEST_PILE)))
+        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && stands_as_pile(l, elevation, ground))))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -115,18 +129,18 @@ pub fn to_level(height: f64) -> String {
 pub struct Plank {
     /// The floor it is a plank of.
     pub floor: ElementId,
-    /// Its mark: planks of one floor type with the same sizes share one, counted from 1.
+    /// Its mark: planks of one floor type with the same sizes (to [`ALIKE`]) share one, counted from 1.
     pub mark: usize,
     /// The middle of it on the plan.
     pub at: DVec2,
     /// Its length (the way it spans), its width and its thickness, in whole millimetres.
     pub sizes: [i64; 3],
-    /// Whether it spans along the project's y axis rather than its x axis.
-    pub turned: bool,
+    /// The way it spans, as a text along it is turned (radians).
+    pub angle: f64,
 }
 
 /// The precast planks of the floors of `level`, marked: the panels of every lying system of a
-/// concrete floor type there (what its type's panels are made of; not its joints or its topping), by their boxes along the project's axes (a floor laid askew is measured too large).
+/// concrete floor type there (what its type's panels are made of; not its joints or its topping), by their boxes along the way they span and square to it.
 /// Marks go to the sizes in the order the planks lie, row by row from the top of the plan.
 pub fn planks(model: &Model, library: &bim_library::Library, level: &str) -> Vec<Plank> {
     marked_planks(model, level, |e| made_planks(model, library, e))
@@ -141,13 +155,20 @@ pub(crate) fn floor_planks(model: &Model, library: &bim_library::Library, e: &bi
     let origin = model.grid.origin(e.tile);
     // the planks are the panels of its type: what they are made of tells them from the rest
     let Some(panel) = system.system_type.as_ref().and_then(|t| library.system_type(&t.id)).filter(|t| t.group == bim_library::SystemGroup::Floor).map(|t| t.panels.material.as_str()) else { return Vec::new() };
+    // they lie beside each other along its line and span square to that, whichever way it lies
+    let beside = (system.end - system.start).normalize_or(DVec2::X);
+    let span = match beside.perp() {
+        way if way.x < -1e-9 || (way.x.abs() <= 1e-9 && way.y < 0.0) => -way,
+        way => way,
+    };
     let boxed = |part: &bim_core::Part| {
-        let (lo, hi) = part.solid.bounds();
-        let size = hi - lo;
-        let turned = size.y > size.x;
+        let (lo, hi) = part.solid.positions.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| {
+            let own = DVec3::new(p.truncate().dot(span), p.truncate().dot(beside), p.z);
+            (lo.min(own), hi.max(own))
+        });
         let mm = |v: f64| (v * 1000.0).round() as i64;
-        let sizes = if turned { [mm(size.y), mm(size.x), mm(size.z)] } else { [mm(size.x), mm(size.y), mm(size.z)] };
-        (((lo + hi) / 2.0 + origin).truncate(), sizes, turned)
+        let middle = (lo + hi) / 2.0;
+        (span * middle.x + beside * middle.y + origin.truncate(), (hi - lo).to_array().map(mm), span.to_angle())
     };
     parts.iter().filter(|p| p.material.as_deref() == Some(panel)).map(boxed).collect()
 }
@@ -163,6 +184,18 @@ pub(crate) fn kept_planks(shown: &ShownElements, model: &Model, library: &bim_li
     }
 }
 
+/// The title and the rows of the table of the precast planks of `level`, on its laying plan.
+pub(crate) fn plank_table(shown: &ShownElements, model: &Model, library: &bim_library::Library, level: &str, words: &[&'static str; 8]) -> (&'static str, Vec<Vec<String>>) {
+    let l = crate::app::widgets::standalone_language();
+    let lang = crate::app::kinds::library::explorer_tab::lang(l);
+    let planks = marked_planks(model, level, |e| kept_planks(shown, model, library, e));
+    let name = |floor| model.get(floor).and_then(|e| match &e.shape {
+        Shape::System(s) => s.system_type.as_ref().map(|t| library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone())),
+        _ => None,
+    }).unwrap_or_default();
+    (words[0], tables::plank_rows(&planks, words, l, name))
+}
+
 /// The planks of `e`, made now.
 fn made_planks(model: &Model, library: &bim_library::Library, e: &bim_core::Element) -> Vec<PlankBox> {
     match &e.shape {
@@ -171,21 +204,31 @@ fn made_planks(model: &Model, library: &bim_library::Library, e: &bim_core::Elem
     }
 }
 
+/// Planks whose sizes are this near each other (millimetres) are one: what is sawn a millimetre
+/// longer than its neighbour gets no mark of its own.
+const ALIKE: i64 = 5;
+
 /// The planks `of` gives for every floor of `level`, marked as [`planks`] tells.
 fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> Vec<PlankBox>) -> Vec<Plank> {
     let mut found = Vec::new();
     for e in model.iter().filter(|e| e.level.as_deref() == Some(level)) {
         let Shape::System(system) = &e.shape else { continue };
         let type_id = system.system_type.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-        found.extend(of(e).into_iter().map(|(at, sizes, turned)| (type_id.clone(), Plank { floor: e.id, mark: 0, at, sizes, turned })));
+        found.extend(of(e).into_iter().map(|(at, sizes, angle)| (type_id.clone(), Plank { floor: e.id, mark: 0, at, sizes, angle })));
     }
     found.sort_by(|a, b| b.1.at.y.total_cmp(&a.1.at.y).then(a.1.at.x.total_cmp(&b.1.at.x)));
-    let mut marks: std::collections::HashMap<(String, [i64; 3]), usize> = Default::default();
+    let mut marks: Vec<(String, [i64; 3])> = Vec::new();
     found
         .into_iter()
         .map(|(type_id, mut plank)| {
-            let next = marks.len() + 1;
-            plank.mark = *marks.entry((type_id, plank.sizes)).or_insert(next);
+            let near = |sizes: &[i64; 3]| sizes.iter().zip(plank.sizes).all(|(a, b)| (a - b).abs() <= ALIKE);
+            let known = marks.iter().position(|(ty, sizes)| *ty == type_id && near(sizes));
+            plank.mark = 1 + known.unwrap_or_else(|| {
+                marks.push((type_id, plank.sizes));
+                marks.len() - 1
+            });
+            // (one mark, one size in the schedule and on the plan)
+            plank.sizes = marks[plank.mark - 1].1;
             plank
         })
         .collect()
@@ -194,27 +237,38 @@ fn marked_planks(model: &Model, level: &str, of: impl Fn(&bim_core::Element) -> 
 /// What a structural plan of `level` (at `elevation`, drawn at 1 : `scale`) says by itself;
 /// `top_word` is what the top of a beam is called (`b.k.`).
 pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str) -> Vec<Note> {
-    member_tags(model, |e| made_planks(model, library, e), level, elevation, scale, top_word, true, |_| true, |_, _| {})
+    member_tags(model, |e| made_planks(model, library, e), level, [elevation, elevation], scale, top_word, true, None, |_| true, |_, _| {}).0
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+/// Those labels, and of which of them a line runs to the point they are about. With `sizes_only`
+/// (the height the plan is cut at) a beam and a column say their size alone, the column's a little
+/// off it on such a line, and so does a column of a storey below that runs on through the cut.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Vec<PlankBox>, level: &str, [elevation, ground]: [f64; 2], scale: f64, top_word: &str, include_piles: bool, sizes_only: Option<f64>, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<(usize, DVec2)>) {
+    // how far off its column a size stands (metres on paper)
+    const OFF: f64 = 0.004;
+    let mut leaders = Vec::new();
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
     let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None, rule: None };
-    let piles = piles(model, level, elevation);
+    let piles = piles(model, level, elevation, ground);
     let mut notes = Vec::new();
     // a precast floor's planks: each its mark and its length, along the way it spans
     for plank in marked_planks(model, level, laid).into_iter().filter(|p| model.get(p.floor).is_some_and(&visible)) {
-        let angle = if plank.turned { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-        notes.push(note(plank.at, format!("P{} {}", plank.mark, plank.sizes[0]), Align::Center, angle));
+        notes.push(note(plank.at, format!("P{} {}", plank.mark, plank.sizes[0]), Align::Center, plank.angle));
     }
-    for (e, l) in members(model, level).filter(|(e, _)| visible(e)) {
+    let through = model.iter().filter(|e| e.level.as_deref().is_some_and(|l| l != level) && e.linear_kind() == Some(bim_core::LinearKind::Column)).filter_map(|e| match e.shape_in_project(&model.grid) {
+        Shape::Linear(l) if sizes_only.is_some_and(|cut| l.start.z.min(l.end.z) < cut && cut < l.start.z.max(l.end.z)) => Some((e, l)),
+        _ => None,
+    });
+    let sizes_only = sizes_only.is_some();
+    for (e, l) in members(model, level).chain(through).filter(|(e, _)| visible(e)) {
         let before = notes.len();
         let (side, up) = reach(&l);
         let what = match &e.grade {
-            Some(grade) => format!("{} {grade}", l.profile.name()),
-            None => l.profile.name(),
+            Some(grade) if !sizes_only => format!("{} {grade}", l.profile.name()),
+            _ if sizes_only => l.profile.size_text(),
+            _ => l.profile.name(),
         };
         match e.linear_kind() {
             Some(bim_core::LinearKind::Beam) => {
@@ -225,7 +279,8 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                 }
                 let middle = ((l.start + l.end) / 2.0).truncate();
                 let top = l.start.z.max(l.end.z) + up - elevation;
-                notes.push(note(middle + along.perp() * (side + gap), format!("{what} {top_word} {}", to_level(top)), Align::Center, along.y.atan2(along.x)));
+                let what = if sizes_only { what } else { format!("{what} {top_word} {}", to_level(top)) };
+                notes.push(note(middle + along.perp() * (side + gap), what, Align::Center, along.y.atan2(along.x)));
             }
             Some(bim_core::LinearKind::Column | bim_core::LinearKind::Pile) => {
                 let at = l.start.truncate() + DVec2::splat(side + gap);
@@ -233,6 +288,12 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                     // to its lower right, clear of the label of a beam that lies over it
                     Some(_) if !include_piles => {}
                     Some(pile) => notes.push(note(l.start.truncate() + DVec2::new(side + gap, -(side + gap) - scale * NOTE_HEIGHT), pile.number.to_string(), Align::Left, 0.0)),
+                    None if sizes_only => {
+                        // from its corner, whichever way the column is turned
+                        let corner = l.start.truncate() + DVec2::splat(side.min(up.max(side)) * std::f64::consts::FRAC_1_SQRT_2);
+                        leaders.push((notes.len(), corner));
+                        notes.push(note(corner + DVec2::new(OFF, OFF) * scale, what, Align::Left, 0.0));
+                    }
                     None => notes.push(note(at, what, Align::Left, 0.0)),
                 }
             }
@@ -240,7 +301,132 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
         }
         if notes.len() > before { bind(before, e.id); }
     }
+    (notes, leaders)
+}
+
+/// The name of a type up to the first size in it: "Kanaalplaat" of "Kanaalplaat 200 + 70".
+fn without_sizes(name: &str) -> String {
+    let word = name.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
+    if word.is_empty() { name.to_string() } else { word }
+}
+
+/// What a structural plan of `level`, cut at `cut` (metres, as the walls stand), says of the walls
+/// it cuts: what each is (`name` of its type without the sizes in it, `wall` where it has none) and
+/// how thick, along it and beside it. A wall shorter than its text says nothing. `bind` gets the
+/// place of each text with its wall.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn wall_names(model: &Model, level: &str, cut: f64, scale: f64, wall: &str, name: impl Fn(&str) -> Option<String>, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
+    // the width of a letter as a share of its height, about
+    const LETTER: f64 = 0.55;
+    let mut notes = Vec::new();
+    for e in model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level) && visible(e)) {
+        let Shape::Planar(p) = e.shape_in_project(&model.grid) else { continue };
+        let bim_core::element::PlanarForm::Wall { start, end, base, height } = p.form else { continue };
+        if !(base < cut && cut < base + height) {
+            continue;
+        }
+        // (one of a single material is called by it: "Betonwand", "Concrete wall")
+        let word = p.build_up.as_ref().and_then(|b| Some((without_sizes(&name(&b.id)?), b.layers.len()))).map_or_else(|| wall.to_string(), |(word, layers)| {
+            let own = wall.to_lowercase();
+            match layers {
+                1 if !word.to_lowercase().contains(&own) => format!("{word}{}{own}", if own == "wand" { "" } else { " " }),
+                _ => word,
+            }
+        });
+        let text = format!("{word} d={}", (p.total_thickness() * 1000.0).round() as i64);
+        if (text.chars().count() as f64) * NOTE_HEIGHT * LETTER * scale > start.distance(end) {
+            continue;
+        }
+        // read from the foot or from the right of the sheet
+        let mut along = (end - start).normalize_or_zero();
+        if along.x < -1e-9 || (along.x.abs() <= 1e-9 && along.y < 0.0) {
+            along = -along;
+        }
+        let at = (start + end) / 2.0 + along.perp() * (p.total_thickness() / 2.0 + scale * 0.001);
+        bind(notes.len(), e.id);
+        notes.push(Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle: along.y.atan2(along.x), level: false, face: crate::typeface::Face::default(), ty: None });
+    }
     notes
+}
+
+/// What a floor is called on a structural plan: the name of its type without the sizes in it, how
+/// thick it is and, under that, the height of its top: "Kanaalplaat d=200" over "b.k. +3940".
+/// Under those its loads, one to a line.
+fn floor_name(e: &bim_core::Element, s: &bim_core::SystemDef, name: &str, top_word: &str) -> String {
+    let word = without_sizes(name);
+    let thick = s.lying_thickness().map_or(String::new(), |t| format!(" d={}", (t * 1000.0).round() as i64));
+    let mut said = vec![format!("{word}{thick}"), format!("{top_word} {}", to_level(s.base))];
+    said.extend(crate::floor_loads::lines(e, top_word == "b.k."));
+    said.join("\n")
+}
+
+/// Moves the labels of one line among `notes` that fall on another of them a line up or down, till
+/// they stand free; one for which there is no such place, or that is `held` (put there by hand),
+/// stays. `scale`: the plan's (1 to this).
+pub(crate) fn stand_free(notes: &mut [Note], held: &[bool], scale: f64) {
+    // in lines from where it was, the nearest first
+    const TRIES: [f64; 5] = [0.0, -1.0, 1.0, -2.0, 2.0];
+    const LINE: f64 = 1.3;
+    type Room = [DVec2; 4];
+    let rooms = |note: &Note, at: DVec2| -> Vec<Room> { note.rooms(note.size * scale).into_iter().map(|c| c.map(|p| at + DVec2::from(p))).collect() };
+    // two rooms lie clear of each other when a side of one of them parts them
+    let parted = |a: &Room, b: &Room| [(a, b), (b, a)].into_iter().any(|(a, b)| (0..4).any(|k| {
+        let (from, way) = (a[k], a[(k + 1) % 4] - a[k]);
+        b.iter().all(|p| way.perp_dot(*p - from) <= 1e-9)
+    }));
+    let still = |k: usize, note: &Note| held.get(k).copied().unwrap_or(false) || note.text.lines().count() > 1;
+    let mut taken: Vec<Room> = notes.iter().enumerate().filter(|(k, n)| still(*k, n)).flat_map(|(_, n)| rooms(n, n.at.into())).collect();
+    for (k, note) in notes.iter_mut().enumerate() {
+        if still(k, note) {
+            continue;
+        }
+        let up = DVec2::from_angle(note.angle).perp() * LINE * note.size * scale;
+        let at = DVec2::from(note.at);
+        let free = TRIES.into_iter().map(|by| at + up * by).find(|at| rooms(note, *at).iter().all(|r| taken.iter().all(|t| parted(r, t))));
+        note.at = free.unwrap_or(at).to_array();
+        taken.extend(rooms(note, note.at.into()));
+    }
+}
+
+#[cfg(test)]
+mod free_tests {
+    use super::*;
+
+    #[test]
+    fn labels_that_fall_on_one_another_stand_apart() {
+        let label = |at: [f64; 2], text: &str| Note { at, text: text.into(), size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, level: false, face: Default::default(), ty: None };
+        let made = |held: &[bool]| {
+            let mut notes = vec![label([0.0, 0.0], "200×250"), label([0.3, 0.05], "500×1030"), label([0.2, 0.0], "200×200"), label([9.0, 0.0], "200×250")];
+            stand_free(&mut notes, held, 100.0);
+            notes.iter().map(|n| [(n.at[0] * 1000.0).round() as i64, (n.at[1] * 1000.0).round() as i64]).collect::<Vec<_>>()
+        };
+        // the first stays, the second goes a line down, the third a line up, the far one stays
+        assert_eq!(made(&[]), [[0, 0], [300, -275], [200, 325], [9000, 0]]);
+        // one put there by hand stays, and the others make room for it
+        assert_eq!(made(&[false, true])[1], [300, 50]);
+    }
+}
+
+/// Which of the labels `notes` of a plan stay when what is written the same is said once to an
+/// area: of those with one text the one nearest their middle, and none of the others within its
+/// `room` (metres; a label without one always stays), then the next.
+pub(crate) fn said_once(notes: &[Note], room: &[Option<f64>]) -> Vec<bool> {
+    let mut alike: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+    for (k, note) in notes.iter().enumerate().filter(|(k, _)| room.get(*k).copied().flatten().is_some()) {
+        alike.entry(&note.text).or_default().push(k);
+    }
+    let mut stays = vec![true; notes.len()];
+    let at = |k: usize| DVec2::from(notes[k].at);
+    for mut group in alike.into_values() {
+        let middle = group.iter().map(|k| at(*k)).sum::<DVec2>() / group.len() as f64;
+        group.sort_by(|a, b| at(*a).distance(middle).total_cmp(&at(*b).distance(middle)));
+        let mut said: Vec<usize> = Vec::new();
+        for k in group {
+            stays[k] = said.iter().all(|s| at(*s).distance(at(k)) > room[k].unwrap_or(0.0));
+            if stays[k] { said.push(k); }
+        }
+    }
+    stays
 }
 
 /// Where a line through `at` along `way` leaves the ring round it, back and on (metres from `at`).
@@ -260,8 +446,9 @@ fn across(ring: &[DVec2], at: DVec2, way: DVec2) -> Option<(f64, f64)> {
 
 /// What a structural plan of `level` at 1 : `scale` shows of its floors laid of planks, field by
 /// field: its outline and its openings, an arrow the way it spans and, along that, what it is
-/// (`name` of its type). `bind` gets the place of each text with its floor.
-pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: &str, scale: f64, name: impl Fn(&str) -> String, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
+/// (`name` of its type, see [`floor_name`]). `bind` gets the place of each text with its floor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: &str, scale: f64, top_word: &str, name: impl Fn(&str) -> String, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
     // of the length across the field; on paper (metres): a barb, and the text over the arrow
     const SHARE: f64 = 0.7;
     const BARB: DVec2 = DVec2::new(0.004, 0.0015);
@@ -301,12 +488,13 @@ pub(crate) fn floor_spans(model: &Model, library: &bim_library::Library, level: 
             lines.push([end.to_array(), (end + (way * BARB.x + way.perp() * BARB.y) * scale * turn).to_array()]);
         }
         bind(notes.len(), e.id);
-        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: name(&t.id), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None, rule: None });
+        notes.push(Note { at: (middle + way.perp() * OVER * scale).to_array(), text: floor_name(e, &s, &name(&t.id), top_word), size: NOTE_HEIGHT, align: Align::Center, angle: way.y.atan2(way.x), level: false, face: crate::typeface::Face::default(), ty: None, rule: None });
     }
     (notes, lines)
 }
 
 mod legend;
+pub mod section_tags;
 pub mod tables;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
@@ -342,7 +530,7 @@ pub impl crate::app::App {
         let mut high = self.document.pile_high_water.max(highest_member);
         // Older drawings register the piles in issue order on their native legend.
         // A pile can start on its level and finish above it, outside the column heuristic.
-        for plan in self.document.plans().iter().filter(|p| legend::registered(&p.presentation)) {
+        for plan in self.document.plans().iter().filter(|p| legend::registered(&p.presentation) && p.drawing.as_deref() != Some("pile-schedule")) {
             for id in plan.presentation["legend"]["elementIds"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()) {
                 let Some(e) = model.get(ElementId(id)).filter(|e| matches!(e.shape, Shape::Linear(_))) else { continue };
                 if e.pile_number().unwrap_or(0) > 0 { continue; }
@@ -356,8 +544,9 @@ pub impl crate::app::App {
         if self.document.plans().iter().any(|p| legend::registered(&p.presentation) && p.drawing.as_deref() != Some("pile-schedule")) {
             self.document.inherit_pile_visibility();
         }
+        let ground = lowest(levels.iter().map(|(_, e)| *e));
         for (level, elevation) in levels {
-            for pile in piles(model, &level, elevation) {
+            for pile in piles(model, &level, elevation, ground) {
                 let Some(e) = model.get(pile.id) else { continue };
                 if e.pile_number().unwrap_or(0) > 0 { continue; }
                 let Some(next) = high.checked_add(1) else { continue };
@@ -373,7 +562,7 @@ pub impl crate::app::App {
     fn designate_piles(&mut self) {
         let ids = self.selected_modelled();
         let model = &mut self.modeller.model;
-        for id in ids {
+        for &id in &ids {
             if let Some(e) = model.get(id).filter(|e| e.pile_number().is_none() && e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile)) {
                 let mut e = e.clone();
                 e.kind_data.pile_mut().number = Some(0);
@@ -381,6 +570,36 @@ pub impl crate::app::App {
             }
         }
         self.show_modelled();
+        self.select_modelled_all(&ids);
+    }
+
+    /// Makes the selected piles columns again and takes them out of the pile schedule and of the
+    /// legends that list them; a pile that goes into the ground stays one ([`Self::may_release_pile`]).
+    fn release_piles(&mut self) {
+        let selected = self.selected_modelled();
+        let ids: Vec<ElementId> = selected.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(|e| self.may_release_pile(e))).collect();
+        if ids.is_empty() {
+            return;
+        }
+        for id in &ids {
+            if let Some(mut e) = self.modeller.model.get(*id).cloned() {
+                e.kind_data = Default::default();
+                self.modeller.model.insert(e);
+            }
+        }
+        self.document.leave_out_of_legends(&ids.iter().map(|id| id.0).collect::<Vec<_>>());
+        self.show_modelled();
+        self.select_modelled_all(&selected);
+    }
+
+    /// Whether `e` is a pile only because it was registered as one: standing, and not in the
+    /// ground, where a column is a pile by itself.
+    fn may_release_pile(&self, e: &bim_core::Element) -> bool {
+        let Shape::Linear(l) = &e.shape else { return false };
+        let ground = lowest(self.document.levels().iter().map(|l| l.elevation));
+        let run = l.end - l.start;
+        e.is_pile() && run.z.abs() > run.truncate().length()
+            && !self.document.levels().iter().filter(|level| e.level.as_deref().is_none_or(|own| own == &*level.path)).any(|level| stands_as_pile(l, level.elevation, ground))
     }
 
     /// The pile schedule, made again from the model: a row per pile of every level, a click on
@@ -393,8 +612,9 @@ pub impl crate::app::App {
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
         let mut listed = std::collections::HashSet::new();
+        let ground = lowest(self.document.levels().iter().map(|l| l.elevation));
         for level in self.document.levels() {
-            for pile in piles(&self.modeller.model, &level.path, level.elevation) {
+            for pile in piles(&self.modeller.model, &level.path, level.elevation, ground) {
                 if !listed.insert(pile.id) { continue; }
                 let cells = [
                     level.name.clone(),
@@ -426,7 +646,7 @@ pub impl crate::app::App {
     /// level's floors, with how many there are of it. A click on a row selects the floors they
     /// lie in. It comes with the first precast floor and stays, empty, when the last one goes.
     fn list_planks(&mut self) {
-        let words = if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words };
+        let words = self.plank_words();
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
         // (a type is numbered among all of its group: named once, not for every mark)
@@ -462,6 +682,11 @@ pub impl crate::app::App {
         }
     }
 
+    /// What the precast schedule and its columns are called.
+    fn plank_words(&self) -> [&'static str; 8] {
+        if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words }
+    }
+
     /// The bars of the whole model as a bending shop orders them: every bar as it is bent and
     /// cut (see `bim_core::reinforcement::detailing`), equal bars of all elements under one
     /// mark. Empty when nothing is reinforced.
@@ -495,6 +720,27 @@ pub impl crate::app::App {
     /// What the bar schedule and its columns are called.
     fn bar_words(&self) -> [&'static str; 22] {
         if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words }
+    }
+
+    /// The pile cap schedule, made again from the model: a row for the equal caps under their mark.
+    /// A click on a row selects them. It comes with the first cap that has its basket and stays,
+    /// empty, when the last one goes.
+    fn list_caps(&mut self) {
+        let l = crate::app::widgets::standalone_language();
+        let alone = self.models.len() <= 1;
+        let (zero, basis) = (self.document.reference_height(), self.document.level_basis());
+        let rows: Vec<_> = tables::cap_rows(&self.modeller.model, |v| bim_core::nap::level_label(v, zero, basis), l)
+            .into_iter()
+            .map(|(cells, elements)| crate::model::ScheduleRow { cells: cells.into_iter().map(Some).collect(), elements: if alone { elements } else { Vec::new() }, ..Default::default() })
+            .collect();
+        let name = l.text("Poerenstaat", "Pile cap schedule").to_string();
+        let named = std::mem::replace(&mut self.modeller.cap_schedule, name.clone());
+        let schedule = crate::model::Schedule { name: name.clone(), title: name, columns: tables::cap_columns(l).map(str::to_string).to_vec(), rows, computed: true };
+        match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {
+            Some(listed) => *listed = schedule,
+            None if !schedule.rows.is_empty() => self.schedules.push(schedule),
+            None => self.modeller.cap_schedule = named,
+        }
     }
 
     /// The bolt schedule, made again from the model: a row for the equal bolts of all its
@@ -605,17 +851,21 @@ mod tests {
 
     #[test]
     fn piles_are_the_columns_under_their_level_numbered_row_by_row() {
-        let piles = piles(&model(), "ground", 0.0);
+        let piles = piles(&model(), "ground", 0.0, 0.0);
         let found: Vec<(u64, f64, f64)> = piles.iter().map(|p| (p.number, p.at.x, p.at.y)).collect();
         assert_eq!(found, [(1, 0.0, 5.0), (2, 6.0, 5.02), (3, 0.0, 0.0), (4, 6.0, 0.0)]);
         assert_eq!((piles[0].head, piles[0].tip, piles[0].profile.as_str(), piles[0].grade.as_deref()), (-0.93, -18.93, "Ø300", Some("C35/45")));
         // of another level: none
-        assert!(super::piles(&model(), "first", 3.0).is_empty());
+        assert!(super::piles(&model(), "first", 3.0, 0.0).is_empty());
         // a short post between a floor and the beam under it is a column
         let grid = TileGrid::default();
         let mut posts = Model::new(grid);
         posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.4), end: DVec3::new(0.0, 0.0, 2.98), profile: ProfileDef::steel("HEM 180").unwrap(), roll: 0.0, role: Default::default() }))).unwrap();
-        assert!(super::piles(&posts, "first", 3.0).is_empty());
+        assert!(super::piles(&posts, "first", 3.0, 0.0).is_empty());
+        // nor is a column of a whole storey that hangs under its level and stands on the one below
+        posts.add(Element::in_project(&grid, "Column", Some("first".into()), Shape::Linear(LinearDef { start: DVec3::new(4.0, 0.0, -0.3), end: DVec3::new(4.0, 0.0, 2.7), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() }))).unwrap();
+        assert!(super::piles(&posts, "first", 3.0, -0.3).is_empty());
+        assert_eq!(super::piles(&posts, "first", 3.0, 0.0).len(), 1);
     }
 
     #[test]
@@ -628,7 +878,7 @@ mod tests {
             *e.kind_data.pile_data_mut() = bim_core::pile::PileData { kind: Some("precast-concrete".into()), ..Default::default() };
             model.add(e).unwrap();
         }
-        let found = piles(&model, "ground", 0.0);
+        let found = piles(&model, "ground", 0.0, 0.0);
         assert_eq!(found.iter().map(|p| (p.at.x, p.at.y, p.head, p.tip)).collect::<Vec<_>>(), [(0.0, 5.0, -0.93, -18.93), (6.0, 0.0, -0.5, -15.0)]);
     }
 

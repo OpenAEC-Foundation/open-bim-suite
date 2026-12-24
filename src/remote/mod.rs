@@ -677,11 +677,19 @@ pub impl App {
                         let _ = self.update(Message::SetScale(sheet_path.as_str().into(), k, scale));
                     }
                     if let Some(at) = at {
+                        // the place of a view is that of its middle before it was cropped
+                        let scale = self.document.sheet(&sheet_path).map_or(1.0, |s| s.views[k].scale);
+                        let delta = self.crop_offset(&view_path);
+                        let at = [at[0] - delta[0] / scale, at[1] - delta[1] / scale];
                         let _ = self.update(Message::MoveOnSheet(sheet_path.as_str().into(), k, at));
                     }
                 }
                 let now = self.document.sheet(&sheet_path);
-                let own = now.and_then(|s| s.views.iter().rfind(|v| v.plan == view_path)).map(|v| json!({ "at": v.at.map(|x| (x * 1000.0).round()), "scale": v.scale }));
+                let delta = self.crop_offset(&view_path);
+                let own = now.and_then(|s| s.views.iter().rfind(|v| v.plan == view_path)).map(|v| {
+                    let at = [0, 1].map(|i| ((v.at[i] + delta[i] / v.scale) * 1000.0).round());
+                    json!({ "at": at, "scale": v.scale })
+                });
                 Ok(json!({ "sheet": sheet, "placed": view, "views_on_sheet": now.map_or(0, |s| s.views.len()), "view": own }))
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2487,7 +2495,12 @@ fn downscale(rgba: &[u8], w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
 
 /// A grid line: its name and the ends of its line (world, metres).
 fn grid_json(grid: &crate::model::GridLine) -> Value {
-    json!({ "grid": grid.name, "start": jv(Vec3::from_array(grid.a)), "end": jv(Vec3::from_array(grid.b)) })
+    let mut out = json!({ "grid": grid.name, "start": jv(Vec3::from_array(grid.a)), "end": jv(Vec3::from_array(grid.b)) });
+    if let Some((centre, radius)) = grid.course().circle() {
+        out["centre"] = json!([centre.x, centre.y]);
+        out["radius"] = radius.into();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2594,6 +2607,30 @@ mod tests {
         let at = app.document.sheet(&sheet).unwrap().views[0].at;
         assert!((at[0] - 0.12).abs() < 1e-9 && (at[1] - 0.08).abs() < 1e-9, "{at:?}");
         assert!(run(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan, "at": [120] })).is_err());
+    }
+
+    #[test]
+    fn a_cropped_view_is_placed_by_the_middle_of_what_it_shows_with_its_name_under_its_dimensions() {
+        let mut app = app();
+        app.document.add_level("Ground", 0.0).unwrap();
+        let level = app.document.levels().last().unwrap().path.clone();
+        app.document.add_plan_of(&level, crate::document::PlanKind::Floor, "plan").unwrap();
+        let (plan, name) = app.document.plans().last().map(|p| (p.path.clone(), p.name.clone())).unwrap();
+        assert!(app.document.set_crop(&plan, Some(([100.0, 50.0], [104.0, 53.0]))));
+        // its line runs a centimetre on paper below the crop
+        assert!(app.document.add_dimension(&plan, [104.0, 49.0], [100.0, 49.0]));
+        let sheet = app.document.add_sheet("Plans");
+        let placed = run(&mut app, "place_view", json!({ "sheet": "Plans", "view": name, "at": [120, 80], "scale": 100 })).unwrap();
+        assert_eq!(placed["view"]["at"], json!([120.0, 80.0]));
+        let view = app.document.sheet(&sheet).unwrap().views[0].clone();
+        // the view hangs on the middle of all that is drawn in it
+        let off = app.crop_offset(&plan);
+        let middle = view.to_paper([102.0 - off[0], 51.5 - off[1]], [102.0, 51.5]);
+        assert!((middle[0] - 0.12).abs() < 1e-9 && (middle[1] - 0.08).abs() < 1e-9, "{middle:?}");
+        let dropped = view.title_offset[1];
+        assert!(dropped < -0.004, "{dropped}");
+        let _ = app.update(crate::app::Message::SetScale(sheet.as_str().into(), 0, 50.0));
+        assert!(app.document.sheet(&sheet).unwrap().views[0].title_offset[1] < -0.004);
     }
 
     #[test]
@@ -3085,7 +3122,7 @@ mod tests {
     #[test]
     fn pick_names_a_grid_line_and_selects_it() {
         let mut model = Model::new(PathBuf::from("grids.rvt"), "Revit", Vec::new());
-        model.project.grids = vec![crate::model::GridLine { name: "A".into(), a: [-5.0, 0.0, 0.0], b: [5.0, 0.0, 0.0] }];
+        model.project.grids = vec![crate::model::GridLine { name: "A".into(), a: [-5.0, 0.0, 0.0], b: [5.0, 0.0, 0.0], rise: 0.0, bare: [false; 2] }];
         let mut app = App::default();
         app.set_model(Arc::new(model));
         app.viewport_size = (800.0, 600.0);

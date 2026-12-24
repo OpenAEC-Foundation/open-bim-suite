@@ -181,7 +181,10 @@ impl Model {
         } else {
             next.add(element)?
         };
-        for &member in ids {
+        // (a strip on a support takes nothing off what it lies between: a floor with all its
+        // recesses is not made again for each of the beams under it)
+        let takes = !matches!(kind, ConnectionKind::Joint(j) if j.form == bim_library::joint::Form::Infill);
+        for &member in ids.iter().filter(|_| takes) {
             if next.evaluate(member)?.is_empty() {
                 return Err(Refusal::TooShortForFitting);
             }
@@ -244,9 +247,16 @@ impl Model {
         let mut next = self.clone();
         let mut affected = BTreeSet::new();
         let mut point_moves = BTreeMap::new();
+        // those of which only what is said of them changed: their solids need no trying
+        let mut said = BTreeSet::new();
         for element in changed {
             let id = element.id;
             let old = self.get(id).ok_or(Refusal::Missing)?;
+            if crate::delta::only_words(&element, old) {
+                said.insert(id);
+                next.insert(element);
+                continue;
+            }
             match (
                 old.shape_in_project(&self.grid),
                 element.shape_in_project(&self.grid),
@@ -487,6 +497,7 @@ impl Model {
             }
         }
         *self = next;
+        affected.append(&mut said);
         Ok(affected.into_iter().collect())
     }
 }

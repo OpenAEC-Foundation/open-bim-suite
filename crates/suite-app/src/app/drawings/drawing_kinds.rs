@@ -20,6 +20,11 @@ use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;
 use bim_library::drawing::{DrawingKind, View};
 
+/// How far a section made a structural one looks (metres).
+const FRAME: f64 = 1.5;
+/// How far a structural detail looks (metres): what is cut, and the bars and edges just behind.
+const NEAR: f64 = 0.25;
+
 impl App {
     /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
     /// usual for it; `None` for a 3D view, a sheet or no view.
@@ -127,16 +132,36 @@ impl App {
         }
         self.document.set_view_drawing(&path, Some(key.to_string()));
         self.usual_scale(&path);
+        // a structural section shows the frame it runs through, not the whole building behind it
+        let depth = match key { "structural-section" => FRAME, "structural-detail" => NEAR, _ => f64::INFINITY };
+        if self.document.section(&path).is_some_and(|s| s.depth > depth) && self.document.set_view_depth(&path, depth) {
+            self.view_changed(&path);
+        }
+        self.tag_plans();
         // the kind's own fields, when they stand open under the view's, are those of this kind
         if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
             self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };
         }
     }
 
+    /// A detail was made out of view `of`: out of a structural section it is a structural detail,
+    /// at the scale those have and looking no further than they do.
+    pub(crate) fn detail_made(&mut self, of: &str, path: &str) {
+        if self.document.view_drawing(of) != Some("structural-section") || !self.view_kinds(path).iter().any(|kind| kind.key == "structural-detail") {
+            return;
+        }
+        self.document.set_view_drawing(path, Some("structural-detail".into()));
+        self.view_made(path);
+        self.document.set_view_depth(path, NEAR);
+    }
+
     /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).
     pub fn set_view_scale(&mut self, scale: u32) {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
+            self.tag_plans();
+            // (what a view shows of its own accord may depend on its scale)
+            self.refresh_discipline(&path);
         }
     }
 

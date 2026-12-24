@@ -73,6 +73,22 @@ impl Member {
     }
 }
 
+/// How far along a member with `axes` a plane crosses its axis; none for one along it.
+pub(crate) fn along(axes: &Axes, plane: &Plane) -> Option<f64> {
+    let across = plane.normal.dot(axes.z);
+    (across.abs() > 1e-9).then(|| (plane.point - axes.origin).dot(plane.normal) / across)
+}
+
+/// Whether cutting end `which` at `now` rather than at `before` (see [`along`]) leaves the member
+/// shorter. As long, the later one cuts.
+pub(crate) fn shorter(which: MemberEnd, before: Option<f64>, now: Option<f64>) -> bool {
+    match (before, now, which) {
+        (Some(before), Some(now), MemberEnd::Start) => now > before - 1e-9,
+        (Some(before), Some(now), MemberEnd::End) => now < before + 1e-9,
+        (before, now, _) => now.is_some() || before.is_none(),
+    }
+}
+
 /// The kinds of join.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

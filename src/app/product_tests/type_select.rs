@@ -1435,7 +1435,7 @@ fn three_d_grid_labels_can_be_hidden_without_losing_the_grid_or_levels() {
     let mut file = typed_file();
     file.project.levels.push(("Ground".into(),0.));
     for x in [0.,3.,6.] {
-        file.project.grids.push(crate::model::GridLine { name:format!("{x}"),a:[x,0.,0.],b:[x,8.,0.] });
+        file.project.grids.push(crate::model::GridLine { name:format!("{x}"),a:[x,0.,0.],b:[x,8.,0.], rise: 0.0, bare: [false; 2] });
     }
     let mut app = open_typed(file);
     assert!(app.grid_dims);

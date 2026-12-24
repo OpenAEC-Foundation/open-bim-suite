@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     fn grid(name: &str, a: [f32; 2], b: [f32; 2]) -> GridLine {
-        GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] }
+        GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] }
     }
 
     #[test]

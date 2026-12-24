@@ -620,7 +620,7 @@ fn an_added_model_is_laid_on_the_first_by_the_grids_they_share() {
     use crate::model::GridLine;
     let with_grids = |name: &str, id: u64, x: f32, off: [f32; 2]| {
         let mut model = (*named_square(name, id, x)).clone();
-        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0] };
+        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0], rise: 0.0, bare: [false; 2] };
         model.project.grids = vec![g("1", [0.0, -5.0], [0.0, 5.0]), g("A", [-5.0, 0.0], [5.0, 0.0]), g("2", [6.0, -5.0], [6.0, 5.0])];
         Arc::new(model)
     };

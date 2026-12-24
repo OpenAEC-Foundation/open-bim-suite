@@ -452,7 +452,15 @@ pub enum Message {
     /// Delete was pressed (not in a text field): remove what is picked, on a sheet or a view.
     DeletePicked,
     DesignatePiles,
+    /// The selected piles are columns again.
+    ReleasePiles,
     PlacePileLegend(Arc<str>, &'static str),
+    /// Place the general notes (named so) on this sheet: what the model is made of, and own lines.
+    PlaceGeneralNotes(Arc<str>, &'static str),
+    /// Place the schedule of this name on this sheet, as a table that follows it.
+    PlaceSchedule(Arc<str>, String),
+    /// Line k of the own lines of the general notes (their view) is typed; an empty one goes.
+    GeneralNote(Arc<str>, usize, String),
     NewPileSchedule(Arc<str>, &'static str),
     /// Remove what is picked on the sheet shown.
     RemovePicked,
@@ -648,6 +656,8 @@ pub enum Message {
     LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
+    /// Joins the selected members with what they meet, as when they are drawn now.
+    JoinAgain,
     /// Join the whole steel frame: the connection that fits wherever its steel members meet and
     /// none joins them yet (see `bim_core::frame_joints`).
     ConnectFrame,
@@ -719,6 +729,13 @@ pub enum Message {
     GridNameApply,
     GridLength(String),
     GridLengthDone,
+    /// How far the picked grid lines bow out (millimetres, 0: straight); Enter sets it.
+    GridRise(String),
+    GridRiseDone,
+    /// The ends (start, end) of the picked grid lines that show no bubble.
+    GridBubbles([bool; 2]),
+    /// The Grid tool draws curved lines, through a third point, or straight ones.
+    GridCurved(bool),
     /// The name typed for the picked grid line; Enter sets it.
     GridName(String),
     GridNameDone,
@@ -804,6 +821,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Make the laying plan of the level of the floor selected, on a sheet of its own, and show it.
+    LayingSheet(Language),
     /// Makes the element's drawing on this sheet again from the model.
     RemakeDrawing(Arc<str>, Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
