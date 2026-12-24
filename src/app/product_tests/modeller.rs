@@ -9278,7 +9278,7 @@ pub mod modeller_lib {
         let fittings: Vec<_> = app.modeller.model.iter().filter(|e| e.class() == "IfcDuctFitting").map(|e| e.id).collect();
         assert_eq!(fittings.len(), 2);
         for id in fittings {
-            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 6);
+            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 1, "a bend is one body");
         }
         // and on, at the same height but smaller: a transition
         app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));

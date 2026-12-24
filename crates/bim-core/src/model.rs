@@ -2336,19 +2336,28 @@ mod tests {
         let bend = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Bend(_))).expect("a bend")];
         let tee = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Tee(_))).expect("a tee")];
         assert_eq!(m.get(bend).unwrap().class(), "IfcDuctFitting");
-        // a quarter turn in pieces of 15°, each a closed hollow solid of the fitting's class
+        // a quarter turn is one closed hollow solid of the fitting's class
         let parts = m.evaluate(bend).unwrap();
-        assert_eq!(parts.len(), 6);
-        assert!(parts.iter().all(|p| p.class == "IfcDuctFitting" && p.solid.volume() > 0.0));
+        assert_eq!(parts.len(), 1);
+        assert_eq!((parts[0].class, parts[0].solid.check()), ("IfcDuctFitting", Ok(())));
+        assert!(parts[0].solid.volume() > 0.0 && parts[0].solid.volume() < 0.1 * 0.4 * 0.2 * 0.4 * std::f64::consts::FRAC_PI_2, "hollow: {}", parts[0].solid.volume());
         // the radius is once the width (0.4): both ducts stop 0.4 from the corner
         let (lo, hi) = m.evaluate(a).unwrap()[0].solid.bounds();
         assert!((hi.x - 3.6).abs() < 1e-9 && lo.x.abs() < 1e-9, "{lo} {hi}");
         let (lo, _) = m.evaluate(b).unwrap()[0].solid.bounds();
         assert!((lo.y - 0.4).abs() < 1e-9, "{lo}");
-        // the bend stays within the corner's square (its straight pieces reach 2 mm past the
-        // true arc at their joints), and reaches both ducts
+        // the bend stays within the corner's square, and reaches both ducts
         let (lo, hi) = parts.iter().map(|p| p.solid.bounds()).reduce(|(a, b), (c, d)| (a.min(c), b.max(d))).unwrap();
         assert!((lo.x - 3.6).abs() < 1e-9 && (hi.y - 0.4).abs() < 1e-9 && hi.x <= 4.2 + 0.003 && lo.y >= -0.2 - 0.003, "{lo} {hi}");
+        // the main has a hole where the branch leaves it: it is the wall of one side there, as wide
+        // and as high as the branch is inside
+        let Shape::Linear(LinearDef { profile, .. }) = &m.get(a).unwrap().shape else { panic!("a duct") };
+        let section = profile.profile().unwrap();
+        let (lo, hi) = section.holes()[0].iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (inside, wall) = (hi - lo, 0.2 - hi.x);
+        let whole = section.area() * 3.6;
+        let cut = whole - m.evaluate(a).unwrap()[0].solid.volume();
+        assert!((cut - inside.x * inside.y * wall).abs() < 1e-7, "{cut} {inside} {wall}");
         // the branch stops 0.1 short of the main's side (at y = −0.2), and the tee's branch fills that
         let (_, hi) = m.evaluate(branch).unwrap()[0].solid.bounds();
         assert!((hi.y + 0.3).abs() < 1e-9, "{hi}");
