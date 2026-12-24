@@ -6,7 +6,8 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
 
 - **Building**: spiral stairs and winders, shafts through all floors on their way, walls that stand
   on a sloped floor or roof, slabs that fall to drains, dormers on a sloping roof, and a mass study:
-  one free body becomes floors, outer walls and roofs on the levels of the project.
+  one free body becomes floors, outer walls and roofs on the levels of the project. A floor below
+  the ground says how much has to be dug out for it.
 - **Changing**: match type (MA), search by number or GlobalId, a door or window to another wall, two
   elements kept flush, dimensions that divide equally or are locked and move what they hold on to,
   and a finish (paint, tiles) for each side of a wall or a slab.

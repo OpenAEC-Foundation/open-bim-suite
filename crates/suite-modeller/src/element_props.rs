@@ -1987,6 +1987,9 @@ pub impl App {
         if let Some(falls) = crate::falls::FallsExt::fall_rows(self, e, p, l) {
             rows = rows.push(falls);
         }
+        if let Some(pit) = crate::excavation::ExcavationExt::dig_rows(self, e, p, l) {
+            rows = rows.push(pit);
+        }
         if let Some(dormers) = crate::dormers::DormersExt::dormer_rows(self, e, p, l) {
             rows = rows.push(dormers);
         }

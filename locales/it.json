@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Altezza del fronte (m)",
     "Dormer front": "Fronte abbaino",
     "Dormer side": "Fianco abbaino",
-    "Dormer roof": "Tetto abbaino"
+    "Dormer roof": "Tetto abbaino",
+    "Excavation": "Scavo",
+    "Ground level (m)": "Quota del terreno (m)",
+    "Room to work (m)": "Spazio di lavoro (m)",
+    "Batter (m per m of height)": "Scarpata (m per m di altezza)",
+    "Area at ground level": "Superficie a quota terreno",
+    "Ground dug out": "Terra scavata",
+    "Backfill": "Reinterro"
   }
 }

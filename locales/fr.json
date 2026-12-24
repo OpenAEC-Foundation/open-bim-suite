@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Hauteur de l'avant (m)",
     "Dormer front": "Avant de lucarne",
     "Dormer side": "Jouée de lucarne",
-    "Dormer roof": "Toit de lucarne"
+    "Dormer roof": "Toit de lucarne",
+    "Excavation": "Terrassement",
+    "Ground level (m)": "Niveau du sol (m)",
+    "Room to work (m)": "Espace de travail (m)",
+    "Batter (m per m of height)": "Talus (m par m de hauteur)",
+    "Area at ground level": "Surface au niveau du sol",
+    "Ground dug out": "Terre excavée",
+    "Backfill": "Remblai"
   }
 }

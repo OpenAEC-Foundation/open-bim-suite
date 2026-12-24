@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Framsidans höjd (m)",
     "Dormer front": "Takkupans framsida",
     "Dormer side": "Takkupans sida",
-    "Dormer roof": "Takkupans tak"
+    "Dormer roof": "Takkupans tak",
+    "Excavation": "Schakt",
+    "Ground level (m)": "Marknivå (m)",
+    "Room to work (m)": "Arbetsutrymme (m)",
+    "Batter (m per m of height)": "Slänt (m per m höjd)",
+    "Area at ground level": "Yta i marknivå",
+    "Ground dug out": "Uppgrävd jord",
+    "Backfill": "Återfyllning"
   }
 }

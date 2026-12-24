@@ -511,6 +511,8 @@ pub enum Message {
     Untie(bim_core::ElementId),
     /// A side of the walls or slabs selected finished in a material, or left bare.
     PaintSide(bim_core::paint::Side, Option<String>),
+    /// The pit of the floor selected.
+    Dig(crate::app::kinds::modeller::excavation::DigMessage),
     /// The dormers on the sloping roof selected.
     Dormer(crate::app::kinds::modeller::dormers::DormerMessage),
     /// The building made of the free body selected.

@@ -115,6 +115,10 @@ pub struct Modeller {
     pub dormer_on: Option<bim_core::ElementId>,
     pub dormer_size: crate::app::kinds::modeller::dormers::DormerSize,
     pub dormer_typed: Option<(crate::app::kinds::modeller::dormers::DormerField, String)>,
+    /// How a pit is dug (the height of the ground, the room to work, how far a side goes out per
+    /// metre up), and the one of them being typed.
+    pub dig: crate::app::kinds::modeller::excavation::DigSizes,
+    pub dig_typed: Option<(crate::app::kinds::modeller::excavation::DigField, String)>,
     /// What a mass is made into.
     pub massing: crate::app::kinds::modeller::massing::MassOptions,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
@@ -3011,6 +3015,32 @@ pub enum DormerMessage {
     /// The clicks that follow place dormers, or do so no more.
     Place,
     Typed(DormerField, String),
+    Apply,
+}
+}
+
+pub mod excavation {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigField {
+    Ground,
+    Room,
+    Batter,
+}
+
+/// The height of the ground, the room to work and the batter (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DigSizes(pub f64, pub f64, pub f64);
+
+impl Default for DigSizes {
+    fn default() -> Self {
+        Self(0.0, 0.5, 1.0)
+    }
+}
+
+/// How the pit of a floor below the ground is dug.
+#[derive(Debug, Clone)]
+pub enum DigMessage {
+    Typed(DigField, String),
     Apply,
 }
 }

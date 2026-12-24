@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Höhe der Vorderseite (m)",
     "Dormer front": "Gaubenfront",
     "Dormer side": "Gaubenwange",
-    "Dormer roof": "Gaubendach"
+    "Dormer roof": "Gaubendach",
+    "Excavation": "Aushub",
+    "Ground level (m)": "Geländehöhe (m)",
+    "Room to work (m)": "Arbeitsraum (m)",
+    "Batter (m per m of height)": "Böschung (m je m Höhe)",
+    "Area at ground level": "Fläche auf Geländehöhe",
+    "Ground dug out": "Ausgehobener Boden",
+    "Backfill": "Verfüllung"
   }
 }

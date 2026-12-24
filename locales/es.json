@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Altura del frente (m)",
     "Dormer front": "Frente de buhardilla",
     "Dormer side": "Lateral de buhardilla",
-    "Dormer roof": "Cubierta de buhardilla"
+    "Dormer roof": "Cubierta de buhardilla",
+    "Excavation": "Excavación",
+    "Ground level (m)": "Nivel del terreno (m)",
+    "Room to work (m)": "Espacio de trabajo (m)",
+    "Batter (m per m of height)": "Talud (m por m de altura)",
+    "Area at ground level": "Superficie a nivel del terreno",
+    "Ground dug out": "Tierra excavada",
+    "Backfill": "Relleno"
   }
 }

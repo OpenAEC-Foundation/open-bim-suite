@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Altura da frente (m)",
     "Dormer front": "Frente da mansarda",
     "Dormer side": "Lateral da mansarda",
-    "Dormer roof": "Cobertura da mansarda"
+    "Dormer roof": "Cobertura da mansarda",
+    "Excavation": "Escavação",
+    "Ground level (m)": "Nível do terreno (m)",
+    "Room to work (m)": "Espaço de trabalho (m)",
+    "Batter (m per m of height)": "Talude (m por m de altura)",
+    "Area at ground level": "Área ao nível do terreno",
+    "Ground dug out": "Terra escavada",
+    "Backfill": "Aterro"
   }
 }

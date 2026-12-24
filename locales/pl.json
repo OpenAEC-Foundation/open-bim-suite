@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Wysokość przodu (m)",
     "Dormer front": "Przód lukarny",
     "Dormer side": "Bok lukarny",
-    "Dormer roof": "Dach lukarny"
+    "Dormer roof": "Dach lukarny",
+    "Excavation": "Wykop",
+    "Ground level (m)": "Poziom terenu (m)",
+    "Room to work (m)": "Przestrzeń robocza (m)",
+    "Batter (m per m of height)": "Skarpa (m na m wysokości)",
+    "Area at ground level": "Powierzchnia na poziomie terenu",
+    "Ground dug out": "Wydobyty grunt",
+    "Backfill": "Zasypka"
   }
 }

@@ -3809,6 +3809,13 @@
     "Height of the front (m)": "Ön yüz yüksekliği (m)",
     "Dormer front": "Çatı penceresi önü",
     "Dormer side": "Çatı penceresi yanı",
-    "Dormer roof": "Çatı penceresi çatısı"
+    "Dormer roof": "Çatı penceresi çatısı",
+    "Excavation": "Kazı",
+    "Ground level (m)": "Zemin kotu (m)",
+    "Room to work (m)": "Çalışma payı (m)",
+    "Batter (m per m of height)": "Şev (m yükseklik başına m)",
+    "Area at ground level": "Zemin kotunda alan",
+    "Ground dug out": "Kazılan toprak",
+    "Backfill": "Geri dolgu"
   }
 }
