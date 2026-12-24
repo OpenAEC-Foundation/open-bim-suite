@@ -1101,7 +1101,7 @@ impl ScenePipeline {
 
     /// The patterns of the materials, built again when they change.
     fn upload_patterns(&mut self, device: &wgpu::Device, primitive: &ScenePrimitive) {
-        if Arc::ptr_eq(&primitive.patterns, &self.patterns_source) {
+        if Arc::ptr_eq(&primitive.patterns, &self.patterns_source) || (primitive.patterns.lines.is_empty() && self.patterns_source.lines.is_empty()) {
             return;
         }
         // by where they lie, as the chunks of the model
