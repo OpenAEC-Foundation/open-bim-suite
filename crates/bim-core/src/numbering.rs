@@ -340,14 +340,22 @@ impl Piece {
     }
 }
 
+/// What of an element has to be the same for it to be the same piece, that is known before its
+/// solids are made.
+fn kind(e: &crate::Element) -> String {
+    format!("{} {} {:?} {:?} {}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets, e.extras.len())
+}
+
 impl crate::Model {
     /// Which of the elements `ids` are the same piece: elements with the same word are, wherever
-    /// and whichever way round they stand (see [`Piece`]). One without solids is left out.
-    pub fn alike(&self, ids: impl IntoIterator<Item = crate::ElementId>) -> std::collections::HashMap<crate::ElementId, String> {
+    /// and whichever way round they stand (see [`Piece`]). Left out are one without solids and one
+    /// that is of no kind any of `of` is of: none of those can be equal to it.
+    pub fn alike(&self, of: impl IntoIterator<Item = crate::ElementId>, ids: impl IntoIterator<Item = crate::ElementId>) -> std::collections::HashMap<crate::ElementId, String> {
+        let kinds: HashSet<String> = of.into_iter().filter_map(|id| self.get(id)).map(kind).collect();
+        let ids: Vec<crate::ElementId> = ids.into_iter().filter(|id| self.get(*id).is_some_and(|e| kinds.contains(&kind(e)))).collect();
         let mut found: Vec<(crate::ElementId, Piece)> = Vec::new();
         let mut said = std::collections::HashMap::new();
-        for id in ids {
-            let Some(piece) = self.piece(id) else { continue };
+        for (id, piece) in self.pieces(&ids) {
             let same = found.iter().find(|(_, other)| other.is(&piece)).map(|(first, _)| *first);
             let first = match same {
                 Some(first) => first,
@@ -359,6 +367,31 @@ impl crate::Model {
             said.insert(id, format!("as {}", first.0));
         }
         said
+    }
+
+    /// The pieces of `ids`, in their order; made on several threads where there are many (the
+    /// browser has one).
+    fn pieces(&self, ids: &[crate::ElementId]) -> Vec<(crate::ElementId, Piece)> {
+        // (a core is left for the window and one for the rest of the computer)
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 16);
+        if cfg!(target_arch = "wasm32") || ids.len() < 32 || threads < 2 {
+            return ids.iter().filter_map(|id| Some((*id, self.piece(*id)?))).collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut made: Vec<(usize, Piece)> = std::thread::scope(|scope| {
+            let work = || {
+                let mut made = Vec::new();
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(id) = ids.get(k) else { return made };
+                    made.extend(self.piece(*id).map(|piece| (k, piece)));
+                }
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        });
+        made.sort_by_key(|(k, _)| *k);
+        made.into_iter().map(|(k, piece)| (ids[k], piece)).collect()
     }
 
     fn piece(&self, id: crate::ElementId) -> Option<Piece> {
@@ -413,7 +446,7 @@ impl crate::Model {
         };
         let round = e.extras.iter().map(|x| x.turned_end_for_end(long)).collect();
         Some(Piece {
-            key: format!("{} {} {:?} {:?}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets),
+            key: kind(e),
             extras: [said(e.extras.clone()), said(round)],
             half: (high - low) / 2.0,
             points,
@@ -656,8 +689,14 @@ mod tests {
         }
         let (near, far, middle) = (near.0, far.0, middle.0);
         let all = [one, turned, back, longer, weaker, about, near, far, middle];
-        let words = model.alike(all);
+        let words = model.alike(all, all);
         let like = |id| words[&id].as_str();
+        let of_one = model.alike([one], all);
+        assert_eq!(of_one.len(), 5, "what is of another grade or has other bars is not looked at: {of_one:?}");
+        assert!(of_one.iter().all(|(id, word)| words[id] == *word), "and the words are the same");
+        // many are made side by side: in the same order, so with the same words
+        let many: Vec<_> = all.iter().copied().cycle().take(90).collect();
+        assert_eq!(model.alike(all, many), words);
         assert!([turned, back, about].iter().all(|id| like(*id) == like(one)), "{words:?}");
         assert!([longer, weaker, near, middle].iter().all(|id| like(*id) != like(one)), "{words:?}");
         assert!(like(near) == like(far) && like(near) != like(middle), "{words:?}");

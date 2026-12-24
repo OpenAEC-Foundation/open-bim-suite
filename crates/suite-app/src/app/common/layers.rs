@@ -52,6 +52,9 @@ pub fn layer_label(name: &str, l: Language) -> String {
     format!("{word} ({own})")
 }
 
+/// The smallest scale (1 : this) at which a section shows the bars in the concrete it cuts.
+const BARS_TO: f64 = 50.0;
+
 impl App {
     /// Whose layers the Layers tab shows: the viewport's, or on a sheet of the document the placed
     /// view picked; none on such a sheet without one, on a schedule or on a sheet of the model.
@@ -75,6 +78,9 @@ impl App {
         if let Some(on) = self.template_shows(path, name) {
             return on;
         }
+        if name.ends_with(bim_core::reinforcement::BAR_CLASS) && self.bars_run_together(path) {
+            return false;
+        }
         use bim_library::drawing::Discipline;
         let discipline = self.document.view_discipline(path)
             .or_else(|| self.view_kind(path).map(|k| k.discipline))
@@ -87,6 +93,13 @@ impl App {
             Discipline::Structure => !service && !["I-", "A-GLAZ-", "A-DOOR-", "A-CLNG-"].iter().any(|p| name.starts_with(*p)),
             Discipline::Services | Discipline::General => true,
         }
+    }
+
+    /// Whether `path` is a section through a building drawn so small that the bars in its concrete
+    /// would run into one black (smaller than [`BARS_TO`]): it shows none, unless their layer is
+    /// switched on in it.
+    fn bars_run_together(&self, path: &str) -> bool {
+        self.document.section(path).is_some_and(|s| !s.is_isometric() && s.scale > BARS_TO) && self.document.view_presentation(path)["bars"] != true
     }
 
     pub fn refresh_discipline(&mut self, path: &str) {

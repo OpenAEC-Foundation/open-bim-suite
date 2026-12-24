@@ -1917,7 +1917,14 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     // of a linear type an element shows its code alone (its profile is the element's own): while
     // one is typed at, only the members whose code it changes are made again
     let recoded = kept.library.as_ref().filter(|_| !same && kept.levels == levels).and_then(|before| recoded_members(model, before, library));
-    let touched = kept.model.as_ref().filter(|_| same || recoded.is_some()).and_then(|before| model.touched_since(before));
+    let (touched, mut said) = kept.model.as_ref().filter(|_| same || recoded.is_some()).and_then(|before| model.touched_and_said_since(before)).map_or((None, Default::default()), |(touched, said)| (Some(touched), said));
+    // the prefab units of a framed system carry its name: that is made again
+    let units = |id: &ElementId| kept.shown.get(id).and_then(|s| s.as_ref()).is_none_or(|pieces| pieces.iter().any(|p| !p.assemblies.is_empty()));
+    let touched = touched.map(|mut touched| {
+        touched.extend(said.iter().filter(|id| units(id)));
+        touched
+    });
+    said.retain(|id| !units(id));
     match &touched {
         Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
         None => kept.shown.clear(),
@@ -1932,6 +1939,14 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     let gone: Vec<ElementId> = kept.model.as_ref().map(|before| before.iter().filter(|e| e.is_zone() && model.get(e.id).is_none()).map(|e| e.id).collect()).unwrap_or_default();
     let redo: Vec<ElementId> = zones.iter().chain(&gone).filter(|z| gone.contains(z) || touched.as_ref().is_some_and(|t| t.contains(z))).flat_map(|z| model.piles_of_zone(*z)).map(|(pile, _)| pile).collect();
     kept.shown.retain(|id, _| !redo.contains(id));
+    // of what only something else is said, the solids stay as they are
+    let Kept { shown, said: words, .. } = &mut *kept;
+    words.retain(|id, _| shown.contains_key(id));
+    for id in said {
+        let (Some(e), Some(first)) = (model.get(id), shown.get(&id).and_then(|s| s.as_ref()?.first())) else { continue };
+        let now = said_anew(model, e, words.get(&id).unwrap_or(&first.props));
+        words.insert(id, now);
+    }
     if !same {
         kept.levels = levels.to_vec();
         kept.library = Some(library.clone());
@@ -1972,7 +1987,7 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
             };
             on.push((element.id, pieces.clone(), i));
             if !piece.props.is_empty() {
-                props.insert(element.id.0, piece.props.clone());
+                props.insert(element.id.0, kept.said.get(&element.id).unwrap_or(&piece.props).clone());
             }
         }
     }
@@ -2244,6 +2259,26 @@ fn nlsfb_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim
     }
 }
 
+/// What an IFCX file keeps of element `e` and gives back: its definition, and those of the
+/// connections it is the primary member of (a connection has no body, so no node of its own).
+fn definitions(model: &bim_core::Model, e: &Element) -> String {
+    let joints = model.connections_of(e.id).filter(|c| matches!(&c.shape, Shape::Connection(j) if j.primary == e.id));
+    let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
+    serde_json::to_string(&definitions).unwrap_or_default()
+}
+
+/// The properties `was` of element `e` with its name, its mark and its definition as they are now.
+fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> String {
+    let mut props: serde_json::Map<String, serde_json::Value> = serde_json::from_str(was).unwrap_or_default();
+    props.insert("Name".into(), e.name.clone().into());
+    props.insert(crate::export::ifcx::DEFINITION.into(), definitions(model, e).into());
+    match &e.mark {
+        Some(mark) => { props.insert("Mark".into(), mark.clone().into()); }
+        None => { props.remove("Mark"); }
+    }
+    serde_json::Value::Object(props).to_string()
+}
+
 /// An element's properties as a flat JSON object.
 fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
@@ -2279,11 +2314,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         put("Service", service.name().into());
         put("System type", service.ifc_system().into());
     }
-    // the definitions an IFCX file keeps and gives back: the element's, and those of the
-    // connections it is the primary member of (a connection has no body, so no node of its own)
-    let joints = model.connections_of(e.id).filter(|c| matches!(&c.shape, Shape::Connection(j) if j.primary == e.id));
-    let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
-    put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
+    put(crate::export::ifcx::DEFINITION, definitions(model, e));
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
     if !bolts.is_empty() {

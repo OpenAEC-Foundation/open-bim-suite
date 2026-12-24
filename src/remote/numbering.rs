@@ -58,7 +58,9 @@ pub fn numbering(app: &mut App, a: &Value) -> Answer {
             let mut all = app.numbering_items(None, in_sight);
             if rule.equal {
                 let own: HashMap<u64, bim_core::ElementId> = app.modeller.model.iter().filter_map(|e| Some((app.shown_id(e.id)?, e.id))).collect();
-                let alike = app.modeller.model.alike(all.iter().filter(|i| rule.takes(i)).filter_map(|i| own.get(&i.id).copied()));
+                let taken = || all.iter().filter(|i| rule.takes(i)).map(|i| i.id);
+                let asked = taken().filter(|id| ids.as_ref().is_none_or(|ids| ids.contains(id)));
+                let alike = app.modeller.model.alike(asked.filter_map(|id| own.get(&id).copied()), taken().filter_map(|id| own.get(&id).copied()));
                 for item in all.iter_mut() {
                     item.likeness = own.get(&item.id).and_then(|id| alike.get(id)).cloned().unwrap_or_default();
                 }

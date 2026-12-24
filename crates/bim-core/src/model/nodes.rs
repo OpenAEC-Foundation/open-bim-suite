@@ -246,9 +246,16 @@ impl Model {
         let mut next = self.clone();
         let mut affected = BTreeSet::new();
         let mut point_moves = BTreeMap::new();
+        // those of which only what is said of them changed: their solids need no trying
+        let mut said = BTreeSet::new();
         for element in changed {
             let id = element.id;
             let old = self.get(id).ok_or(Refusal::Missing)?;
+            if crate::delta::only_words(&element, old) {
+                said.insert(id);
+                next.insert(element);
+                continue;
+            }
             match (
                 old.shape_in_project(&self.grid),
                 element.shape_in_project(&self.grid),
@@ -489,6 +496,7 @@ impl Model {
             }
         }
         *self = next;
+        affected.append(&mut said);
         Ok(affected.into_iter().collect())
     }
 }

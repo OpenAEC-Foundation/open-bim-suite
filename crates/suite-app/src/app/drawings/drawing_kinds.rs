@@ -117,6 +117,8 @@ impl App {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
             self.tag_plans();
+            // (what a view shows of its own accord may depend on its scale)
+            self.refresh_discipline(&path);
         }
     }
 

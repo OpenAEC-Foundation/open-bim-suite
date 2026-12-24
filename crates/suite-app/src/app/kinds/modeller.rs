@@ -547,6 +547,9 @@ pub struct Kept {
     pub library: Option<bim_library::Library>,
     /// What each element shows, a piece per layer it is drawn on (the first has its properties).
     pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
+    /// The properties of those of which something was said anew since they were made (a mark, a
+    /// load), in the place of the ones they were made with.
+    pub said: std::collections::HashMap<ElementId, String>,
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,

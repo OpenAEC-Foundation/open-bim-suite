@@ -4206,6 +4206,17 @@ pub mod rebar {
         app.cut_view(&path);
         let cut = app.cuts.get(&path).expect("cut").clone();
         assert!(cut.rounds.len() >= bars);
+        // drawn so small that they would run together it has none, on a sheet of that scale too;
+        // unless they are switched on in it
+        let sheet = app.document.add_sheet("Section");
+        app.document.place_plan(&sheet, &path).unwrap();
+        for (scale, shown) in [(100.0, false), (50.0, true), (100.0, false)] {
+            app.scale_placed_view(&sheet, 0, scale);
+            assert_eq!(app.document.view_scale(&path), Some(scale));
+            app.cut_view(&path);
+            assert_eq!(!app.cuts[&path].rounds.is_empty(), shown, "1 : {scale}");
+        }
+        app.scale_placed_view(&sheet, 0, 50.0);
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // of no material told, with bars in it: it is cut as concrete

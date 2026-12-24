@@ -287,6 +287,25 @@ impl App {
         if self.document.set_scale(sheet, index, scale) {
             let factor = 1.0 / old - 1.0 / scale;
             self.document.put_placed(sheet, index, [at[0] + delta[0] * factor, at[1] + delta[1] * factor]);
+            self.follow_sheet_scale(sheet);
+        }
+    }
+
+    /// The views that stand on sheet `path` and on no other take the scale they have there: their
+    /// texts and dimensions are sized for the paper they are printed on.
+    fn follow_sheet_scale(&mut self, path: &str) {
+        let Some(sheet) = self.document.sheet(path) else { return };
+        let placed = |plan: &str| self.document.sheets().iter().flat_map(|s| &s.views).filter(|v| v.plan == plan).count();
+        let follow: Vec<(String, f64)> = sheet.views.iter().filter(|v| placed(&v.plan) == 1 && self.document.view_scale(&v.plan).is_some_and(|s| s != v.scale)).map(|v| (v.plan.clone(), v.scale)).collect();
+        if follow.is_empty() {
+            return;
+        }
+        for (view, scale) in &follow {
+            self.document.set_view_scale(view, *scale);
+        }
+        self.tag_plans();
+        for (view, _) in &follow {
+            self.refresh_discipline(view);
         }
     }
 
@@ -525,6 +544,7 @@ impl App {
             self.document.set_scale(path, i, scale);
             self.document.put_placed(path, i, at);
         }
+        self.follow_sheet_scale(path);
     }
 
     /// The views on no sheet yet: the floor plans from the lowest level up, then the sections

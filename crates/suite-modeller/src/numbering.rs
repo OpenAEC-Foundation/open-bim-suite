@@ -161,9 +161,10 @@ pub impl App {
     }
 
     /// Says of the items the numbering in the pane takes which are equal, where it asks that.
-    fn liken(&self, all: &mut [Item]) {
+    fn liken(&self, all: &mut [Item], scope: &HashSet<u64>) {
         let Some(rule) = self.modeller.numbering.as_ref().map(|ui| &ui.rule).filter(|r| r.equal) else { return };
-        let alike = self.modeller.model.alike(all.iter().filter(|i| rule.takes(i)).map(|i| ElementId(i.id)));
+        let taken = || all.iter().filter(|i| rule.takes(i)).map(|i| i.id);
+        let alike = self.modeller.model.alike(taken().filter(|id| scope.contains(id)).map(ElementId), taken().map(ElementId));
         for item in all.iter_mut() {
             item.likeness = alike.get(&ElementId(item.id)).cloned().unwrap_or_default();
         }
@@ -179,7 +180,7 @@ pub impl App {
         }
         let (all, scope) = self.modelled_items();
         let mut all = all;
-        self.liken(&mut all);
+        self.liken(&mut all, &scope);
         let items: Vec<Item> = all.iter().filter(|i| scope.contains(&i.id)).cloned().collect();
         let mut classes: Vec<String> = items.iter().map(|i| i.class.clone()).collect();
         classes.sort();
@@ -221,7 +222,7 @@ pub impl App {
             NumberingMessage::Apply => {
                 let Some(rule) = self.modeller.numbering.as_ref().map(|ui| ui.rule.clone()) else { return };
                 let (mut all, scope) = self.modelled_items();
-                self.liken(&mut all);
+                self.liken(&mut all, &scope);
                 let items: Vec<Item> = all.into_iter().filter(|i| scope.contains(&i.id)).collect();
                 let _ = self.apply_numbering(&rule, &items);
                 if let Some(ui) = &mut self.modeller.numbering {

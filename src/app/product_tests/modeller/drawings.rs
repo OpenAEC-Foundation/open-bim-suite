@@ -151,7 +151,7 @@ fn a_hollow_core_floor_gets_its_laying_plan_and_its_table_on_a_sheet() {
     app.modeller.in_modeller = true;
     let level = app.work_plane().2;
     let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
-    let floor = |x: f64, wide: f64, long: f64| SystemDef { grid: None, start: DVec2::new(x, 0.0), end: DVec2::new(x + wide, 0.0), base: t.lying.unwrap(), height: long, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
+    let floor = |x: f64, wide: f64, long: f64| SystemDef { grid: None, start: DVec2::new(x, 0.0), end: DVec2::new(x + wide, 0.0), base: 0.0, height: long, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
     app.add_element("Floor", level.clone(), Shape::System(floor(5.0, 2.4, 4.0))).unwrap();
     let id = app.add_element("Floor", level, Shape::System(floor(0.0, 4.2, 6.0))).unwrap();
     app.select_modelled(id);
@@ -185,6 +185,25 @@ fn a_hollow_core_floor_gets_its_laying_plan_and_its_table_on_a_sheet() {
     let right = sheet.views[0].at[0] + items[0].hi[0] / 50.0;
     let left = sheet.views[1].at[0] + items[1].lo[0] / 50.0;
     assert!(left > right && sheet.views[1].at[0] + items[1].hi[0] / 50.0 < sheet.paper[0], "{left} {right}");
+}
+
+#[test]
+fn a_laying_plan_too_wide_for_its_table_beside_it_gets_the_table_on_the_next_sheet() {
+    use bim_core::SystemDef;
+    use glam::DVec2;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
+    let floor = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(162.0, 0.0), base: 0.0, height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None }.laid(&t).unwrap();
+    let id = app.add_element("Floor", level, Shape::System(floor)).unwrap();
+    app.select_modelled(id);
+    app.keep_model_history();
+    let _ = app.update(Message::LayingSheet(Language::Dutch));
+    let [plan, table] = app.document.sheets() else { panic!("{:?}", app.document.sheets()) };
+    assert!(plan.views.len() == 1 && table.views.len() == 1 && plan.views[0].scale == 100.0, "{plan:?}");
+    assert!(plan.paper[0] > 1.7 && table.paper[0] < 0.5, "{:?} {:?}", plan.paper, table.paper);
+    assert!(app.document.view_presentation(&table.views[0].plan)["schedule"]["of"] == "planks");
 }
 
 #[test]
