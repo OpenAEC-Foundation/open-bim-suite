@@ -16,6 +16,7 @@ pub impl App {
             }
             self.modeller.offset = None;
             self.modeller.pair_edit = None;
+            self.modeller.matching = None;
             self.moving_model = None;
             self.draw_tool = None;
             self.dragging_view = None;

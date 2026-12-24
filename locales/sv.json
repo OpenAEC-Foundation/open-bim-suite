@@ -3703,6 +3703,13 @@
     "Click a point on the one line, where they cross, a point on the other line and where the dimension stands.": "Klicka en punkt på ena linjen, skärningen, en punkt på andra linjen och var måttet står.",
     "Click the start, a point on the arc, the end and where the dimension stands.": "Klicka början, en punkt på bågen, slutet och var måttet står.",
     "Click the point and where its text stands.": "Klicka punkten och var texten står.",
-    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Klicka den höga och den låga punkten. I en sektion följer lutningen av sig själv; skriv den på en plan."
+    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Klicka den höga och den låga punkten. I en sektion följer lutningen av sig själv; skriv den på en plan.",
+    "Find by name, class or id": "Sök på namn, klass eller id",
+    "Match type": "Matcha typ",
+    "Gives the type of one element to the elements of the same sort that you click after it.": "Ger ett elements typ till de element av samma slag som du klickar efteråt.",
+    "click the element that has the type · Esc: stop": "klicka elementet som har typen · Esc: sluta",
+    "click the elements that get this type · Esc: stop": "klicka elementen som får typen · Esc: sluta",
+    "that element has no type": "det elementet har ingen typ",
+    "that element is of another sort": "det elementet är av ett annat slag"
   }
 }

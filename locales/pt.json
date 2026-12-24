@@ -3703,6 +3703,13 @@
     "Click a point on the one line, where they cross, a point on the other line and where the dimension stands.": "Clique num ponto de uma linha, no cruzamento, num ponto da outra linha e onde fica a cota.",
     "Click the start, a point on the arc, the end and where the dimension stands.": "Clique no início, num ponto do arco, no fim e onde fica a cota.",
     "Click the point and where its text stands.": "Clique no ponto e onde fica o texto.",
-    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Clique no ponto alto e no baixo. Num corte a inclinação sai sozinha; numa planta escreva-a."
+    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Clique no ponto alto e no baixo. Num corte a inclinação sai sozinha; numa planta escreva-a.",
+    "Find by name, class or id": "Procurar por nome, classe ou id",
+    "Match type": "Igualar tipo",
+    "Gives the type of one element to the elements of the same sort that you click after it.": "Dá o tipo de um elemento aos elementos da mesma espécie em que clicar a seguir.",
+    "click the element that has the type · Esc: stop": "clique no elemento que tem o tipo · Esc: parar",
+    "click the elements that get this type · Esc: stop": "clique nos elementos que recebem este tipo · Esc: parar",
+    "that element has no type": "esse elemento não tem tipo",
+    "that element is of another sort": "esse elemento é de outra espécie"
   }
 }

@@ -2,7 +2,7 @@
 //! by the groups, systems and zones of their IFC files, or by model. Under each branch the elements
 //! lie by class (by model: under their level). A branch and an element are selected with a click,
 //! with Ctrl or Shift beside what is selected; the field above the tree finds elements by name,
-//! class or branch.
+//! class or branch, or by the numbers or GlobalIds typed. Enter selects all it finds.
 
 use crate::app::{App, Message, FONT_BOLD};
 use crate::loaders::ifc_facts::IfcFacts;
@@ -48,6 +48,8 @@ impl TreeBy {
 pub enum TreeMessage {
     By(TreeBy),
     Find(String),
+    /// Selects all that the typed words find.
+    SelectFound,
     /// Opens or closes a branch, by its number and that of the one under it.
     Toggle(usize, Option<usize>),
     /// Selects what lies under a branch.
@@ -103,6 +105,8 @@ fn said(props: &serde_json::Value, keys: &[&str]) -> Option<String> {
 /// The tree of the elements drawn in `scene`, of the open `files` (their names and their facts),
 /// held to those `find` finds.
 pub fn tree(scene: &Model, files: &[(String, Option<Arc<IfcFacts>>)], by: TreeBy, find: &str) -> Vec<Branch> {
+    // (a GlobalId tells capitals from small letters)
+    let wanted: HashSet<&str> = find.split([' ', ',', ';', '\t', '\n']).filter(|w| !w.is_empty()).collect();
     let find = find.trim().to_lowercase();
     let mut seen = HashSet::new();
     let mut branches: BTreeMap<String, BTreeMap<String, Vec<Leaf>>> = BTreeMap::new();
@@ -124,8 +128,9 @@ pub fn tree(scene: &Model, files: &[(String, Option<Arc<IfcFacts>>)], by: TreeBy
                 TreeBy::Group => (facts.map(|(facts, id)| facts.groups_of(id)).filter(|g| !g.is_empty()).unwrap_or_else(|| vec![String::new()]), class.clone()),
                 TreeBy::Model => (vec![file.map(|f| f.0.clone()).unwrap_or_default()], level()),
             };
+            let by_id = wanted.contains(key.source.to_string().as_str()) || said(&props, &["GlobalId", "IFC GlobalId"]).is_some_and(|id| wanted.contains(id.as_str()));
             for top in tops {
-                let found = find.is_empty() || [&name, &class, &top, &under].iter().any(|t| t.to_lowercase().contains(&find));
+                let found = find.is_empty() || by_id || [&name, &class, &top, &under].iter().any(|t| t.to_lowercase().contains(&find));
                 if found {
                     branches.entry(top).or_default().entry(under.clone()).or_default().push(Leaf { id, name: name.clone() });
                 }
@@ -194,6 +199,15 @@ impl App {
                 }
             }
             TreeMessage::Element(id) => self.select_in_tree(vec![id]),
+            TreeMessage::SelectFound if self.element_tree.find.trim().is_empty() => {}
+            TreeMessage::SelectFound => {
+                let mut ids: Vec<u64> = tree.iter().flat_map(|b| b.ids(None)).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                if !ids.is_empty() {
+                    self.select_in_tree(ids);
+                }
+            }
         }
     }
 
@@ -217,8 +231,8 @@ impl App {
             let on = state.by == by;
             line.push(named(button(text(by.label(l)).size(11)).padding([2, 6]).style(move |_, s| p.ribbon_button(on, s)).on_press(press(TreeMessage::By(by))), Node::new(Role::ToggleButton, by.label(l)).selected(on)))
         });
-        let find_label = l.text("Zoek een onderdeel", "Find an element");
-        let find = named(text_input(find_label, &state.find).on_input(move |typed| press(TreeMessage::Find(typed))).size(12).padding([4, 6]), Node::new(Role::TextField, find_label));
+        let find_label = l.text("Zoek op naam, klasse of id", "Find by name, class or id");
+        let find = named(text_input(find_label, &state.find).on_input(move |typed| press(TreeMessage::Find(typed))).on_submit(press(TreeMessage::SelectFound)).size(12).padding([4, 6]), Node::new(Role::TextField, find_label));
         let body: Column<'static, Message> = column![find, by.wrap()].spacing(4);
         let none = |kind: TreeBy| match kind {
             TreeBy::Level => l.text("Zonder niveau", "No level"),

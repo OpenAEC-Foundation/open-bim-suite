@@ -666,7 +666,7 @@ impl TypeProvider for Dimensions {
 }
 
 /// The provider and category of `s`.
-fn served(s: &Subject) -> Option<(&'static dyn TypeProvider, String)> {
+pub(crate) fn served(s: &Subject) -> Option<(&'static dyn TypeProvider, String)> {
     PROVIDERS.iter().find_map(|p| Some((*p, p.category(s)?)))
 }
 

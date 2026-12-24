@@ -345,7 +345,7 @@ impl Studio {
         // what is done with what is selected, at the right of a modelling tab: selecting, the
         // changes, the tools of two lines and the offset (on the plan shown), and grouping
         let modify = |grouping: bool| {
-            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split"])];
+            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split", "model.match-type"])];
             if grouping {
                 parts.push(smalls(&["model.group", "model.ungroup"]));
             }

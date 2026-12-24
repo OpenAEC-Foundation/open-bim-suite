@@ -44,6 +44,15 @@ pub struct JoinSight {
     pub seen: std::collections::HashMap<[u32; 3], bool>,
 }
 
+/// Match type while it is on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Matching {
+    /// The type it gives: the sort of element that takes it, and its id.
+    pub from: Option<(String, String)>,
+    /// What was picked last could not say a type, or not take this one.
+    pub missed: bool,
+}
+
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
@@ -95,6 +104,8 @@ pub struct Modeller {
     pub ceiling_room: bool,
     /// Split is on: a click on a wall, a beam or a column cuts it in two there.
     pub split: bool,
+    /// Match type is on: the type it gives, once an element that has it was picked.
+    pub matching: Option<Matching>,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -2361,6 +2372,8 @@ pub enum ModelKey {
     CreateSimilar,
     /// SA: every element of the types of what is selected, in the whole project.
     SelectInstances,
+    /// The type of one element given to others.
+    MatchType,
     /// G: grabs the picked points in edit mode, else moves the selection.
     Grab,
     Move,

@@ -39,6 +39,7 @@ pub impl App {
                 || app.modeller.transform.is_some()
                 || app.modeller.offset.is_some()
                 || app.modeller.pair_edit.is_some()
+                || app.modeller.matching.is_some()
                 // the tools that mark a plan or a section: a level mark, a dimension, a text, a section
                 || app.note_tool
                 || app.dimension_tool

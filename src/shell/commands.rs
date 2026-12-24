@@ -510,6 +510,13 @@ impl Studio {
                 .toggle(app.modeller.split)
                 .enabled(loaded),
         );
+        list.push(
+            Command::new("model.match-type", l.text("Type overnemen", "Match type"), go(Message::MatchType))
+                .icon(small("construction.types"), large("construction.types"))
+                .detail(l.text("Geeft het type van het ene onderdeel aan de onderdelen van dezelfde soort die je daarna aanklikt.", "Gives the type of one element to the elements of the same sort that you click after it."))
+                .toggle(app.modeller.matching.is_some())
+                .enabled(loaded),
+        );
         // move, copy, turn and mirror what is selected
         list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))

@@ -1650,6 +1650,13 @@ pub mod classify {
         app.explorer_tab = crate::app::ExplorerTab::Elements;
         let mut pane = crate::app::test_ui_of(iced::Size::new(300.0, 600.0), app.elements_body(app.theme.palette(), Language::English));
         assert!(pane.find("Supply").is_ok());
+        // by the numbers of elements in their files, all of them selected with Enter
+        let number = app.model.as_ref().unwrap().element_key(id).source;
+        let _ = app.update(Message::ElementTree(TreeMessage::Find(format!("{number}, 999999"))));
+        let _ = app.update(Message::ElementTree(TreeMessage::SelectFound));
+        let scene = app.model.clone().unwrap();
+        assert!(!app.sel.is_empty() && app.sel.contains(Pickable::Element(id)));
+        assert!(app.sel.items().iter().all(|p| matches!(p, Pickable::Element(e) if scene.element_key(*e).source == number)));
         let _ = app.update(Message::ElementTree(TreeMessage::Find("nothing like it".into())));
         assert!(app.element_tree().is_empty());
     }

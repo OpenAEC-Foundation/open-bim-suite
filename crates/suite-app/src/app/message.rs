@@ -709,6 +709,8 @@ pub enum Message {
     CeilingRoomTool,
     /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
     SplitTool,
+    /// Match type on or off: the type of the element picked first goes to those picked after it.
+    MatchType,
     /// Cut line `k` drawn on a view in two at this point of its drawing.
     SplitLine(Arc<str>, usize, [f64; 2]),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.

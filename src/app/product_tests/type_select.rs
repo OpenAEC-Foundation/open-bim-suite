@@ -1100,6 +1100,53 @@ fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view
 }
 
 #[test]
+fn ma_gives_the_type_of_one_element_to_those_picked_after_it() {
+    use crate::app::ext::*;
+    use suite_app::app::element_tree::TreeMessage;
+    let mut app = open_typed(typed_file());
+    let [a, b, column] = [10, 11, 12].map(|local| imported_beam(&app, local));
+    let shown = |app: &mut App, id: ElementId| {
+        app.select_modelled(id);
+        let crate::selection::Pickable::Element(shown) = app.sel.items()[0] else { panic!("an element") };
+        app.sel.clear();
+        shown
+    };
+    let pick = |app: &mut App, id: ElementId| {
+        let id = shown(app, id);
+        let _ = app.update(Message::ElementTree(TreeMessage::Element(id)));
+    };
+    let key = |app: &mut App, id: ElementId| {
+        let id = shown(app, id);
+        app.instance_type_key(id).unwrap()
+    };
+    let (wide, small, square) = (key(&mut app, a), key(&mut app, b), key(&mut app, column));
+    assert_ne!(wide, small);
+    let _ = app.update(Message::MatchType);
+    assert!(app.match_hint(Language::English).unwrap().contains("has the type"));
+    pick(&mut app, a);
+    assert_eq!(app.modeller.matching.as_ref().unwrap().from, Some(wide.clone()));
+    assert!(app.sel.is_empty());
+    // a column is no beam: it keeps its own, and the banner says why
+    pick(&mut app, column);
+    assert!(app.match_hint(Language::English).unwrap().contains("another sort"));
+    assert_eq!(key(&mut app, column), square);
+    pick(&mut app, b);
+    assert_eq!(key(&mut app, b), wide);
+    // the tool stays on until Escape, and one step takes the change back
+    assert!(app.modeller.matching.is_some());
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.matching.is_none());
+    let _ = app.update(Message::Undo);
+    assert_eq!(key(&mut app, b), small);
+    // with an element selected it is the one that says the type, and another tool ends this one
+    app.select_modelled(b);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::MatchType, Language::English));
+    assert_eq!(app.modeller.matching.as_ref().unwrap().from, Some(small));
+    let _ = app.update(Message::SplitTool);
+    assert!(app.modeller.matching.is_none() && app.modeller.split);
+}
+
+#[test]
 fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
     use crate::app::ext::*;
     use crate::app::MenuItem;

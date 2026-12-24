@@ -34,6 +34,7 @@ pub impl ModelKey {
             ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
             ModelKey::CreateSimilar => l.text("Vergelijkbaar maken", "Create Similar"),
             ModelKey::SelectInstances => l.text("Alle exemplaren selecteren", "Select all instances"),
+            ModelKey::MatchType => l.text("Type overnemen", "Match type"),
             ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
             ModelKey::Move => TransformKind::Move.label(l),
             ModelKey::Copy => TransformKind::Copy.label(l),
@@ -108,6 +109,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Group => "model.group",
         ModelKey::Ungroup => "model.ungroup",
         ModelKey::SelectInstances => "selection.instances",
+        ModelKey::MatchType => "model.match-type",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre | ModelKey::JoinLast => return None,
     })
 }
@@ -239,6 +241,7 @@ pub impl App {
             }
             ModelKey::CreateSimilar => self.create_similar(l),
             ModelKey::SelectInstances => self.select_instances(),
+            ModelKey::MatchType => self.toggle_match_type(),
             ModelKey::DrawLine | ModelKey::DrawPolyline | ModelKey::DrawRectangle | ModelKey::DrawCircle | ModelKey::DrawArc | ModelKey::DrawEllipse => {
                 use crate::app::drawings::marks::DrawKind;
                 let kind = match key {

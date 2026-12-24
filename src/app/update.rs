@@ -27,6 +27,7 @@ pub impl App {
         if self.note_edit.is_some_and(|k| self.mark_pick != Some(crate::app::marks::MarkPick::Note(k)) || self.shown_view().is_none()) {
             self.note_edit = None;
         }
+        self.follow_matching();
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -313,6 +314,7 @@ pub impl App {
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
             Message::SplitTool => self.toggle_split(),
+            Message::MatchType => self.toggle_match_type(),
             Message::SplitLine(view, k, at) => {
                 if let Some(new) = self.document.split_view_line(&view, k, at) {
                     self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
@@ -1734,6 +1736,7 @@ pub impl App {
             }
             Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
             Message::Escape if self.modeller.split => self.modeller.split = false,
+            Message::Escape if self.modeller.matching.is_some() => self.modeller.matching = None,
             Message::Escape if self.modeller.ramp.is_some() => {
                 // the ramp begun is let go first, then the tool
                 self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };

@@ -187,6 +187,11 @@ pub impl App {
             Some(hint)
         } else if let Some(hint) = self.split_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.match_hint(l) {
+            Some(match self.modeller.refusal {
+                Some(refusal) => format!("{} · {hint}", refusal_text(refusal, l)),
+                None => hint,
+            })
         } else if let Some(hint) = self.ramp_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
