@@ -660,7 +660,7 @@ pub impl App {
                 }), |id| library.system_name(id, lang));
                 let paper = s.scale * NOTE_HEIGHT;
                 tags.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
-                    at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None,
+                    at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None,
                 }));
                 return crate::document::OwnMarks { tags, ..Default::default() };
             }

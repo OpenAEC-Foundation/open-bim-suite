@@ -332,7 +332,7 @@ fn figures(rows: &[Vec<String>]) -> Vec<usize> {
 /// the same heads. Its crop is made as large as the table, from the upper left corner at the origin.
 #[allow(clippy::too_many_arguments)]
 pub fn assembly_table<'a>(model: &Model, bars: &dyn Fn() -> &'a [BarLine], rules: &Detailing, plan: &mut PlanView, words: &[&'static str; 22], said: &dyn Fn(ElementId) -> Vec<[String; 2]>, planks: impl Fn(&str) -> (&'static str, Vec<Vec<String>>), listed: Option<&crate::model::Schedule>, zero: Option<f64>) -> Option<(Vec<Note>, Vec<[[f64; 2]; 2]>)> {
-    let of = &plan.presentation["schedule"];
+    let of = &plan.presentation["schedule"].clone();
     let (what, group, level) = (of["of"].as_str()?.to_string(), of["group"].as_u64(), of["level"].as_str().map(str::to_string));
     // a part of the drawing of a framed element, no table
     if what == "element" && of["part"].is_string() {

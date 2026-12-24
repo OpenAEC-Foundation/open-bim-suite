@@ -344,7 +344,7 @@ pub(crate) fn wall_names(model: &Model, level: &str, cut: f64, scale: f64, wall:
         }
         let at = (start + end) / 2.0 + along.perp() * (p.total_thickness() / 2.0 + scale * 0.001);
         bind(notes.len(), e.id);
-        notes.push(Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle: along.y.atan2(along.x), level: false, face: crate::typeface::Face::default(), ty: None });
+        notes.push(Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle: along.y.atan2(along.x), level: false, face: crate::typeface::Face::default(), ty: None, rule: None });
     }
     notes
 }
@@ -394,7 +394,7 @@ mod free_tests {
 
     #[test]
     fn labels_that_fall_on_one_another_stand_apart() {
-        let label = |at: [f64; 2], text: &str| Note { at, text: text.into(), size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, level: false, face: Default::default(), ty: None };
+        let label = |at: [f64; 2], text: &str| Note { at, text: text.into(), size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, level: false, face: Default::default(), ty: None, rule: None };
         let made = |held: &[bool]| {
             let mut notes = vec![label([0.0, 0.0], "200×250"), label([0.3, 0.05], "500×1030"), label([0.2, 0.0], "200×200"), label([9.0, 0.0], "200×250")];
             stand_free(&mut notes, held, 100.0);

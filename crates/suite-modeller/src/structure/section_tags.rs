@@ -43,7 +43,7 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
     let place = |p: DVec2| DVec2::new((p - from).dot(along), (p - from).dot(away));
     let (left, right) = s.crop.map_or((0.0, length), |(lo, hi)| (lo[0].max(0.0), hi[0].min(length)));
     let (foot, head) = s.crop.map_or((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi)| (lo[1], hi[1]));
-    let note = |at: DVec2, text: String, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle, level: false, face: Default::default(), ty: None };
+    let note = |at: DVec2, text: String, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Center, angle, level: false, face: Default::default(), ty: None, rule: None };
     // over a floor, or over the line of a level just above it
     let over = |top: f64| levels.iter().copied().filter(|l| *l > top && *l < top + gap + 1.2 * NOTE_HEIGHT * s.scale).fold(top, f64::max) + gap;
     let mut notes: Vec<Note> = Vec::new();
