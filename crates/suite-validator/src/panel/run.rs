@@ -100,6 +100,29 @@ fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: 
     made
 }
 
+/// Whether the clash tests on `model` would run out of memory. Every triangle is copied into
+/// the solid of its element (36 bytes) and the search beside it takes about as much again. What
+/// an earlier run left of another model is let go first.
+pub(crate) fn clash_shortage(model: &Model, kept: &KeptRun) -> Option<crate::memory::Shortage> {
+    let mut slot = kept.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.clone().and_then(|k| k.downcast::<Kept>().ok()).is_some_and(|k| k.model == model.id) {
+        return None;
+    }
+    *slot = None;
+    crate::memory::shortage(model.triangle_count() as u64 * 72)
+}
+
+/// What is said of a run that does not fit in the memory there is.
+pub(crate) fn shortage_words(short: crate::memory::Shortage, l: Language) -> String {
+    let (needs, free) = short.gigabytes();
+    l.text(
+        "Te weinig vrij geheugen voor deze run: ongeveer {needs} GB nodig, {free} GB vrij. Sluit andere programma's of modellen en probeer het opnieuw.",
+        "Not enough free memory for this run: about {needs} GB is needed, {free} GB is free. Close other programs or models and try again.",
+    )
+    .replace("{needs}", &format!("{needs:.1}"))
+    .replace("{free}", &format!("{free:.1}"))
+}
+
 /// The elements of the model that have a mesh, each as one solid.
 fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
@@ -472,6 +495,10 @@ pub(crate) fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet,
 
 /// Checks one IFC file on a rule set: each IDS in turn, the built-in checks with the first.
 pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &AtomicBool) -> Result<ValidationReport, String> {
+    // the text of the file and every record of it stand in the memory during the check
+    if let Some(short) = std::fs::metadata(path).ok().and_then(|m| crate::memory::shortage(m.len().saturating_mul(3))) {
+        return Err(shortage_words(short, Language::English));
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let ils = rules.ils.then(|| IlsOptions {
         storey_name_pattern: if rules.storey_pattern.trim().is_empty() { bim_validator_core::DEFAULT_STOREY_PATTERN.into() } else { rules.storey_pattern.clone() },

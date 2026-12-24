@@ -144,6 +144,9 @@ pub impl App {
                 self.collab.isolate = what == "clash-isolate";
                 let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
                 let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    return Err(shortage_words(short, Language::English));
+                }
                 let started = Instant::now();
                 self.collab_remember();
                 self.collab.partial_run = false;

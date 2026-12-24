@@ -868,6 +868,10 @@ pub impl App {
                     self.collab_note(Tone::Warning, l.text("Selecteer eerst de elementen die je wilt clashen.", "Select the elements to clash first."));
                     return Task::none();
                 }
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    self.collab_note(Tone::Error, shortage_words(short, l));
+                    return Task::none();
+                }
                 // as the first test of the rule set asks, against everything else
                 let mut ids = ids;
                 ids.sort_unstable();
@@ -916,6 +920,10 @@ pub impl App {
                 tests.extend(self.class_clash_tests(&rules));
                 if tests.is_empty() {
                     self.collab_note(Tone::Warning, l.text("De regelset heeft geen clashtest die aan staat.", "The rule set has no clash test switched on."));
+                    return Task::none();
+                }
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    self.collab_note(Tone::Error, shortage_words(short, l));
                     return Task::none();
                 }
                 let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();

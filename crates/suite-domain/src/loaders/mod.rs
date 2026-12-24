@@ -267,6 +267,11 @@ pub trait Loader: Send + Sync {
     fn load_stack(&self, sources: &[Source], progress: &Progress) -> Result<Loaded, String> {
         self.load_with(sources.last().ok_or("no file")?, progress)
     }
+    /// The least memory that reading `size` bytes of files takes: they are held while they are
+    /// read, and something is made of them. Zero for a reader that takes a file piece by piece.
+    fn memory_for(&self, size: u64) -> u64 {
+        size + size / 5
+    }
     /// Where the format stands among those the start screen names (lower first); `None` for the
     /// formats only the file dialog lists. See [`featured_formats`].
     fn featured(&self) -> Option<u8> {
@@ -466,6 +471,9 @@ fn guarded<T>(name: &str, work: impl FnOnce() -> T) -> Result<T, String> {
 pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, String> {
     let source = sources.first().ok_or("no file to open")?;
     let loader = loader_for(sources.last().unwrap_or(source))?;
+    if let Some(short) = crate::memory::shortage(loader.memory_for(sources.iter().map(Source::len).sum())) {
+        return Err(no_room(&source.name(), short));
+    }
     let start = Instant::now();
     let loaded = guarded(&source.name(), || match sources {
         [one] => loader.load_with(one, progress),
@@ -494,6 +502,12 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
         return Err(format!("{}: no geometry found", model.file_name()));
     }
     Ok(model)
+}
+
+/// What is said of a file that does not fit in the memory there is.
+fn no_room(name: &str, short: crate::memory::Shortage) -> String {
+    let (needs, free) = short.gigabytes();
+    format!("{name}: not enough free memory. It needs at least {needs:.1} GB and {free:.1} GB is free. Close other programs or projects and try again.")
 }
 
 /// Default grey for meshes without a material.

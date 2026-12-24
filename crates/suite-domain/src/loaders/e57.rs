@@ -24,6 +24,11 @@ impl Loader for E57Loader {
         &["e57"]
     }
 
+    /// Read point by point, and thinned: a scan may be larger than the memory.
+    fn memory_for(&self, _: u64) -> u64 {
+        0
+    }
+
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
         self.load_with(source, &Progress::default()).map(|loaded| loaded.layers)
     }
