@@ -365,7 +365,7 @@ fn a_ring_of_the_gizmo_turns_a_group_in_3d() {
     let mut app = grouped();
     let before = starts(&app);
     let middle = app.gizmo_at().expect("a gizmo");
-    let mut drag = |app: &mut App, at: DVec3| {
+    let drag = |app: &mut App, at: DVec3| {
         let (x, y) = app.on_screen(at, 1000.0, 800.0).unwrap();
         let _ = app.update(Message::Gizmo(GizmoEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
     };
@@ -1097,21 +1097,23 @@ fn a_view_shows_as_much_of_an_element_as_it_says_over_its_template() {
     use crate::hatching::Whole;
     use bim_library::template::Detail;
     let (mut app, plan, _) = drawn_plan();
-    let shows = |app: &App| {
+    let shows = |app: &mut App| {
         let job = app.cut_job(&plan).unwrap();
         let of: std::collections::BTreeSet<_> = job.looks.iter().flat_map(|l| l.values()).filter_map(|l| l.whole.map(|w| format!("{w:?}"))).collect();
         (job.whole, of.into_iter().collect::<Vec<_>>())
     };
-    assert_eq!(shows(&app), (Whole::Parts, vec![]));
+    assert_eq!(shows(&mut app), (Whole::Parts, vec![]));
     assert!(app.set_view_template(&plan, Some("floor-plan-vo-200")));
-    assert_eq!((app.view_detail(&plan), shows(&app).0), (Some(Detail::Outline), Whole::Plain));
+    let detail = app.view_detail(&plan);
+    assert_eq!((detail, shows(&mut app).0), (Some(Detail::Outline), Whole::Plain));
     let say = |app: &mut App, field: Field, text: &str| { let _ = app.update(Message::ViewLook(plan.clone(), field, text.into())); };
     say(&mut app, Field::Detail, "layers");
     say(&mut app, Field::Class("IfcWall".into(), ClassPart::Detail), "outline");
-    assert_eq!((app.template_detail(&plan), shows(&app)), (Some(Detail::Outline), (Whole::Parts, vec!["Plain".to_string()])));
+    let detail = app.template_detail(&plan);
+    assert_eq!((detail, shows(&mut app)), (Some(Detail::Outline), (Whole::Parts, vec!["Plain".to_string()])));
     let _ = app.look_rows(&plan, app.theme.palette(), English);
     let _ = app.update(Message::Undo);
-    assert_eq!(shows(&app), (Whole::Parts, vec![]), "the walls as the view again");
+    assert_eq!(shows(&mut app), (Whole::Parts, vec![]), "the walls as the view again");
 }
 
 #[test]

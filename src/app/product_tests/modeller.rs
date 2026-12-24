@@ -7317,7 +7317,7 @@ pub mod take_over {
         let mut app = App::default();
         app.new_model("Level 0");
         let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() });
-        let mut add = |app: &mut App, name: &str, x: f64, up: bool| {
+        let add = |app: &mut App, name: &str, x: f64, up: bool| {
             let a = DVec3::new(x, 0.0, 0.0);
             let e = Element::in_project(&app.modeller.model.grid, name, None, member(a, if up { a + DVec3::Z * 3.0 } else { a + DVec3::Y * 4.0 }));
             let id = app.modeller.model.add(e).unwrap();
@@ -10259,7 +10259,7 @@ pub mod services_more2 {
     use suite_modeller::*;
     use super::modeller_lib::*;
     use crate::app::{App, Message};
-    use bim_core::{ConnectionDef, ConnectionKind, ProfileDef, Shape};
+    use bim_core::{ConnectionDef, ConnectionKind, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -10489,7 +10489,7 @@ pub mod services_more2 {
         let _ = app.update(Message::ElementField(F::SystemColour, "#ff0080".into()));
         let _ = app.update(Message::ElementFieldDone);
         assert_eq!(app.system_label(0, openaec_ui::Language::Dutch), "Cold west");
-        let colours = |app: &App| app.model.as_ref().unwrap().layers.iter().filter(|l| l.name.contains("IfcPipe")).filter_map(|l| l.colors.as_ref().map(|c| [c[0], c[1], c[2]])).collect::<Vec<_>>();
+        let colours = |app: &App| app.model.as_ref().unwrap().layers.iter().filter(|l| l.name.contains("IfcPipe")).map(|l| l.colors.as_ref().and_then(|c| c.first()).map_or_else(|| l.color.map(|c| (c * 255.0).round() as u8), |c| [c[0], c[1], c[2]])).collect::<Vec<_>>();
         assert!(colours(&app).iter().all(|c| *c == [255, 0, 128]) && !colours(&app).is_empty(), "{:?}", colours(&app));
         let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "water.ifc").unwrap()).unwrap();
         assert!(ifc.lines().any(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains("'Cold west'")));
@@ -14009,7 +14009,7 @@ pub mod labels {
     fn a_drawing_set_gives_a_section_level_marks_floor_thicknesses_and_storey_heights() {
         use super::modeller_lib::modelling;
         use crate::document::AnnotateMode;
-        use bim_core::{PlanarDef, PlanarForm, Shape};
+        use bim_core::{element::PlanarForm, PlanarDef, Shape};
         let mut app = modelling();
         let slab = |top: f64, thick: f64| {
             let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
@@ -14044,6 +14044,8 @@ pub mod labels {
 
     #[test]
     fn a_drawing_set_gives_a_section_the_heights_of_openings_and_the_places_between_the_grids() {
+        use super::modeller_lib::modelling;
+        use bim_core::Shape;
         use bim_library::annotate::{Gives, Measure};
         let mut app = modelling();
         let mut wall = plain_wall((0.0, 0.0), (6.0, 0.0));
