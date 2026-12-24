@@ -34,7 +34,7 @@ const COMMANDS: [(&str, &[&str]); 9] = [
     ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "spiral", "winders", "to_level"]),
     ("model.copy", &["elements", "by", "times", "levels"]),
     ("model.move", &["elements", "by"]),
-    ("model.change", &["elements", "type", "width", "depth", "height", "to_level", "grade", "name"]),
+    ("model.change", &["elements", "type", "width", "depth", "height", "to_level", "grade", "name", "finish"]),
     ("model.delete", &["elements"]),
     ("model.list", &["kind", "level", "elements", "offset", "limit"]),
     ("model.types", &["kind", "search", "limit"]),
@@ -227,8 +227,9 @@ pub struct Run {
 #[easy_ext::ext(ModelCommandsExt)]
 pub impl App {
     /// Carries out `commands` (`[{id, params, as}, ...]`) in order, in one step to take back: all
-    /// of them, or none when one is refused. Answers with what each made.
-    fn run_model_commands(&mut self, commands: &Value) -> Result<Value, String> {
+    /// of them, or none when one is refused. Answers with what each made. With `dry` it answers
+    /// what they would make and leaves everything as it is.
+    fn run_model_commands(&mut self, commands: &Value, dry: bool) -> Result<Value, String> {
         let list = commands.as_array().filter(|l| !l.is_empty()).ok_or("commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]")?;
         if !self.annotates || !self.modeller.in_modeller || self.modeller.shown.is_none() {
             return Err("Open a project in the Modeller first".into());
@@ -266,6 +267,16 @@ pub impl App {
             let joins: Vec<ElementId> = self.modeller.model.iter().filter(|e| e.id.0 > last).map(|e| e.id).collect();
             if !joins.is_empty() {
                 out["joins"] = said(&joins);
+            }
+            if dry {
+                self.modeller.model = before.0;
+                self.library = before.1;
+                if self.document.levels() != before.2.as_slice() {
+                    self.document.set_levels(before.2);
+                }
+                self.modeller.refusal = None;
+                out["dry"] = json!(true);
+                return Ok(out);
             }
             self.modeller.refusal = None;
             self.show_modelled();
@@ -790,6 +801,7 @@ pub impl App {
         let sized = width.is_some() || depth.is_some() || p.contains_key("type");
         let to_level = word(p, "to_level")?.map(|l| self.command_level_path(l)).transpose()?;
         let to_z = to_level.as_deref().and_then(|l| self.document.level(l)).map(|l| l.elevation);
+        let finish = self.command_finish(p)?;
         // what the tool makes with these settings gives the section or the layers
         let mut changed = Vec::with_capacity(ids.len());
         for id in &ids {
@@ -860,10 +872,34 @@ pub impl App {
             }
             if let Some(grade) = word(p, "grade")? { new.grade = Some(grade.to_string()); }
             if let Some(name) = word(p, "name")? { new.name = name.to_string(); }
+            for (side, material) in &finish {
+                if !bim_core::paint::Side::of(&new).contains(side) {
+                    return Err(wrong("it has no such side: a wall has outside and inside, a slab top, bottom and edge"));
+                }
+                new.paint.retain(|p| p.side != *side);
+                new.paint.extend(material.clone().map(|material| bim_core::paint::Paint { side: *side, material }));
+            }
             changed.push(new);
         }
         self.modeller.model.edit_connected(changed, &[]).map_err(|r| r.to_string())?;
         Ok(ids)
+    }
+
+    /// The finishes `finish` asks: a material by its key or its name per side, null to leave the
+    /// side bare.
+    fn command_finish(&self, p: &Params) -> Answer<Vec<(bim_core::paint::Side, Option<String>)>> {
+        let Some(asked) = p.get("finish") else { return Ok(Vec::new()) };
+        let asked = asked.as_object().ok_or("finish: {\"outside\": \"<material>\"}")?;
+        asked
+            .iter()
+            .map(|(side, material)| {
+                let side = serde_json::from_value(json!(side)).map_err(|_| format!("finish: {side} is no side; outside, inside, top, bottom, edge"))?;
+                let Some(name) = material.as_str() else { return Ok((side, None)) };
+                let same = |m: &&bim_library::Material| m.key == name || [bim_library::Lang::Nl, bim_library::Lang::En].iter().any(|l| m.name(*l).eq_ignore_ascii_case(name));
+                let material = self.library.materials.iter().find(same).ok_or_else(|| format!("finish: the library has no material {name}"))?;
+                Ok((side, Some(material.key.clone())))
+            })
+            .collect()
     }
 
     /// The levels, the grid lines and the number of elements per class; with `kind`, `level` or

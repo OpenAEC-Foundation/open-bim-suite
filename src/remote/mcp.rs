@@ -161,7 +161,8 @@ pub fn model_commands() -> Vec<Value> {
         }), &["kind", "at"], false),
         tool("model.copy", "Copy elements onto other levels (with what they reach up to), or a number of times a step further.", json!({ "elements": elements, "levels": at("Names of the levels to copy to"), "by": at("[dx, dy] or [dx, dy, dz]"), "times": { "type": "integer" } }), &["elements"], false),
         tool("model.move", "Move elements; the doors and windows in a wall go along.", json!({ "elements": elements, "by": at("[dx, dy] or [dx, dy, dz]") }), &["elements", "by"], false),
-        tool("model.change", "Change the type, sizes, top, grade or name of elements.", json!({ "elements": elements, "type": t("As model.add"), "width": n("As model.add"), "depth": n("As model.add"), "height": n("How high it stands"), "to_level": t("Reach up to this level"), "grade": t("Strength class"), "name": t("Its name") }), &["elements"], false),
+        tool("model.change", "Change the type, sizes, top, grade or name of elements.", json!({ "elements": elements, "type": t("As model.add"), "width": n("As model.add"), "depth": n("As model.add"), "height": n("How high it stands"), "to_level": t("Reach up to this level"), "grade": t("Strength class"), "name": t("Its name"),
+            "finish": { "type": "object", "description": "Paint or tiles per side: outside, inside (a wall), top, bottom, edge (a slab), each a material of the library by its key or name; null leaves the side bare" } }), &["elements"], false),
         tool("model.delete", "Delete elements, and the connections they are in.", json!({ "elements": elements }), &["elements"], false),
         tool("model.list", "Without parameters: the levels, the grid lines and how many elements there are per class. With kind, level or elements: a row per element (id, class, name, level, at, size, type).", json!({ "kind": kinds, "level": t("A level's name"), "elements": elements, "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 200, at most 500" } }), &[], true),
         tool("model.types", "The types a kind can be of: id and name.", json!({ "kind": kinds, "search": t("Words in the id or the name"), "limit": { "type": "integer" } }), &["kind"], true),
@@ -186,7 +187,8 @@ fn command_tools() -> [Value; 2] {
             json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
                 "id": { "type": "string", "description": "model.add, file.open, app.screenshot, ... (command_list)" }, "params": { "type": "object" },
                 "as": { "type": "string", "description": "A name for the elements a model command makes, used later in this call as $name" }
-            }, "required": ["id"] } }, "agent": { "type": "string", "description": "The name the user sees at this work in the window; several agents at once each take their own" } }), &["commands"], false),
+            }, "required": ["id"] } }, "agent": { "type": "string", "description": "The name the user sees at this work in the window; several agents at once each take their own" },
+                "dry": { "type": "boolean", "description": "Only try: answers what the modelling commands would make, or which one would be refused, and changes nothing. Only with model.* commands" } }), &["commands"], false),
     ]
 }
 
@@ -406,6 +408,10 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
     if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| !models(c) && plain_command(&id(c)).is_none()) {
         return json!({ "error": format!("command {}: there is no command {}; search for it first. Nothing was run", k + 1, id(c)) });
     }
+    let dry = args["dry"] == true;
+    if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| dry && !models(c)) {
+        return json!({ "error": format!("command {}: {} cannot be tried, only model.* commands can. Nothing was run", k + 1, id(c)) });
+    }
     let (mut results, mut failed) = (Vec::new(), None);
     let mut k = 0;
     while k < list.len() && failed.is_none() {
@@ -417,6 +423,9 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
             let mut run = json!({ "commands": &list[first..k] });
             if args["agent"].is_string() {
                 run["agent"] = args["agent"].clone();
+            }
+            if dry {
+                run["dry"] = json!(true);
             }
             call("model_run", &run, timeout_of("model_run"))
         } else {
@@ -717,7 +726,7 @@ pub fn tools() -> Vec<Value> {
         tool("show", "How the work of agents is shown to the user. What a command makes is there at once for you; the window plays it: agents with a name and a colour put the elements, the dimensions and the views on the sheets in place. on: false shows everything at once; agents: how many (1 to 24, usually 10); names: their names; seconds: how long the work of one command takes on the screen, or the whole of play (0: as long as fits the work); orbit: degrees a second the camera goes round the model meanwhile. play: true builds the whole open project once more, whatever file it came from: the model from the ground up, then the views with dimensions, then the sheets. film: the path of an .mp4 (absolute, or in the work folder) records that, with fps (30) and area: viewport (usual) or window; overwrite: true replaces a file; it needs ffmpeg on this computer. The answer comes at once: call again without parameters to see whether it still plays (seconds_left) and whether the film is ready. stop: true ends it.",
             json!({ "on": { "type": "boolean" }, "agents": { "type": "integer" }, "names": { "type": "array", "items": { "type": "string" } }, "seconds": { "type": "number" }, "orbit": { "type": "number" }, "play": { "type": "boolean" }, "film": { "type": "string" }, "fps": { "type": "integer" }, "area": { "type": "string", "enum": ["viewport", "window"] }, "overwrite": { "type": "boolean" }, "stop": { "type": "boolean" } }), &[], false),
         tool("model_run", "The Modeller: carry out modelling commands (model.level, model.grid, model.add, model.copy, model.move, model.change, model.delete, model.list, model.types; command_list says what they take) in one step to take back: all of them, or none when one is refused. command_run does this with those among its commands.",
-            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } } }), &["commands"], false),
+            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } }, "dry": { "type": "boolean", "description": "Only answer what they would make; nothing is changed" } }), &["commands"], false),
         tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end. With the Cast-in tool on (keys IV; choose its kind with tool_option), the point is a point of the plan: the item goes in the face of the wall under it that the point is nearer to (at the height of the tool's strip above the level worked on), or in the top of the slab under it, its axis square to the face and into that element, its outer end flush with the face; a sleeve goes through the whole thickness and cuts its hole. The item keeps the element it is cast into as its host, and goes with it when the host is moved or deleted. With the Grid tool on, the first point starts a grid line and the second ends it (a grid line is drawn in the plan, too).",
             json!({"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number","description":"Door and Window: the way the width runs, in degrees from the x axis"},"mirrored":{"type":"boolean","description":"Door: hinged at the end of its width and not at its start"}}), &["x","y"], false),
         tool("modeller_options", "The Modeller: the design options and variants of the modelled project. action list (default) gives the options (id, name, group, elements, takes_away), the variants, the variant shown, the option edited, whether the project is kept in Git and what the variant shown holds (elements, wall and slab volume in m3). add_option (name, group: options of one group exclude each other), add_variant (name, options: their ids), assign (ids, option: its id, none for the base), take_away (option, ids, removed: false gives them back), edit (option: new elements go into it; none for the base), activate (variant: its name; none for the base alone), git (on: keep the project in Git; every save then writes a file per option and variant and commits them), delete_option (option), delete_variant (variant), quantities (variant), housing_demo (a terraced house with a dormer, two extensions of one group and a garage, in the variants Basis, Comfort and Maximaal).",

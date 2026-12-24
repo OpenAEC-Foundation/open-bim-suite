@@ -56,6 +56,39 @@ fn a_building_goes_in_with_one_call_and_is_one_step_to_take_back() {
 }
 
 #[test]
+fn a_list_can_be_tried_without_changing_anything() {
+    let mut app = ready();
+    let list = json!([
+        { "id": "model.level", "params": { "levels": [{ "name": "First", "elevation": 3.0 }] } },
+        { "id": "model.add", "as": "walls", "params": { "kind": "wall", "level": "Level 0", "width": 0.37, "at": [[0, 0], [10, 0], [10, 8]] } }
+    ]);
+    let before = (app.modeller.model.clone(), app.library.clone(), app.document.levels().len());
+    let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": list, "dry": true }));
+    let _ = app.update(Message::Remote(call));
+    let tried = rx.try_recv().unwrap().unwrap();
+    assert_eq!(tried["dry"], true);
+    assert_eq!(tried["results"][1]["count"], 2);
+    assert!(app.modeller.model == before.0 && app.library == before.1 && app.document.levels().len() == before.2);
+    // done for real it makes the same
+    assert_eq!(send(&mut app, list).unwrap()["results"], tried["results"]);
+}
+
+#[test]
+fn a_wall_is_finished_by_the_name_of_a_material() {
+    let mut app = ready();
+    let name = app.library.materials[0].name(bim_library::Lang::En).to_string();
+    send(&mut app, json!([
+        { "id": "model.add", "as": "wall", "params": { "kind": "wall", "at": [[0, 0], [5, 0]] } },
+        { "id": "model.change", "params": { "elements": ["$wall"], "finish": { "outside": name } } }
+    ])).unwrap();
+    assert_eq!(app.modeller.model.iter().next().unwrap().paint.len(), 1);
+    let id = app.modeller.model.iter().next().unwrap().id.0;
+    assert!(send(&mut app, json!([{ "id": "model.change", "params": { "elements": [id], "finish": { "top": name } } }])).is_err());
+    send(&mut app, json!([{ "id": "model.change", "params": { "elements": [id], "finish": { "outside": null } } }])).unwrap();
+    assert!(app.modeller.model.iter().next().unwrap().paint.is_empty());
+}
+
+#[test]
 fn a_list_with_a_refused_command_changes_nothing_and_says_which() {
     let mut app = ready();
     let before = (app.modeller.model.clone(), app.document.levels().to_vec(), app.library.clone());

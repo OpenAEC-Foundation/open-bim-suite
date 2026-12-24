@@ -576,7 +576,7 @@ pub impl App {
                 self.new_model(&level);
                 Ok(json!({ "levels": self.document.levels().iter().map(|l| json!([l.name, l.elevation])).collect::<Vec<_>>() }))
             }
-            "model_run" => self.run_model_commands(&a["commands"]),
+            "model_run" => self.run_model_commands(&a["commands"], flag(a, "dry").unwrap_or(false)),
             "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
