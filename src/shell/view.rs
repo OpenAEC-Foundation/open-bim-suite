@@ -533,7 +533,7 @@ impl Studio {
                 (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
                 (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
-                (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh")]),
+                (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh"), large("cloud.export-faces")]),
             ],
             // the project's models together, the checks and the clashes; its issues are on the BCF tab
             RibbonPage::Collaborate => vec![

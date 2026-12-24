@@ -24,6 +24,8 @@ rfd = "0.17"
 pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false, features = ["bag3d"] }
 # decodes the zlib streams of scan project files (MIT OR Apache-2.0)
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# decodes the photos of a scan, for the colours of its points (MIT OR Apache-2.0)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # the extension traits of this product on `App`
 easy-ext = "1.0.3"
 
@@ -32,5 +34,4 @@ easy-ext = "1.0.3"
 tempfile = "3"
 # writes the E57 files with scanner stations and photos the tests read (MIT OR Apache-2.0; the library reads them with it)
 e57 = { version = "0.11", features = ["crc32c"] }
-# reads the pictures the tests write back (MIT OR Apache-2.0)
-image = { version = "0.25", default-features = false, features = ["png"] }
+

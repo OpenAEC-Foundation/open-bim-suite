@@ -78,10 +78,11 @@ pub(super) fn choose(
         Message::Pointcloud(crate::app::pointcloud::Event::Export(kind)) => {
             use crate::app::pointcloud::{Event, Export};
             let target = save(match kind {
-                Export::Points => &["laz", "las", "e57", "ply", "xyz", "pts", "csv"],
+                Export::Points | Export::Photos => &["laz", "las", "e57", "ply", "xyz", "pts", "csv"],
                 Export::Mesh => &["obj", "ply", "stl", "dxf", "dwg", "ifc"],
                 Export::Ortho => &["png"],
                 Export::Texture => &["obj"],
+                Export::Faces => &["json"],
                 Export::Drawing => &["dxf", "dwg"],
             })?;
             Message::Pointcloud(Event::ExportTo(*kind, target))

@@ -305,12 +305,39 @@ pub struct Settings {
     pub share: u8,
     /// The face of the section box a drawing is made at.
     pub view: View,
+    /// How the faces are found.
+    pub faces: Faces,
+    /// A photo gives its colour to points up to this far from it (metres).
+    pub reach: u16,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 impl Default for Settings {
     fn default() -> Self {
-        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan }
+        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan, faces: Faces::default(), reach: 20 }
+    }
+}
+
+/// How faces are found in the points of a cloud: what the library starts from.
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Faces {
+    /// How far a point may lie from a face and still belong to it (millimetres).
+    pub distance: u16,
+    /// How far the surface at a point may be turned from the face (degrees).
+    pub angle: u16,
+    /// Smaller faces are left out (square decimetres).
+    pub area: u16,
+    /// The size of the voxels the search begins with (millimetres).
+    pub voxel: u16,
+    /// Round columns and pipes are looked for as well.
+    pub cylinders: bool,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+impl Default for Faces {
+    fn default() -> Self {
+        Self { distance: 20, angle: 10, area: 25, voxel: 30, cylinders: true }
     }
 }
 
@@ -331,6 +358,8 @@ pub struct Meshed {
     pub deviation: Option<(f64, f64)>,
     /// Of detected faces: the walls, floors, ceilings, sloped faces and cylinders found.
     pub faces: Option<[usize; 5]>,
+    /// And the file with what is known of each: its plane, outline, area and fit.
+    pub faces_file: Option<PathBuf>,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -384,6 +413,8 @@ pub enum Setting {
     Sample(u8),
     Share(u8),
     View(View),
+    Faces(Faces),
+    Reach(u16),
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -397,6 +428,10 @@ pub enum Export {
     Ortho,
     /// The mesh made last as an OBJ with a texture.
     Texture,
+    /// The faces found last, each with its plane, outline, area and fit, as JSON.
+    Faces,
+    /// The points in the colour of the photos taken with the scan.
+    Photos,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
