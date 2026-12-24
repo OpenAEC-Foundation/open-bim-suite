@@ -710,7 +710,7 @@ impl Default for App {
             price_view: crate::app::kinds::library::prices::PriceView::default(),
             code_view: crate::app::kinds::library::codes::CodeView::default(),
             object_view: crate::app::kinds::library::objects::ObjectView::default(),
-            connection_view: crate::app::kinds::library::connections::ConnectionView::default(),
+            connection_view: crate::app::kinds::library::connections::ConnectionView { recent: crate::app::kinds::library::connections::kept_recent(), ..Default::default() },
             service_view: crate::app::kinds::library::services::ServiceView::default(),
             online: crate::app::kinds::library::online::OnlineView::default(),
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),

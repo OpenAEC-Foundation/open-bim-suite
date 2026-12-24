@@ -875,6 +875,49 @@ pub struct ConnectionView {
     pub find: String,
 }
 
+/// Where the types last given to a join are kept on this machine: beside the preferences.
+#[cfg(not(target_arch = "wasm32"))]
+fn recent_file() -> Option<std::path::PathBuf> {
+    // a test starts as a first run: it does not take over what the person did on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("connections-used.txt"))
+}
+
+/// The keys in a file of the last used types: one a line, five at most, each once.
+pub fn recent_in(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in text.lines().map(str::trim).filter(|key| !key.is_empty()) {
+        if keys.len() < 5 && !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// The types last given to a join on this machine, the latest first.
+pub fn kept_recent() -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(text) = recent_file().and_then(|file| std::fs::read_to_string(file).ok()) {
+        return recent_in(&text);
+    }
+    Vec::new()
+}
+
+/// Keeps the types last given to a join on this machine. That it cannot is no matter to the
+/// join that was given its type: the next start lists none.
+pub fn keep_recent(recent: &[String]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(file) = recent_file() {
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::write(file, recent.join("\n"));
+    }
+    let _ = recent;
+}
+
 #[derive(Debug, Clone)]
 pub enum ConnectionMessage {
     /// Show this type of the source shown.

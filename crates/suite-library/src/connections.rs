@@ -18,6 +18,8 @@
 //!
 //! The picker lists the favourites first, then the types last given to a join, and leaves only
 //! what typed words find; a favourite and a last used type is also a button to give with a click.
+//! The tiles of a family stand in the same order. The last used are kept on this machine, for
+//! every project.
 //!
 //! A join of service runs lists the fittings ([`for_join`]) and every other join of members the rest.
 //!
@@ -250,11 +252,23 @@ impl std::fmt::Display for Choice {
     }
 }
 
+/// What stands before a type's name in a list: a star for a favourite, a turned arrow for one of
+/// those last given to a join (`recent`).
+fn mark(connection: &ConnectionType, recent: &[String]) -> &'static str {
+    if connection.favourite {
+        "★ "
+    } else if recent.contains(&connection.id) {
+        "↺ "
+    } else {
+        ""
+    }
+}
+
 #[easy_ext::ext(ConnectionsExt)]
 pub impl App {
     fn connection_update(&mut self, message: ConnectionMessage) {
         match message {
-            ConnectionMessage::Pick(id) => self.connection_view = ConnectionView { picked: Some(id), ..ConnectionView::default() },
+            ConnectionMessage::Pick(id) => self.show_connection(Some(id)),
             ConnectionMessage::Take(shelf, id) => {
                 let from = self.shelf(shelf).clone();
                 match take(&mut self.library, &from, &id) {
@@ -262,7 +276,7 @@ pub impl App {
                         self.note_taken(shelf, &id, &new);
                         let id = new;
                         let family = self.library.connection_type(&id).map(|c| c.family);
-                        self.connection_view = ConnectionView { picked: Some(id), ..ConnectionView::default() };
+                        self.show_connection(Some(id));
                         if let Some(family) = family {
                             self.show_in_project(Category::Connections(family));
                         }
@@ -273,7 +287,7 @@ pub impl App {
             ConnectionMessage::Copy => {
                 if let Some(id) = self.connection_view.picked.clone() {
                     match copy(&mut self.library, &id) {
-                        Ok(key) => self.connection_view = ConnectionView { picked: Some(key), ..ConnectionView::default() },
+                        Ok(key) => self.show_connection(Some(key)),
                         Err(why) => self.connection_view.refused = Some(why.to_string()),
                     }
                 }
@@ -282,7 +296,7 @@ pub impl App {
                 if let Some(id) = self.connection_view.picked.take() {
                     self.library.connection_types.retain(|c| c.id != id);
                 }
-                self.connection_view = ConnectionView { recent: std::mem::take(&mut self.connection_view.recent), ..ConnectionView::default() };
+                self.show_connection(None);
             }
             ConnectionMessage::Favourite => {
                 if let Some(connection) = self.connection_view.picked.clone().and_then(|id| self.library.connection_types.iter_mut().find(|c| c.id == id)) {
@@ -307,6 +321,13 @@ pub impl App {
         }
     }
 
+    /// The pane shows type `id`, with nothing typed or refused yet. What was last given to a join
+    /// and the words typed to find a type stay: they are of the picker of a join.
+    fn show_connection(&mut self, id: Option<String>) {
+        let (recent, find) = (std::mem::take(&mut self.connection_view.recent), std::mem::take(&mut self.connection_view.find));
+        self.connection_view = ConnectionView { picked: id, recent, find, ..ConnectionView::default() };
+    }
+
     /// The selected join takes the recipe of type `id` of the project's library (a cut stays a
     /// cut, and takes only a cut's type).
     fn set_join_type(&mut self, id: &str) {
@@ -317,19 +338,22 @@ pub impl App {
         recent.retain(|used| used != id);
         recent.insert(0, id.to_string());
         recent.truncate(5);
+        crate::app::kinds::library::connections::keep_recent(recent);
     }
 
     /// The connection types of `family` of the source shown as tiles: what a type does to
-    /// start with, its name and its key.
+    /// start with, its name and its key. The favourites come first, then those last given to a
+    /// join, each with its mark.
     fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
         let lang = crate::explorer_tab::lang(l);
-        library
-            .connection_types_of(family)
+        let recent = &self.connection_view.recent;
+        bim_library::connection::pick_order(library.connection_types_of(family), recent)
+            .into_iter()
             .map(|connection| {
                 let bolts = connection.recipe.sizes(lang).into_iter().find(|(label, _)| *label == "Bolts" || *label == "Bouten").map_or_else(|| connection.between.name(lang).to_string(), |(_, bolts)| bolts);
                 let look = container(text(bolts).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.connection_view.picked.as_deref() == Some(connection.id.as_str());
-                crate::tile(p, look.into(), connection.name(lang), connection.id.clone(), on, Some(Message::Connection(ConnectionMessage::Pick(connection.id.clone()))))
+                crate::tile(p, look.into(), format!("{}{}", mark(connection, recent), connection.name(lang)), connection.id.clone(), on, Some(Message::Connection(ConnectionMessage::Pick(connection.id.clone()))))
             })
             .collect()
     }
@@ -390,7 +414,7 @@ pub impl App {
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find
         let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_join(&self.library, now), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
-        let mark = |t: &ConnectionType| if t.favourite { "★ " } else if view.recent.contains(&t.id) { "↺ " } else { "" };
+        let mark = |t: &ConnectionType| mark(t, &view.recent);
         let choices: Vec<Choice> = listed.iter().map(|t| Choice { id: t.id.clone(), name: format!("{}{} · {}", mark(t), t.family.name(lang), t.name(lang)) }).collect();
         let of = type_of(&self.library, now).map(|t| t.id.clone());
         let picked = choices.iter().find(|c| Some(&c.id) == of.as_ref()).cloned();

@@ -349,6 +349,19 @@ pub mod connections {
             let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &ConnectionKind::Butt));
             assert!(picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_err());
         }
+        // looking at a type, copying one and taking one leave the last used and the words typed
+        let key = "steel.end-plate.m20-2x2";
+        app.connection_update(ConnectionMessage::Copy);
+        app.connection_update(ConnectionMessage::Remove);
+        app.connection_update(ConnectionMessage::Pick(key.into()));
+        assert_eq!((app.connection_view.recent.len(), app.connection_view.find.as_str()), (2, "fin"));
+        // the tiles of the family stand in the same order, with the same marks
+        {
+            let mut tiles = crate::app::test_ui_of(iced::Size::new(900.0, 4000.0), iced::widget::Column::with_children(app.connection_tiles(p, l, &app.library, Family::Steel)).into());
+            assert!(tiles.find(format!("★ {}", name(key))).is_ok() && tiles.find(format!("↺ {}", name("steel.butt"))).is_ok());
+        }
+        // what the machine keeps of them: a key a line, each once, five at most
+        assert_eq!(crate::app::kinds::library::connections::recent_in("a\n\n b \na\nc\nd\ne\nf\n"), ["a", "b", "c", "d", "e"]);
         // no longer a favourite; a type removed leaves the last used as they were
         app.connection_update(ConnectionMessage::Favourite);
         assert!(!app.library.connection_type("steel.end-plate.m20-2x2").unwrap().favourite);
