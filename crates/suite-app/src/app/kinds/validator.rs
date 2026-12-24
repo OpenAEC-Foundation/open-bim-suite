@@ -272,6 +272,10 @@ pub struct State {
     pub bounds: Vec<[String; 2]>,
     /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
     pub matrix_amount: String,
+    /// The most clashes a run keeps: the number the text is of, and the text as typed.
+    pub clash_limit: (usize, String),
+    /// What the last run made of the model and found per test, for the next run to begin with.
+    pub clash_kept: crate::app::kinds::validator::state::KeptRun,
     /// The column of the matrix picked (by its discipline), and its width as typed.
     pub matrix_column: Option<usize>,
     pub matrix_column_width: String,
@@ -370,6 +374,8 @@ impl Default for State {
             show_tests: true,
             open_group: None,
             matrix_amount: String::new(),
+            clash_limit: Default::default(),
+            clash_kept: Default::default(),
             matrix_column: None,
             matrix_column_width: String::new(),
             inform: Default::default(),
@@ -684,6 +690,8 @@ pub enum Event {
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),
+    /// The most clashes a run keeps, as typed.
+    ClashLimit(String),
     MatrixBetween(bool),
     Cancel,
     Dismiss,
@@ -866,6 +874,8 @@ pub struct RuleSet {
     /// (pixels). A discipline not named here follows the ones that are, in its own order, at the
     /// usual width; a name that is no discipline is left out.
     pub matrix_columns: Vec<MatrixColumn>,
+    /// The most clashes a run keeps: one that finds as many stops there.
+    pub clash_limit: usize,
     pub selection_sets: Vec<SelectionSet>,
     pub takeoffs: Vec<Takeoff>,
     /// Views made of rules: what to hide, colour and make see-through.
@@ -902,6 +912,7 @@ impl Default for RuleSet {
             matrix_tolerance_mm: 2.0,
             matrix_between_models: true,
             matrix_columns: Vec::new(),
+            clash_limit: 5000,
             selection_sets: Vec::new(),
             takeoffs: Vec::new(),
             views: Vec::new(),
@@ -1809,6 +1820,12 @@ pub enum Tab {
     /// The project's classifications by rules.
     Classes,
 }
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a run of the clash tests keeps for the next one on the same model: the elements as
+/// solids and what each test found. The Validator knows what is in it; it is shared with the
+/// thread the tests run on.
+pub type KeptRun = Arc<std::sync::Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>>;
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How the list of issues is ordered.

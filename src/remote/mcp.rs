@@ -696,6 +696,7 @@ pub fn tools() -> Vec<Value> {
                 "rule_set": { "type": ["integer", "string"], "description": "select: index or name" },
                 "path": { "type": "string" },
                 "model_checks": { "type": "boolean" }, "ils": { "type": "boolean" },
+                "clash_limit": { "type": "integer", "description": "set: the most clashes a run keeps (1 to 200000, 5000 at first)" },
                 "user": { "type": "string", "description": "set: your name or e-mail, the author of what you make" }
             }), &["action"], false),
         #[cfg(feature = "validator")]

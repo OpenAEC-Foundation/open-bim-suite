@@ -149,7 +149,7 @@ pub impl App {
                 self.collab.partial_run = false;
                 let mut tests = rules.clash_rules();
                 tests.extend(self.class_clash_tests(&rules));
-                let mut rows = run_clashes(&model, &models, &tests, &AtomicBool::new(false));
+                let mut rows = run_clashes_kept(&model, &models, &tests, &AtomicBool::new(false), self.collab.most_clashes(), &self.collab.clash_kept);
                 self.collab_take_clashes(&mut rows);
                 // the clash picked in the run before is no longer there, nor its marker
                 self.collab.clash = None;
@@ -449,10 +449,16 @@ pub impl App {
                     if let Some(on) = a.get("rooms").and_then(|v| v.as_bool()) {
                         let _ = self.collab_handle(Event::Rooms(on));
                     }
+                    if let Some(most) = a.get("clash_limit").and_then(|v| v.as_u64()) {
+                        if !usize::try_from(most).is_ok_and(|n| CLASH_LIMITS.contains(&n)) {
+                            return Err(format!("clash_limit: {} to {}", CLASH_LIMITS.start(), CLASH_LIMITS.end()));
+                        }
+                        let _ = self.collab_handle(Event::ClashLimit(most.to_string()));
+                    }
                     if let Some(name) = text("user") {
                         let _ = self.collab_handle(Event::User(name));
                     }
-                    Ok(json!({ "user": self.collab.author, "model_checks": self.collab.rules().map(|r| r.model_checks), "ils": self.collab.rules().map(|r| r.ils) }))
+                    Ok(json!({ "user": self.collab.author, "model_checks": self.collab.rules().map(|r| r.model_checks), "ils": self.collab.rules().map(|r| r.ils), "clash_limit": self.collab.most_clashes() }))
                 }
                 other => Err(format!("collab_rules: unknown action {other} (list, select, open, save, load_ids, set)")),
             },
@@ -475,7 +481,7 @@ pub impl App {
                         *by_rule.entry(c.rule.as_str()).or_default() += 1;
                     }
                     // at the most kept, the tests after it did not run
-                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= MOST_CLASHES, "seconds": started.elapsed().as_secs_f32() }))
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= self.collab.most_clashes(), "limit": self.collab.most_clashes(), "seconds": started.elapsed().as_secs_f32() }))
                 }
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;

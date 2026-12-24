@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn the_volume_does_not_depend_on_the_way_the_triangles_face() {
         let mut inside_out = block([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
-        for t in &mut inside_out.triangles {
+        for t in std::sync::Arc::make_mut(&mut inside_out.triangles) {
             t.swap(1, 2);
         }
         assert!((volume(&inside_out) - 6.0).abs() < 1e-4);

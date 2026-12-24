@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::KeptRun;
 
 /// Work on a thread of its own, its result as an event.
 pub(crate) fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
@@ -39,17 +40,68 @@ pub(crate) fn element_name(model: &Model, id: u64) -> String {
     }
 }
 
-/// The clash tests of a rule set on a model: its elements as solids, each rule's two sides, the
-/// clashes found, each pair once over all the tests (with the first that finds it), each on its
-/// own until [`group_clashes`] puts them together.
-pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], rules: &[ClashRule], cancel: &AtomicBool) -> Vec<ClashRow> {
-    struct Item {
-        id: u64,
-        model: usize,
-        layer: usize,
-        class: String,
-        solid: Solid,
+/// An element as the clash tests see it.
+struct Item {
+    id: u64,
+    model: usize,
+    layer: usize,
+    class: String,
+    solid: Solid,
+}
+
+/// What a run leaves for the next one on the same model: its elements as solids, and what each
+/// test found, by what the test asks. A test that asks the same again is not run again.
+struct Kept {
+    model: u64,
+    models: Vec<(String, std::ops::Range<usize>)>,
+    items: Vec<Item>,
+    found: std::sync::Mutex<HashMap<String, Arc<Vec<clash::Clash>>>>,
+}
+
+/// The most triangles kept between runs (36 bytes each): of a larger project they are made again
+/// for every run, so that the memory between runs is free for the project itself.
+const KEPT_TRIANGLES: usize = 12_000_000;
+
+/// What a crossing, clearance or above test asks, as text: two tests with the same text find the
+/// same. What only marks or names what is found is left out. None for a test that goes by what
+/// an earlier one found.
+fn test_key(rule: &ClashRule) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    if !rule.a.found_by.trim().is_empty() || !rule.b.found_by.trim().is_empty() {
+        return None;
     }
+    let asks = ClashRule { name: String::new(), on: true, accept: false, severity: Default::default(), pair_tolerances: String::new(), ..rule.clone() };
+    // the elements a test of the moment names are not written with the rule
+    let mut named = std::collections::hash_map::DefaultHasher::new();
+    (&rule.a.only, &rule.a.except, &rule.b.only, &rule.b.except).hash(&mut named);
+    Some(format!("{}{:x}", serde_json::to_string(&asks).ok()?, named.finish()))
+}
+
+/// The clash tests of a rule set on a model as [`run_clashes_kept`] does them, on its own: with
+/// the usual limit and nothing kept from a run before.
+pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], rules: &[ClashRule], cancel: &AtomicBool) -> Vec<ClashRow> {
+    run_clashes_kept(model, models, rules, cancel, RuleSet::default().clash_limit, &KeptRun::default())
+}
+
+/// The elements of the model as solids: those kept from the run before when it was on the same
+/// model, else made and, when the project is not too large, kept.
+fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: &KeptRun) -> Arc<Kept> {
+    let mut slot = kept.lock().unwrap_or_else(|e| e.into_inner());
+    let before = slot.clone().and_then(|k| k.downcast::<Kept>().ok());
+    if let Some(same) = before.filter(|k| k.model == model.id && k.models == models) {
+        return same;
+    }
+    // the solids of another model go first: never two in the memory at once
+    *slot = None;
+    let made = Arc::new(Kept { model: model.id, models: models.to_vec(), items: solid_items(model, models), found: Default::default() });
+    if made.items.iter().map(|item| item.solid.triangles.len()).sum::<usize>() <= KEPT_TRIANGLES {
+        *slot = Some(made.clone());
+    }
+    made
+}
+
+/// The elements of the model that have a mesh, each as one solid.
+fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
         let which = models.iter().position(|(_, range)| range.contains(&l)).unwrap_or(0);
@@ -66,7 +118,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                 Some(item) => {
                     item.solid.min = item.solid.min.min(solid.min);
                     item.solid.max = item.solid.max.max(solid.max);
-                    item.solid.triangles.extend(solid.triangles);
+                    Arc::make_mut(&mut item.solid.triangles).extend(solid.triangles.iter().copied());
                 }
                 None => {
                     let class = model.props.get(&id).and_then(|p| field(p, "IfcType")).unwrap_or("").to_string();
@@ -75,6 +127,16 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
             }
         }
     }
+    items
+}
+
+/// The clash tests of a rule set on a model: its elements as solids, each rule's two sides, the
+/// clashes found, each pair once over all the tests (with the first that finds it), each on its
+/// own until [`group_clashes`] puts them together. At most `most` are kept. The solids and what
+/// each test found stay in `kept` for the next run on the same model.
+pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>)], rules: &[ClashRule], cancel: &AtomicBool, most: usize, kept: &KeptRun) -> Vec<ClashRow> {
+    let kept = kept_items(model, models, kept);
+    let items = &kept.items;
     let levels = &model.project.levels;
     let mut rows: Vec<ClashRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -121,7 +183,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
         if rule.kind == ClashKind::Measure {
             // each element of the first side that measures less or more than the bounds say
             for &k in &a {
-                if cancel.load(Ordering::Relaxed) || rows.len() >= MOST_CLASHES {
+                if cancel.load(Ordering::Relaxed) || rows.len() >= most {
                     break;
                 }
                 let item = &items[k];
@@ -154,7 +216,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
             // rows are of those that hold less or more than the bounds say
             let held = crate::collab::measure::held(&solids(&a), &solids(&b), rule.measure, &|i, j| items[a[i]].id == items[b[j]].id);
             for (&k, value) in a.iter().zip(held) {
-                if cancel.load(Ordering::Relaxed) || rows.len() >= MOST_CLASHES {
+                if cancel.load(Ordering::Relaxed) || rows.len() >= most {
                     break;
                 }
                 let item = &items[k];
@@ -306,18 +368,17 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
             }
             continue;
         }
-        let (sa, sb) = (solids(&a), if rule.within() { Vec::new() } else { solids(&b) });
         // a test between models leaves the pairs of one model out, when there is more than one
         let apart = rule.between_models && models.len() > 1;
         let skip = |i: usize, j: usize| apart && items[a[i]].model == items[b[j]].model;
-        // a batch at a time, so the run stops when it has as many clashes as it keeps
         let mut full = false;
-        clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), rule.test(), &skip, cancel, &mut |found| {
+        // what the test found, by the places of the elements; answers whether there is room for more
+        let mut take = |found: &[clash::Clash]| -> bool {
         for c in found {
-            if rows.len() >= MOST_CLASHES {
+            if rows.len() >= most {
                 break;
             }
-            let (ia, ib) = (&items[a[c.a]], &items[b[c.b]]);
+            let (ia, ib) = (&items[c.a], &items[c.b]);
             // a pair two tests find is one clash: it stays with the first
             // their classes may cross further than the test allows
             if c.kind == Kind::Crossing && rule.pair_tolerance(&ia.class, &ib.class).is_some_and(|t| c.distance <= t) {
@@ -347,9 +408,29 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                 reach: if copy { Reach::Through } else { Reach::of(c.kind, c.distance, (ia.solid.min, ia.solid.max), (ib.solid.min, ib.solid.max)) },
             });
         }
-        full = rows.len() >= MOST_CLASHES;
+        full = rows.len() >= most;
         !full
-        });
+        };
+        let key = test_key(rule);
+        let known = key.as_ref().and_then(|key| kept.found.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned());
+        if let Some(known) = known {
+            take(&known);
+        } else {
+            let (sa, sb) = (solids(&a), if rule.within() { Vec::new() } else { solids(&b) });
+            // a batch at a time, so the run stops when it has as many clashes as it keeps
+            let mut all: Vec<clash::Clash> = Vec::new();
+            let mut whole = true;
+            clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), rule.test(), &skip, cancel, &mut |found| {
+                let from = all.len();
+                all.extend(found.into_iter().map(|c| clash::Clash { a: a[c.a], b: b[c.b], ..c }));
+                whole = take(&all[from..]);
+                whole
+            });
+            // only what a test found to its end says what it finds
+            if let (Some(key), true, false) = (key, whole, cancel.load(Ordering::Relaxed)) {
+                kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(all));
+            }
+        }
         if full || cancel.load(Ordering::Relaxed) {
             break;
         }

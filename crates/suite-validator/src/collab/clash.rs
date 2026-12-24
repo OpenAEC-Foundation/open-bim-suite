@@ -10,13 +10,15 @@
 
 use glam::Vec3;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 pub type Triangle = [Vec3; 3];
 
 /// An element as the clash test sees it: its mesh and its box (metres).
 #[derive(Debug, Clone)]
 pub struct Solid {
-    pub triangles: Vec<Triangle>,
+    /// Shared: a side of a test takes its elements without copying their meshes.
+    pub triangles: Arc<Vec<Triangle>>,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -26,7 +28,7 @@ impl Solid {
     pub fn new(triangles: Vec<Triangle>) -> Option<Solid> {
         let first = *triangles.first()?;
         let (min, max) = triangles.iter().flatten().fold((first[0], first[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-        Some(Solid { triangles, min, max })
+        Some(Solid { triangles: Arc::new(triangles), min, max })
     }
 }
 

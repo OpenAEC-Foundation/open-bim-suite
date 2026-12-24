@@ -904,6 +904,16 @@ pub impl App {
         }
         if open {
             list = list.push(w::divider(look)).push(self.collab_matrix(look, l)).push(w::divider(look));
+            let bad = !state.clash_limit.1.trim().parse::<usize>().is_ok_and(|n| CLASH_LIMITS.contains(&n));
+            list = list.push(
+                row![
+                    w::secondary(look, l.text("Bewaar per zoekactie hooguit", "Keep of a run at most")),
+                    container(w::text_field(look, l.text("aantal", "number"), &state.clash_limit.1, Some(|t| go(Event::ClashLimit(t))), D::Compact, bad.then_some(l.text("1 tot 200000", "1 to 200000")))).width(84),
+                    w::secondary(look, l.text("clashes", "clashes")),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
         }
         list = list.push(
             row![

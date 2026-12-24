@@ -722,6 +722,15 @@ pub impl App {
                     Err(e) => self.collab_note(Tone::Error, e.to_string()),
                 }
             }
+            Event::ClashLimit(typed) => {
+                if let Some(most) = typed.trim().parse::<usize>().ok().filter(|n| CLASH_LIMITS.contains(n)) {
+                    if let Some(rules) = self.collab.rules_mut() {
+                        rules.clash_limit = most;
+                    }
+                    self.collab.clash_limit.0 = most;
+                }
+                self.collab.clash_limit.1 = typed;
+            }
             Event::ClashOn(k, on) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     rule.on = on;
@@ -881,8 +890,8 @@ pub impl App {
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &[rule], &cancel)).unwrap_or_default()));
+                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
+                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &[rule], &cancel, most, &kept)).unwrap_or_default()));
             }
             Event::AddClashRule => {
                 let name = l.text("Alle elementen onderling", "All elements with each other").to_string();
@@ -919,15 +928,16 @@ pub impl App {
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &tests, &cancel)).unwrap_or_default()));
+                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
+                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &tests, &cancel, most, &kept)).unwrap_or_default()));
             }
             Event::Clashed(run, mut rows) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.clashing = false;
-                    if rows.len() >= MOST_CLASHES {
-                        self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger.", "clashes are kept: make the test narrower.")));
+                    let most = self.collab.most_clashes();
+                    if rows.len() >= most {
+                        self.collab_note(Tone::Warning, format!("{} {most} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger of verhoog het maximum onder de tests.", "clashes are kept: make the test narrower or raise the maximum under the tests.")));
                     }
                     self.collab_take_clashes(&mut rows);
                     self.group_rows(&mut rows, self.collab.grouping);

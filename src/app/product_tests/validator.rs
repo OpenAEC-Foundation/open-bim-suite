@@ -608,6 +608,44 @@ pub mod panel {
     }
 
     #[test]
+    fn a_run_keeps_as_many_clashes_as_asked_and_a_test_that_asks_the_same_is_not_run_again() {
+        let mut app = App::default();
+        // a floor with four pipes through it
+        let pipes = (0..4u64).map(|k| (10 + k, [k as f32, 0.4, -0.5], [k as f32 + 0.1, 0.5, 0.8]));
+        app.set_model(Arc::new(blocks(&std::iter::once((1u64, [-1.0f32, 0.0, 0.0], [5.0f32, 1.0, 0.3])).chain(pipes).collect::<Vec<_>>())));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let run = |app: &mut App| app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let all = run(&mut app);
+        assert_eq!((all["clashes"].as_u64(), all["capped"].as_bool(), all["limit"].as_u64()), (Some(4), Some(false), Some(5000)), "{all}");
+        let first: Vec<_> = app.collab.clashes.iter().map(|c| (c.a, c.b, c.kind, c.at)).collect();
+        // again, with what was kept, and with another weight and name: the same clashes, told by the new words
+        app.collab.rules_mut().unwrap().clashes[0].severity = crate::collab::rules::Severity::Low;
+        run(&mut app);
+        assert_eq!(app.collab.clashes.iter().map(|c| (c.a, c.b, c.kind, c.at)).collect::<Vec<_>>(), first);
+        assert!(app.collab.clashes.iter().all(|c| c.severity == crate::collab::rules::Severity::Low));
+        // a test that asks something else is run: 1.3 m is further than any of them crosses
+        let _ = app.collab_update(Event::ClashAmount(0, "2000".into()));
+        assert_eq!(run(&mut app)["clashes"], 0);
+        let _ = app.collab_update(Event::ClashAmount(0, "2".into()));
+        // the limit is of the rule set and goes with its file; what is no number of clashes leaves it
+        let _ = app.collab_update(Event::ClashLimit("2".into()));
+        let few = run(&mut app);
+        assert_eq!((few["clashes"].as_u64(), few["capped"].as_bool()), (Some(2), Some(true)), "{few}");
+        for typed in ["0", "", "many", "200001"] {
+            let _ = app.collab_update(Event::ClashLimit(typed.into()));
+            app.collab.refresh();
+            assert_eq!((app.collab.most_clashes(), app.collab.clash_limit.1.as_str()), (2, typed));
+        }
+        let kept: crate::collab::rules::RuleSet = serde_json::from_str(&serde_json::to_string(app.collab.rules().unwrap()).unwrap()).unwrap();
+        assert_eq!(kept.clash_limit, 2);
+        assert_eq!(serde_json::from_str::<crate::collab::rules::RuleSet>("{}").unwrap().clash_limit, 5000);
+        // another model: nothing of the one before is left
+        assert!(app.collab.clash_kept.lock().unwrap().is_some());
+        app.set_model(Arc::new(two_blocks()));
+        assert!(app.collab.clash_kept.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn a_measure_test_is_set_in_the_editor_and_finds_the_elements_outside_its_bounds_in_the_run_and_the_tools() {
         use crate::collab::rules::{ClashKind, Measure};
         let mut app = App::default();

@@ -62,8 +62,9 @@ use std::time::Instant;
 
 /// The most clashes and findings a list shows; the reports hold all.
 const SHOWN: usize = 300;
-/// The most clashes a run keeps.
-const MOST_CLASHES: usize = 5000;
+/// The least and the most a rule set may ask a run to keep: a list of more than this is not
+/// looked through, and would fill the memory.
+const CLASH_LIMITS: std::ops::RangeInclusive<usize> = 1..=200_000;
 
 pub use crate::app::kinds::validator::collab::State;
 
@@ -81,6 +82,11 @@ pub impl State {
 
     fn rules_mut(&mut self) -> Option<&mut RuleSet> {
         self.rule_sets.get_mut(self.rule_set)
+    }
+
+    /// The most clashes a run keeps, as the rule set says.
+    fn most_clashes(&self) -> usize {
+        self.rules().map_or(RuleSet::default().clash_limit, |r| r.clash_limit).clamp(*CLASH_LIMITS.start(), *CLASH_LIMITS.end())
     }
 
     /// Reads the pictures of the viewpoints that were not read yet, and forgets those of
@@ -175,6 +181,10 @@ pub impl State {
                 self.room_amounts = values.iter().map(|v| v.to_string()).collect();
             }
         }
+        let limit = self.most_clashes();
+        if self.clash_limit.0 != limit {
+            self.clash_limit = (limit, limit.to_string());
+        }
         if let Some(mm) = self.rules().map(|r| r.matrix_tolerance_mm) {
             let typed = &self.matrix_amount;
             if !(same(typed, mm) || (!typed.is_empty() && typed.ends_with(['.', ',']))) {
@@ -203,6 +213,8 @@ pub impl State {
     /// Rows and pending jobs use the element indices of the previous scene.
     fn model_changed_impl(&mut self) {
         self.clash_cut = None;
+        // the solids of the model before are let go: a run still going keeps its own until it stops
+        self.clash_kept = Default::default();
         self.discard_checks();
         self.rerun = (self.clashing || !self.clashes.is_empty()) && self.rules().is_some_and(|r| r.auto_rerun);
         if self.clashing {
