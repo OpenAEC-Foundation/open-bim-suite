@@ -391,8 +391,8 @@ fn save_as(args: &Args, out: &std::path::Path) -> Result<(), String> {
         let mut app = App::default();
         app.modeller.in_modeller = true;
         app.set_model(Arc::new(model));
-        let scene = app.model.as_ref().ok_or("Missing project")?;
-        export::save_schema(scene, &app.document_now(), out, true, args.schema)?;
+        let scene = app.model.clone().ok_or("Missing project")?;
+        crate::app::write_model(&app.opened_file(), scene, app.document_now(), out, true, args.schema)?;
         return Ok(());
     }
     export::save_schema(&model, &crate::document::Document::from_model(&model), out, true, args.schema)?;

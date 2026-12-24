@@ -58,7 +58,12 @@ impl Loader for IfcxLoader {
             read_with_imports(source, &mut files, &mut seen, 0)?;
         }
         progress.set(Phase::Convert);
-        convert(files)
+        let mut loaded = convert(files)?;
+        // the text of the one file, to save into; several laid over each other are saved as one
+        if let [only] = sources {
+            loaded.project.source_text = crate::export::ifcx_keep::Packed::of(&only.read()?);
+        }
+        Ok(loaded)
     }
 }
 

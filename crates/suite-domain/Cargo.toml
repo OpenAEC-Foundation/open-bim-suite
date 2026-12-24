@@ -55,7 +55,11 @@ vox-read = { path = "../vox-read" }
 bytemuck = { version = "1", features = ["derive"] }
 # Element properties (flat JSON objects from the BIM loaders)
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# (`raw_value`: what a file holds that did not change goes back as the text it was)
+serde_json = { version = "1", features = ["raw_value"] }
+# Saving an opened IFCX file without losing what others wrote in it: the one the OpenAEC programs
+# share (MIT OR LGPL-3.0-or-later)
+ifcx-save = { git = "https://github.com/OpenAEC-Foundation/ifcx", rev = "88d623c797fe85311cd1a4fb90c6704b71fcd5dc" }
 # the IFCX parser and document model shared with IFCX Explorer (ifcx-rs, MIT OR LGPL-3.0-or-later)
 ifcx-core = { git = "https://github.com/OpenAEC-Foundation/ifcx-rs", rev = "46a594360cbe8dde181f9663e4b0ece5dc6cd625" }
 # File dialogs: native dialogs on the desktop, the browser's file picker on the web (MIT)

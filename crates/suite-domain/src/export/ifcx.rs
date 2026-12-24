@@ -5,9 +5,9 @@
 //! the document. Coordinates are the model's (metres, Z up); an element under a storey is
 //! placed relative to it, as the storey's transform moves its children.
 //!
-//! Saving authors a new Suite project header (including its version, author and time).
-//! It does not preserve the original source envelope. In contrast, saving the parsed
-//! source document with `ifcx_core::parser` retains absent or explicitly empty metadata.
+//! What is written here is a file of its own, with a new header (its version, author and time).
+//! A project that was opened from an IFCX file is saved into that file by [`super::ifcx_keep`],
+//! which keeps what others wrote in it.
 
 use super::Writer;
 use crate::document::{uuid, Document};
@@ -309,6 +309,20 @@ pub(super) struct MeshData {
 }
 
 impl MeshData {
+    /// What it holds, in a word: the same for two meshes only when every number of them is.
+    pub(super) fn content(&self) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let half = |salt: u8| {
+            let mut h = DefaultHasher::new();
+            salt.hash(&mut h);
+            self.points.iter().for_each(|p| p.map(f32::to_bits).hash(&mut h));
+            self.indices.hash(&mut h);
+            self.colours.hash(&mut h);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", half(1), half(2))
+    }
+
     fn value(self) -> Value {
         let points: Vec<[f64; 3]> = self.points.into_iter().map(|p| p.map(short)).collect();
         let mut mesh = json!({"points":points, "faceVertexIndices":self.indices});
@@ -352,6 +366,12 @@ impl Meshes {
 
     fn of(value: &Value) -> Option<usize> {
         value.as_object().filter(|m| m.len() == 1)?.get(MESH_AT)?.as_u64().map(|k| k as usize)
+    }
+
+    /// The mesh `value` stands for, taken out; none where it stands for no mesh.
+    pub(super) fn take(&mut self, value: &Value) -> Option<MeshData> {
+        let k = Self::of(value)?;
+        Some(std::mem::replace(self.0.get_mut(k)?, MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() }))
     }
 
     /// Puts every mesh in its place in `value`.
@@ -430,7 +450,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
 }
 
 /// That file with its meshes beside it.
-fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
+pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));

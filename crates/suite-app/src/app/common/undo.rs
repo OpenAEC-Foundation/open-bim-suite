@@ -389,7 +389,15 @@ impl App {
         }
         let model = self.model.clone()?;
         let document = self.document_now();
-        Some(move || crate::export::to_bytes(&model, &document, "recovery.ifcx"))
+        let opened = self.opened_file();
+        Some(move || {
+            // with what others wrote in the file it came from, as a save has it
+            let from = opened.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match crate::export::ifcx_keep::bytes(from.as_ref(), model.clone(), document.clone(), "recovery.ifcx") {
+                Ok((bytes, _)) => Ok(bytes),
+                Err(_) => crate::export::to_bytes(&model, &document, "recovery.ifcx"),
+            }
+        })
     }
 
     /// Whether the modelled project has changes that were not saved: closing it would lose them.

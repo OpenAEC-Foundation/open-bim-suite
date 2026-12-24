@@ -259,16 +259,65 @@ pub fn ifc_dialog_task(model: &Model, _schema: export::IfcSchema) -> Task<Messag
     Task::done(Message::SavePicked(Some(PathBuf::from(ifc_name(model)))))
 }
 
+/// The IFCX file a project came from, shared with the save that is under way.
+pub type OpenedFile = Arc<std::sync::Mutex<Option<export::ifcx_keep::Opened>>>;
+
+/// Writes the model with the document to `path`. An IFCX file goes into the one it was opened
+/// from (`opened`), which keeps what others wrote in it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_model(opened: &OpenedFile, model: Arc<Model>, document: Document, path: &std::path::Path, replace: bool, ifc: export::IfcSchema) -> Result<(), String> {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        return export::save_schema(&model, &document, path, replace, ifc);
+    }
+    let mut opened = opened.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = export::ifcx_keep::save(opened.as_ref(), model, document, path, replace).map_err(refused_text)?;
+    *opened = saved;
+    Ok(())
+}
+
+/// Why an IFCX file was not saved, and what can be done.
+pub fn refused_text(refused: export::ifcx_keep::Refused) -> String {
+    use export::ifcx_keep::Refused;
+    let l = crate::app::generated_language();
+    match refused {
+        Refused::Clash(places) => {
+            let more = places.len().saturating_sub(5);
+            let mut named = places.into_iter().take(5).collect::<Vec<_>>().join(", ");
+            if more > 0 {
+                named += &l.text(" en nog {n}", " and {n} more").replace("{n}", &more.to_string());
+            }
+            l.text(
+                "Niet opgeslagen: iemand anders wijzigde intussen hetzelfde in dit bestand: {places}. Sla op onder een andere naam, of open het bestand opnieuw.",
+                "Not saved: someone else changed the same in this file in the meantime: {places}. Save under another name, or open the file again.",
+            )
+            .replace("{places}", &named)
+        }
+        Refused::Unclear(place) => l
+            .text(
+                "Niet opgeslagen: in {place} staan gegevens van een ander programma die verloren zouden gaan.",
+                "Not saved: {place} holds data of another program that would be lost.",
+            )
+            .replace("{place}", &place),
+        Refused::Placed(name) => l
+            .text(
+                "Niet opgeslagen: {name} hangt in dit bestand onder iets dat zelf verplaatst of gedraaid is. Sla op onder een andere naam.",
+                "Not saved: in this file {name} hangs under something that is moved or turned itself. Save under another name.",
+            )
+            .replace("{name}", &name),
+        Refused::Other(e) => e,
+    }
+}
+
 /// Saves the model with the document on a worker thread; an existing file is only replaced when
 /// `replace`.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, replace: bool, ifc: export::IfcSchema) -> Task<Message> {
+pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path: PathBuf, replace: bool, ifc: export::IfcSchema) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {
                 let start = Instant::now();
-                let _ = tx.send(export::save_schema(&model, &document, &path, replace, ifc).map(|()| (path, start.elapsed().as_secs_f32())));
+                let _ = tx.send(write_model(&opened, model, document, &path, replace, ifc).map(|()| (path, start.elapsed().as_secs_f32())));
             });
             rx.await.unwrap_or_else(|_| Err("save thread stopped".to_string()))
         },
@@ -279,17 +328,26 @@ pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, replace: 
 /// Saves the model in the browser: written in memory and handed over as a download, or stored
 /// in Docs when the app runs in an environment.
 #[cfg(target_arch = "wasm32")]
-pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, _replace: bool, ifc: export::IfcSchema) -> Task<Message> {
+pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path: PathBuf, _replace: bool, ifc: export::IfcSchema) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let bytes = export::to_bytes_schema(&model, &document, &name, ifc)?;
+            let ifcx = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+            let (bytes, saved) = if ifcx {
+                let from = opened.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                export::ifcx_keep::bytes(from.as_ref(), model, document, &name).map_err(refused_text)?
+            } else {
+                (export::to_bytes_schema(&model, &document, &name, ifc)?, None)
+            };
             if crate::ui::host_io::present() {
                 crate::ui::host_io::save(&name, &bytes).await?;
             } else {
                 crate::ui::host_io::download(&name, &bytes, export::writer_for(&name)?.mime())?;
+            }
+            if ifcx {
+                *opened.lock().unwrap_or_else(|e| e.into_inner()) = saved;
             }
             Ok((path, start.elapsed().as_secs_f32()))
         },

@@ -3152,6 +3152,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifcx-save"
+version = "0.1.0"
+source = "git+https://github.com/OpenAEC-Foundation/ifcx?rev=88d623c797fe85311cd1a4fb90c6704b71fcd5dc#88d623c797fe85311cd1a4fb90c6704b71fcd5dc"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6756,6 +6766,7 @@ dependencies = [
  "ifc-lite-geometry",
  "ifc-lite-processing",
  "ifcx-core",
+ "ifcx-save",
  "image",
  "inventor-read",
  "js-sys",

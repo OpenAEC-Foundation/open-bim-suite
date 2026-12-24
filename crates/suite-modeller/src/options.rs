@@ -345,6 +345,8 @@ pub impl App {
         match result {
             Ok(saved) => {
                 self.modeller.file = Some(saved.path.clone());
+                // its files are of its own making: nothing of the opened one is kept in them
+                self.opened = Default::default();
                 if !matches!(self.save_target, Some(crate::app::SaveTarget::Model(..))) {
                     self.save_target = Some(crate::app::SaveTarget::Model(saved.path.clone(), self.save_schema));
                 }

@@ -1206,3 +1206,50 @@ fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs(
         assert_eq!(facts(&app).len(), left);
     }
 }
+
+#[test]
+fn a_project_saved_into_its_file_keeps_what_another_program_wrote_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("walls.ifcx");
+    let save = |app: &App| crate::app::write_model(&app.opened_file(), app.model.clone().unwrap(), app.document_now(), &path, true, Default::default());
+    let open = || {
+        let mut app = App::default();
+        app.modeller.in_modeller = true;
+        app.set_model(std::sync::Arc::new(crate::loaders::load(&path).expect("read back")));
+        app
+    };
+    let mut app = two_walls();
+    save(&app).unwrap();
+    // another program puts its own data on a wall, and a node of its own beside it
+    let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let nodes = file["data"].as_array_mut().unwrap();
+    let wall = nodes.iter_mut().find(|n| n["attributes"]["bsi::ifc::class"]["code"].as_str().is_some_and(|c| c.starts_with("IfcWall"))).expect("a wall");
+    let of = wall["path"].clone();
+    wall["attributes"]["other::price"] = serde_json::json!({ "amount": 1250.5 });
+    nodes.push(serde_json::json!({ "path": "other-task", "attributes": { "other::work": { "of": of } } }));
+    let theirs = serde_json::to_string_pretty(&file).unwrap();
+    std::fs::write(&path, &theirs).unwrap();
+    // the project that is still open saves a change of its own: theirs stays
+    app.modeller.model.remove(WALLS[1]);
+    app.show_modelled();
+    save(&app).unwrap();
+    let kept = |text: &str| text.contains("other::price") && text.contains("1250.5") && text.contains("other::work");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(kept(&saved));
+    // opened and saved without a change, the file stays the same to the byte
+    let mut app = open();
+    assert_eq!(app.modeller.model.iter().filter(|e| e.name.starts_with("Wall")).count(), 1);
+    save(&app).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    // and a wall moved in it is moved in the file, with their price on it
+    let before = app.modeller.model.get(WALLS[0]).unwrap().shape_in_project(&app.modeller.model.grid).placement().unwrap();
+    app.select_modelled(WALLS[0]);
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 0.0, 0.0);
+    click(&mut app, 0.0, 5.0);
+    save(&app).unwrap();
+    assert!(kept(&std::fs::read_to_string(&path).unwrap()));
+    let again = open();
+    let after = again.modeller.model.get(WALLS[0]).unwrap().shape_in_project(&again.modeller.model.grid).placement().unwrap();
+    assert!((after - before - DVec3::Y * 5.0).length() < 1e-6, "{before} {after}");
+}

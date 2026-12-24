@@ -133,6 +133,10 @@ pub struct App {
     /// Where Save (Ctrl+S) writes without asking: the file or project saved to, or opened as a
     /// project, last.
     pub save_target: Option<SaveTarget>,
+    /// The IFCX file the project came from, as it was opened or last saved: a save goes into it
+    /// and keeps what others wrote there. A save under way fills in its own; another project
+    /// gets another.
+    pub opened: Arc<std::sync::Mutex<Option<export::ifcx_keep::Opened>>>,
     pub viewport_size: (f32, f32),
     /// The last press was a finger's, not the mouse's: the hint shows the touch gestures.
     pub fingers: bool,
@@ -587,6 +591,7 @@ impl Default for App {
             status: Status::Ready,
             save_schema: export::IfcSchema::default(),
             save_target: None,
+            opened: Arc::default(),
             viewport_size: (1000.0, 700.0),
             fingers: false,
             initial_view: None,

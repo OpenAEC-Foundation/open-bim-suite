@@ -310,6 +310,8 @@ pub struct LevelBranch {
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// The text of the IFCX file it was read from, to save into (see `export::ifcx_keep`).
+    pub source_text: Option<std::sync::Arc<crate::export::ifcx_keep::Packed>>,
     /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
     pub authored_paths: HashMap<u64, String>,
     /// How the file's browser can order its views (Revit): each of its organizations, with the
