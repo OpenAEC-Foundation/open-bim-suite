@@ -2264,7 +2264,7 @@ impl ViewMarks {
     pub fn look(&self, screen: &Screen, q: [f64; 2], style: usize) -> DimensionLook<'_> {
         let paper = self.paper(screen, q);
         let style = self.styles.get(style).unwrap_or(&self.styles[0]);
-        DimensionLook { offset: paper * OFFSET as f32, paper, size: if style.label_family().is_some() { paper * style.paper_font_size() as f32 } else { (paper * style.size as f32).max(SMALLEST) }, shift: 0.0, behind: None, style }
+        DimensionLook { offset: paper * OFFSET as f32, paper, size: if style.label_family().is_some() { paper * style.paper_font_size() as f32 } else { (paper * style.size as f32).max(SMALLEST) }, shift: 0.0, behind: None, kept: false, style }
     }
 
     /// The ends of dimension `k`'s line on screen, [`OFFSET`] on paper to the left of what it
@@ -3476,7 +3476,71 @@ pub struct DimensionLook<'a> {
     pub shift: f32,
     /// The colour behind its figure, for a style that lets nothing show there.
     pub behind: Option<Color>,
+    /// A turned figure is in a kept layer ([`draw_turned_figure`]), so it is left out here.
+    pub kept: bool,
     pub style: &'a DimensionStyle,
+}
+
+/// The figure of a dimension whose style lets it run along the line: what it says, the middle of
+/// its foot, how it is turned and half its width.
+struct Figure {
+    content: String,
+    at: Point,
+    angle: f32,
+    half: f32,
+    face: crate::typeface::Face,
+}
+
+/// Turned less than this (radians) a figure stands upright.
+const UPRIGHT: f32 = 1e-3;
+
+/// Half the width of a figure, and a little beside it.
+fn figure_half(content: &str, look: &DimensionLook) -> f32 {
+    look.style.label_family().map_or(content.chars().count() as f32 * 0.6, |family| crate::signs::em_width(&content, &family, false, false) as f32) * look.size / 2.0
+}
+
+impl Figure {
+    /// That of the dimension from `a` to `b` on screen.
+    fn of(a: Point, b: Point, length: f64, look: &DimensionLook) -> Option<Self> {
+        let (style, run) = (look.style, a.distance(b));
+        if !style.aligned_text || run <= 0.0 {
+            return None;
+        }
+        let (ux, uy) = ((b.x - a.x) / run, (b.y - a.y) / run);
+        let angle = Some(style.label_angle(f64::from(ux), f64::from(-uy)) as f32).filter(|angle| angle.abs() > UPRIGHT).unwrap_or(0.0);
+        let (sin, cos) = angle.sin_cos();
+        let gap = style.label_gap as f32 * look.paper;
+        let middle = Point::new((a.x + b.x) / 2.0 + uy * look.offset + ux * look.shift, (a.y + b.y) / 2.0 - ux * look.offset + uy * look.shift);
+        let content = style.figure(length);
+        let half = figure_half(&content, look);
+        let face = style.label_family().as_deref().map_or_else(crate::typeface::Face::default, crate::typeface::Face::of);
+        Some(Self { content, at: Point::new(middle.x - sin * gap, middle.y - cos * gap), angle, half, face })
+    }
+
+    /// The box it takes when its letters are `size` high.
+    fn room(&self, size: f32) -> Vec<Point> {
+        let (sin, cos) = self.angle.sin_cos();
+        let on = |x: f32, y: f32| Point::new(self.at.x + x * cos - y * sin, self.at.y - x * sin - y * cos);
+        let (foot, head) = (-0.25 * size, 1.08 * size);
+        vec![on(-self.half, foot), on(self.half, foot), on(self.half, head), on(-self.half, head)]
+    }
+}
+
+/// Draws the figure of the dimension from `a` to `b` on screen when it is turned, with the pen of
+/// a kept layer of `layer` large (see [`draw_turned_note`]).
+pub(crate) fn draw_turned_figure(pen: &mut dyn crate::pen::Pen, layer: Size, a: Point, b: Point, length: f64, color: Color, look: &DimensionLook) {
+    let Some(figure) = Figure::of(a, b, length, look).filter(|f| f.angle != 0.0) else { return };
+    if !crate::typeface::in_reach(layer, figure.at, &figure.content, look.size) {
+        return;
+    }
+    if let Some(paper) = look.behind.filter(|_| look.style.opaque) {
+        pen.area(&[figure.room(look.size)], paper);
+    }
+    if look.size < LEGIBLE {
+        pen.area(&[figure.room(look.size)], Color { a: color.a * 0.35, ..color });
+        return;
+    }
+    draw_turned(pen, figure.at, &figure.content, look.size, color, Align::Center, figure.angle, &figure.face);
 }
 
 /// A dimension between two screen points: the dimension line `look.offset` to the left of
@@ -3499,7 +3563,7 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     let (a2, b2) = (off(a, look.offset), off(b, look.offset));
     // on past its ends as its style says, and under a figure that was moved off it
     let content = style.figure(length);
-    let half = style.label_family().map_or(content.chars().count() as f32 * 0.6, |family| crate::signs::em_width(&content, &family, false, false) as f32) * look.size / 2.0;
+    let half = figure_half(&content, &look);
     let over = style.overshoot as f32 * look.paper;
     let middle = run / 2.0 + look.shift;
     let (low, high) = if look.shift == 0.0 { (-over, run + over) } else { ((-over).min(middle - half), (run + over).max(middle + half)) };
@@ -3554,24 +3618,14 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
         Tick::Slash | Tick::None => {}
     }
     // the length beside the line, clear of it whichever way the line runs
-    if style.aligned_text {
-        let angle = style.label_angle(f64::from(ux), f64::from(-uy)) as f32;
-        let (sin, cos) = angle.sin_cos();
-        let gap = style.label_gap as f32 * look.paper;
-        let middle = Point::new((a2.x+b2.x)/2.0 + ux*look.shift, (a2.y+b2.y)/2.0 + uy*look.shift);
-        let at = Point::new(middle.x-sin*gap, middle.y-cos*gap);
-        if let Some(paper) = look.behind.filter(|_| style.opaque) {
-            let on = |x: f32, y: f32| Point::new(at.x + x*cos - y*sin, at.y - x*sin - y*cos);
-            let (foot, head) = (-0.25 * look.size, 1.08 * look.size);
-            let round = Path::new(|path| {
-                path.move_to(on(-half, foot));
-                for q in [on(half, foot), on(half, head), on(-half, head)] { path.line_to(q); }
-                path.close();
-            });
-            frame.fill(&round, paper);
+    if let Some(figure) = Figure::of(a, b, length, &look) {
+        if look.kept && figure.angle != 0.0 {
+            return;
         }
-        let face = style.label_family().as_deref().map_or_else(crate::typeface::Face::default, crate::typeface::Face::of);
-        draw_note_in(frame, at, &content, look.size, color, Align::Center, angle, &face);
+        if let Some(paper) = look.behind.filter(|_| style.opaque) {
+            crate::pen::Pen::area(frame, &[figure.room(look.size)], paper);
+        }
+        draw_note_in(frame, figure.at, &figure.content, look.size, color, Align::Center, figure.angle, &figure.face);
         return;
     }
     let (w, h) = (content.chars().count() as f32 * look.size * 0.6, look.size);
@@ -4001,14 +4055,22 @@ pub(crate) fn draw_turned_note(pen: &mut dyn crate::pen::Pen, layer: Size, at: P
         return;
     }
     let face = note.paper_face();
-    let (sin, cos) = (note.angle as f32).sin_cos();
+    let angle = note.angle as f32;
     let foot = face.baseline_to_bottom(&note.text, size);
+    draw_turned(pen, Point::new(at.x + angle.sin() * foot, at.y + angle.cos() * foot), &note.text, size, color, note.align, angle, &face);
+}
+
+/// Draws a text letter by letter as shapes, turned by `angle` about `at`: the left, the middle or
+/// the right of its lowest edge.
+#[allow(clippy::too_many_arguments)]
+fn draw_turned(pen: &mut dyn crate::pen::Pen, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
+    let (sin, cos) = angle.sin_cos();
     // the screen's y runs down
-    let turned = lyon_tessellation::math::Transform::new(cos, -sin, sin, cos, at.x + sin * foot, at.y + cos * foot);
+    let turned = lyon_tessellation::math::Transform::new(cos, -sin, sin, cos, at.x, at.y);
     let text = canvas::Text {
-        content: note.text.clone(),
+        content: wording.to_string(),
         position: Point::ORIGIN,
-        align_x: match note.align {
+        align_x: match align {
             Align::Left => alignment::Horizontal::Left,
             Align::Center => alignment::Horizontal::Center,
             Align::Right => alignment::Horizontal::Right,

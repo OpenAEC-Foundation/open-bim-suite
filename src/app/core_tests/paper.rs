@@ -1103,6 +1103,25 @@ pub mod tests {
     }
 
     #[test]
+    fn turned_figures_of_dimensions_are_kept_while_a_sheet_is_zoomed() {
+        let (mut app, _, plan) = sheet_with_two();
+        let letters = |app: &App, zoom: f64, aligned: bool| {
+            let mut drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            drawing.zoom = zoom;
+            drawing.styles.iter_mut().for_each(|s| s.aligned_text = aligned);
+            drawing.letters_for_tests()
+        };
+        let none = letters(&app, 8.0, true);
+        app.document.add_dimension(&plan, [0.0, 0.0], [4.0, 0.0]);
+        assert_eq!(letters(&app, 8.0, true).1, none.1, "a level figure is written on the canvas");
+        app.document.add_dimension(&plan, [0.0, 0.0], [4.0, 3.0]);
+        let turned = letters(&app, 8.0, true);
+        assert!(turned.1 > none.1 + 4 * 4, "5000 in shapes, on both views: {turned:?}");
+        assert_eq!(letters(&app, 9.0, true).0, turned.0);
+        assert_eq!(letters(&app, 8.0, false).1, none.1, "a style whose figures stay upright");
+    }
+
+    #[test]
     fn grid_lines_are_kept_with_the_cuts_of_a_sheet() {
         let (app, _, _) = sheet_with_two();
         let under = |zoom: f64, grids: &[&str]| {

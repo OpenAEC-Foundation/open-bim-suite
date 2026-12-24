@@ -1718,7 +1718,8 @@ impl crate::kept_canvas::Drawing for PaperUnder {
     }
 }
 
-/// The turned texts of a sheet's views ([`crate::app::marks::is_turned`]), over its canvas. Their
+/// The turned texts of a sheet's views ([`crate::app::marks::is_turned`]) and the turned figures of
+/// their dimensions, over its canvas. Their
 /// letters are drawn as shapes, which takes long: they are kept while the sheet is only moved or
 /// zoomed, or the pointer goes over it.
 pub(crate) struct PaperLetters(pub std::rc::Rc<PaperDrawing>);
@@ -1733,10 +1734,13 @@ impl crate::kept_canvas::Drawing for PaperLetters {
         use std::hash::{Hash, Hasher};
         let d = &self.0;
         let mut said = std::collections::hash_map::DefaultHasher::new();
-        let mut rest = format!("{}{:?}", d.palette.dark, d.sheet.paper);
+        let mut rest = format!("{}{:?}{:?}", d.palette.dark, d.sheet.paper, d.styles);
         let bits = |v: [f64; 2]| v.map(f64::to_bits);
         for (i, placed) in d.placed.iter().enumerate().take(d.sheet.views.len()) {
             let _ = write!(rest, "{i}{}{}{:?}", d.is_picked(SheetPick::View(i)), placed.clears_texts, placed.marks_crop);
+            for (k, dimension) in placed.dimensions.iter().enumerate() {
+                let _ = write!(rest, "{dimension:?}{}", d.is_picked(SheetPick::Dimension(i, k)));
+            }
             (bits(d.to_paper(i, [0.0; 2])), bits(d.to_paper(i, [1.0; 2]))).hash(&mut said);
             for (k, note) in placed.notes.iter().enumerate().filter(|(_, note)| crate::app::marks::is_turned(note)) {
                 (&note.text, bits(note.at), bits([note.size, note.angle]), std::mem::discriminant(&note.align)).hash(&mut said);
@@ -1756,6 +1760,14 @@ impl crate::kept_canvas::Drawing for PaperLetters {
         let (paper, ink) = d.colours();
         for (i, placed) in d.placed.iter().enumerate().take(d.sheet.views.len()) {
             let whole = d.is_picked(SheetPick::View(i));
+            let color = |pick: SheetPick| if whole || d.is_picked(pick) { PICKED } else { ink };
+            for (k, dimension) in placed.dimensions.iter().enumerate() {
+                let style = &d.styles[dimension.style.min(d.styles.len() - 1)];
+                for (interval, (_, [a, b])) in dimension.intervals().enumerate() {
+                    let look = interval_look(&fit, dimension, interval, style, paper);
+                    crate::app::marks::draw_turned_figure(pen, size, fit.point(d.to_paper(i, a)), fit.point(d.to_paper(i, b)), dimension.interval_value(a, b, style), color(SheetPick::Dimension(i, k)), &look);
+                }
+            }
             for (k, note) in placed.notes.iter().enumerate().filter(|(_, note)| crate::app::marks::is_turned(note)) {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.marks_crop).is_none() {
                     continue;
@@ -1764,7 +1776,7 @@ impl crate::kept_canvas::Drawing for PaperLetters {
                 if placed.clears_texts {
                     crate::app::marks::clear_behind(pen, at, note, high, paper);
                 }
-                crate::app::marks::draw_turned_note(pen, size, at, note, high, if whole || d.is_picked(SheetPick::Note(i, k)) { PICKED } else { ink });
+                crate::app::marks::draw_turned_note(pen, size, at, note, high, color(SheetPick::Note(i, k)));
             }
         }
     }
@@ -2238,10 +2250,8 @@ impl canvas::Program<Message> for PaperDrawing {
                 let style = &self.styles[d.style.min(self.styles.len() - 1)];
                 let screen = |q| fit.point(self.to_paper(i, q));
                 for (interval, (actual, [a,b])) in d.intervals().enumerate() {
-                    let mut look = dimension_look(&fit, style);
-                    look.offset = (fit.scale * d.paper_offset()) as f32;
-                    look.shift = (fit.scale * d.figure_shift(interval)) as f32;
-                    look.behind = Some(paper);
+                    // (a turned figure is in the layer over this canvas: [`PaperLetters`])
+                    let look = crate::app::marks::DimensionLook { kept: true, ..interval_look(&fit, d, interval, style, paper) };
                     crate::app::marks::draw_interval_px(&mut frame, screen(a), screen(b), actual.map(screen), interval == 0,
                         d.interval_value(a,b,style), color, look);
                 }
@@ -2425,9 +2435,14 @@ pub(crate) fn draw_dimension(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [
     crate::app::marks::draw_dimension_px(frame, fit.point(from), fit.point(to), length, color, dimension_look(fit, style));
 }
 
+/// How interval `k` of dimension `d` is drawn on a sheet.
+fn interval_look<'a>(fit: &Fit, d: &Dimension, k: usize, style: &'a crate::document::DimensionStyle, paper: Color) -> crate::app::marks::DimensionLook<'a> {
+    crate::app::marks::DimensionLook { offset: (fit.scale * d.paper_offset()) as f32, shift: (fit.scale * d.figure_shift(k)) as f32, behind: Some(paper), ..dimension_look(fit, style) }
+}
+
 pub(crate) fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::DimensionStyle) -> crate::app::marks::DimensionLook<'a> {
     let px = |m: f64| (m * fit.scale) as f32;
-    crate::app::marks::DimensionLook { offset: px(DIMENSION_OFFSET), paper: fit.scale as f32, size: px(style.paper_font_size()), shift: 0.0, behind: None, style }
+    crate::app::marks::DimensionLook { offset: px(DIMENSION_OFFSET), paper: fit.scale as f32, size: px(style.paper_font_size()), shift: 0.0, behind: None, kept: false, style }
 }
 
 /// The sheets of the document in the explorer's Views tab: each opens in its tab; New sheet.

@@ -885,7 +885,7 @@ impl canvas::Program<Message> for SheetDrawing {
                                 for (i, (actual, [from,to])) in d.intervals().enumerate() {
                                     let (a,b) = (on(from), on(to));
                                     if !here([(from[0]+to[0])/2., (from[1]+to[1])/2.]) || !seen(a,b) { continue; }
-                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, shift: paper * d.figure_shift(i) as f32, behind: None, style };
+                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, shift: paper * d.figure_shift(i) as f32, behind: None, kept: false, style };
                                     crate::app::marks::draw_interval_px(&mut frame, a, b, actual.map(on), i == 0, d.interval_value(from,to,style), ink, look);
                                 }
                             }
