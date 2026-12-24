@@ -2703,7 +2703,7 @@ pub mod view_templates {
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
         assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 46));
         app.view_template_update(ViewTemplateMessage::Remove);
-        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (43, None));
+        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (45, None));
     }
 
     #[test]

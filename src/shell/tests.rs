@@ -842,6 +842,7 @@ fn a_key_set_gives_every_function_its_keys_and_no_key_to_two() {
         let (back, told) = Keymap::import(&studio.keymap.export(&entries), &entries, Language::English).unwrap();
         assert_eq!((told.double, told.unread, back == studio.keymap), (0, 0, true), "{set:?}");
     }
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Mixed)));
     assert!(!studio.keymap.is_changed("model.split"), "mixed is as they come");
 }
 

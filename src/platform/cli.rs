@@ -308,7 +308,7 @@ mod tests {
         let names = told(&["commands"]).unwrap();
         assert!(names.lines().any(|l| l == "model.add") && names.lines().any(|l| l == "file.save"));
         let found = told(&["commands", "--search", "clash"]).unwrap();
-        assert!(found.starts_with("collab_clashes\n  "), "{found}");
+        assert!(found.starts_with("clash_pairs\n  ") && found.contains("collab_clashes\n  "), "{found}");
         let all: Value = serde_json::from_str(&told(&["commands", "--json"]).unwrap()).unwrap();
         assert_eq!((all["app"].as_str(), all["commands"].as_array().unwrap().len()), (Some("suite"), names.lines().count()));
         let undo = all["commands"].as_array().unwrap().iter().find(|c| c["id"] == "edit.undo").unwrap();

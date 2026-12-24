@@ -905,9 +905,9 @@ mod tests {
         assert!(!look("structure-pile-plan", &raft).hidden);
         assert!(!look("structure-foundation-plan", &element("IfcWall")).hidden && look("structure-foundation-plan", &element("IfcFurniture")).hidden);
         // the library's own copy says itself whether it is for new views
-        let mut own = template("structure-pile-plan");
+        let own = library.view_templates.iter_mut().find(|t| t.key == "structure-pile-plan").expect("the starter library has it");
         own.for_new = false;
-        library.view_templates.push(own.clone());
+        let own = own.clone();
         assert_eq!(pile(&library), None);
         library.view_templates.push(ViewTemplate { key: "ours".into(), for_new: true, ..own });
         assert_eq!(pile(&library).as_deref(), Some("ours"));

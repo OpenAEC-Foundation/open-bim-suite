@@ -3734,7 +3734,7 @@ mod tests {
         // every tool has a name, a command, an icon and a hint of its own
         for kind in DrawKind::ALL {
             assert!(!kind.label(Language::English).is_empty() && !kind.hint(Language::Dutch).is_empty(), "{kind:?}");
-            assert!(crate::b2::IDS.contains(&kind.icon()), "{kind:?}: {}", kind.icon());
+            assert!(crate::b2::has(kind.icon()), "{kind:?}: {}", kind.icon());
             assert_eq!(DrawKind::ALL.iter().filter(|k| k.command() == kind.command()).count(), 1, "{kind:?}");
             // nothing with fewer than two points
             assert!(kind.shape_lines(&[]).is_empty() && kind.shape_lines(&[[1.0, 1.0]]).is_empty(), "{kind:?}");

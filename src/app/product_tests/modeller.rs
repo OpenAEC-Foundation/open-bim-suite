@@ -9551,7 +9551,8 @@ pub mod modeller_lib {
         let _ = app.update(Message::Undo);
         near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
         assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service.as_deref(), Some("data"));
-        // the next one placed has it at once
+        // the next one placed has it at once (a tool that is on goes off when it is picked again)
+        app.set_model_tool(None);
         app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
         app.place_message(PlaceMessage::Appliance(PointRole::Light));
         let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
@@ -10415,7 +10416,7 @@ pub mod services_more2 {
         let cap = app.modeller.model.iter().find(|e| e.name == "Cap 1").unwrap().id;
         app.select_modelled(cap);
         let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), openaec_ui::Language::Dutch).expect("the definition");
-        assert!(iced_test::simulator(pane).find("Lengte (m)").is_ok());
+        assert!(iced_test::simulator(pane).find("Lengte (mm)").is_ok());
         let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::FittingLength, "0,05".into()));
         let kind = |app: &App| match &app.modeller.model.get(cap).unwrap().shape { Shape::Connection(c) => c.kind, _ => panic!("a connection") };
         let ConnectionKind::Cap(typed) = kind(&app) else { panic!("a cap") };

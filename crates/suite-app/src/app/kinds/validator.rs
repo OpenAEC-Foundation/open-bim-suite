@@ -1851,8 +1851,8 @@ use std::sync::Arc;
 /// A tab of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
-    #[default]
     Issues,
+    #[default]
     Checks,
     Clashes,
     /// Two versions of a model side by side: what was added, removed and changed.

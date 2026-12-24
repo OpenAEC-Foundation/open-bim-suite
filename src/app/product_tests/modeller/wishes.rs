@@ -1196,6 +1196,7 @@ fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs(
     assert_eq!((props["PlannedStart"].as_str(), props["Supplier"].as_str(), props.get("PlannedFinish")), (Some("2027"), Some("North"), None));
     // moved, it keeps them
     app.transform_elements(&[wall], &suite_modeller::transform::Map::Shift(glam::DVec3::new(1.0, 0.0, 0.0)), false);
+    app.keep_model_history();
     assert_eq!(facts(&app).len(), 3);
     let _ = app.update(Message::Undo);
     app.select_modelled(wall);

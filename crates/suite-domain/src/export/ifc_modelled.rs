@@ -138,6 +138,11 @@ pub(super) fn read(model: &Model) -> Option<Modelled> {
             kernel.insert(joint);
         }
     }
+    // what the user says of its systems: their names go with them
+    let said = model.project.types.iter().find_map(|node| node["attributes"].get(crate::export::ifcx::SYSTEMS));
+    if let Some(systems) = said.and_then(|said| serde_json::from_value(said.clone()).ok()) {
+        kernel.keep_systems(systems);
+    }
     (!shown.is_empty()).then_some(Modelled { model: kernel, grid, shown, of_shown })
 }
 

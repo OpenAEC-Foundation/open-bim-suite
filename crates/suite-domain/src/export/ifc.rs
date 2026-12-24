@@ -491,6 +491,37 @@ fn vectorworks_class(entity: &str, category: &str) -> (&'static str, &'static st
     }
 }
 
+/// The IFC class (upper case) of a modelled element of `class` that needs no predefined type of
+/// its own; a proxy for what is no element in IFC.
+fn modelled_class(class: &str) -> &'static str {
+    match class {
+        "IfcStair" => "IFCSTAIR",
+        "IfcRamp" => "IFCRAMP",
+        "IfcPlate" => "IFCPLATE",
+        "IfcReinforcingBar" => "IFCREINFORCINGBAR",
+        "IfcDiscreteAccessory" => "IFCDISCRETEACCESSORY",
+        "IfcElementAssembly" => "IFCELEMENTASSEMBLY",
+        "IfcDuctSegment" => "IFCDUCTSEGMENT",
+        "IfcDuctFitting" => "IFCDUCTFITTING",
+        "IfcPipeSegment" => "IFCPIPESEGMENT",
+        "IfcPipeFitting" => "IFCPIPEFITTING",
+        "IfcCableCarrierSegment" => "IFCCABLECARRIERSEGMENT",
+        "IfcCableCarrierFitting" => "IFCCABLECARRIERFITTING",
+        "IfcSpaceHeater" => "IFCSPACEHEATER",
+        "IfcBoiler" => "IFCBOILER",
+        "IfcPump" => "IFCPUMP",
+        "IfcFan" => "IFCFAN",
+        "IfcUnitaryEquipment" => "IFCUNITARYEQUIPMENT",
+        "IfcAirTerminal" => "IFCAIRTERMINAL",
+        "IfcSanitaryTerminal" => "IFCSANITARYTERMINAL",
+        "IfcValve" => "IFCVALVE",
+        "IfcTank" => "IFCTANK",
+        "IfcOutlet" => "IFCOUTLET",
+        "IfcLightFixture" => "IFCLIGHTFIXTURE",
+        _ => "IFCBUILDINGELEMENTPROXY",
+    }
+}
+
 /// Name, object type, tag, IFC class and predefined type of an element.
 struct Identity {
     name: String,
@@ -538,7 +569,7 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
             "IfcPile" => ("IFCPILE", "NOTDEFINED"),
             // a driving zone says so in its object type
             "IfcSpatialZone" => ("IFCSPATIALZONE", "USERDEFINED"),
-            _ => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
+            class => (modelled_class(class), "NOTDEFINED"),
         },
     };
     // a building system says what kind of wall or covering it is
@@ -1844,7 +1875,7 @@ mod tests {
         let mut model = tekla_model();
         // both parts are of it: its properties are written once
         let named = concrete.name(bim_library::Lang::En).to_string();
-        for (_, props) in &mut model.layers[0].props {
+        for props in model.props.values_mut() {
             *props = props.replace("S355J2", &named);
         }
         model.project.types = bim_library::ifcx::nodes(&library);

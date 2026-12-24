@@ -663,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_mesh_is_left_out_and_said_and_nonfinite_coordinates_fail() {
+    fn a_malformed_mesh_and_a_face_without_finite_coordinates_are_left_out_and_said() {
         let mut doc = CadDocument::new();
         let mut mesh = Mesh::new();
         mesh.vertices.push(Vector3::ZERO);
@@ -676,6 +676,7 @@ mod tests {
         let mut geometry = face(0.0);
         geometry.first_corner.x = f64::NAN;
         doc.add_entity(EntityType::Face3D(geometry)).unwrap();
-        assert!(convert(&doc).err().unwrap().contains("non-finite"));
+        let why = convert(&doc).err().unwrap();
+        assert!(why.contains("faulty") && why.contains("3DFACE"), "{why}");
     }
 }
