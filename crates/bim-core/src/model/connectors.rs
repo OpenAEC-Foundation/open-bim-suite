@@ -59,19 +59,22 @@ impl Model {
             if !precast::joins_blocks(j.form) {
                 continue;
             }
-            let Ok((ids, made)) = self.connector_join(c, j) else { continue };
-            all.extend(made.removals.into_iter().filter(|(k, _)| ids.get(*k) == Some(&element.id)).map(|(_, s)| s.translated(offset)));
+            let joined = self.join_of(e);
+            let Ok((ids, made)) = joined.as_ref() else { continue };
+            all.extend(made.removals.iter().filter(|(k, _)| ids.get(*k) == Some(&element.id)).map(|(_, s)| s.translated(offset)));
         }
         all
     }
 
-    /// The stretches connection `c` cuts off the ends of member `id`, up to where it is whole
+    /// The stretches connection `joint` cuts off the ends of member `id`, up to where it is whole
     /// again: none where it makes that longer, and none of a round member (its hoops are not cut
     /// lower, nor left out).
-    fn cut_off(&self, id: ElementId, c: &ConnectionDef) -> Vec<crate::reinforcement::Tongue> {
+    fn cut_off(&self, id: ElementId, joint: &Element) -> Vec<crate::reinforcement::Tongue> {
+        let Shape::Connection(c) = &joint.shape else { return Vec::new() };
         let (Ok(def), true) = (self.member(id), c.joins(id)) else { return Vec::new() };
         let (Ok((axes, length)), Ok(profile)) = (crate::element::linear_axes(&def), def.profile.profile()) else { return Vec::new() };
-        let Ok((ids, made)) = self.join(c) else { return Vec::new() };
+        let joined = self.join_of(joint);
+        let Ok((ids, made)) = joined.as_ref() else { return Vec::new() };
         let (lo, hi) = profile.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         if crate::reinforcement::caged(&profile).is_some_and(|(_, round)| round) {
             return Vec::new();
@@ -99,7 +102,7 @@ impl Model {
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
             if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::ButtToProfile) {
-                for t in self.cut_off(id, c) {
+                for t in self.cut_off(id, e) {
                     if t.from + t.to < length { from = from.max(t.to) } else { to = to.min(t.from) }
                 }
             }
@@ -128,14 +131,13 @@ impl Model {
             if let Shape::Connection(c) = &e.shape {
                 // (what joins slabs and walls does nothing to the ends of what they lie on)
                 if !matches!(&c.kind, ConnectionKind::Joint(j) if precast::joins_blocks(j.form)) {
-                    found.extend(self.cut_off(id, c));
+                    found.extend(self.cut_off(id, e));
                 }
             }
         }
         for e in halved {
-            let Shape::Connection(c) = &e.shape else { continue };
-            let ConnectionKind::Joint(j) = &c.kind else { continue };
-            let Ok((ids, made)) = self.connector_join(c, j) else { continue };
+            let joined = self.join_of(e);
+            let Ok((ids, made)) = joined.as_ref() else { continue };
             let own = |k: &usize| ids.get(*k) == Some(&id);
             let from = found.len();
             for (_, tool) in made.removals.iter().filter(|(k, _)| own(k)) {
@@ -152,7 +154,7 @@ impl Model {
                 found.push(crate::reinforcement::Tongue { from: a.z, to: b.z, lo: left.0, hi: left.1, cut });
             }
             if found.len() == from {
-                found.extend(self.cut_off(id, c));
+                found.extend(self.cut_off(id, e));
                 continue;
             }
             // each as far as the member is left

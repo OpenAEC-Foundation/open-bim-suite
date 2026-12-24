@@ -1746,6 +1746,11 @@ impl ConnectionDef {
         Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None }
     }
 
+    /// Refuses a stiffness that is none: not above zero, or no number.
+    pub(crate) fn check_stiffness(&self) -> Result<(), crate::Refusal> {
+        if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) { Err(crate::Refusal::NotPositive) } else { Ok(()) }
+    }
+
     /// What it is to the analysis model: semi-rigid where its stiffness is given, else as its
     /// kind says (see [`ConnectionKind::fixity`]).
     pub fn fixity(&self) -> Option<Fixity> {

@@ -2069,7 +2069,11 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
     kept.model = Some(model.clone());
     // those not kept are made on several threads at once; the order they come in below is that of
     // the model whichever was ready first
+    // (what a connection does is asked for by each of its members: worked out once for them all)
+    let joins = model.keep_joins();
     make_missing(model, levels, library, &mut kept.shown);
+    // with all of them made it is of no more use, and gives its memory back
+    let _joins = model.iter().any(|e| !kept.shown.contains_key(&e.id)).then_some(joins);
     let has_rebar_areas = model.iter().any(|e| !e.reinforcement_areas.is_empty());
     // what goes on each layer, in the order of the model. The bars elements carry in their
     // concrete are on a layer of their own for each kind of element, and loose bars on the last:
@@ -2631,11 +2635,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
     }
     // what is round in it (a round column, a bowed slab edge) measured on its true curves, not
     // on the chords it is drawn in
-    let exact = bim_core::exact::has_curves(e).then(|| bim_core::exact::parts(model, e.id).ok()).flatten();
-    let volume: f64 = match &exact {
-        Some(exact) => bim_core::exact::volume(exact),
-        None => parts.iter().map(|p| p.solid.volume()).sum(),
-    };
+    let volume = bim_core::exact::volume_of(e, parts);
     if volume > 0.0 {
         put("Volume", format!("{volume:.3} m³"));
     }

@@ -183,6 +183,34 @@ fn uncut(parts: &[&Part], own: &[f64]) -> bool {
     parts.len() == own.len() && parts.iter().zip(own).all(|(p, v)| (p.solid.volume() - v).abs() <= 1e-9 * v.abs().max(1.0))
 }
 
+/// The exact solids of `body`, the parts of `e` that are no bar, from its definition: where it is
+/// round and uncut.
+fn of_definition(e: &Element, body: &[&Part]) -> Result<Option<Vec<(Option<String>, Brep)>>, Refusal> {
+    Ok(match &e.shape {
+        // (what is tilted is taken as it was made: its definition stands upright)
+        _ if e.tilt.is_some() => None,
+        Shape::Linear(l) => match round_section(&l.profile) {
+            Some((outer, inner)) if uncut(body, &[linear_solid(l, None, None)?.volume()]) => Some(vec![(None, round_member(l, outer, inner)?)]),
+            _ => None,
+        },
+        Shape::Planar(p) if e.surface.is_none() && has_curves(e) && matches!(&p.form, PlanarForm::Slab { slope: None, .. }) => {
+            let own: Vec<f64> = planar_parts(p)?.iter().map(|(_, s)| s.volume()).collect();
+            if uncut(body, &own) { Some(level_slab(p)?) } else { None }
+        }
+        _ => None,
+    })
+}
+
+/// The volume of `e` (m³), `parts` being what it evaluates to: what is round in it measured on
+/// its true curves. The same as [`volume`] of its exact [`parts`], without making a solid of
+/// every bar and of every flat body, whose volume is known.
+pub fn volume_of(e: &Element, parts: &[Part]) -> f64 {
+    let flat = |of: &[&Part]| of.iter().map(|p| p.solid.volume()).sum::<f64>();
+    let (body, bars): (Vec<&Part>, Vec<&Part>) = parts.iter().partition(|p| p.class != crate::reinforcement::BAR_CLASS);
+    let curved = has_curves(e).then(|| of_definition(e, &body).ok()).flatten().flatten();
+    flat(&bars) + curved.map_or_else(|| flat(&body), |breps| breps.iter().map(|(_, b)| springrep::measure::volume(b)).sum::<f64>() / (MM * MM * MM))
+}
+
 /// The exact parts of element `id`, in its tile's frame: from its definition where it is round
 /// and uncut, else each sewn from its planar solid.
 pub fn parts(model: &Model, id: ElementId) -> Result<Vec<ExactPart>, Refusal> {
@@ -191,19 +219,7 @@ pub fn parts(model: &Model, id: ElementId) -> Result<Vec<ExactPart>, Refusal> {
     let (body, rest): (Vec<&Part>, Vec<&Part>) = planar.iter().partition(|p| p.class != crate::reinforcement::BAR_CLASS);
     let sewn = |p: &Part| Ok(ExactPart { class: p.class, material: p.material.clone(), brep: from_solid(&p.solid)?, curved: false });
     let mut out = Vec::new();
-    let made: Option<Vec<(Option<String>, Brep)>> = match &e.shape {
-        // (what is tilted is taken as it was made: its definition stands upright)
-        _ if e.tilt.is_some() => None,
-        Shape::Linear(l) => match round_section(&l.profile) {
-            Some((outer, inner)) if uncut(&body, &[linear_solid(l, None, None)?.volume()]) => Some(vec![(None, round_member(l, outer, inner)?)]),
-            _ => None,
-        },
-        Shape::Planar(p) if e.surface.is_none() && has_curves(e) && matches!(&p.form, PlanarForm::Slab { slope: None, .. }) => {
-            let own: Vec<f64> = planar_parts(p)?.iter().map(|(_, s)| s.volume()).collect();
-            if uncut(&body, &own) { Some(level_slab(p)?) } else { None }
-        }
-        _ => None,
-    };
+    let made = of_definition(e, &body)?;
     match made {
         Some(exact) => {
             for ((material, brep), p) in exact.into_iter().zip(&body) {
@@ -286,6 +302,17 @@ mod tests {
         // the chords the planar solid draws it in lie inside the circle
         let chorded: f64 = m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum();
         assert!(chorded < exact && chorded > exact * 0.999);
+        let own = volume_of(m.get(id).unwrap(), &m.evaluate(id).unwrap());
+        assert!((own - exact).abs() < 1e-9 * exact);
+        // with a cage in it: the bars count as they are drawn, as they do sewn
+        let mut caged = m.get(id).unwrap().clone();
+        caged.reinforcement = Some(crate::reinforcement::Reinforcement::default());
+        m.replace(caged).unwrap();
+        let drawn = m.evaluate(id).unwrap();
+        assert!(drawn.len() > 1, "bars in it");
+        let sewn = volume(&super::parts(&m, id).unwrap());
+        let quick = volume_of(m.get(id).unwrap(), &drawn);
+        assert!((quick - sewn).abs() < 1e-6 * sewn, "{quick} against {sewn}");
     }
 
     #[test]
@@ -322,6 +349,7 @@ mod tests {
         let id = add(&mut m, Shape::Planar(roof));
         let parts = parts(&m, id).unwrap();
         assert!(!parts[0].curved);
+        assert!((volume_of(m.get(id).unwrap(), &m.evaluate(id).unwrap()) - volume(&parts)).abs() < 1e-9);
         let planar: f64 = m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum();
         assert!((volume(&parts) - planar).abs() < 1e-9 * planar);
     }

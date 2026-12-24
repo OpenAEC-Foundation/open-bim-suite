@@ -89,6 +89,49 @@ struct Index {
     long_walls: Vec<ElementId>,
     /// See [`Model::volumes`], once asked for.
     volumes: std::sync::OnceLock<(f64, f64)>,
+    /// See [`Model::keep_joins`].
+    joins: KeptJoins,
+}
+
+/// What a connection does to its members (their ids, in order), or why it cannot be made.
+type MadeJoin = Result<(Vec<ElementId>, JoinResult), Refusal>;
+
+/// The joins kept while they are asked for over and over (see [`Model::keep_joins`]).
+#[derive(Debug, Default)]
+struct KeptJoins(std::sync::Mutex<JoinsUnderWay>);
+
+#[derive(Debug, Default)]
+struct JoinsUnderWay {
+    /// How many keep them: with none left they go.
+    keepers: usize,
+    made: std::collections::HashMap<ElementId, std::sync::Arc<std::sync::OnceLock<std::sync::Arc<MadeJoin>>>>,
+}
+
+impl KeptJoins {
+    fn lock(&self) -> std::sync::MutexGuard<'_, JoinsUnderWay> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// (No part of what an index says: only what was worked out from it.)
+impl PartialEq for KeptJoins {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Keeps the joins of a model made as long as it lives (see [`Model::keep_joins`]).
+#[must_use]
+pub struct JoinsKept<'a>(&'a Model);
+
+impl Drop for JoinsKept<'_> {
+    fn drop(&mut self) {
+        let mut joins = self.0.index().joins.lock();
+        joins.keepers -= 1;
+        if joins.keepers == 0 {
+            joins.made = Default::default();
+        }
+    }
 }
 
 /// The size of the cells walls are found by (metres), and how many cells a wall may lie in.
@@ -236,6 +279,28 @@ impl Model {
             }
             index
         })
+    }
+
+    /// Keeps what each connection does to its members once it is worked out, until what this
+    /// gives is dropped. A connection is asked for by itself and by each of its members, several
+    /// times over: whoever evaluates many elements keeps them, on any number of threads. (The
+    /// model cannot change meanwhile: it is lent.)
+    pub fn keep_joins(&self) -> JoinsKept<'_> {
+        self.index().joins.lock().keepers += 1;
+        JoinsKept(self)
+    }
+
+    /// What connection `e` does to its members: as kept, where the joins are and it is one of
+    /// this model's own, else worked out now.
+    fn join_of(&self, e: &Element) -> std::sync::Arc<MadeJoin> {
+        let Shape::Connection(c) = &e.shape else { return std::sync::Arc::new(Err(Refusal::Missing)) };
+        let own = self.get(e.id).is_some_and(|own| std::ptr::eq(own, e));
+        let slot = {
+            let mut joins = self.index().joins.lock();
+            (own && joins.keepers > 0).then(|| joins.made.entry(e.id).or_default().clone())
+        };
+        let make = || std::sync::Arc::new(self.join(c));
+        slot.map_or_else(make, |slot| slot.get_or_init(make).clone())
     }
 
     /// Puts `element` in under its id, in the place of the one that is there.
@@ -859,23 +924,31 @@ impl Model {
         self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).chain(self.floor_voids(e)).collect()).unwrap_or_default()
     }
 
-    fn parts_of_join(&self, element: &Element, parts: Vec<crate::element::PartSolid>) -> Vec<Part> {
+    fn parts_of_join(&self, element: &Element, parts: &[crate::element::PartSolid]) -> Vec<Part> {
         let offset = self.grid.offset(TileKey::default(), element.tile);
-        parts.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material }).collect()
+        parts.iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material.clone() }).collect()
     }
 
     /// The bolts and anchors of a connection; none of another element, or of one that is not made.
     pub fn bolts(&self, id: ElementId) -> Vec<bim_library::bolt::Bolt> {
-        let Some(Shape::Connection(c)) = self.get(id).map(|e| &e.shape) else { return Vec::new() };
-        self.join(c).map_or_else(|_| Vec::new(), |(_, made)| made.bolts)
+        let Some(e) = self.get(id).filter(|e| matches!(e.shape, Shape::Connection(_))) else { return Vec::new() };
+        self.join_of(e).as_ref().as_ref().map_or_else(|_| Vec::new(), |(_, made)| made.bolts.clone())
     }
 
     fn evaluate_upright(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         if let Shape::Connection(c) = &element.shape {
-            self.check_connection(c)?;
+            let made = self.join_of(element);
+            // (one of the catalogue can be made where its join can: that is not worked out twice)
+            match (&c.kind, made.as_ref()) {
+                (ConnectionKind::Joint(_), made) => {
+                    c.check_stiffness()?;
+                    made.as_ref().map_err(|why| *why)?;
+                }
+                _ => self.check_connection(c)?,
+            }
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
-            let Ok((_, result)) = self.join(c) else { return Ok(Vec::new()) };
-            return Ok(self.parts_of_join(element, result.parts));
+            let Ok((_, result)) = made.as_ref() else { return Ok(Vec::new()) };
+            return Ok(self.parts_of_join(element, &result.parts));
         }
         let mut parts = self.body(element)?;
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
@@ -1415,9 +1488,7 @@ impl Model {
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
-        if c.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
-            return Err(Refusal::NotPositive);
-        }
+        c.check_stiffness()?;
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j).map(|_| ());
         }
@@ -1460,9 +1531,10 @@ impl Model {
             if !c.joins(id) {
                 continue;
             }
-            let Ok((members, result)) = self.join(c) else { continue };
+            let made = self.join_of(e);
+            let Ok((members, result)) = made.as_ref() else { continue };
             let mine = |k: usize| members.get(k) == Some(&id);
-            for (k, which, plane) in result.trims {
+            for &(k, which, plane) in &result.trims {
                 if mine(k) {
                     let plane = Plane { point: plane.point + offset, normal: plane.normal };
                     match which {
@@ -1471,8 +1543,8 @@ impl Model {
                     }
                 }
             }
-            joined.additions.extend(result.additions.into_iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
-            joined.removals.extend(result.removals.into_iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
+            joined.additions.extend(result.additions.iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
+            joined.removals.extend(result.removals.iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
         }
         joined
     }
@@ -1747,6 +1819,36 @@ mod tests {
 
     fn beam(start: DVec3, end: DVec3) -> Shape {
         Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() })
+    }
+
+    #[test]
+    fn a_join_kept_is_worked_out_once_and_gone_with_the_last_that_keeps_it() {
+        let mut m = Model::new(TileGrid::new(1000).unwrap());
+        let post = |m: &mut Model, from: DVec3, to: DVec3| {
+            let def = LinearDef { start: from, end: to, profile: crate::ProfileDef::Rectangle { width: 0.2, height: 0.2 }, roll: 0.0, role: Default::default() };
+            let e = Element::in_project(&m.grid, "Member", None, Shape::Linear(def));
+            m.add(e).unwrap()
+        };
+        let a = post(&mut m, DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0));
+        let b = post(&mut m, DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 3.0));
+        let mitre = Element::in_project(&m.grid, "Mitre", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b)));
+        let c = m.add(mitre).unwrap();
+        let loose: Vec<_> = [a, b, c].map(|id| m.evaluate(id)).into();
+        let same = |m: &Model| std::sync::Arc::ptr_eq(&m.join_of(m.get(c).unwrap()), &m.join_of(m.get(c).unwrap()));
+        assert!(!same(&m), "nothing keeps it");
+        {
+            let _first = m.keep_joins();
+            let second = m.keep_joins();
+            assert!(same(&m));
+            assert_eq!(loose, [a, b, c].map(|id| m.evaluate(id)).to_vec(), "what is made of it is the same");
+            // another connection that says it is this one is not taken for it
+            let mut other = m.get(c).unwrap().clone();
+            other.shape = Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, ElementId(999)));
+            assert!(m.join_of(&other).is_err());
+            drop(second);
+            assert!(same(&m), "the first keeps it still");
+        }
+        assert!(!same(&m) && m.index().joins.lock().made.is_empty());
     }
 
     #[test]
