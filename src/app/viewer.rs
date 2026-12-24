@@ -62,7 +62,7 @@ pub impl Message {
     fn marks_a_drawing(&self) -> bool {
         use Message::*;
         matches!(self,
-            NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewSection(..) | NewIsometric(_) | IsometricFrom(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
+            NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewDependentView | MakeIndependent(_) | NewSection(..) | NewIsometric(_) | IsometricFrom(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
             PlaceOnSheet(..) | MoveOnSheet(..) | DragOnSheet(..) | MoveTitle(..) | SetTitleType(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
             DimensionTool(_) | AddDimension(..) | FlipDimension | ShiftDimensionLine(..) | MoveDimensionReference(..) | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
             NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |

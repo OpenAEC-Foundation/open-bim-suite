@@ -46,6 +46,7 @@ pub impl App {
         if self.modeller.touched && !shown && !self.moving() {
             self.keep_dimensions();
         }
+        self.share_dependent_views();
         // a step that changed the modelled elements can be taken back
         self.keep_model_history();
         steps.done("history");
@@ -1429,10 +1430,23 @@ pub impl App {
             Message::IsometricFrom(path, corner) => self.isometric_from(&path, corner),
             Message::NewSection(from, to, word) => {
                 self.section_tool = false;
-                self.new_section(from, to, word);
+                if std::mem::take(&mut self.camera_tool) {
+                    self.new_camera(from, to);
+                } else {
+                    self.new_section(from, to, word);
+                }
             }
             Message::DrawingOnPaper(on) => self.drawing_on_paper = on,
+            Message::NewDependentView => self.new_dependent_view(),
+            Message::MakeIndependent(view) => {
+                self.document.make_independent(&view);
+            }
+            Message::CameraTool(on) => {
+                let _ = self.handle(Message::SectionTool(on));
+                self.camera_tool = on;
+            }
             Message::SectionTool(on) => {
+                self.camera_tool = false;
                 self.section_tool = on;
                 if on {
                     self.dimension_tool = false;

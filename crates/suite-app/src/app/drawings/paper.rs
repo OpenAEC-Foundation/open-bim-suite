@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 /// Margin around the paper in the workspace (logical pixels).
 pub const MARGIN: f32 = 24.0;
+/// How high above the floor a camera set on a plan looks from (metres).
+const EYE_HEIGHT: f64 = 1.6;
 /// Space between a placed view's lines and its frame (paper metres).
 pub const FRAME: f64 = 0.005;
 /// How far a dimension line stands off the points it measures (paper metres).
@@ -629,6 +631,41 @@ impl App {
         }
         if let Some(path) = first {
             self.open_plan(&path);
+        }
+    }
+
+    /// Makes and opens a 3D view in perspective from a person's eyes at `from` on the plan shown,
+    /// looking level to `to`.
+    pub fn new_camera(&mut self, from: [f64; 2], to: [f64; 2]) {
+        if (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 {
+            return;
+        }
+        let shown = self.shown_view().and_then(|v| self.document.plan(v)).map(|p| p.level.clone());
+        let floor = shown.and_then(|l| self.document.level(&l)).or_else(|| self.document.levels().iter().find(|l| l.elevation >= 0.0)).map_or(0.0, |l| l.elevation);
+        let at = |p: [f64; 2]| [p[0], p[1], floor + EYE_HEIGHT];
+        let name = self.document.next_view_3d_name(crate::app::generated_language().text("Camera", "Camera"));
+        let camera = crate::document::Camera3d { eye: at(from), target: at(to), perspective: true, fov: 60.0 };
+        let path = self.document.add_view_3d(&name, camera, None, Default::default(), Default::default());
+        self.open_plan(&path);
+    }
+
+    /// Makes and opens a view that depends on the one shown: a part of it, to be cropped.
+    pub fn new_dependent_view(&mut self) {
+        let Some(view) = self.shown_view().map(str::to_string) else { return };
+        if let Some(path) = self.document.add_dependent_view(&view, crate::app::generated_language().text("deel", "part")) {
+            self.tag_plans();
+            self.open_plan(&path);
+        }
+    }
+
+    /// What was changed on a view goes to the views it shares its marks and look with.
+    pub fn share_dependent_views(&mut self) {
+        let changed = self.document.share_dependents();
+        if !changed.is_empty() {
+            self.cut_epoch += 1;
+        }
+        for (view, _) in changed.iter().filter(|(_, cut)| *cut) {
+            self.cut_again(view);
         }
     }
 

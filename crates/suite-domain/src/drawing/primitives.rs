@@ -880,7 +880,7 @@ pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f6
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null() && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
+    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && s.presentation["dependent"].is_null() && (sections.is_some() || s.presentation["element"].is_null() && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }

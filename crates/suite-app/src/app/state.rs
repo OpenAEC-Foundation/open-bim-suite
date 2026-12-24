@@ -322,6 +322,8 @@ pub struct App {
     pub drawing_on_paper: bool,
     /// The section tool of the sheets is on: two clicks on a floor plan draw a section.
     pub section_tool: bool,
+    /// The line the section tool asks for is where a camera stands and what it looks at.
+    pub camera_tool: bool,
     /// What is picked on the sheet shown: a placed view or a dimension.
     pub sheet_pick: Option<paper::SheetPick>,
     /// The field of a sheet's title block being typed into on the sheet, and what it said before.
@@ -688,6 +690,7 @@ impl Default for App {
             annotates: true,
             drawing_on_paper: true,
             section_tool: false,
+            camera_tool: false,
             sheet_pick: None,
             title_typing: None,
             cut_edit: None,

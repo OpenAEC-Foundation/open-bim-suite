@@ -3738,6 +3738,12 @@
     "Add a formula": "Lägg till formel",
     "Group equal rows": "Samla lika rader",
     "Heading": "Rubrik",
-    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "En formel räknar med [Egenskap], + - * / ( ) och round, ceil, floor, abs, sqrt, min och max; längder är i meter."
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "En formel räknar med [Egenskap], + - * / ( ) och round, ceil, floor, abs, sqrt, min och max; längder är i meter.",
+    "part": "del",
+    "Click where the camera stands and what it looks at.": "Klicka där kameran står och vad den ser mot.",
+    "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Ett perspektiv i ögonhöjd: klicka på planen där du står och vad du ser mot.",
+    "Dependent view": "Beroende vy",
+    "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "En del av denna vy med egen beskärning; mått, texter och utseende är lika överallt.",
+    "Make independent": "Gör fristående"
   }
 }

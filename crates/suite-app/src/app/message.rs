@@ -478,6 +478,12 @@ pub enum Message {
     NewSection([f64; 2], [f64; 2], &'static str),
     /// Switch the section tool of the sheets on or off.
     SectionTool(bool),
+    /// The two clicks of a camera: where it stands and what it looks at.
+    CameraTool(bool),
+    /// Makes a view that shows a part of the view shown, with the same marks and look.
+    NewDependentView,
+    /// Lets a dependent view go on by itself.
+    MakeIndependent(Arc<str>),
     /// Open a sheet in its document tab.
     OpenSheet(usize),
     /// A legend or drafting view opened in its tab; what a click picked in the one shown.

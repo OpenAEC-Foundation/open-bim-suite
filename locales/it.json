@@ -3738,6 +3738,12 @@
     "Add a formula": "Aggiungi formula",
     "Group equal rows": "Raggruppa righe uguali",
     "Heading": "Titolo",
-    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Una formula usa [Proprietà], + - * / ( ) e round, ceil, floor, abs, sqrt, min e max; le lunghezze sono in metri."
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Una formula usa [Proprietà], + - * / ( ) e round, ceil, floor, abs, sqrt, min e max; le lunghezze sono in metri.",
+    "part": "parte",
+    "Click where the camera stands and what it looks at.": "Fare clic dove sta la camera e cosa guarda.",
+    "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Una prospettiva ad altezza occhi: fare clic sulla pianta dove si sta e cosa si guarda.",
+    "Dependent view": "Vista dipendente",
+    "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "Una parte di questa vista con un proprio ritaglio; quote, testi e aspetto restano uguali ovunque.",
+    "Make independent": "Rendi indipendente"
   }
 }

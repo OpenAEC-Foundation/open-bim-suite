@@ -770,10 +770,13 @@ impl App {
                 ]));
             }
         } else if self.annotates && self.section_tool && is_plan {
-            rows = rows.push(hint(l.text(
+            rows = rows.push(hint(if self.camera_tool { l.text(
+                "Klik waar de camera staat en waar hij naar kijkt.",
+                "Click where the camera stands and what it looks at.",
+            ) } else { l.text(
                 "Klik het begin en eind van de doorsnede op een plattegrond; hij kijkt naar links.",
                 "Click where the section starts and ends on a floor plan; it looks to the left.",
-            )));
+            ) }));
         } else if let Some(kind) = self.draw_tool.filter(|_| self.annotates) {
             rows = rows.push(hint(kind.hint(l)));
             if let DrawKind::Sign(sign) = kind {

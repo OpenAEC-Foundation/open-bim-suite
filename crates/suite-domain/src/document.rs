@@ -9,6 +9,7 @@ mod annotation_types;
 mod dimensions;
 mod drawn;
 mod curves;
+mod dependent;
 pub use curves::*;
 mod ifcx;
 mod labels;
@@ -90,6 +91,8 @@ pub struct Document {
     /// Views taken out of the project, for when that is taken back (see [`Self::set_sheets`] and
     /// [`Self::set_views_there`]). Not saved.
     aside: (Vec<PlanView>, Vec<SectionView>),
+    /// What each main view and its dependents last agreed on. Not saved.
+    agreed: dependent::Agreed,
 }
 
 impl Document {

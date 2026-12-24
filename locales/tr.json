@@ -3738,6 +3738,12 @@
     "Add a formula": "Formül ekle",
     "Group equal rows": "Eşit satırları grupla",
     "Heading": "Başlık",
-    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Formül [Özellik], + - * / ( ) ve round, ceil, floor, abs, sqrt, min, max ile çalışır; uzunluklar metredir."
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Formül [Özellik], + - * / ( ) ve round, ceil, floor, abs, sqrt, min, max ile çalışır; uzunluklar metredir.",
+    "part": "bölüm",
+    "Click where the camera stands and what it looks at.": "Kameranın durduğu ve baktığı yeri tıklayın.",
+    "A perspective at eye height: click on the floor plan where you stand and what you look at.": "Göz hizasında perspektif: planda durduğunuz ve baktığınız yeri tıklayın.",
+    "Dependent view": "Bağımlı görünüş",
+    "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.": "Bu görünüşün kendi kırpması olan bir bölümü; ölçüler, metinler ve görünüm hepsinde aynı kalır.",
+    "Make independent": "Bağımsız yap"
   }
 }

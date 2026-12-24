@@ -483,6 +483,13 @@ pub impl App {
                 .push(row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into()))
                 .push(row(l.text("Projectie", "Projection"), if perspective { l.text("Perspectief", "Perspective") } else { l.text("Parallel", "Parallel") }.into()));
         }
+        // a part of another view: which one, and the way to let it go on by itself
+        if let Some(main) = self.document.main_view(&path).and_then(|main| self.document.view_name(main)) {
+            rows = rows.push(row(l.text("Hoort bij", "Belongs to"), main.to_string()));
+            if self.annotates {
+                rows = rows.push(button(text(l.text("Zelfstandig maken", "Make independent")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::MakeIndependent(path.as_str().into())));
+            }
+        }
         // the drawing template it follows: what it shows and how that is drawn
         if self.view_kind(&path).is_some() {
             let lang = crate::app::kinds::library::explorer_tab::lang(l);

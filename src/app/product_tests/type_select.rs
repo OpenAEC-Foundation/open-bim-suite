@@ -1131,6 +1131,42 @@ fn making_and_removing_a_view_is_a_step_each() {
 }
 
 #[test]
+fn a_dependent_view_shares_its_marks_and_a_camera_looks_from_eye_height() {
+    let mut app = model();
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let main = app.shown_view().unwrap().to_string();
+    let _ = app.update(Message::NewDependentView);
+    let part = app.shown_view().unwrap().to_string();
+    assert!(part != main && app.document.main_view(&part) == Some(main.as_str()));
+    // cropped it is alone in that; a text on it is on the whole plan too, and gone from both with one step back
+    let _ = app.update(Message::CropPlan(part.as_str().into(), Some(([0.0; 2], [4.0; 2]))));
+    assert!(app.document.plan(&main).unwrap().crop.is_none());
+    let texts = |app: &App| [&main, &part].map(|v| app.document.plan(v).unwrap().notes.len());
+    let _ = app.update(Message::NoteTool(true));
+    let _ = app.update(Message::AddNote(part.as_str().into(), [1.0, 1.0], "a text".into()));
+    assert_eq!(texts(&app), [1, 1]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(texts(&app), [0, 0]);
+    let _ = app.update(Message::Redo);
+    assert_eq!(texts(&app), [1, 1]);
+    // let go it stays as it is, and that is a step too
+    let _ = app.update(Message::MakeIndependent(part.as_str().into()));
+    assert_eq!((app.document.main_view(&part), texts(&app)), (None, [1, 1]));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.main_view(&part), Some(main.as_str()));
+    // the camera: two clicks, no section
+    let sections = app.document.sections().len();
+    let _ = app.update(Message::CameraTool(true));
+    assert!(app.camera_tool && app.section_tool);
+    let _ = app.update(Message::NewSection([0.0, -5.0], [0.0, 0.0], "Section"));
+    let view = app.document.views_3d().last().unwrap();
+    assert_eq!((view.camera.eye, view.camera.target, view.camera.perspective), ([0.0, -5.0, 1.6], [0.0, 0.0, 1.6], true));
+    assert!(app.document.sections().len() == sections && !app.camera_tool && !app.section_tool);
+}
+
+#[test]
 fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
     use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
     let mut app = model();

@@ -174,6 +174,12 @@ pub impl App {
                     continue;
                 }
                 plans.sort_by(|a, b| elevation(&b.level).total_cmp(&elevation(&a.level)));
+                // the parts of a view under it
+                let parts: Vec<_> = plans.extract_if(.., |p| document.main_view(&p.path).is_some_and(|main| document.plan(main).is_some_and(|m| m.kind == kind))).collect();
+                for part in parts.into_iter().rev() {
+                    let at = plans.iter().position(|p| document.main_view(&part.path) == Some(p.path.as_str())).map_or(plans.len(), |k| k + 1);
+                    plans.insert(at, part);
+                }
                 body = body.push(self.view_group_header(p, kind.key(), match kind {
                     PlanKind::Floor => l.text("Plattegronden", "Floor plans"),
                     PlanKind::Structural => l.text("Constructieve plattegronden", "Structural plans"),
@@ -185,7 +191,8 @@ pub impl App {
                     body = body.push(none(l.text("Nog geen plattegrond", "No floor plan yet")));
                 }
                 for plan in plans {
-                    body = body.push(item(plan.name.clone(), String::new(), shown == Some(plan.path.as_str()), open(&plan.path)));
+                    let name = if document.main_view(&plan.path).is_some() { format!("   {}", plan.name) } else { plan.name.clone() };
+                    body = body.push(item(name, String::new(), shown == Some(plan.path.as_str()), open(&plan.path)));
                 }
             }
             if !document.views_3d().is_empty() {

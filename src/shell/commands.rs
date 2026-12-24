@@ -684,8 +684,21 @@ impl Studio {
         list.push(
             Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))
                 .icon(small("drawing.section"), large("drawing.section"))
-                .toggle(app.section_tool && sections)
+                .toggle(app.section_tool && !app.camera_tool && sections)
                 .enabled(sections),
+        );
+        list.push(
+            Command::new("annotate.camera", l.text("Camera", "Camera"), go(Message::CameraTool(!(app.camera_tool && app.section_tool))))
+                .icon(small("view.isometric"), large("view.isometric"))
+                .toggle(app.camera_tool && app.section_tool && sections)
+                .enabled(sections)
+                .detail(l.text("Een perspectief op ooghoogte: klik op de plattegrond waar je staat en waar je naar kijkt.", "A perspective at eye height: click on the floor plan where you stand and what you look at.")),
+        );
+        list.push(
+            Command::new("project.dependent-view", l.text("Afhankelijke weergave", "Dependent view"), go(Message::NewDependentView))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some() || app.document.section(v).is_some()))
+                .detail(l.text("Een deel van deze weergave met een eigen uitsnede; maten, teksten en uiterlijk blijven overal gelijk.", "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.")),
         );
         for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::VOIDS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
             let curtain = tool == crate::app::modeller::ModelTool::System;
