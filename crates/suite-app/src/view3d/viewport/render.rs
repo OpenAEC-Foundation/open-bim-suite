@@ -1037,9 +1037,10 @@ impl ScenePipeline {
         }
     }
 
-    /// Finds what each face of the section cuts, when that may be other than it was.
-    fn find_cut_solids(&mut self, cut: crate::section::Cut, visible: &[bool]) {
-        let now = (self.model_id, cut, visible.to_vec(), self.moved, self.solids_sent);
+    /// Finds what each face of the section cuts, when that may be other than it was: everything
+    /// when `all` (moved apart, it is not where its boxes say).
+    fn find_cut_solids(&mut self, cut: crate::section::Cut, visible: &[bool], all: bool) {
+        let now = (self.model_id, cut, visible.to_vec(), all, self.solids_sent);
         if self.cap_for.as_ref() == Some(&now) {
             return;
         }
@@ -1050,8 +1051,7 @@ impl ScenePipeline {
             }
             for (l, layer) in self.layers.iter().enumerate().filter(|(l, _)| visible.get(*l).copied().unwrap_or(true)) {
                 for body in layer.solid.iter().flat_map(|s| &s.bodies) {
-                    // (moved apart they are not where their boxes say)
-                    if self.moved || cut.crosses(face as u32, body.min, body.max) {
+                    if all || cut.crosses(face as u32, body.min, body.max) {
                         chunks::add_range(draws, l as u32, body.from, body.to);
                     }
                 }
@@ -1453,7 +1453,7 @@ impl ScenePipeline {
             let sight = chunks::Sight { closed: self.closed.get(l) == Some(&true), ..sight };
             chunks::parts(&layer.chunks, &sight, l as u32, hidden, &mask, &mut self.parts, &mut self.behind);
             // what the section cuts away as a whole (where it lies when nothing is moved)
-            if let Some(cut) = cut.filter(|_| !self.moved) {
+            if let Some(cut) = cut.filter(|_| !self.moved && !*DISABLED) {
                 for (parts, from) in [&mut self.parts, &mut self.behind].into_iter().zip(from) {
                     let left = parts.split_off(from);
                     parts.extend(left.into_iter().filter(|p| cut.leaves(layer.chunks[p.chunk as usize].min, layer.chunks[p.chunk as usize].max)));
@@ -1472,7 +1472,7 @@ impl ScenePipeline {
         // the patterns on what shows
         let first_pattern = self.first_box.last().zip(self.layers.last()).map_or(0, |(n, l)| *n as usize + l.chunks.len());
         for (k, &(layer, first, count, min, max)) in self.pattern_parts.iter().enumerate() {
-            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max) && cut.is_none_or(|cut| cut.leaves(min, max)));
+            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max) && cut.is_none_or(|cut| *DISABLED || cut.leaves(min, max)));
             if !shows || left_out.get(first_pattern + k) == Some(&true) {
                 continue;
             }
@@ -1532,7 +1532,7 @@ impl ScenePipeline {
         }
         if let Some(cut) = cut.filter(|_| caps) {
             self.ensure_solids(device, &primitive.visible);
-            self.find_cut_solids(cut, &primitive.visible);
+            self.find_cut_solids(cut, &primitive.visible, self.moved || *DISABLED);
         }
         if *STATS {
             let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();

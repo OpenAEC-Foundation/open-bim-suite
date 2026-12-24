@@ -19,7 +19,8 @@
 //! them; `O3V_NO_OCCLUSION=1` draws what is hidden and every edge too, to tell what leaving them
 //! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn; `O3V_BENCH_FRAMES=1` leaves
 //! out the timings of the processor, for a quick look at the frames alone; `O3V_BENCH_LAYERS=1`
-//! shows the layers too that the file switches off.
+//! shows the layers too that the file switches off; `O3V_BENCH_CUT=1` cuts the model to the middle
+//! half of its length, width and height, with the cut faces filled.
 //!
 //! Of every model it first times what the processor still does and a user waits for: a plan, a
 //! section and an elevation, the edges of the 3D view, and a click.
@@ -179,6 +180,11 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         model = app.model.clone().ok_or("an empty project")?;
     }
     let edges = std::env::var_os("O3V_BENCH_EDGES").is_some();
+    let section = std::env::var_os("O3V_BENCH_CUT").is_some().then(|| {
+        let whole = crate::section::SectionBox::around(&model.bounds);
+        let quarter = (whole.max - whole.min) / 4.0;
+        crate::section::SectionBox { min: whole.min + quarter, max: whole.max - quarter, ..whole }
+    });
     // the layers a file switches off are left out, unless asked for
     let all_layers = std::env::var_os("O3V_BENCH_LAYERS").is_some();
     println!(
@@ -258,9 +264,9 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
             grid_minor: srgb4(p.grid_minor),
             grid_major: srgb4(p.grid_major),
             model_matrix: glam::Mat4::IDENTITY,
-            section: None,
+            section,
             plane: None,
-            caps: false,
+            caps: section.is_some(),
             grids: true,
             ambient: false,
             sun: None,
