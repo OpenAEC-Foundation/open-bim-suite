@@ -81,6 +81,12 @@ fn sign_name(kind: Option<&str>, leads: bool, l: Language) -> &'static str {
         Some("leader") => l.text("Tekst", "Text"),
         Some("dots") => l.text("Staven in doorsnede", "Bars cut across"),
         Some("area") => l.text("Gevuld vlak", "Filled area"),
+        Some("cloud") => l.text("Wijzigingswolk", "Revision cloud"),
+        Some("angle") => l.text("Hoekmaat", "Angular dimension"),
+        Some("radius") => l.text("Straal of diameter", "Radius or diameter"),
+        Some("arc-length") => l.text("Booglengte", "Arc length"),
+        Some("coordinate") => l.text("Coördinaat", "Coordinate"),
+        Some("slope") => l.text("Helling", "Slope"),
         _ => l.text("Lijn", "Line"),
     }
 }
@@ -158,6 +164,7 @@ impl App {
                 (Field::Text(_), Some("net")) => l.text("Verticaal", "Vertical"),
                 (Field::Text(0), Some("slab")) => l.text("Dikte", "Thickness"),
                 (Field::Text(_), Some("slab")) => l.text("Bovenkant", "Top"),
+                (Field::Text(0), Some("cloud")) => l.text("Wijziging", "Revision"),
                 (Field::Text(0), _) => l.text("Tekst", "Text"),
                 (Field::Text(_), _) => "",
                 (Field::Name, _) => l.text("Naam", "Name"),
@@ -165,6 +172,7 @@ impl App {
                 (Field::Size, Some("dots")) => l.text("Grootte (mm)", "Size (mm)"),
                 (Field::Size, _) => l.text("Letterhoogte (mm)", "Text height (mm)"),
                 (Field::Dashes, _) => l.text("Streepjes (mm)", "Dashes (mm)"),
+                (Field::Length, Some("cloud")) => l.text("Boogje (mm)", "Bump (mm)"),
                 (Field::Length, _) => l.text("Lengte (mm)", "Length (mm)"),
                 (Field::Colour, _) => l.text("Kleur", "Colour"),
                 (Field::Hatch, _) => l.text("Arcering", "Hatch"),
@@ -181,6 +189,7 @@ impl App {
                 (Field::Switch(Switch::Frame), _) => l.text("Kader", "Box"),
                 (Field::Switch(Switch::Hollow), _) => l.text("Open", "Hollow"),
                 (Field::Switch(Switch::Diagonal), _) => l.text("Diagonaal van het veld", "Diagonal of the field"),
+                (Field::Switch(Switch::Diameter), _) => l.text("Diameter", "Diameter"),
                 (Field::Switch(Switch::Flipped), _) => l.text("Andere kijkrichting", "Flip direction"),
             };
             let now = edit::typed(sign, f);

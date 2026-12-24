@@ -1011,12 +1011,12 @@ fn every_sign_is_placed_with_its_tool_in_one_step() {
     use openaec_ui::iced::{keyboard, Event};
     let (mut app, plan, _) = drawn_plan();
     let before = app.document.view_signs(&plan).to_vec();
-    let kinds = ["leader", "net", "slab", "section", "callout", "level", "dots", "line", "line", "area"];
+    let kinds = ["leader", "net", "slab", "section", "callout", "level", "dots", "line", "line", "area", "cloud", "angle", "radius", "arc-length", "coordinate", "slope"];
     for (tool, kind) in SignKind::ALL.into_iter().zip(kinds) {
         let mut state = MarksState::default();
         let _ = app.update(Message::DrawTool(Some(DrawKind::Sign(tool))));
         assert!(app.view_mark_properties(app.theme.palette(), English).is_some(), "{tool:?}");
-        for q in [[1.0, -2.6], [2.2, -3.4], [3.1, -2.7]] {
+        for q in [[1.0, -2.6], [2.2, -3.4], [3.1, -2.7], [2.6, -2.2]] {
             click_drawing(&mut app, &mut state, q);
             if app.document.view_signs(&plan).len() > before.len() {
                 break;

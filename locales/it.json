@@ -3691,6 +3691,18 @@
     "{n} made between {m} elements": "{n} creati tra {m} elementi",
     "Ø 0: no net in that face": "Ø 0: nessuna rete in quella faccia",
     "… and {n} more: find them by name": "… e altri {n}: cercali per nome",
-    "Element tree": "Albero degli elementi"
+    "Element tree": "Albero degli elementi",
+    "Revision cloud": "Nuvola di revisione",
+    "Angular dimension": "Quota angolare",
+    "Radius or diameter": "Raggio o diametro",
+    "Arc length": "Lunghezza dell’arco",
+    "Coordinate": "Coordinata",
+    "Slope": "Pendenza",
+    "Bump (mm)": "Arco (mm)",
+    "Click the points round what was changed; Enter or a click on the first point closes the cloud.": "Fare clic sui punti attorno a ciò che è cambiato; Invio o un clic sul primo punto chiude la nuvola.",
+    "Click a point on the one line, where they cross, a point on the other line and where the dimension stands.": "Fare clic su un punto di una linea, sull’incrocio, su un punto dell’altra linea e dove sta la quota.",
+    "Click the start, a point on the arc, the end and where the dimension stands.": "Fare clic sull’inizio, un punto dell’arco, la fine e dove sta la quota.",
+    "Click the point and where its text stands.": "Fare clic sul punto e dove sta il testo.",
+    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Fare clic sul punto alto e su quello basso. In sezione la pendenza si ricava da sé; in pianta va scritta."
   }
 }

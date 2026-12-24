@@ -3691,6 +3691,18 @@
     "{n} made between {m} elements": "Utworzono {n} między elementami ({m})",
     "Ø 0: no net in that face": "Ø 0: bez siatki po tej stronie",
     "… and {n} more: find them by name": "… i jeszcze {n}: znajdź je po nazwie",
-    "Element tree": "Drzewo elementów"
+    "Element tree": "Drzewo elementów",
+    "Revision cloud": "Chmurka rewizyjna",
+    "Angular dimension": "Wymiar kątowy",
+    "Radius or diameter": "Promień lub średnica",
+    "Arc length": "Długość łuku",
+    "Coordinate": "Współrzędna",
+    "Slope": "Spadek",
+    "Bump (mm)": "Łuk (mm)",
+    "Click the points round what was changed; Enter or a click on the first point closes the cloud.": "Kliknij punkty wokół tego, co zmieniono; Enter lub kliknięcie pierwszego punktu zamyka chmurkę.",
+    "Click a point on the one line, where they cross, a point on the other line and where the dimension stands.": "Kliknij punkt na jednej linii, przecięcie, punkt na drugiej linii i miejsce wymiaru.",
+    "Click the start, a point on the arc, the end and where the dimension stands.": "Kliknij początek, punkt na łuku, koniec i miejsce wymiaru.",
+    "Click the point and where its text stands.": "Kliknij punkt i miejsce tekstu.",
+    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Kliknij punkt wysoki i niski. Na przekroju spadek wynika sam; na rzucie wpisz go."
   }
 }

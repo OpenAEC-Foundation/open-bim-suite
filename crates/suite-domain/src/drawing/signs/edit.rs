@@ -50,6 +50,8 @@ pub enum Switch {
     Diagonal,
     /// The mark of a section that looks the other way.
     Flipped,
+    /// A circle measured across, not from its centre.
+    Diameter,
 }
 
 /// The places of a sign on the drawing, in a fixed order; with the one it stands on where `own`.
@@ -220,6 +222,10 @@ pub fn fields(sign: &Value) -> Vec<Field> {
         Some("dots") if placing => vec![Step, Size, Colour, Switch(self::Switch::Hollow)],
         Some("dots") => vec![Size, Colour, Switch(self::Switch::Hollow)],
         Some("area") => vec![Hatch, Colour],
+        Some("cloud") => vec![Text(0), Length, Width, Colour],
+        Some("angle" | "arc-length" | "slope") => vec![Text(0), Size, Colour],
+        Some("radius") => vec![Text(0), Size, Colour, Switch(self::Switch::Diameter)],
+        Some("coordinate") => vec![Size, Colour],
         _ => Vec::new(),
     }
 }
@@ -229,6 +235,7 @@ fn default_of(sign: &Value, field: Field) -> f64 {
         (Field::Size, Some("dots")) => 0.3,
         (Field::Size, _) => LARGE,
         (Field::Length, Some("section")) => 15.6,
+        (Field::Length, Some("cloud")) => 5.0,
         (Field::Length, _) => 20.0,
         (Field::Head, _) => 1.8,
         (Field::HeadWidth, _) => number(&sign["head"], 1.8) * 0.18,
@@ -259,6 +266,7 @@ fn key(field: Field) -> &'static str {
         Field::Switch(Switch::Hollow) => "hollow",
         Field::Switch(Switch::Diagonal) => "diagonal",
         Field::Switch(Switch::Flipped) => "looks",
+        Field::Switch(Switch::Diameter) => "diameter",
     }
 }
 

@@ -3691,6 +3691,18 @@
     "{n} made between {m} elements": "{n} gjorda mellan {m} element",
     "Ø 0: no net in that face": "Ø 0: inget nät i den sidan",
     "… and {n} more: find them by name": "… och {n} till: sök dem efter namn",
-    "Element tree": "Elementträd"
+    "Element tree": "Elementträd",
+    "Revision cloud": "Revideringsmoln",
+    "Angular dimension": "Vinkelmått",
+    "Radius or diameter": "Radie eller diameter",
+    "Arc length": "Båglängd",
+    "Coordinate": "Koordinat",
+    "Slope": "Lutning",
+    "Bump (mm)": "Båge (mm)",
+    "Click the points round what was changed; Enter or a click on the first point closes the cloud.": "Klicka punkterna runt det som ändrats; Enter eller ett klick på första punkten stänger molnet.",
+    "Click a point on the one line, where they cross, a point on the other line and where the dimension stands.": "Klicka en punkt på ena linjen, skärningen, en punkt på andra linjen och var måttet står.",
+    "Click the start, a point on the arc, the end and where the dimension stands.": "Klicka början, en punkt på bågen, slutet och var måttet står.",
+    "Click the point and where its text stands.": "Klicka punkten och var texten står.",
+    "Click the high and the low point. In a section the slope follows by itself; type it on a plan.": "Klicka den höga och den låga punkten. I en sektion följer lutningen av sig själv; skriv den på en plan."
   }
 }
