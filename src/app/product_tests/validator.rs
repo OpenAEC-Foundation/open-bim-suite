@@ -687,6 +687,27 @@ pub mod panel {
     }
 
     #[test]
+    fn an_orientation_test_finds_the_panes_that_look_another_way() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a floor of 10 × 10 m with a pane in its south side and one in its north side
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [10.0f32, 10.0, 0.2]), (2, [4.0, 0.0, 1.0], [5.0, 0.1, 2.0]), (3, [4.0, 9.9, 1.0], [5.0, 10.0, 2.0])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Measure));
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Orientation));
+        let _ = app.collab_update(Event::ClashBound(0, false, "90".into()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "270".into()));
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        // from east to west by the south is asked: the one in the north side is not, the floor has no bearing
+        assert_eq!(app.collab.clashes.iter().map(|c| c.a).collect::<Vec<_>>(), [3]);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(list["clashes"][0]["value"], "orientation 0°", "{list}");
+        // the rule reads back from its file
+        let kept: crate::collab::rules::ClashRule = serde_json::from_str(&serde_json::to_string(&app.collab.rules().unwrap().clashes[0]).unwrap()).unwrap();
+        assert_eq!(kept.measure, Measure::Orientation);
+    }
+
+    #[test]
     fn a_must_rule_asks_each_room_for_so_many_detectors_in_the_editor_the_run_and_the_tools() {
         use crate::collab::rules::{ClashKind, Measure};
         let mut app = App::default();

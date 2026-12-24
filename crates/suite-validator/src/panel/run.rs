@@ -182,13 +182,23 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
         let solids = |side: &[usize]| side.iter().map(|&k| items[k].solid.clone()).collect::<Vec<_>>();
         if rule.kind == ClashKind::Measure {
             // each element of the first side that measures less or more than the bounds say
+            let whole = items.iter().fold(None, |b: Option<(Vec3, Vec3)>, i| Some(b.map_or((i.solid.min, i.solid.max), |(lo, hi)| (lo.min(i.solid.min), hi.max(i.solid.max)))));
+            let middle = whole.map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
             for &k in &a {
                 if cancel.load(Ordering::Relaxed) || rows.len() >= most {
                     break;
                 }
                 let item = &items[k];
-                let value = rule.measure.of(&item.solid);
-                if !crate::collab::measure::outside(value, rule.bound_min, rule.bound_max) {
+                let value = if rule.measure == Measure::Orientation {
+                    // one that looks no way in particular has no bearing to be wrong
+                    match crate::collab::measure::bearing(&item.solid, middle) {
+                        Some(bearing) if crate::collab::measure::beside(bearing, rule.bound_min, rule.bound_max) => bearing,
+                        _ => continue,
+                    }
+                } else {
+                    rule.measure.of(&item.solid)
+                };
+                if rule.measure != Measure::Orientation && !crate::collab::measure::outside(value, rule.bound_min, rule.bound_max) {
                     continue;
                 }
                 rows.push(ClashRow {

@@ -870,6 +870,7 @@ pub impl App {
                                     measure(l.text("Inhoud", "Volume"), Measure::Volume),
                                     measure(l.text("Oppervlak", "Area"), Measure::Area),
                                     measure(l.text("Hoogte", "Height"), Measure::Height),
+                                    named(button(text(l.text("Oriëntatie", "Orientation")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Orientation, s)).on_press_maybe((!counting && measuring).then(|| go(Event::ClashMeasure(k, Measure::Orientation)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Oriëntatie", "Orientation"))).selected(rule.measure == Measure::Orientation)),
                                     named(button(text(l.text("Aantal", "Count")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Count, s)).on_press_maybe(counting.then(|| go(Event::ClashMeasure(k, Measure::Count)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Aantal", "Count"))).selected(rule.measure == Measure::Count)),
                                 ]
                                 .spacing(4)
@@ -882,6 +883,12 @@ pub impl App {
                                 ]
                                 .spacing(4)
                                 .align_y(Alignment::Center),
+                                // what the two numbers of an orientation say, only where it is measured
+                                if measuring && rule.measure == Measure::Orientation {
+                                    Element::from(w::secondary(look, l.text("Graden vanaf het noorden (Y), met de klok mee, van … tot …; 315 tot 45 gaat door het noorden. De kant die van het midden van het gebouw af kijkt telt.", "Degrees from north (Y), clockwise, from … to …; 315 to 45 goes through north. The side that looks away from the middle of the building counts.")))
+                                } else {
+                                    Element::from(Space::new())
+                                },
                             ]
                             .spacing(2)
                         },

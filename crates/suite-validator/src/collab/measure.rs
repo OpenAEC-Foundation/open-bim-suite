@@ -3,6 +3,7 @@
 //! it names.
 
 use super::clash::{inside, BoxIndex, Solid};
+use glam::Vec3;
 
 pub use crate::app::kinds::validator::rules::Measure;
 
@@ -15,6 +16,7 @@ pub impl Measure {
             Measure::Area => "m²",
             Measure::Height => "m",
             Measure::Count => "",
+            Measure::Orientation => "°",
         }
     }
 
@@ -25,9 +27,61 @@ pub impl Measure {
             Measure::Volume => volume(solid),
             Measure::Area => area(solid),
             Measure::Height => solid.max.z - solid.min.z,
-            Measure::Count => 1.0,
+            // a bearing is measured with [`bearing`], which knows where outside is; bearings do
+            // not add up either, so elements held are counted
+            Measure::Count | Measure::Orientation => 1.0,
         }
     }
+}
+
+/// The way an element looks: the bearing of the face it has most of (a window, a panel, a wall:
+/// its broad side), in degrees from north (the model's y) clockwise. Such a side has two faces;
+/// the one that looks away from `middle` (that of the building) counts. None for what lies flat
+/// and for what is as broad one way as the other (a square column).
+pub fn bearing(solid: &Solid, middle: Vec3) -> Option<f32> {
+    // the upright faces by the axis they look along, five degrees to a bin; an axis is the same
+    // turned half round, so its angle counts double
+    const BINS: usize = 36;
+    let mut bins = [(0.0f32, 0.0f32, 0.0f32); BINS];
+    let mut whole = 0.0f32;
+    for t in solid.triangles.iter() {
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        let area = n.length();
+        whole += area;
+        if area <= 0.0 || n.z.abs() > 0.5 * area {
+            continue;
+        }
+        let angle = n.x.atan2(n.y).to_degrees().rem_euclid(180.0);
+        let bin = &mut bins[(angle / 5.0).round() as usize % BINS];
+        let double = (2.0 * angle).to_radians();
+        *bin = (bin.0 + area, bin.1 + area * double.sin(), bin.2 + area * double.cos());
+    }
+    let (best, most) = (0..BINS).map(|k| (k, bins[k])).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
+    // hardly any upright face: it lies
+    if most.0 < 0.2 * whole || most.0 <= 0.0 {
+        return None;
+    }
+    // as much of it across: no side is the broad one
+    let across = (0..5).map(|k| bins[(best + BINS / 2 + BINS - 2 + k) % BINS].0).fold(0.0f32, f32::max);
+    if across > 0.9 * most.0 {
+        return None;
+    }
+    let axis = most.1.atan2(most.2) / 2.0;
+    let outward = (solid.min + solid.max) / 2.0 - middle;
+    let looks = outward.x * axis.sin() + outward.y * axis.cos();
+    Some((axis.to_degrees() + if looks < 0.0 { 180.0 } else { 0.0 }).rem_euclid(360.0))
+}
+
+/// Whether a bearing lies outside the arc from `min` clockwise to `max` (degrees); 0 is north,
+/// so an arc through north has the larger number first (315 to 45). Both 0: not asked.
+pub fn beside(bearing: f32, min: f32, max: f32) -> bool {
+    if min == 0.0 && max == 0.0 {
+        return false;
+    }
+    let max = if max == 0.0 { 360.0 } else { max };
+    // half a degree of room: a mesh is not exact, and the number is shown whole
+    let (from, to) = (bearing >= min - 0.5, bearing <= max + 0.5);
+    if min <= max { !(from && to) } else { !(from || to) }
 }
 
 /// The volume a closed mesh holds, whichever way its triangles face: the sum of the signed
@@ -76,6 +130,7 @@ pub fn value_text(measure: Measure, value: f32) -> String {
         Measure::Area => format!("{value:.2} m²"),
         Measure::Height => format!("{value:.2} m"),
         Measure::Count => format!("{value:.0}"),
+        Measure::Orientation => format!("{:.0}°", value.round() % 360.0),
     }
 }
 
@@ -90,6 +145,8 @@ pub fn measure_name(measure: Measure, dutch: bool) -> &'static str {
         (Measure::Height, false) => "height",
         (Measure::Count, true) => "aantal",
         (Measure::Count, false) => "count",
+        (Measure::Orientation, true) => "oriëntatie",
+        (Measure::Orientation, false) => "orientation",
     }
 }
 
@@ -97,7 +154,6 @@ pub fn measure_name(measure: Measure, dutch: bool) -> &'static str {
 mod tests {
     use super::*;
     use crate::collab::clash::Solid;
-    use glam::Vec3;
 
     /// A box of the sizes given, its corner at the point given, as twelve triangles.
     fn block(at: [f32; 3], size: [f32; 3]) -> Solid {
@@ -133,6 +189,32 @@ mod tests {
         // one that is left out does not count
         assert_eq!(held(&rooms, &detectors, Measure::Count, &|i, j| i == 0 && j == 0), [2.0, 1.0]);
     }
+    #[test]
+    fn a_window_looks_away_from_the_building_and_an_arc_may_go_through_north() {
+        // panes in the four walls of a building about the origin, 10 m to a side
+        let middle = Vec3::new(0.0, 0.0, 3.0);
+        let north = block([-0.5, 4.9, 1.0], [1.0, 0.1, 1.5]);
+        let east = block([4.9, -0.5, 1.0], [0.1, 1.0, 1.5]);
+        let south = block([-0.5, -5.0, 1.0], [1.0, 0.1, 1.5]);
+        let west = block([-5.0, -0.5, 1.0], [0.1, 1.0, 1.5]);
+        for (pane, says) in [(&north, 0.0), (&east, 90.0), (&south, 180.0), (&west, 270.0)] {
+            let b = bearing(pane, middle).expect("a bearing");
+            assert!((b - says).abs() < 0.1 || (b - says).abs() > 359.9, "{b} {says}");
+        }
+        // one turned 30 degrees clockwise from the north wall
+        let turn = |p: Vec3| glam::Mat3::from_rotation_z(-30f32.to_radians()) * p;
+        let turned = Solid::new(north.triangles.iter().map(|t| t.map(turn)).collect()).unwrap();
+        assert!((bearing(&turned, middle).unwrap() - 30.0).abs() < 0.1);
+        // a floor lies, and a square column has no broad side
+        assert_eq!(bearing(&block([0.0, 0.0, 0.0], [5.0, 4.0, 0.2]), middle), None);
+        assert_eq!(bearing(&block([3.0, 3.0, 0.0], [0.3, 0.3, 3.0]), middle), None);
+        // from east to west by the south; and from north-west to north-east through north
+        assert!(!beside(180.0, 90.0, 270.0) && beside(0.0, 90.0, 270.0));
+        assert!(!beside(0.0, 315.0, 45.0) && !beside(350.0, 315.0, 45.0) && beside(180.0, 315.0, 45.0));
+        assert!(!beside(359.9, 270.0, 0.0) && beside(90.0, 270.0, 0.0) && !beside(90.0, 0.0, 0.0));
+        assert_eq!(value_text(Measure::Orientation, 359.8), "0°");
+    }
+
     #[test]
     fn the_volume_does_not_depend_on_the_way_the_triangles_face() {
         let mut inside_out = block([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);

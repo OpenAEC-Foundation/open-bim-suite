@@ -1042,6 +1042,9 @@ pub enum Measure {
     Height,
     /// How many elements (of the second side, inside each of the first side's).
     Count,
+    /// The way it looks: the bearing of its largest upright face, in degrees from the model's
+    /// north, clockwise.
+    Orientation,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
