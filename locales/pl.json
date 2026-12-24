@@ -3863,6 +3863,14 @@
     "in millimetres": "w milimetrach",
     "precast schedule": "zestawienie prefabrykatów",
     "sheets": "arkusze",
-    "{n} floors": "{n} stropów"
+    "{n} floors": "{n} stropów",
+    "Rainwater": "Woda deszczowa",
+    "Water course": "Ciek wodny",
+    "Water courses": "Cieki wodne",
+    "Pool": "Zastoisko",
+    "Pools": "Zastoiska",
+    "Where does rain run?": "Dokąd spływa deszcz?",
+    "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Liczy się tylko teren: nic nie wsiąka i nie ma wpustów ani kanalizacji. Zastoiska od 5 cm głębokości.",
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Pokazuje, dokąd spływa deszcz po wczytanym terenie i gdzie zostają zastoiska."
   }
 }

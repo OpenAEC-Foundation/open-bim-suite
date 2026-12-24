@@ -307,6 +307,45 @@ pub mod terrain {
     }
 
     #[test]
+    fn rain_over_the_terrain_runs_to_its_foot_and_is_worked_out_again_in_place_of_the_last() {
+        let center = Rd::new(154_800.0, 463_200.0);
+        // the ground rises to the east, with a pit of a metre in it
+        let mut heights = grid(center);
+        heights.heights[5 * 11 + 5] = 6.0;
+        heights.heights[3 * 11 + 7] = 7.0;
+        let done = of_grid(&heights, &Frame::at(center), None, 1.0, &words()).unwrap();
+        let mut app = App::default();
+        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: center });
+        let send = |app: &mut App, message: Message| { let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(message))); };
+        // no terrain: nothing to work out
+        send(&mut app, Message::Rain(openaec_ui::Language::English));
+        assert!(!app.gis.terrain.working);
+        send(&mut app, Message::Done(Some(Ok(done.clone()))));
+        let names = crate::app::site::terrain::RainWords { model: "Rainwater".into(), streams: "Water course".into(), pools: "Pool".into() };
+        let (model, rain) = crate::app::site::terrain::rain_model(&done.tin, done.level, &names);
+        assert!(rain.streams > 0 && rain.pools == 1 && rain.volume > 0.0, "{rain:?}");
+        let ground = app.models[0].model.id;
+        let model = Arc::new(model);
+        send(&mut app, Message::Rained(ground, model.clone(), rain));
+        assert_eq!(app.models.len(), 2);
+        let scene = app.model.as_ref().unwrap();
+        // it runs over a metre deep pit at 9 m, whose lowest rim lies at 8 m
+        assert!(scene.props.values().any(|p| p.contains("\"Depth (m)\":1.0") && p.contains("\"Water level (m)\":8.0")), "{:?}", scene.props.values().filter(|p| p.contains("Pool")).collect::<Vec<_>>());
+        // it lies on the ground
+        let ((low, high), (g_low, g_high)) = (extent(&app, 1), extent(&app, 0));
+        assert!((0..3).all(|k| low[k] >= g_low[k] - 0.1 && high[k] <= g_high[k] + 0.1), "{low:?} {high:?}");
+        assert!(app.zero_points().is_empty());
+        // once more: in place of the last
+        let (again, rain) = crate::app::site::terrain::rain_model(&done.tin, done.level, &names);
+        send(&mut app, Message::Rained(ground, Arc::new(again), rain));
+        assert_eq!(app.models.len(), 2);
+        assert!(app.models.iter().all(|m| m.model.id != model.id));
+        // for a surface no longer there it adds nothing
+        send(&mut app, Message::Rained(u64::MAX, model, rain));
+        assert_eq!(app.models.len(), 2);
+    }
+
+    #[test]
     fn the_gis_tab_offers_the_terrain() {
         let mut app = App::default();
         let _ = app.update(AppMessage::SideTab(SideTab::Gis));

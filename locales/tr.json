@@ -3863,6 +3863,14 @@
     "in millimetres": "milimetre cinsinden",
     "precast schedule": "prefabrik listesi",
     "sheets": "paftalar",
-    "{n} floors": "{n} döşeme"
+    "{n} floors": "{n} döşeme",
+    "Rainwater": "Yağmur suyu",
+    "Water course": "Su yolu",
+    "Water courses": "Su yolları",
+    "Pool": "Su birikintisi",
+    "Pools": "Su birikintileri",
+    "Where does rain run?": "Yağmur nereye akar?",
+    "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.": "Yalnızca zemin sayılır: hiçbir şey sızmaz, ızgara veya kanalizasyon yoktur. 5 cm derinlikten itibaren birikintiler.",
+    "Shows where rain runs over the terrain loaded and where pools stay.": "Yağmurun yüklü arazi üzerinde nereye aktığını ve nerede birikinti kaldığını gösterir."
   }
 }

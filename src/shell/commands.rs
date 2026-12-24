@@ -233,6 +233,10 @@ impl Studio {
             Command::new("gis.surroundings", l.text("Omgeving laden", "Load surroundings"), go(Message::Gis(crate::app::GisMessage::Fetch(l)))).icon(small("drawing.plan"), large("drawing.plan")).detail(l.text("Haalt de percelen en panden rond de plek op die in het tabblad GIS rechts gekozen is.", "Fetches the parcels and buildings around the place chosen in the GIS tab on the right.")),
             Command::new("gis.terrain", l.text("Terrein laden", "Load terrain"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Fetch(l))))).icon(small("mesh.surface"), large("mesh.surface")).detail(l.text("Haalt het maaiveld rond de plek op, met hoogtelijnen.", "Fetches the ground around the place, with contours.")),
             Command::new("gis.points", l.text("Oppervlak uit punten", "Surface from points"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Pick(l))))).icon(small("file.import"), large("file.import")).detail(l.text("Maakt een oppervlak met hoogtelijnen van een puntenbestand van een landmeter.", "Makes a surface with contours of a surveyor's file of points.")),
+            Command::new("gis.rain", l.text("Regenwater", "Rainwater"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Rain(l)))))
+                .icon(small("site.rain"), large("site.rain"))
+                .enabled(app.kept_surface().is_some())
+                .detail(l.text("Laat zien waar regen over het geladen terrein heen loopt en waar plassen blijven staan.", "Shows where rain runs over the terrain loaded and where pools stay.")),
             Command::new("docs.refresh", l.text("Vernieuwen", "Refresh"), go(Message::Docs(crate::app::DocsMessage::Refresh)))
                 .icon(small("view.reset-camera"), large("view.reset-camera"))
                 .enabled(app.docs.folder.is_some()),

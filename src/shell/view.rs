@@ -482,7 +482,7 @@ impl Studio {
                 (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
                 (l.text("Kaart", "Map"), vec![large("gis.map"), smalls(&["camera.top", "camera.ortho", "camera.perspective"])]),
                 (l.text("Omgeving", "Surroundings"), vec![large("gis.surroundings")]),
-                (l.text("Terrein", "Terrain"), vec![large("gis.terrain"), large("gis.points")]),
+                (l.text("Terrein", "Terrain"), vec![large("gis.terrain"), large("gis.points"), large("gis.rain")]),
             ],
             // roads, structures and rail: the pages are there, their tools are still to come
             RibbonPage::Infra | RibbonPage::Civil | RibbonPage::Rail => vec![(l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])])],
