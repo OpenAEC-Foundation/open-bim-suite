@@ -22,6 +22,7 @@ use crate::dim_refs::{DimRefsExt, Plane};
 use crate::document::{Align, Label, LabelField, LabelType, LabelsSaid, Note, ReadElement};
 use crate::model::Model;
 use bim_core::{Element, ElementId, Shape};
+use bim_library::annotate::{Frame, Place};
 use glam::DVec2;
 
 /// What stands before the text of a label whose element is gone.
@@ -236,9 +237,9 @@ pub(crate) fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<gla
 }
 
 /// The label type of a document that is what a drawing set of the library says: its fields as far as a
-/// label can read them, a frame when it has one, a leader, and standing along its element when the set says so.
+/// label can read them, its frame, its leader and where it stands.
 pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) -> LabelType {
-    use bim_library::annotate::{Frame, LabelField as Lib, Place};
+    use bim_library::annotate::LabelField as Lib;
     let fields = label.fields.iter().map(|f| match f {
         Lib::Name | Lib::Type => LabelField::Name,
         Lib::Profile => LabelField::Profile,
@@ -255,7 +256,7 @@ pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) ->
     });
     // the text style of the standard names the letter height in millimetres on paper ("2.5")
     let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
-    LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, frame: label.frame != Frame::None, leader: label.leader, along: label.place == Place::Along }
+    LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, frame: label.frame, leader: label.leader, place: label.place }
 }
 
 /// Where a label's element stands and which way it runs: the middle of its points, and the
@@ -324,6 +325,32 @@ impl Seen {
     }
 }
 
+/// The corners of a frame round a text that reaches `half_w` and `half_h` from its middle; none
+/// for no frame.
+fn frame_corners(frame: Frame, half_w: f64, half_h: f64) -> Vec<DVec2> {
+    let turned = |k: usize, of: usize| DVec2::from_angle(std::f64::consts::TAU * k as f64 / of as f64);
+    match frame {
+        Frame::None => Vec::new(),
+        Frame::Rectangle => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| DVec2::new(x * half_w, y * half_h)).to_vec(),
+        // a quarter of a circle at each corner, in four pieces
+        Frame::Rounded => {
+            let r = (half_h * 0.6).min(half_w);
+            [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate().flat_map(|(q, (x, y))| {
+                (0..=4).map(move |k| DVec2::new(x * (half_w - r), y * (half_h - r)) + turned(4 * q + k, 16) * r)
+            }).collect()
+        }
+        // through the corners of its text, which is lower than its box
+        Frame::Circle => {
+            let r = (half_w * 0.95).hypot(half_h * 0.55).max(half_h);
+            (0..32).map(|k| turned(k, 32) * r).collect()
+        }
+        Frame::Hexagon => {
+            let tip = half_w + half_h * 0.6;
+            [(tip, 0.0), (half_w, half_h), (-half_w, half_h), (-tip, 0.0), (-half_w, -half_h), (half_w, -half_h)].map(|(x, y)| DVec2::new(x, y)).to_vec()
+        }
+    }
+}
+
 /// What one label says and draws on a view of scale `scale`: its text, then the lines of its
 /// frame and leader. `text` is what the element says now (`None` when it is gone).
 pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: Option<(DVec2, Option<DVec2>)>, scale: f64, fallback: DVec2) -> (Option<Note>, Vec<[[f64; 2]; 2]>) {
@@ -339,9 +366,19 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     let (place, along) = anchor.unwrap_or((fallback, None));
     // read from the foot or from the right of the sheet
     let along = along.map(|a| if a.x < -1e-9 || (a.x.abs() <= 1e-9 && a.y < 0.0) { -a } else { a });
-    let (mut at, mut angle) = match along.filter(|_| ty.along) {
-        Some(a) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
-        None => (place + DVec2::new(0.0, scale * (GAP + size * 2.0)), 0.0),
+    // `at` is the foot of the first line; the lines after it stand 1.3 letters lower each
+    let more = said.lines().count().max(1) as f64 - 1.0;
+    let half_w = longest(&said) as f64 * size * scale * 0.3 + scale * size * 0.3;
+    let half_h = scale * size * (0.8 + 0.65 * more);
+    let level = scale * size * (0.65 * more - 0.35);
+    let aside = |x: f64| DVec2::new(x * (half_w + scale * (GAP + size)), level);
+    let (mut at, mut angle) = match (ty.place, along) {
+        (Place::Along, Some(a)) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
+        (Place::Along | Place::Above, _) => (place + DVec2::new(0.0, scale * (GAP + size * 2.0)), 0.0),
+        (Place::Below, _) => (place - DVec2::new(0.0, scale * (GAP + size * 1.7)), 0.0),
+        (Place::Centre, _) => (place + DVec2::new(0.0, level), 0.0),
+        (Place::Left, _) => (place + aside(-1.0), 0.0),
+        (Place::Right, _) => (place + aside(1.0), 0.0),
     };
     at += DVec2::from(label.offset) + DVec2::from(label.nudge);
     if let Some(a) = label.angle {
@@ -350,12 +387,9 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None, rule: None };
     let mut lines = Vec::new();
     let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
-    let (half_w, half_h) = (longest(&said) as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
-    if ty.frame {
-        let corner = |x: f64, y: f64| (at + turn * x + up * y).to_array();
-        let (a, b, c, d) = (corner(-half_w, -half_h), corner(half_w, -half_h), corner(half_w, half_h), corner(-half_w, half_h));
-        lines.extend([[a, b], [b, c], [c, d], [d, a]]);
-    }
+    // round the middle of its lines
+    let corners: Vec<DVec2> = frame_corners(ty.frame, half_w, half_h).into_iter().map(|c| at + turn * c.x + up * (c.y - level)).collect();
+    lines.extend((0..corners.len()).map(|k| [corners[k].to_array(), corners[(k + 1) % corners.len()].to_array()]));
     if label.leader.unwrap_or(ty.leader) && !gone {
         // from the near edge of the text to the element's place
         let toward = (place - at).try_normalize().unwrap_or(DVec2::NEG_Y);
@@ -997,7 +1031,31 @@ mod tests {
     use crate::document::NOTE_HEIGHT;
 
     fn ty(frame: bool, leader: bool, along: bool) -> LabelType {
-        LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, frame, leader, along }
+        LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT,
+            frame: if frame { Frame::Rectangle } else { Frame::None }, leader, place: if along { Place::Along } else { Place::Above } }
+    }
+
+    #[test]
+    fn a_label_stands_where_its_type_says_with_its_frame_round_it() {
+        let drawn = |frame: Frame, place: Place, text: &str| {
+            let ty = LabelType { frame, place, ..ty(false, false, false) };
+            let (note, lines) = draw_label(&label(), &ty, Some(text.into()), Some((DVec2::ZERO, None)), 100.0, DVec2::ZERO);
+            (DVec2::from(note.unwrap().at), lines)
+        };
+        let at = |place| drawn(Frame::None, place, "W12").0;
+        assert!(at(Place::Above).y > 0.0 && at(Place::Below).y < -0.25, "the letters are 0.25 m high");
+        assert!(at(Place::Left).x < -0.4 && at(Place::Right).x > 0.4 && at(Place::Left).y == at(Place::Right).y);
+        // in the middle the frame lies round the element's place, whichever it is
+        for frame in [Frame::Rectangle, Frame::Rounded, Frame::Circle, Frame::Hexagon] {
+            for text in ["W12", "W12\nEI 60"] {
+                let lines = drawn(frame, Place::Centre, text).1;
+                let sum: DVec2 = lines.iter().map(|l| DVec2::from(l[0])).sum::<DVec2>() / lines.len() as f64;
+                assert!(sum.length() < 1e-9, "{frame:?}: {sum}");
+                // closed
+                assert!((0..lines.len()).all(|k| lines[k][1] == lines[(k + 1) % lines.len()][0]), "{frame:?}");
+            }
+        }
+        assert_eq!([Frame::None, Frame::Rectangle, Frame::Circle, Frame::Hexagon].map(|f| drawn(f, Place::Centre, "W12").1.len()), [0, 4, 32, 6]);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use bim_library::annotate::{Frame, Place};
 
 /// What a label shows of its element.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,9 +83,8 @@ impl LabelField {
 }
 
 /// How a kind of label looks and what it says: its fields in order with what stands between
-/// them, a prefix and a suffix, how large its letters are, whether it has a frame, whether it
-/// has a leader to its element, and whether it stands along a linear element (above its line)
-/// or beside the element's place.
+/// them, a prefix and a suffix, how large its letters are, what is drawn round it, whether it
+/// has a leader to its element, and where it stands by its element until it is moved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabelType {
     pub name: String,
@@ -94,9 +94,9 @@ pub struct LabelType {
     pub suffix: String,
     /// The height of its letters on paper (metres).
     pub size: f64,
-    pub frame: bool,
+    pub frame: Frame,
     pub leader: bool,
-    pub along: bool,
+    pub place: Place,
 }
 
 impl LabelType {
@@ -117,7 +117,8 @@ impl LabelType {
     /// The label types a document has before it is given others.
     pub fn defaults() -> Vec<LabelType> {
         let t = |name: &str, fields: &[LabelField], along: bool, frame: bool| LabelType {
-            name: name.into(), fields: fields.to_vec(), separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, frame, leader: false, along,
+            name: name.into(), fields: fields.to_vec(), separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT,
+            frame: if frame { Frame::Rectangle } else { Frame::None }, leader: false, place: if along { Place::Along } else { Place::Above },
         };
         vec![
             t("Profile", &[LabelField::Profile, LabelField::Grade], true, false),
@@ -129,8 +130,9 @@ impl LabelType {
     }
 
     pub(super) fn to_ifcx(&self) -> Value {
+        // (whether it has a frame and stands along its element is what older versions read)
         json!({"name": self.name, "fields": self.fields.iter().map(LabelField::key).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
-            "size": self.size, "frame": self.frame, "leader": self.leader, "along": self.along})
+            "size": self.size, "frame": self.frame != Frame::None, "shape": self.frame, "leader": self.leader, "along": self.place == Place::Along, "place": self.place})
     }
 
     pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
@@ -144,9 +146,9 @@ impl LabelType {
             prefix: text("prefix"),
             suffix: text("suffix"),
             size: v.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT),
-            frame: flag("frame"),
+            frame: v.get("shape").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("frame") { Frame::Rectangle } else { Frame::None }),
             leader: flag("leader"),
-            along: flag("along"),
+            place: v.get("place").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("along") { Place::Along } else { Place::Above }),
         })
     }
 }
@@ -287,6 +289,22 @@ impl Document {
         let mut all = self.label_types.clone();
         all.extend(LabelType::defaults().into_iter().filter(|d| !self.label_types.iter().any(|t| t.name == d.name)));
         all
+    }
+
+    /// Names label type `from` otherwise; its labels follow. False for an empty name, or one
+    /// another type has.
+    pub fn rename_label_type(&mut self, from: &str, to: &str) -> bool {
+        let to = to.trim();
+        let Some(mut ty) = self.label_type(from).filter(|_| !to.is_empty() && self.label_type(to).is_none()) else { return false };
+        ty.name = to.to_string();
+        match self.label_types.iter().position(|t| t.name == from) {
+            Some(k) => self.label_types[k] = ty,
+            None => self.label_types.push(ty),
+        }
+        for label in self.plans.iter_mut().flat_map(|p| &mut p.labels).chain(self.sections.iter_mut().flat_map(|s| &mut s.labels)).filter(|l| l.ty == from) {
+            label.ty = to.to_string();
+        }
+        true
     }
 
     pub fn label_type(&self, name: &str) -> Option<LabelType> {
@@ -454,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_label_type_says_its_fields_between_a_prefix_and_a_suffix_and_leaves_out_what_is_missing() {
-        let ty = LabelType { name: "T".into(), fields: vec![LabelField::Profile, LabelField::Grade, LabelField::Mark], separator: " / ".into(), prefix: "<".into(), suffix: ">".into(), size: NOTE_HEIGHT, frame: false, leader: false, along: true };
+        let ty = LabelType { name: "T".into(), fields: vec![LabelField::Profile, LabelField::Grade, LabelField::Mark], separator: " / ".into(), prefix: "<".into(), suffix: ">".into(), size: NOTE_HEIGHT, frame: Frame::None, leader: false, place: Place::Along };
         let said = ty.text(|f| match f {
             LabelField::Profile => Some("HEA 200".into()),
             LabelField::Grade => Some("S235".into()),
@@ -522,7 +540,7 @@ mod tests {
             l.leader = Some(true);
             l.last = "HEA 200 S235".into();
         }
-        doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, frame: true, leader: true, along: false });
+        doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, frame: Frame::Hexagon, leader: true, place: Place::Left });
         let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
         let mut back = Document::default();
         back.add_level("Level 1", 0.0).expect("a level");

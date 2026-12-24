@@ -23,5 +23,6 @@ pub mod grid_runs;
 pub mod sign_marks;
 pub mod sign_tools;
 pub mod view_looks;
+pub mod label_types;
 pub(crate) mod framed_set;
 pub(crate) mod level_marks;

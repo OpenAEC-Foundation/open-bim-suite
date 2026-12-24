@@ -13541,7 +13541,7 @@ pub mod labels {
     }
 
     fn height_type() -> LabelType {
-        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, frame: true, leader: true, along: false }
+        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, frame: bim_library::annotate::Frame::Rectangle, leader: true, place: bim_library::annotate::Place::Above }
     }
 
     #[test]
@@ -13572,7 +13572,7 @@ pub mod labels {
         let beam = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 6.0, 3.0), end: DVec3::new(5.0, 6.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
         let id = app.add_element("Beam", None, beam).unwrap();
         let mut e = app.modeller.model.get(id).unwrap().clone();
-        app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], prefix: "b.k.st. ".into(), suffix: String::new(), frame: false, leader: false, ..height_type() });
+        app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], prefix: "b.k.st. ".into(), suffix: String::new(), frame: bim_library::annotate::Frame::None, leader: false, ..height_type() });
         assert!(app.label_element(&plan, id, "Top"));
         // no steel: it has nothing to say
         assert!(said(&app, &plan).iter().all(|(t, _)| !t.contains("b.k.st.")));
@@ -13658,6 +13658,45 @@ pub mod labels {
         // and the labels are in the file
         let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
         assert!(nodes.iter().any(|(_, a)| a["o3v::view::plan"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
+    }
+
+    #[test]
+    fn a_label_type_is_changed_in_the_pane_and_its_labels_follow_a_step_at_a_time() {
+        use crate::app::drawings::label_types::{LabelTypeChange as C, LabelTypeText as T};
+        use crate::app::marks::MarkPick;
+        use bim_library::annotate::{Frame, Place};
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        for id in [1, 2] {
+            assert!(app.label_element(&plan, ElementId(id), "Name and level"));
+        }
+        app.keep_model_history();
+        app.open_plan(&plan);
+        app.annotates = true;
+        app.pick_mark(Some(MarkPick::Note(0)));
+        assert_eq!(app.picked_label(), Some((plan.to_string(), 0)));
+        let send = |app: &mut App, name: &str, change: C| { let _ = app.update(Message::EditLabelType(name.into(), change)); };
+        send(&mut app, "Name and level", C::Typed(T::Prefix, "<".into()));
+        send(&mut app, "Name and level", C::Add(LabelField::Text("d=".into())));
+        assert!(said(&app, &plan).iter().all(|(t, _)| t.starts_with('<') && t.ends_with("d=")), "{:?}", said(&app, &plan));
+        // the name typed letter by letter is one step, and the labels stay of it
+        for name in ["Wal", "Wall"] {
+            let now = app.document.view_labels(&plan)[0].ty.clone();
+            send(&mut app, &now, C::Typed(T::Name, name.into()));
+        }
+        assert!(app.document.view_labels(&plan).iter().all(|l| l.ty == "Wall"));
+        let _ = app.update(Message::Undo);
+        assert!(app.document.view_labels(&plan).iter().all(|l| l.ty == "Name and level"));
+        let _ = app.update(Message::Undo);
+        assert!(said(&app, &plan).iter().all(|(t, _)| t.starts_with('<') && !t.ends_with("d=")));
+        // one like it for the label picked alone
+        app.pick_mark(Some(MarkPick::Note(0)));
+        send(&mut app, "Name and level", C::Copy);
+        send(&mut app, "Name and level (2)", C::Frame(Frame::Circle));
+        send(&mut app, "Name and level (2)", C::Place(Place::Right));
+        assert_eq!(app.document.view_labels(&plan).iter().map(|l| l.ty.as_str()).collect::<Vec<_>>(), ["Name and level (2)", "Name and level"]);
+        assert_eq!(app.document.label_type("Name and level").unwrap().frame, Frame::None);
+        assert_eq!(app.document.plan(&plan).unwrap().symbols.len(), 32, "a circle round the one");
+        let _ = app.label_type_rows("Name and level (2)", app.theme.palette(), openaec_ui::Language::English);
     }
 
     #[test]
@@ -13968,7 +14007,7 @@ pub mod labels {
         assert!(app.use_drawing_set_labels(&set, bim_library::Lang::En) > 0);
         let ty = app.document.label_type("profile").expect("named after the set's own name for it");
         assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
-        assert!(ty.along && !ty.frame && !ty.leader);
+        assert_eq!((ty.place, ty.frame, ty.leader), (bim_library::annotate::Place::Along, bim_library::annotate::Frame::None, false));
         assert!((ty.size - 0.0025).abs() < 1e-12);
         // a wall's type and thickness with a fixed text read from the wall
         let slab = app.library.drawing_sets.iter().flat_map(|s| &s.labels).find(|l| l.key == "slab").expect("a slab label").clone();

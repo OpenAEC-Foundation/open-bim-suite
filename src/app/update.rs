@@ -1115,6 +1115,7 @@ pub impl App {
                     self.label_at(&view, at, all);
                 }
             }
+            Message::EditLabelType(name, change) => self.change_label_type(&name, change),
             Message::ChangeLabel(view, index, change) => self.alter_label(&view, index, change),
             Message::NoteText(wording) => self.note_text_changed(wording),
             Message::EditNote(k) => return self.edit_note(k),

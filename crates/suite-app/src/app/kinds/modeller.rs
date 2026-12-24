@@ -213,6 +213,10 @@ pub struct Modeller {
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
+    /// Whether the right pane shows what can be changed of a label type, and what is being typed
+    /// there: the name of the type, in which field.
+    pub label_type_open: bool,
+    pub label_type_typed: Option<(String, crate::app::drawings::label_types::LabelTypeText, String)>,
     /// The class whose look in the view shown is set in the right pane.
     pub look_class: Option<String>,
     /// What is being typed for a size of the picked dimension's type.

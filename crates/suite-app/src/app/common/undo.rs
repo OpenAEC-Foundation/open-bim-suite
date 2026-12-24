@@ -77,6 +77,8 @@ pub enum Typing {
     Mark(String, crate::app::drawings::marks::MarkPick, crate::signs::edit::Field),
     /// A field of how a view (its path) looks.
     Look(String, crate::drawing::view_look::Field),
+    /// A text of a label type; its name is another with every key, so that is not kept.
+    LabelType(Option<String>, crate::app::drawings::label_types::LabelTypeText),
     /// A size of the type of the dimension picked.
     DimensionSize(crate::app::drawings::view_looks::DimensionSize),
     /// Where a view of a sheet (its path, the view's place) stands: across, or up.
@@ -148,6 +150,9 @@ impl App {
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
             Message::ViewLook(view, field, _) => Some(Typing::Look(view.to_string(), field.clone())),
+            Message::EditLabelType(name, crate::app::drawings::label_types::LabelTypeChange::Typed(what, _)) => {
+                Some(Typing::LabelType((*what != crate::app::drawings::label_types::LabelTypeText::Name).then(|| name.clone()), *what))
+            }
             Message::DimensionSize(size, _) => Some(Typing::DimensionSize(*size)),
             Message::FigureShift(view, k, figure, _) => Some(Typing::Figure(view.to_string(), *k, *figure)),
             Message::PlacedTyped(sheet, k, up, _) => Some(Typing::Placed(sheet.to_string(), *k, *up)),

@@ -242,6 +242,8 @@ pub enum Message {
     LabelAt(Arc<str>, [f64; 2]),
     /// Change label `index` of a floor plan.
     ChangeLabel(Arc<str>, usize, LabelChange),
+    /// Changes a label type (its name): every label of it follows.
+    EditLabelType(String, crate::app::drawings::label_types::LabelTypeChange),
     /// A key that walks through the model went down or up (W, A, S, D; Q and E down and up),
     /// `fast` with Shift: the camera moves every frame while one is held (`app::walk`).
     WalkKey { key: char, down: bool, fast: bool },
