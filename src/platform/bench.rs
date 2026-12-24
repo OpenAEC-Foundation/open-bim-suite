@@ -18,7 +18,8 @@
 //! `O3V_BENCH_EDGES=1` runs `--throughput` with the edges of the elements, as the Modeller shows
 //! them; `O3V_NO_OCCLUSION=1` draws what is hidden and every edge too, to tell what leaving them
 //! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn; `O3V_BENCH_FRAMES=1` leaves
-//! out the timings of the processor, for a quick look at the frames alone.
+//! out the timings of the processor, for a quick look at the frames alone; `O3V_BENCH_LAYERS=1`
+//! shows the layers too that the file switches off.
 //!
 //! Of every model it first times what the processor still does and a user waits for: a plan, a
 //! section and an elevation, the edges of the 3D view, and a click.
@@ -178,6 +179,8 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         model = app.model.clone().ok_or("an empty project")?;
     }
     let edges = std::env::var_os("O3V_BENCH_EDGES").is_some();
+    // the layers a file switches off are left out, unless asked for
+    let all_layers = std::env::var_os("O3V_BENCH_LAYERS").is_some();
     println!(
         "{}: {} layers, {} vertices, {} triangles, {} points, loaded in {:.2} s",
         model.file_name(),
@@ -190,7 +193,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
     let mut largest: Vec<_> = model.layers.iter().filter(|l| !l.indices.is_empty()).collect();
     largest.sort_by_key(|l| std::cmp::Reverse(l.indices.len()));
     for l in largest.iter().take(8) {
-        println!("  {}: {} triangles in {} elements", l.name, l.indices.len() / 3, l.elements.len());
+        println!("  {}{}: {} triangles in {} elements", l.name, if l.hidden { " (off)" } else { "" }, l.indices.len() / 3, l.elements.len());
     }
     if std::env::var_os("O3V_BENCH_FRAMES").is_none() {
         processor_timings(&model);
@@ -271,7 +274,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         let submit = |camera: Camera, units: &Arc<Vec<[f32; 4]>>, marked: &Arc<Marks>, pipeline: &mut ScenePipeline| {
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
-                visible: vec![true; model.layers.len()],
+                visible: model.layers.iter().map(|l| all_layers || !l.hidden).collect(),
                 camera,
                 settings,
                 explode: Some(index.clone()),
@@ -436,7 +439,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         let frame = |camera: Camera, pipeline: &mut ScenePipeline| {
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
-                visible: vec![true; model.layers.len()],
+                visible: model.layers.iter().map(|l| all_layers || !l.hidden).collect(),
                 camera,
                 settings,
                 explode: None,
