@@ -4,6 +4,7 @@
 
 use crate::drawing::{Cut, Fill, Segment};
 use crate::model::Model;
+use crate::surface_pattern::{PatternGrid, SurfacePattern};
 use bim_library::{DrawingStandard, HatchKind, HatchPattern};
 
 /// A face takes about this many hatch lines at most; a larger one gets a coarser hatch.
@@ -199,12 +200,39 @@ pub struct PartMaterial {
     pub name: String,
     pub kind: HatchKind,
     pub pattern: Option<Pattern>,
+    /// What a face of it shows where a section or an elevation sees it, if anything.
+    pub face: Option<FacePattern>,
+}
+
+/// The hatch of a face seen: its lines on the face, and the scale it is drawn from (1 : `from`;
+/// 0: on every drawing). A smaller drawing shows the face bare.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FacePattern {
+    pub pattern: SurfacePattern,
+    pub from: f64,
+}
+
+impl FacePattern {
+    /// Whether a drawing at 1 : `scale` draws it.
+    pub fn drawn_at(&self, scale: f64) -> bool {
+        self.from <= 0.0 || scale <= self.from + 1e-9
+    }
+}
+
+/// The hatch material `m` of `library` has for a face seen, under the library's chosen hatch
+/// standard. None where it names none, and at a level of detail that is an outline alone.
+pub fn face_pattern(library: &bim_library::Library, m: &bim_library::Material) -> Option<FacePattern> {
+    let own = library.material_hatch(&m.key).filter(|_| library.hatches_cuts())?;
+    let (rows, _) = own.face_hatch()?.rows();
+    let line = rows.first()?.colour;
+    let grids = rows.into_iter().map(|row| PatternGrid { angle: row.angle, origin: row.origin, shift: row.shift, offset: row.offset, dashes: row.dashes }).collect();
+    Some(FacePattern { pattern: SurfacePattern { line, grids }, from: own.from })
 }
 
 /// The materials of `library` as the parts of a model name them: in the library's order, each
 /// with its hatch kind and its own hatch of the hatch catalogue where it has one.
 pub fn part_materials(library: &bim_library::Library) -> Vec<PartMaterial> {
-    library.materials.iter().map(|m| PartMaterial { name: m.name(bim_library::Lang::En).to_string(), kind: m.hatch, pattern: cut_pattern(library, m) }).collect()
+    library.materials.iter().map(|m| PartMaterial { name: m.name(bim_library::Lang::En).to_string(), kind: m.hatch, pattern: cut_pattern(library, m), face: face_pattern(library, m) }).collect()
 }
 
 /// The hatch of a cut through material `m` of `library` under the library's chosen hatch

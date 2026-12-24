@@ -508,8 +508,6 @@ pub impl App {
             MaterialMessage::Face(face) => {
                 if let Some(key) = &picked {
                     changed = rehatch(&mut self.library, key, |own| own.face = face);
-                    // (a face seen is not hatched on a drawing yet)
-                    show = false;
                 }
             }
             MaterialMessage::From(typed) => {
@@ -772,7 +770,6 @@ pub impl App {
                 let usual = l.text("Volgens het teken van het materiaal", "By the material's sign");
                 fields = fields.push(a11y::named(button(text(usual).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(MaterialMessage::Usual), Aria::Button, usual));
             }
-            fields = fields.push(text(l.text("Een aanzicht wordt nog niet gearceerd op een tekening.", "A face seen is not hatched on a drawing yet.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
         }
         // what is made of it
         let [buildups, linear, systems] = users(library, &m.key);

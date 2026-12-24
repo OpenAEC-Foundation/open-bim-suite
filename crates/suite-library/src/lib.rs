@@ -407,14 +407,24 @@ pub impl App {
         }
     }
 
-    /// The drawing standard the hatches of the source shown follow, and its name.
-    fn shown_hatches(&self) -> (DrawingStandard, &'static str) {
+    /// The drawing standard the hatches of the source shown follow, and its name: of the project
+    /// the hatch standard chosen for it, which its drawings hatch by.
+    fn shown_hatches(&self, lang: bim_library::Lang) -> (DrawingStandard, &str) {
         match self.libraries.source {
             Source::Country => (self.libraries.country.standard(), self.libraries.country.standard_name()),
-            // a project's hatches follow the Dutch standard, until a project can choose
-            Source::Project => (DrawingStandard::Nen47, Country::Netherlands.standard_name()),
+            // (what the chosen one has no hatch for is drawn with the Dutch one of its kind)
+            Source::Project => (DrawingStandard::Nen47, self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
             _ => (DrawingStandard::Iso128, "ISO 128"),
         }
+    }
+
+    /// The hatch of a kind of material as the project's drawings show it: that of the material
+    /// which stands for the kind, under the hatch standard chosen. None where that standard gives
+    /// it none, and for another source.
+    fn chosen_hatch(&self, kind: HatchKind) -> Option<&'static Hatch> {
+        let key = crate::materials::hatch_material(kind);
+        let material = self.library.material(key).or_else(|| general().material(key))?;
+        self.library.hatch_standard().filter(|_| self.libraries.source == Source::Project)?.of(material).cut_hatch()
     }
 
     /// How many things the source shown has of `category`.
@@ -899,13 +909,16 @@ pub impl App {
                 })
                 .collect(),
             (Category::Hatches, _, _) => {
-                let (standard, standard_name) = self.shown_hatches();
+                let (standard, standard_name) = self.shown_hatches(lang);
                 HatchKind::ALL
                     .into_iter()
                     .map(|kind| {
                         let name = general().material(crate::materials::hatch_material(kind)).map_or(String::new(), |m| m.name(lang).to_string());
-                        let look = container(hatch_look(kind.pattern(standard), p, 64.0)).width(Fill).align_x(Center);
-                        tile(p, look.into(), name, standard_name.to_string(), false, None)
+                        let look = match self.chosen_hatch(kind) {
+                            Some(hatch) => tile_hatch_look(hatch, p, LOOK, HatchLook::SCALE),
+                            None => container(hatch_look(kind.pattern(standard), p, 64.0)).width(Fill).align_x(Center).into(),
+                        };
+                        tile(p, look, name, standard_name.to_string(), false, None)
                     })
                     .collect()
             }
@@ -1116,7 +1129,7 @@ pub impl App {
         };
         let mut about = format!("{place} · {}", self.category_count(category));
         if category == Category::Hatches {
-            about = format!("{about} · {}", self.shown_hatches().1);
+            about = format!("{about} · {}", self.shown_hatches(crate::explorer_tab::lang(l)).1);
         }
         let tab = |label: &'static str, page: Page| -> Element<'_, Message> {
             let on = view.page == page;

@@ -2683,14 +2683,14 @@ pub mod library {
         assert_eq!((app.libraries.source, app.libraries.country), (Source::Country, Country::Germany));
         let germany = app.library_tree();
         assert_eq!((categories(&germany, Heading::Hatches), categories(&germany, Heading::Linear)), (vec![Category::Hatches], vec![Category::Steel]));
-        assert_eq!((app.category(), app.shown_hatches().1), (Category::Hatches, "DIN 1356"));
+        assert_eq!((app.category(), app.shown_hatches(bim_library::Lang::En).1), (Category::Hatches, "DIN 1356"));
         let _ = app.libraries_update(LibrariesMessage::Country(Country::Netherlands));
         let netherlands = app.library_tree();
         assert_eq!(categories(&netherlands, Heading::Standard), [Category::Kinds, Category::Scales, Category::LinePatterns, Category::Pens, Category::LineStyles, Category::TextStyles]);
         assert_eq!(categories(&netherlands, Heading::Hatches), [Category::HatchSet(HatchSet::Nen47), Category::HatchSet(HatchSet::OpenAec), Category::Hatches]);
         assert!(netherlands.iter().all(|(_, list)| list.iter().all(|(category, count)| *count > 0 || category.of_standard())), "only what the template has: {netherlands:?}");
         assert!(categories(&netherlands, Heading::Planar).contains(&Category::Planar(Role::Wall)) && categories(&netherlands, Heading::Systems).is_empty());
-        assert_eq!((app.category(), app.shown_hatches().1), (Category::Kinds, "NEN 47"));
+        assert_eq!((app.category(), app.shown_hatches(bim_library::Lang::En).1), (Category::Kinds, "NEN 47"));
         // a company: its house style; the project: its own library and its standard
         let _ = app.libraries_update(LibrariesMessage::Source(Source::Company));
         assert_eq!(app.library_tree(), [(Heading::House, vec![(Category::Colours, 6), (Category::Fonts, 2), (Category::Sheets, 5)])]);
@@ -2700,6 +2700,21 @@ pub mod library {
         assert_eq!(project[0].1, [(Category::Materials, 2)]);
         assert_eq!(categories(&project, Heading::Standard).first(), Some(&Category::Kinds));
         assert_eq!(categories(&project, Heading::Hatches), [Category::HatchSet(HatchSet::Nen47), Category::HatchSet(HatchSet::OpenAec), Category::Hatches]);
+    }
+
+    #[test]
+    fn the_projects_hatches_are_those_of_the_standard_it_chose() {
+        use bim_library::HatchKind;
+        let mut app = App::default();
+        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
+        let shown = |app: &App| (app.shown_hatches(bim_library::Lang::En).1.to_string(), app.chosen_hatch(HatchKind::Brick).map(|h| h.set));
+        // the signs on a colour a project starts with, then the black ones
+        assert_eq!(shown(&app), ("NEN 47 in colour".to_string(), Some(HatchSet::OpenAec)));
+        assert!(app.library.choose_hatch_standard("nen47"));
+        assert_eq!(shown(&app), ("NEN 47".to_string(), Some(HatchSet::Nen47)));
+        // another source keeps the standard it has
+        let _ = app.libraries_update(LibrariesMessage::Country(Country::Germany));
+        assert_eq!(shown(&app), ("DIN 1356".to_string(), None));
     }
 
     #[test]

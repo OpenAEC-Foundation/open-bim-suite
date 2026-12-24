@@ -5,7 +5,7 @@
 
 use crate::app::{App, Message};
 use crate::document::PlanKind;
-use crate::drawing::{ceiling_at, cut_along, isometric_at, plan_at, structural_at, Cut, Ink, Shown};
+use crate::drawing::{ceiling_at, cut_along, face_hatches, isometric_at, plan_at, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
 use crate::model::Model;
 use iced::Task;
@@ -118,6 +118,11 @@ impl CutJob {
         }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
+        // and the faces a section sees beyond the cut in theirs (what is cast in one is drawn for
+        // its bars, not for its faces)
+        if let (&CutKind::Section(plane), false) = (&kind, one_piece) {
+            cut.inked.extend(face_hatches(&model, shown, plane, scale));
+        }
         if one_piece { cut.join_alike(); }
         if let Some(color) = solid { cut.plain_faces(color); }
         cut.dots = dots;
