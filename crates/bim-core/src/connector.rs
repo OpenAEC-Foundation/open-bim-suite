@@ -22,7 +22,7 @@ use bim_library::joint::{Form, Joint, Material, Param as P, Place};
 use glam::{DVec2, DVec3};
 
 const PLATE: &str = "IfcPlate";
-const BOLT: &str = bolt::CLASS;
+pub(crate) const BOLT: &str = bolt::CLASS;
 const PART: &str = "IfcBuildingElementPart";
 
 /// Where a straight line across a profile enters and leaves it: the values along `dir` where

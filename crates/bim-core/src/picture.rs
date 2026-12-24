@@ -2,8 +2,8 @@
 //! its example ([`crate::connector::picture`]), and any other connection between two members or
 //! two walls ([`connection`]). For a list to pick from.
 
-use crate::element::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearRole, PartSolid, PlanarDef, PlanarForm, ProfileDef, Shape};
-use crate::{LineJoin, Model, Refusal, TileGrid};
+use crate::element::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearRole, PartSolid, PlanarDef, PlanarForm, Shape};
+use crate::{LineJoin, Model, ProfileDef, Refusal, TileGrid};
 use bim_library::joint::Material;
 use bim_library::ProfileShape;
 use glam::{DVec2, DVec3};
@@ -153,8 +153,10 @@ fn example(kind: &ConnectionKind, line: LineJoin, of: Material, depth: f64) -> R
         Material::Timber => (ProfileDef::Rectangle { width: 0.2, height: 0.2 }, ProfileDef::Rectangle { width: 0.12, height: depth }),
         Material::Precast => (ProfileDef::Rectangle { width: 0.3, height: 0.3 }, ProfileDef::Rectangle { width: 0.25, height: depth }),
     };
-    let member = |start, end, profile: &ProfileDef, roll| Shape::Linear(LinearDef { start, end, profile: profile.clone(), roll, role });
-    let wall = |start, end, thickness| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: -0.4, height: 0.8 }, thickness, openings: Vec::new(), build_up: None });
+    // (away from the project's origin, where one tile ends and the next begins)
+    let at = DVec3::splat(20.0);
+    let member = |start: DVec3, end: DVec3, profile: &ProfileDef, roll| Shape::Linear(LinearDef { start: start + at, end: end + at, profile: profile.clone(), roll, role });
+    let wall = |start: DVec2, end: DVec2, thickness| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: start + at.truncate(), end: end + at.truncate(), base: at.z - 0.4, height: 0.8 }, thickness, openings: Vec::new(), build_up: None });
     let (first, second) = match kind {
         _ if line.finish.is_some() => (wall(DVec2::new(-long, 0.0), DVec2::ZERO, 0.2), Some(wall(DVec2::ZERO, DVec2::new(0.0, long), 0.2))),
         // a pipe through a wall
@@ -195,10 +197,10 @@ fn example(kind: &ConnectionKind, line: LineJoin, of: Material, depth: f64) -> R
             Material::Precast => Some("concrete"),
             Material::Steel => None,
         };
-        parts.extend(model.evaluate(id)?.into_iter().map(|p| PartSolid { material: material.map(String::from), ..p }));
+        parts.extend(model.evaluate(id)?.into_iter().map(|p| PartSolid { class: p.class, solid: p.solid.translated(-at), material: material.map(String::from) }));
     }
     let members = parts.len();
-    parts.extend(model.evaluate(joint)?);
+    parts.extend(model.evaluate(joint)?.into_iter().map(|p| PartSolid { class: p.class, solid: p.solid.translated(-at), material: p.material }));
     Ok((parts, members))
 }
 
