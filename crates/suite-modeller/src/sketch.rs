@@ -935,7 +935,8 @@ pub impl App {
     fn open_sketch(&mut self, element: ElementId) {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
-        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone());
+        // (the planes of a slab that falls to drains follow its outline: that alone is drawn)
+        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone()).filter(|s| s.falls.is_none());
         self.open_profile(Some(element), None, shape, surface);
     }
 

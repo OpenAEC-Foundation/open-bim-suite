@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Cabos (número x mm)",
     "Newer version on disk": "Versão mais recente no disco",
     "To another wall": "Para outra parede",
-    "Click the wall": "Clique na parede"
+    "Click the wall": "Clique na parede",
+    "Falls to drains": "Pendentes para ralos",
+    "+ Drain": "+ Ralo",
+    "Drain": "Ralo",
+    "Click where the drain goes": "Clique onde fica o ralo",
+    "Fall (%)": "Pendente (%)",
+    "Level underside": "Face inferior plana"
   }
 }

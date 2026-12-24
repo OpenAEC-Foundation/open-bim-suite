@@ -3291,6 +3291,49 @@ pub mod openings {
     }
 
     #[test]
+    fn a_roof_falls_to_the_drains_clicked_and_keeps_them_when_its_outline_changes() {
+        use suite_app::app::kinds::modeller::falls::FallMessage;
+        let mut app = a_wall();
+        app.modeller.in_modeller = true;
+        let form = |x: f64| PlanarForm::Slab { outline: vec![DVec2::new(x, 2.0), DVec2::new(9.0, 2.0), DVec2::new(9.0, 8.0), DVec2::new(x, 8.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: None };
+        let roof = app.add_element("Roof", None, Shape::Planar(PlanarDef { form: form(1.0), thickness: 0.3, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(roof);
+        let volume = |app: &App| app.modeller.model.evaluate(roof).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let level = volume(&app);
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Place));
+        click(&mut app, 3.0, 5.0);
+        app.keep_model_history();
+        click(&mut app, 7.0, 5.0);
+        app.keep_model_history();
+        let drains = |app: &App| {
+            let e = app.modeller.model.get(roof).unwrap();
+            let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+            e.surface.as_ref().and_then(|s| s.falls.as_ref()).map_or(Vec::new(), |f| f.drains.iter().map(|d| (outline[0] + *d).round()).collect())
+        };
+        assert_eq!(drains(&app), [DVec2::new(3.0, 5.0), DVec2::new(7.0, 5.0)]);
+        assert!(volume(&app) < level - 0.1, "thinner at the drains");
+        assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Void), "the next click places the next");
+        app.set_model_tool(None);
+        // the underside falls along: as thick everywhere
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Even(true)));
+        assert!((volume(&app) - level).abs() < 1e-3);
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Typed("2,5".into())));
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Apply));
+        assert_eq!(app.modeller.model.get(roof).unwrap().surface.as_ref().unwrap().falls.as_ref().unwrap().fall, 0.025);
+        // its first corner moves: the drains stay where they are
+        let was = app.modeller.model.get(roof).unwrap().clone();
+        let wider = was.reshaped(&app.modeller.model.grid, Shape::Planar(PlanarDef { form: form(0.0), thickness: 0.3, openings: Vec::new(), build_up: None }));
+        app.modeller.model.replace(wider).unwrap();
+        assert_eq!(drains(&app), [DVec2::new(3.0, 5.0), DVec2::new(7.0, 5.0)]);
+        app.keep_model_history();
+        for left in [2, 2, 2, 1, 0] {
+            let _ = app.update(crate::app::Message::Undo);
+            assert_eq!(drains(&app).len(), left);
+        }
+    }
+
+    #[test]
     fn a_window_goes_to_another_wall_with_its_size_and_its_sill() {
         let mut app = a_wall();
         app.modeller.in_modeller = true;

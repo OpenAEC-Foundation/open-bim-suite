@@ -108,6 +108,9 @@ pub struct Modeller {
     pub matching: Option<Matching>,
     /// A door, a window or an opening that goes to the wall clicked next.
     pub rehosting: Option<bim_core::ElementId>,
+    /// The slab the clicks place drains in, and the fall being typed.
+    pub draining: Option<bim_core::ElementId>,
+    pub fall_typed: Option<String>,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -231,7 +234,7 @@ pub struct Modeller {
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
     /// What is being typed of a circuit.
-    pub circuit_typed: Option<(circuits::CircuitField, String)>,
+    pub circuit_typed: Option<(crate::app::kinds::modeller::circuits::CircuitField, String)>,
     /// The names of the project's phases as they are being typed.
     pub phases_typed: Option<String>,
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
@@ -2976,6 +2979,21 @@ pub enum CircuitMessage {
     Select(u16),
     /// Makes the schedule of the circuits of the board selected.
     Schedule,
+}
+}
+
+pub mod falls {
+/// The drains a slab falls to.
+#[derive(Debug, Clone)]
+pub enum FallMessage {
+    /// The clicks that follow place drains, or do so no more.
+    Place,
+    Remove(usize),
+    /// The fall being typed (percent), and taking it over.
+    Typed(String),
+    Apply,
+    /// The underside falls along.
+    Even(bool),
 }
 }
 

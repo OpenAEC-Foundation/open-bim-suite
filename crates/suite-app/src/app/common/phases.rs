@@ -1,7 +1,7 @@
 //! The phases a project is built in: the fields of a view that say which it stands in and what it
 //! shows of it, and how that draws the modelled elements (see [`crate::document::phases`]).
 
-use crate::app::{App, Message};
+use crate::app::App;
 use crate::document::phases::{PhaseLook, PhaseShow, ViewPhase};
 use crate::model::ElementKey;
 use openaec_ui::Language;

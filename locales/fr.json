@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Câbles (nombre x mm)",
     "Newer version on disk": "Version plus récente sur le disque",
     "To another wall": "Vers un autre mur",
-    "Click the wall": "Cliquez sur le mur"
+    "Click the wall": "Cliquez sur le mur",
+    "Falls to drains": "Pentes vers évacuations",
+    "+ Drain": "+ Évacuation",
+    "Drain": "Évacuation",
+    "Click where the drain goes": "Cliquez à l'endroit de l'évacuation",
+    "Fall (%)": "Pente (%)",
+    "Level underside": "Sous-face plane"
   }
 }

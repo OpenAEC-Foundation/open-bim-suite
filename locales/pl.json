@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Kable (liczba x mm)",
     "Newer version on disk": "Nowsza wersja na dysku",
     "To another wall": "Do innej ściany",
-    "Click the wall": "Kliknij ścianę"
+    "Click the wall": "Kliknij ścianę",
+    "Falls to drains": "Spadki do wpustów",
+    "+ Drain": "+ Wpust",
+    "Drain": "Wpust",
+    "Click where the drain goes": "Kliknij miejsce wpustu",
+    "Fall (%)": "Spadek (%)",
+    "Level underside": "Płaski spód"
   }
 }

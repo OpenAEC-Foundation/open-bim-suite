@@ -1960,7 +1960,18 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        // the drains of a slab stay where they are too: they are told from its first point
+        let mut surface = self.surface.clone();
+        if let Some(falls) = surface.as_mut().and_then(|s| s.falls.as_mut()) {
+            if let (Shape::Planar(was), Shape::Planar(now)) = (self.shape_in_project(grid), &shape) {
+                if let (PlanarForm::Slab { outline: a, .. }, PlanarForm::Slab { outline: b, .. }) = (&was.form, &now.form) {
+                    if let (Some(a), Some(b), false) = (a.first(), b.first(), crate::reinforcement::same_outline(&was.form, &now.form)) {
+                        falls.drains.iter_mut().for_each(|d| *d += *a - *b);
+                    }
+                }
+            }
+        }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.

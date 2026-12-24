@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Cavi (numero x mm)",
     "Newer version on disk": "Versione più recente sul disco",
     "To another wall": "In un'altra parete",
-    "Click the wall": "Fai clic sulla parete"
+    "Click the wall": "Fai clic sulla parete",
+    "Falls to drains": "Pendenze verso scarichi",
+    "+ Drain": "+ Scarico",
+    "Drain": "Scarico",
+    "Click where the drain goes": "Fai clic dove va lo scarico",
+    "Fall (%)": "Pendenza (%)",
+    "Level underside": "Intradosso piano"
   }
 }

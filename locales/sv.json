@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Kablar (antal x mm)",
     "Newer version on disk": "Nyare version på disken",
     "To another wall": "Till en annan vägg",
-    "Click the wall": "Klicka på väggen"
+    "Click the wall": "Klicka på väggen",
+    "Falls to drains": "Fall mot brunnar",
+    "+ Drain": "+ Brunn",
+    "Drain": "Brunn",
+    "Click where the drain goes": "Klicka där brunnen ska vara",
+    "Fall (%)": "Fall (%)",
+    "Level underside": "Plan undersida"
   }
 }

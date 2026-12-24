@@ -3786,6 +3786,12 @@
     "Cables (number x mm)": "Kabel (Anzahl x mm)",
     "Newer version on disk": "Neuere Version auf dem Datenträger",
     "To another wall": "In eine andere Wand",
-    "Click the wall": "Wand anklicken"
+    "Click the wall": "Wand anklicken",
+    "Falls to drains": "Gefälle zu Abläufen",
+    "+ Drain": "+ Ablauf",
+    "Drain": "Ablauf",
+    "Click where the drain goes": "Klicken, wo der Ablauf hinkommt",
+    "Fall (%)": "Gefälle (%)",
+    "Level underside": "Ebene Unterseite"
   }
 }
