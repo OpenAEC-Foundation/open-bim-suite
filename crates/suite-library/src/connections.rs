@@ -17,16 +17,19 @@
 //! [`line_recipe`] reads it back.
 //!
 //! The picker lists the favourites first, then the types last given to a join, and leaves only
-//! what typed words find; a favourite and a last used type is also a button to give with a click.
+//! what typed words find; the first of them are also buttons to give with a click, and the key JT
+//! gives the last used.
 //! The tiles of a family stand in the same order. The last used are kept on this machine, for
 //! every project.
 //!
 //! A join of service runs lists the fittings ([`for_join`]) and every other join of members the
 //! rest; a join of two walls, floors or roofs lists the line joins ([`for_planars`]).
 //!
-//! Not yet: previews in the picker, a key, applying a type to all like meetings at once, only
-//! the types that fit the members' own kinds (the picker knows the join's kind, not the members),
-//! and the families the kernel has no recipe for (timber joints, masonry, precast, finishes).
+//! A type is shown as the kernel makes it, on a small example (`bim_core::picture`), here and
+//! among the tiles. Until words are typed the picker lists only the types that fit what the
+//! members are of, where that is known: a steel profile takes the types of steel.
+//!
+//! Not yet: the families the kernel has no recipe for (timber joints, masonry, precast, finishes).
 
 use crate::{Category, Shelf};
 use crate::ext::library::*;
@@ -35,13 +38,51 @@ use crate::theme::Palette;
 use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
+use bim_library::joint::Material;
 use bim_library::{Lang, Library, LibraryError};
+use iced::widget::image::Handle;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
+
+/// How many pixels wide the picture of a type is made.
+const PICTURE: u32 = 96;
+
+/// The picture of type `t` as the kernel makes it, made once for each recipe; none where it
+/// cannot be made.
+pub fn picture(t: &ConnectionType) -> Option<Handle> {
+    static MADE: LazyLock<Mutex<HashMap<String, Option<Handle>>>> = LazyLock::new(Mutex::default);
+    let of = match t.family {
+        Family::Timber | Family::TimberFrame | Family::Finish => Material::Timber,
+        Family::Concrete | Family::Masonry => Material::Precast,
+        Family::Steel | Family::Planar | Family::Services => Material::Steel,
+    };
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    // (sizes that are typed make a picture each)
+    if made.len() > 500 {
+        made.clear();
+    }
+    made.entry(format!("{of:?} {:?}", t.recipe))
+        .or_insert_with(|| {
+            let pixels = bim_core::picture::connection(&kind(&t.recipe), line(&t.recipe), of, PICTURE as usize).ok()??;
+            Some(Handle::from_rgba(PICTURE, PICTURE, pixels))
+        })
+        .clone()
+}
+
+/// The picture of type `t` on a light ground, `side` wide.
+fn shown<'a, M: 'a>(t: &ConnectionType, side: f32) -> Element<'a, M> {
+    let ground = |_: &iced::Theme| container::Style { background: Some(iced::Color::from_rgb8(0xf4, 0xf5, 0xf7).into()), border: iced::Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() };
+    match picture(t) {
+        Some(handle) => container(iced::widget::image(handle).width(side).height(side)).style(ground).into(),
+        None => Space::new().width(side).height(side).into(),
+    }
+}
 
 /// What the kernel makes of a recipe.
 pub fn kind(recipe: &Recipe) -> ConnectionKind {
@@ -372,8 +413,8 @@ pub impl App {
         crate::app::kinds::library::connections::keep_recent(recent);
     }
 
-    /// The connection types of `family` of the source shown as tiles: what a type does to
-    /// start with, its name and its key. The favourites come first, then those last given to a
+    /// The connection types of `family` of the source shown as tiles: a picture of the type, its
+    /// name and its key. The favourites come first, then those last given to a
     /// join, each with its mark.
     fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
         let lang = crate::explorer_tab::lang(l);
@@ -381,8 +422,7 @@ pub impl App {
         bim_library::connection::pick_order(library.connection_types_of(family), recent)
             .into_iter()
             .map(|connection| {
-                let bolts = connection.recipe.sizes(lang).into_iter().find(|(label, _)| *label == "Bolts" || *label == "Bouten").map_or_else(|| connection.between.name(lang).to_string(), |(_, bolts)| bolts);
-                let look = container(text(bolts).size(13).color(p.text)).width(Fill).align_x(Center);
+                let look = container(shown(connection, crate::LOOK)).width(Fill).align_x(Center);
                 let on = self.connection_view.picked.as_deref() == Some(connection.id.as_str());
                 crate::tile(p, look.into(), format!("{}{}", mark(connection, recent), connection.name(lang)), connection.id.clone(), on, Some(Message::Connection(ConnectionMessage::Pick(connection.id.clone()))))
             })
@@ -442,6 +482,40 @@ pub impl App {
         container(Element::from(pane.push(refused)).map(Message::Connection)).padding(8).into()
     }
 
+    /// The family of the types that fit members `ids`, where that is known of what they are of:
+    /// steel where one is a steel profile, else what all of them are.
+    fn family_of_members(&self, ids: impl Iterator<Item = bim_core::ElementId>) -> Option<Family> {
+        use bim_library::ProfileShape as P;
+        let links = suite_app::app::type_follow::linear_links(&self.library);
+        let of = |id: bim_core::ElementId| -> Option<Family> {
+            let e = self.modeller.model.get(id)?;
+            let bim_core::Shape::Linear(l) = &e.shape else { return None };
+            let rolled = match &l.profile {
+                bim_core::ProfileDef::Catalogue { shape, designation } => !matches!(shape, P::Rectangle { .. } | P::Circle { .. } | P::Ledge { .. }) || bim_library::profile::steel(designation).is_some(),
+                bim_core::ProfileDef::ISection { .. } => true,
+                _ => false,
+            };
+            if rolled {
+                return Some(Family::Steel);
+            }
+            let link = suite_app::app::type_follow::link_of(&links, e);
+            let material = link.and_then(|link| self.library.linear_type(&link.id)).map_or("", |t| t.material.as_str());
+            let grade = e.grade.as_deref().unwrap_or("").trim();
+            if material.contains("concrete") || grade.starts_with('C') && grade.contains('/') {
+                Some(Family::Concrete)
+            } else if ["timber", "wood", "spruce", "glulam"].iter().any(|word| material.contains(word)) || grade.starts_with("GL") {
+                Some(Family::Timber)
+            } else {
+                None
+            }
+        };
+        let all: Vec<Option<Family>> = ids.map(of).collect();
+        if all.contains(&Some(Family::Steel)) {
+            return Some(Family::Steel);
+        }
+        all.first().copied().flatten().filter(|family| all.iter().all(|of| *of == Some(*family)))
+    }
+
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members (or two planar elements, for a join of those), with the one the join
     /// is of now picked (none when its sizes are its own).
@@ -457,7 +531,10 @@ pub impl App {
         } else {
             let does = recipe(&now.kind);
             let of = for_members(&self.library).find(|t| Some(t.recipe) == does && t.stiffness == now.stiffness);
-            (for_join(&self.library, &now.kind).collect(), of)
+            // (what is typed is looked for among all of them)
+            let fits = self.family_of_members(now.members()).filter(|_| view.find.trim().is_empty() && !now.kind.is_fitting());
+            let kept = |t: &&ConnectionType| fits.is_none_or(|family| t.family == family) || of.is_some_and(|of| of.id == t.id);
+            (for_join(&self.library, &now.kind).filter(kept).collect(), of)
         };
         // the favourites first, then the last used, then the others; only those the typed words find
         let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(types.into_iter(), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
@@ -468,11 +545,13 @@ pub impl App {
         let find_label = l.text("Zoek een type", "Find a type");
         let find = a11y::named(text_input(find_label, &view.find).on_input(|typed| Message::Connection(ConnectionMessage::Find(typed))).size(12).padding([2, 6]), Aria::TextField, find_label);
         let pick = pick_list(choices, picked, |c: Choice| Message::JoinType(c.id)).placeholder(l.text("eigen maten", "sizes of its own")).text_size(12).padding([2, 6]).width(Fill);
-        // the favourites and the last used, each given with one click
-        let mut quick = iced::widget::Row::new().spacing(2);
-        for t in listed.iter().filter(|t| t.favourite || view.recent.contains(&t.id)).take(6) {
-            let name = format!("{}{}", mark(t), t.name(lang));
-            quick = quick.push(button(text(name).size(11).color(p.text_secondary)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(Message::JoinType(t.id.clone())));
+        // the first of them in pictures, each given with one click
+        let mut quick = iced::widget::Row::new().spacing(4);
+        for t in listed.iter().take(9) {
+            let on = of.is_some_and(|of| of.id == t.id);
+            let name = text(format!("{}{}", mark(t), t.name(lang))).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::WordOrGlyph);
+            let one = column![container(shown::<Message>(t, 56.0)).width(Fill).align_x(Center), name].spacing(2).width(80);
+            quick = quick.push(button(one).padding(4).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(Message::JoinType(t.id.clone())));
         }
         column![text(label).size(11).color(p.text_secondary), find, a11y::named(pick, Aria::ComboBox, label), quick.wrap()].spacing(2).into()
     }

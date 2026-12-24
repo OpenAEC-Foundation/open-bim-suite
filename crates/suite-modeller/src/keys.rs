@@ -71,6 +71,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    ("jt", ModelKey::JoinLast),
     ("gp", ModelKey::Group),
     ("ug", ModelKey::Ungroup),
     // the reference modeller's other letters for what is here already: ZF and ZE fit the

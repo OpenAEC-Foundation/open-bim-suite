@@ -338,6 +338,44 @@ pub mod connections {
     }
 
     #[test]
+    fn the_picker_shows_the_types_that_fit_in_pictures_and_jt_gives_the_last_used() {
+        use suite_app::app::kinds::modeller::ModelKey;
+        let mut app = App::default();
+        let steel = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel("HEA300").expect("a profile of the library"), roll: 0.0 });
+        let column = app.add_element("Column", None, steel(DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0))).unwrap();
+        let beams = [2.0, 5.0].map(|z| app.add_element("Beam", None, steel(DVec3::new(0.0, 0.0, z), DVec3::new(0.0, 4.0, z))).unwrap());
+        let _ = app.update(Message::Escape);
+        // every type of the catalogue has a picture
+        for t in &app.library.connection_types {
+            assert!(suite_library::connections::picture(t).is_some(), "{}", t.id);
+        }
+        // two elements selected: joined, and then of the type given to the one before
+        let of = |app: &App, beam| app.modeller.model.connections_of(beam).find_map(|e| if let Shape::Connection(c) = &e.shape { type_of(&app.library, &c.kind).map(|t| t.id.clone()) } else { None });
+        app.select_modelled_all(&[column, beams[0]]);
+        let _ = app.update(Message::ModelKey(ModelKey::JoinLast, Language::English));
+        assert_eq!(app.modeller.refusal, None);
+        app.connection_view.recent.clear();
+        let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
+        assert_eq!(of(&app, beams[0]).as_deref(), Some("steel.end-plate.m20-2x2"));
+        app.keep_model_history();
+        app.select_modelled_all(&[column, beams[1]]);
+        let _ = app.update(Message::ModelKey(ModelKey::JoinLast, Language::English));
+        assert_eq!((of(&app, beams[1]).as_deref(), app.modeller.refusal), (Some("steel.end-plate.m20-2x2"), None));
+        // the picker of a join of steel lists steel; typed words look among all
+        let Shape::Connection(c) = app.defined().expect("the join is selected").shape.clone() else { panic!("a join") };
+        let shows = |app: &App, name: &str| crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.join_type_picker(app.theme.palette(), Language::English, &c)).find(name).is_ok();
+        assert!(shows(&app, "↺ End plate 15 mm, 2 × 2 M20"));
+        let timber = app.library.connection_type("timber.mitre").unwrap().name(bim_library::Lang::En);
+        assert!(!shows(&app, &timber));
+        app.connection_view.find = "timber".into();
+        assert!(shows(&app, &timber));
+        app.connection_view.find.clear();
+        // and it is one step
+        let _ = app.update(Message::Undo);
+        assert_ne!(of(&app, beams[1]).as_deref(), Some("steel.end-plate.m20-2x2"));
+    }
+
+    #[test]
     fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
         use bim_core::element::PlanarForm;
         use bim_core::{EdgeFinish, LineJoin, PlanarDef};

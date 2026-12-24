@@ -36,6 +36,7 @@ pub mod model;
 pub mod nap;
 pub mod numbering;
 pub mod parallel;
+pub mod picture;
 pub mod options;
 pub mod pile;
 pub mod predicates;

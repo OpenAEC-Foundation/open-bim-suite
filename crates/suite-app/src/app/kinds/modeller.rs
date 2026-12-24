@@ -2390,6 +2390,8 @@ pub enum ModelKey {
     Offset,
     /// TW: the two walls or beams selected joined with a mitre.
     JoinMitre,
+    /// JT: the selected connection gets the type of the library last given to one like it.
+    JoinLast,
     /// GP and UG: the selected elements made one group, and a group taken apart.
     Group,
     Ungroup,

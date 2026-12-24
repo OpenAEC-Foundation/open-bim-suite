@@ -488,6 +488,7 @@ impl Studio {
                 ModelKey::CreateSimilar => "key.similar",
                 ModelKey::Grab => "key.grab",
                 ModelKey::JoinMitre => "key.mitre",
+                ModelKey::JoinLast => "key.join-type",
                 ModelKey::LevelUp => "key.level-up",
                 _ => "key.level-down",
             });

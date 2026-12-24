@@ -2454,11 +2454,8 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
             k <= members || p.class != precast::PART || p.material.as_deref() == Some("rubber")
         });
     }
-    // twice as fine, brought down at the end
-    let n = 2 * size;
     let out = DVec3::new(0.62, -0.74, if j.place == Place::Base || j.place == Place::Top { 0.35 } else { 0.5 }).normalize();
-    let right = DVec3::Z.cross(out).normalize();
-    let up = out.cross(right);
+    let (right, up) = crate::picture::across(out);
     // framed on the parts that are not members (or, where there are none, on the joint itself)
     let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
     for p in parts.iter().skip(usize::from(j.members)) {
@@ -2479,84 +2476,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         let most = if j.of == Material::Precast { 0.55 } else { 0.24 };
         (lo, hi) = (lo.min(DVec2::splat(-most)), hi.max(DVec2::splat(most)));
     }
-    let (mid, scale) = ((lo + hi) / 2.0, n as f64 / ((hi - lo).max_element() * 1.7));
-    let mut depth = vec![f64::NEG_INFINITY; n * n];
-    // which part, and which way its face looks: where either changes there is an edge
-    let mut seen: Vec<(u32, DVec3)> = vec![(0, DVec3::ZERO); n * n];
-    let mut colour = vec![[0u8; 3]; n * n];
-    let light = (out * 0.6 + up * 0.7 + right * -0.35).normalize();
-    for (id, part) in parts.iter().enumerate() {
-        let member = id < usize::from(j.members);
-        let base: [f64; 3] = match (part.class, part.material.as_deref().unwrap_or("")) {
-            ("IfcFastener", _) => [214.0, 96.0, 40.0],
-            (BOLT, "hardwood") => [120.0, 78.0, 44.0],
-            (BOLT, _) => [70.0, 74.0, 84.0],
-            (_, "timber") => [222.0, 184.0, 134.0],
-            (_, "hardwood") => [150.0, 100.0, 60.0],
-            (_, "concrete") => [196.0, 197.0, 194.0],
-            (_, crate::precast::IN_SITU) => [138.0, 148.0, 156.0],
-            (_, "grout") => [170.0, 166.0, 156.0],
-            (_, "rubber") => [60.0, 60.0, 64.0],
-            (_, "aluminium") => [168.0, 190.0, 206.0],
-            _ if member => [186.0, 196.0, 208.0],
-            _ => [92.0, 132.0, 184.0],
-        };
-        let mesh = crate::mesh::Mesh::of(&part.solid)?;
-        for t in mesh.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| mesh.positions[t[k] as usize])) {
-            let normal = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-            if normal.dot(out) <= 0.0 {
-                continue;
-            }
-            let p = t.map(|c| DVec2::new((c.dot(right) - mid.x) * scale + n as f64 / 2.0, n as f64 / 2.0 - (c.dot(up) - mid.y) * scale));
-            let z = t.map(|c| c.dot(out));
-            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-            if area.abs() < 1e-9 {
-                continue;
-            }
-            let shade = 0.55 + 0.45 * normal.dot(light).max(0.0);
-            let rgb = base.map(|c| (c * shade).round().clamp(0.0, 255.0) as u8);
-            let (a, b) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
-            let clampi = |v: f64| v.clamp(0.0, n as f64) as usize;
-            for y in clampi(a.y)..clampi(b.y.ceil()) {
-                for x in clampi(a.x)..clampi(b.x.ceil()) {
-                    let q = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-                    let w1 = (q - p[0]).perp_dot(p[2] - p[0]) / area;
-                    let w2 = (p[1] - p[0]).perp_dot(q - p[0]) / area;
-                    if w1 < 0.0 || w2 < 0.0 || w1 + w2 > 1.0 {
-                        continue;
-                    }
-                    let deep = z[0] + w1 * (z[1] - z[0]) + w2 * (z[2] - z[0]);
-                    let i = y * n + x;
-                    if deep > depth[i] {
-                        depth[i] = deep;
-                        seen[i] = (id as u32 + 1, normal);
-                        colour[i] = rgb;
-                    }
-                }
-            }
-        }
-    }
-    let mut image = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let (mut sum, mut cover) = ([0u32; 3], 0u32);
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let i = (2 * y + dy) * n + 2 * x + dx;
-                let edge = [(1usize, 0usize), (0, 1)].iter().any(|(ax, ay)| {
-                    let (bx, by) = (2 * x + dx + ax, 2 * y + dy + ay);
-                    bx < n && by < n && (seen[by * n + bx].0 != seen[i].0 || seen[by * n + bx].1.dot(seen[i].1) < 0.8 && seen[i].0 != 0)
-                });
-                if seen[i].0 != 0 || edge {
-                    cover += 1;
-                    let c = if edge { [40, 44, 52] } else { colour[i] };
-                    (0..3).for_each(|k| sum[k] += u32::from(c[k]));
-                }
-            }
-            let c = sum.map(|v| v.checked_div(cover).unwrap_or(0) as u8);
-            image.extend([c[0], c[1], c[2], (cover * 255 / 4) as u8]);
-        }
-    }
-    Ok(image)
+    crate::picture::draw(&parts, usize::from(j.members), out, (lo, hi), size)
 }
 
 /// How much of `a` and `b` is in both (m³): what a test looks for between parts that should

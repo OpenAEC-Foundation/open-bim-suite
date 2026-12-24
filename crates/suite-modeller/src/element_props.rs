@@ -1313,6 +1313,8 @@ pub impl App {
             (ConnectionKind::Cap(_), _) | (_, ConnectionKind::Cap(_)) => return,
             // (nor does one of a bend say how it is made)
             (ConnectionKind::Bend(bend), ConnectionKind::Bend(now)) => ConnectionKind::Bend(bim_core::join::Bend { make: now.make, ..bend }),
+            // (nor one of a tee how its branch leaves the run)
+            (ConnectionKind::Tee(tee), ConnectionKind::Tee(now)) => ConnectionKind::Tee(bim_core::join::Tee { make: now.make, turned: now.turned, ..tee }),
             // (nor one of a transition that it lies between two lines)
             (ConnectionKind::Transition(made), ConnectionKind::Transition(now)) => ConnectionKind::Transition(bim_core::join::Transition { offset: now.offset, ..made }),
             (kind, _) => kind,
