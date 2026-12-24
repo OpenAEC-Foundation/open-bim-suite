@@ -76,6 +76,12 @@ impl Item {
         [corner[0] - lo[0], corner[1] + LABEL - lo[1]]
     }
 
+    /// The box it takes on the paper at 1 : `scale` where its place is `at`, with its name.
+    pub fn room(&self, scale: f64, at: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+        let (lo, hi) = self.bounds(scale);
+        ([at[0] + lo[0], at[1] + lo[1] - LABEL], [at[0] + hi[0], at[1] + hi[1]])
+    }
+
     /// How far its name goes down from its place under the frame, to stand clear of what reaches
     /// under the view (paper metres): the top of its letters under the lowest of it.
     pub fn name_drop(&self, scale: f64) -> f64 {
@@ -89,6 +95,30 @@ impl Item {
 /// elsewhere) with 5 mm to spare, above the title band.
 pub fn area(paper: [f64; 2]) -> ([f64; 2], [f64; 2]) {
     ([0.025, 0.015 + TITLE], [paper[0] - 0.015, paper[1] - 0.015])
+}
+
+/// Whether two boxes on the paper lie over each other.
+pub fn overlap(a: ([f64; 2], [f64; 2]), b: ([f64; 2], [f64; 2])) -> bool {
+    (0..2).all(|k| a.0[k] < b.1[k] - 1e-9 && b.0[k] < a.1[k] - 1e-9)
+}
+
+/// Where `item` at 1 : `scale` lies clear of the boxes `taken` on the paper and within the area,
+/// as near its middle as can be: beside one of them or at an edge. `None` when there is no room.
+pub fn free(item: &Item, scale: f64, (lo, hi): ([f64; 2], [f64; 2]), taken: &[([f64; 2], [f64; 2])]) -> Option<[f64; 2]> {
+    let size = item.size(scale);
+    let middle: [f64; 2] = std::array::from_fn(|k| (lo[k] + hi[k] - size[k]) / 2.0);
+    let along = |k: usize| -> Vec<f64> {
+        let beside = taken.iter().flat_map(|(a, b)| [b[k] + GAP, a[k] - GAP - size[k]]);
+        [middle[k], lo[k], hi[k] - size[k]].into_iter().chain(beside).filter(|x| *x >= lo[k] - 1e-9 && x + size[k] <= hi[k] + 1e-9).collect()
+    };
+    let (across, up) = (along(0), along(1));
+    let far = |c: &[f64; 2]| (c[0] - middle[0]).hypot(c[1] - middle[1]);
+    across
+        .iter()
+        .flat_map(|&x| up.iter().map(move |&y| [x, y]))
+        .filter(|c| !taken.iter().any(|t| overlap((*c, [c[0] + size[0], c[1] + size[1]]), *t)))
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .map(|corner| item.place(scale, corner))
 }
 
 /// The places of the items at 1 : `scale` within the area, or `None` when they do not fit.
@@ -195,6 +225,25 @@ mod tests {
     /// A floor plan of a room of 8 x 5 m, its place standing for its middle.
     fn room() -> Item {
         Item::new([-4.0, -2.5], [4.0, 2.5])
+    }
+
+    #[test]
+    fn a_view_added_goes_beside_those_that_lie_there() {
+        let (a3, item) = (area(A3_LANDSCAPE), room());
+        let mut taken = Vec::new();
+        // 8 x 5 m at 1:100 is 80 x 50 mm: they go on until the paper is full, none over another
+        while let Some(at) = free(&item, 100.0, a3, &taken) {
+            let there = item.room(100.0, at);
+            assert!((0..2).all(|k| there.0[k] >= a3.0[k] - 1e-9 && there.1[k] <= a3.1[k] + 1e-9), "{there:?}");
+            assert!(!taken.iter().any(|t| overlap(*t, there)), "{taken:?} {there:?}");
+            taken.push(there);
+            assert!(taken.len() < 40);
+        }
+        assert!(taken.len() >= 6, "{}", taken.len());
+        // the first is in the middle
+        let middle = (taken[0].0[0] + taken[0].1[0]) / 2.0;
+        assert!((middle - (a3.0[0] + a3.1[0]) / 2.0).abs() < 1e-9);
+        assert_eq!(free(&item, 10.0, a3, &[]), None, "too large for the paper");
     }
 
     #[test]

@@ -224,10 +224,20 @@ impl App {
         }
     }
 
-    /// Places a floor plan on a sheet, in its middle.
+    /// Places a view on a sheet: in its middle, or when that would be over a view that lies there,
+    /// in the nearest room beside it. A sheet with no room left gets it in the middle.
     pub fn place_on_sheet(&mut self, sheet: &str, plan: &str) {
-        if let Some(paper) = self.document.sheet(sheet).map(|s| s.paper) {
-            self.place_view_at(sheet, plan, paper.map(|side| side / 2.0));
+        let Some(paper) = self.document.sheet(sheet).map(|s| s.paper) else { return };
+        let Some(index) = self.place_view_at(sheet, plan, paper.map(|side| side / 2.0)) else { return };
+        let views = self.document.sheet(sheet).map(|s| s.views.clone()).unwrap_or_default();
+        let items = self.layout_items(&views.iter().map(|v| v.plan.clone()).collect::<Vec<_>>());
+        let mut rooms: Vec<_> = views.iter().zip(&items).map(|(v, item)| item.room(v.scale, v.at)).collect();
+        let own = rooms.remove(index);
+        if !rooms.iter().any(|there| sheet_layout::overlap(*there, own)) {
+            return;
+        }
+        if let Some(at) = sheet_layout::free(&items[index], views[index].scale, self.placement_area(paper), &rooms) {
+            self.document.put_placed(sheet, index, at);
         }
     }
 

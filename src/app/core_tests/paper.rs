@@ -719,6 +719,11 @@ pub mod tests {
         let second = Arc::<str>::from(app.document.plans()[1].path.as_str());
         let _ = app.update(Message::OpenDocSheet(sheet.clone()));
         let _ = app.update(Message::PlaceOnSheet(sheet.clone(), second.clone()));
+        // it does not go over the one that lies in the middle
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let ((lo0, hi0, _), (lo1, hi1, _)) = (drawing.frame(0), drawing.frame(1));
+        assert!(!crate::sheet_layout::overlap((lo0, hi0), (lo1, hi1)), "{lo0:?} {hi0:?} {lo1:?} {hi1:?}");
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 1, [0.21, 0.15]));
         let _ = app.update(Message::SetScale(sheet.clone(), 0, 200.0));
         // both in the middle, on top of each other; arranged they stand side by side at 1:50
         let _ = app.update(Message::ArrangeSheet(sheet.clone()));
