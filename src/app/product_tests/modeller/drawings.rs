@@ -104,6 +104,26 @@ fn rings_that_start_apart_are_measured_where_all_of_them_run() {
 }
 
 #[test]
+fn rings_drawn_to_the_centimetre_are_measured_in_one_row() {
+    // three rings about one centre, the outer ones flat, each typed by its ends and its rise in
+    // whole centimetres: their own centres then lie decimetres apart
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let whole = |v: f64| (v * 100.0).round() / 100.0;
+    for (far, half) in [(100.0, 50.0f64), (92.8, 25.0), (85.6, 13.0)] {
+        let (sin, cos) = half.to_radians().sin_cos();
+        let (x, y, low) = (whole(far * sin), whole(-far * cos), whole(-far));
+        app.modeller.model.add_grid_along(Course::through(DVec2::new(-x, y), DVec2::new(0.0, low), DVec2::new(x, y)).unwrap()).unwrap();
+    }
+    app.show_modelled();
+    let level = app.work_plane().2.unwrap();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    assert_eq!(app.dimension_grids(&plan), 1, "one row, not a row for each two that happen to agree");
+    let made = lengths(&app, &plan);
+    assert!(made.len() == 2 && made.iter().all(|l| (7190..=7210).contains(l)), "{made:?}");
+}
+
+#[test]
 fn curved_grid_lines_come_back_from_the_file() {
     let app = fan();
     let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "rings.ifcx").unwrap();
@@ -141,6 +161,33 @@ fn a_structural_plan_says_sizes_only_beside_its_columns() {
     assert!((to[0] - from[0] - 0.004 * scale).abs() < 1e-9 && from[0] > 2.0 && from[0] < 2.2, "{from:?}");
     let _ = app.update(Message::Undo);
     assert!(app.document.view_symbols(&plan).is_empty(), "one step back");
+}
+
+#[test]
+fn a_structural_plan_may_say_the_same_once_to_an_area() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    // five columns 3 m apart and one 40 m on, all alike, and one of another size among them
+    for (x, side) in [(8.0, 0.4), (11.0, 0.4), (14.0, 0.4), (17.0, 0.4), (20.0, 0.4), (60.0, 0.4), (12.0, 0.5)] {
+        let column = Shape::Linear(LinearDef { start: DVec3::new(x, 1.0, 0.0), end: DVec3::new(x, 1.0, 3.0), profile: ProfileDef::Rectangle { width: side, height: side }, roll: 0.0, role: Default::default() });
+        app.add_element("Column", level.clone(), column).unwrap();
+    }
+    let _ = app.update(Message::NewPlanOf(level.unwrap().as_str().into(), crate::document::PlanKind::Structural, "structure"));
+    let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let _ = app.update(Message::ViewField(ViewField::Scale, "100".into()));
+    let _ = app.update(Message::ViewField(ViewField::MemberNames, "size".into()));
+    let said = |app: &App| (app.document.view_tags(&plan).iter().map(|n| (n.at[0].round() as i32, n.text.clone())).collect::<Vec<_>>(), app.document.view_symbols(&plan).len());
+    assert_eq!(said(&app).0.len(), 7);
+    let _ = app.update(Message::ViewField(ViewField::LabelRepeat, "once".into()));
+    // of the five the one nearest the middle of all, the far one, and the other size; each with
+    // its line and none without
+    let (tags, lines) = said(&app);
+    assert_eq!(tags, [(21, "400×400".to_string()), (61, "400×400".into()), (13, "500×500".into())]);
+    assert_eq!(lines, 3);
+    let _ = app.update(Message::Undo);
+    assert_eq!(said(&app).0.len(), 7, "one step back");
 }
 
 #[test]

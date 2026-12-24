@@ -432,7 +432,7 @@ pub struct ViewMarks {
 
 /// The keys of a view's presentation that are marks on it: its signs, and how it looks
 /// ([`crate::drawing::view_look::KEYS`]).
-const OWN_MARKS: [&str; 8] = ["signs", "drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
+const OWN_MARKS: [&str; 9] = ["signs", "drawingStyle", "look", "grids", "section_marks", "sheet_frame", "caption", "sheet_caption", "shade"];
 
 impl Document {
     /// The marks and types of the document, for the history.

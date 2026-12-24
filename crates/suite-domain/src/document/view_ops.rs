@@ -150,7 +150,7 @@ impl Document {
         let bare = |shown: &Value| {
             let mut out = shown.clone();
             if let Some(all) = out.as_object_mut() {
-                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_caption" | "template"));
+                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_frame" | "sheet_caption" | "template"));
                 if let Some(look) = all.get_mut("look").and_then(Value::as_object_mut) {
                     look.remove("runs");
                 }

@@ -444,6 +444,17 @@ impl App {
                 }
             }
         }
+        // the floors laid of parts, that a structural plan looks through
+        let mut laid = Vec::new();
+        if let (true, Some(index)) = (self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural), self.explode_index.as_deref()) {
+            laid.resize(index.len(), false);
+            for unit in 1..index.len() {
+                let Some(crate::explode::UnitOwner::Element(id)) = index.owner(unit) else { continue };
+                let key = model.keys.get(&id);
+                let own = self.models.get(key.map_or(0, |k| k.model as usize)).is_none_or(|entry| Some(entry.model.id) == self.modeller.shown);
+                laid[unit] = own && self.modeller.model.get(bim_core::ElementId(key.map_or(id, |k| k.source))).is_some_and(|e| matches!(&e.shape, bim_core::Shape::System(s) if s.lies()));
+            }
+        }
         let spans = self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural) && self.document.view_presentation(path)["floor_names"] == "span";
         if let (true, Some(index)) = (spans, self.explode_index.as_deref()) {
             let modelled = &self.modeller.model;
@@ -518,7 +529,7 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, looks, signs, bars })
+        Some(CutJob { axes, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -719,7 +730,7 @@ impl App {
                     art: crate::signs::art(&self.document, &v.plan, v.scale, &self.view_datums(&v.plan)),
                     marks_crop: self.document.marks_crop(&v.plan),
                     datums: if crate::signs::has_look(&self.document, &v.plan) { Vec::new() } else { self.view_datums(&v.plan) },
-                    frame: self.document.view_has_sheet_caption(&v.plan),
+                    frame: if self.cuts.get(&v.plan).is_some_and(|c| crate::drawing::drawn(c).next().is_some()) { self.document.view_has_sheet_frame(&v.plan) } else { self.document.view_has_sheet_caption(&v.plan) },
                     caption: self.document.placed_view_has_title(v),
                     title: self.document.placed_caption(v),
                     title_type: self.document.view_title_type_of(v).clone(),

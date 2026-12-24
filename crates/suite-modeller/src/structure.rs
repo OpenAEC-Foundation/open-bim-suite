@@ -296,6 +296,28 @@ fn floor_name(e: &bim_core::Element, s: &bim_core::SystemDef, name: &str, top_wo
     said.join("\n")
 }
 
+/// Which of the labels `notes` of a plan stay when what is written the same is said once to an
+/// area: of those with one text the one nearest their middle, and none of the others within its
+/// `room` (metres; a label without one always stays), then the next.
+pub(crate) fn said_once(notes: &[Note], room: &[Option<f64>]) -> Vec<bool> {
+    let mut alike: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+    for (k, note) in notes.iter().enumerate().filter(|(k, _)| room.get(*k).copied().flatten().is_some()) {
+        alike.entry(&note.text).or_default().push(k);
+    }
+    let mut stays = vec![true; notes.len()];
+    let at = |k: usize| DVec2::from(notes[k].at);
+    for mut group in alike.into_values() {
+        let middle = group.iter().map(|k| at(*k)).sum::<DVec2>() / group.len() as f64;
+        group.sort_by(|a, b| at(*a).distance(middle).total_cmp(&at(*b).distance(middle)));
+        let mut said: Vec<usize> = Vec::new();
+        for k in group {
+            stays[k] = said.iter().all(|s| at(*s).distance(at(k)) > room[k].unwrap_or(0.0));
+            if stays[k] { said.push(k); }
+        }
+    }
+    stays
+}
+
 /// Where a line through `at` along `way` leaves the ring round it, back and on (metres from `at`).
 fn across(ring: &[DVec2], at: DVec2, way: DVec2) -> Option<(f64, f64)> {
     let (mut back, mut on) = (f64::NEG_INFINITY, f64::INFINITY);

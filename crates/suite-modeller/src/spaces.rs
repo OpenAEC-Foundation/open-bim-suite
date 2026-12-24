@@ -631,6 +631,25 @@ pub impl App {
                     tags.extend(notes);
                     span_lines = lines;
                 }
+                // what is written the same said once to an area, when the plan says so (metres on
+                // paper: a floor's name serves further round than a column's or a beam's size)
+                let mut leaders = leaders;
+                if plan.kind == crate::document::PlanKind::Structural && plan.presentation["label_repeat"] == "once" {
+                    let mut room = vec![None; tags.len()];
+                    for (k, key) in &bindings {
+                        let column = leaders.iter().any(|(at, _)| at == k);
+                        room[*k] = Some(plan.scale * if key.starts_with("floor.") { 0.25 } else if column { 0.15 } else { 0.1 });
+                    }
+                    let stays = super::structure::said_once(&tags, &room);
+                    // (each of those that stay has another place among them)
+                    let place = |k: usize| stays[..k].iter().filter(|s| **s).count();
+                    bindings.retain(|(k, _)| stays[*k]);
+                    bindings.iter_mut().for_each(|(k, _)| *k = place(*k));
+                    leaders.retain(|(k, _)| stays[*k]);
+                    leaders.iter_mut().for_each(|(k, _)| *k = place(*k));
+                    let mut each = stays.iter();
+                    tags.retain(|_| each.next() == Some(&true));
+                }
                 for (k,key) in bindings {
                     super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
                 }

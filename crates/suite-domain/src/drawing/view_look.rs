@@ -29,6 +29,8 @@ pub enum Field {
     /// Its grid lines, and the marks of sections, as every plan has them.
     Grids,
     SectionMarks,
+    /// A frame round it on a sheet, where it is cropped.
+    Frame,
     /// A caption of its own on a sheet, and what that says.
     Caption,
     CaptionText,
@@ -43,7 +45,7 @@ pub enum Field {
 }
 
 /// The keys of a view's presentation these fields are kept under.
-pub const KEYS: [&str; 7] = ["drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
+pub const KEYS: [&str; 8] = ["drawingStyle", "look", "grids", "section_marks", "sheet_frame", "caption", "sheet_caption", "shade"];
 
 fn flag(on: bool) -> String {
     if on { "on" } else { "" }.to_string()
@@ -75,6 +77,8 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::LevelColour => hex(&look["level"]["color"]),
         Field::Grids => flag(shown["grids"] != false),
         Field::SectionMarks => flag(shown["section_marks"] != false),
+        // (which views have one by themselves: `Document::view_has_sheet_frame`)
+        Field::Frame => flag(shown["sheet_frame"] != false),
         Field::Caption => flag(caption.is_object()),
         Field::CaptionText => caption["text"].as_str().unwrap_or("").to_string(),
         Field::CaptionRight => millimetres(&caption["offset"][0], 0.0),
@@ -126,6 +130,7 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
         Field::LevelColour => (&["look", "level", "color"], colour()?),
         Field::Grids => (&["grids"], if on { Value::Null } else { false.into() }),
         Field::SectionMarks => (&["section_marks"], if on { Value::Null } else { false.into() }),
+        Field::Frame => (&["sheet_frame"], on.into()),
         Field::Caption if on == captioned => return Some(shown.clone()),
         Field::Caption => {
             // (its own takes the place of the one a sheet gives every view)
@@ -189,7 +194,7 @@ mod tests {
     #[test]
     fn a_field_of_a_view_s_look_is_set_and_read_back() {
         let mut shown = Value::Null;
-        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
+        for (field, text) in [(Field::Cut, "0.35"), (Field::BeyondDashes, "1.5 1.5"), (Field::Solid, "#c0c0c0"), (Field::OnePiece, "on"), (Field::Own, "on"), (Field::Heads, "low"), (Field::GridColour, "#0000ff"), (Field::Frame, ""), (Field::Frame, "on"), (Field::Caption, "on"), (Field::CaptionUp, "-45.5"), (Field::CaptionSize, "4.94"), (Field::Separator, " , Schaal 1 : "), (Field::CaptionItalic, "on"), (Field::Shade, "on")] {
             shown = retyped(&shown, &field, text, &[]).unwrap_or_else(|| panic!("{field:?}"));
             assert_eq!(typed(&shown, &field), text, "{field:?}");
         }

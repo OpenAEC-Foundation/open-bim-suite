@@ -1029,7 +1029,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
             d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
         }
         d.view_signs(doc, &v.plan, v.scale, &own, &to, first_line, first_dimension);
-        if doc.view_has_sheet_caption(&v.plan) && (!drawn || crop.is_some()) {
+        if if drawn { crop.is_some() && doc.view_has_sheet_frame(&v.plan) } else { doc.view_has_sheet_caption(&v.plan) } {
             d.rectangle(Pen::Frame, lo, hi);
         }
         for (label, a, b) in plan_sections(doc, &v.plan) {
@@ -1380,6 +1380,26 @@ mod tests {
         assert!(title_x(&render(&reopened)).is_empty());
         let sheet_node = reopened.ifcx_drawing_nodes().into_iter().find(|n| n["path"] == sheet).unwrap();
         assert!(sheet_node["attributes"]["o3v::sheet"]["views"][1].get("showTitle").is_none());
+    }
+
+    #[test]
+    fn a_cropped_view_has_a_frame_and_a_structural_one_only_when_it_says_so() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Blad");
+        doc.place_plan(&sheet, &plan).unwrap();
+        let cut = Arc::new(room());
+        let frames = |doc: &Document| count(&sheet_drawing(doc, &sheet, &|p| (p == plan).then(|| cut.clone()), &|_| Vec::new(), &|_, _| Rules::default()).unwrap(), Pen::Frame);
+        let whole = frames(&doc);
+        doc.set_crop(&plan, Some(([-1.0, -1.0], [9.0, 6.0])));
+        let framed = frames(&doc);
+        assert!(framed > whole);
+        doc.set_view_drawing(&plan, Some("structural-section".into()));
+        assert_eq!(frames(&doc), whole);
+        let frame = crate::drawing::view_look::Field::Frame;
+        assert!(doc.set_view_look(&plan, &frame, "on", &[]));
+        assert_eq!(frames(&doc), framed);
+        assert!(doc.set_view_look(&plan, &frame, "", &[]));
+        assert_eq!(frames(&doc), whole);
     }
 
     #[test]

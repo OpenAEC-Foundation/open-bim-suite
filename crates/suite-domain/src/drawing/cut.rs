@@ -249,9 +249,9 @@ pub struct Shown<'a> {
     /// come into the drawing at all, the others lying wholly outside the depth it looks through:
     /// a plan of one storey does not go through the triangles of the whole building. `None`: all.
     pub near: Option<&'a [Vec<std::ops::Range<usize>>]>,
-    /// The layers of floors laid of parts: a structural plan draws none of their covered edges
+    /// The triangles of floors laid of parts, by their layer and first vertex: a structural plan draws none of their covered edges
     /// dashed (the cores of a slab, its foot), only what carries them.
-    pub floors: &'a [bool],
+    pub floors: Option<&'a (dyn Fn(usize, u32) -> bool + Sync)>,
     /// Whether it draws the edges of those floors that are seen: their joints.
     pub joints: bool,
 }
@@ -264,7 +264,7 @@ fn none_hidden(_: usize, _: u32) -> bool {
 impl<'a> Shown<'a> {
     /// The layers that are on, with no element hidden.
     pub fn layers(layers: &'a [bool]) -> Self {
-        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: &[], joints: true }
+        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: None, joints: true }
     }
 
     /// Every layer, with no element hidden.
@@ -350,10 +350,10 @@ pub fn structural_at(model: &Model, shown: Shown, low: f32, high: f32) -> Cut {
     let mut steps = crate::frame_log::steps("a structural plan");
     let map = move |p: [f32; 3]| [p[0], p[1], high - p[2]];
     let depth = high - low;
-    let floor = |l: usize| shown.floors.get(l).copied().unwrap_or(false);
-    let carrying = |l: usize, v: u32| floor(l) || (shown.hidden)(l, v);
-    let laid = |l: usize, v: u32| !floor(l) || (shown.hidden)(l, v);
-    let floors = shown.floors.contains(&true);
+    let floor = |l: usize, v: u32| shown.floors.is_some_and(|of| of(l, v));
+    let carrying = |l: usize, v: u32| floor(l, v) || (shown.hidden)(l, v);
+    let laid = |l: usize, v: u32| !floor(l, v) || (shown.hidden)(l, v);
+    let floors = shown.floors.is_some();
     let ((edges, joints), (mut cut, faces)) = crate::parallel::both(
         || {
             let joints = if floors && shown.joints { feature_edges(model, Shown { hidden: &laid, ..shown }, map, 0.0, depth) } else { Vec::new() };
@@ -1972,11 +1972,11 @@ mod tests {
         let long = |lines: &[Segment]| lines.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f32>();
         let all = structural_at(&model, Shown::all(), 1.0, 3.0);
         assert!((long(&all.hidden) - 4.6 - 7.4).abs() < 0.05, "the beam and the core: {}", long(&all.hidden));
-        let floors = [true, true, false];
-        let laid = structural_at(&model, Shown { floors: &floors, ..Shown::all() }, 1.0, 3.0);
+        let floors = |l: usize, _: u32| l < 2;
+        let laid = structural_at(&model, Shown { floors: Some(&floors), ..Shown::all() }, 1.0, 3.0);
         assert!((long(&laid.hidden) - 4.6).abs() < 0.05, "the beam alone: {}", long(&laid.hidden));
         assert_eq!(long(&laid.below), long(&all.below), "what is seen of the floor stays");
-        let bare = structural_at(&model, Shown { floors: &floors, joints: false, ..Shown::all() }, 1.0, 3.0);
+        let bare = structural_at(&model, Shown { floors: Some(&floors), joints: false, ..Shown::all() }, 1.0, 3.0);
         assert!(bare.below.is_empty() && bare.hidden.len() == laid.hidden.len(), "{:?}", bare.below);
     }
 

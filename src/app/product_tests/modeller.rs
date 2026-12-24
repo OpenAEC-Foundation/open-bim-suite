@@ -6949,7 +6949,14 @@ pub mod structure {
         let _ = app.update(Message::OpenPlan(plan.as_str().into()));
         let said = |app: &App| app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
         assert_eq!((said(&app).len(), app.document.view_symbols(&plan).len()), (planks.len(), 0));
+        // the cores of its planks are not dashed as what lies under a floor is (these floors lie 3 m
+        // over their level)
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::Cut, "4000".into()));
+        app.cut_view(&plan);
+        assert!(!app.cuts[&plan].below.is_empty() && app.cuts[&plan].hidden.is_empty(), "{}", app.cuts[&plan].hidden.len());
         let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::FloorNames, "span".into()));
+        app.cut_view(&plan);
+        assert!(app.cuts[&plan].below.is_empty() && app.cuts[&plan].hidden.is_empty(), "nor are its joints drawn");
         let spans = said(&app);
         assert_eq!(spans.len(), 3, "{spans:?}");
         assert!(spans.iter().filter(|t| t.contains("200")).count() == 3 && spans.iter().all(|t| !t.starts_with('P')), "{spans:?}");

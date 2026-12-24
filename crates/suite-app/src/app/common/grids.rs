@@ -139,6 +139,10 @@ pub fn parallel_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
     rows
 }
 
+/// How much nearer to a centre one part of a curved grid line may lie than another (metres) for it
+/// to be a ring about that centre.
+const CONCENTRIC: f64 = 0.02;
+
 /// The distances between grid lines that are not parallel: of straight ones that fan out, from
 /// each to the next at their wider ends; of curved ones about one centre, across them where
 /// [`across_rings`] says. Each row runs so that its left side is outward.
@@ -175,13 +179,22 @@ pub fn fanned_dimensions(grids: &[GridLine]) -> Vec<Vec<[f64; 2]>> {
             rows.extend(points.windows(2).map(|w| vec![w[0].to_array(), w[1].to_array()]));
         }
     }
-    // the curved ones, by their centre
+    // the curved ones, by their centre: that of the one that turns furthest, as a flat arc drawn
+    // to the centimetre has its own centre well beside it. One is about a centre when all of it
+    // lies as far from it.
+    let mut curved: Vec<(f64, DVec2, bim_core::Course)> = grids.iter().filter(|g| g.is_curved()).map(|g| g.course())
+        .filter_map(|c| c.circle().map(|(centre, radius)| (c.length() / radius, centre, c))).collect();
+    curved.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut rings: Vec<(DVec2, Vec<(f64, bim_core::Course)>)> = Vec::new();
-    for c in grids.iter().filter(|g| g.is_curved()).map(|g| g.course()) {
-        let Some((centre, radius)) = c.circle() else { continue };
-        match rings.iter_mut().find(|(o, _)| o.distance(centre) < 0.01) {
-            Some(ring) => ring.1.push((radius, c)),
-            None => rings.push((centre, vec![(radius, c)])),
+    for (_, centre, c) in curved {
+        let about = |o: DVec2| {
+            let far = [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| c.at(t).distance(o));
+            let (lo, hi) = far.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(*r), hi.max(*r)));
+            (hi - lo < CONCENTRIC).then_some((lo + hi) / 2.0)
+        };
+        match rings.iter_mut().find_map(|(o, ring)| about(*o).map(|r| (r, ring))) {
+            Some((radius, ring)) => ring.push((radius, c)),
+            None => rings.push((centre, vec![(centre.distance(c.at(0.5)), c)])),
         }
     }
     for (centre, mut ring) in rings.into_iter().filter(|(_, ring)| ring.len() > 1) {

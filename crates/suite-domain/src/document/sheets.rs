@@ -98,6 +98,16 @@ impl Document {
         })
     }
 
+    /// Whether a sheet draws a frame round the view where it is cropped. A structural plan and a
+    /// structural section have none unless they say so: their grid lines and dimensions run on
+    /// past what is cropped.
+    pub fn view_has_sheet_frame(&self, path: &str) -> bool {
+        self.view_presentation(path)["sheet_frame"].as_bool().unwrap_or_else(|| {
+            let structural = self.plan(path).is_some_and(|p| p.kind.structural()) || self.view_drawing(path) == Some("structural-section");
+            !structural && self.view_has_sheet_caption(path)
+        })
+    }
+
     /// Where a custom caption of the view stands, in metres on paper.
     fn caption_at(&self, v: &PlacedView) -> Option<[f64; 2]> {
         let offset = self.view_presentation(&v.plan).get("caption")?.get("offset")?;
