@@ -100,7 +100,7 @@ repository), on the NVIDIA laptop GPU at 1920x1080 with the edges on (`O3V_BENCH
 
 A frame went from 28.4 to 5.2 million triangles and from 17.7 to 2.9 million edges. Three things do it:
 
-- **Bars in their concrete.** More than 24 million of the triangles are reinforcement, most of it cast in. When an
+- **Bars in their concrete.** Some 22 million of the triangles are bars that lie wholly in concrete. When an
   element is made it is worked out which bars lie wholly within its body (`embedded.rs`, `Layer::inside`); the view
   leaves them out, and does not send them to the graphics card, until that body is cut, seen through, moved apart or
   switched off.
@@ -109,4 +109,4 @@ A frame went from 28.4 to 5.2 million triangles and from 17.7 to 2.9 million edg
   box round the bars of a round pile sticks out of the pile, so it does not see that the bars do not show.
 - **Edges and patterns** go with the parts that are drawn, not with the whole model.
 
-The first of the scenarios has one frame over 16.67 ms: the first, in which nothing is known yet.
+In the first four scenarios one frame of the 60 still took over 16.67 ms (20.7 at most).
