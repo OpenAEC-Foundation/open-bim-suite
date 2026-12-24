@@ -76,7 +76,7 @@ impl App {
     fn own_table(&self, own: &OwnSchedule, name: &str, total: &str) -> Schedule {
         let mut seen = std::collections::HashSet::new();
         let elements = self.model.iter().flat_map(|model| {
-            model.layers.iter().filter(|layer| own.lists(&layer.name)).flat_map(|layer| layer.elements.iter().map(|e| e.0)).map(|id| (id, model))
+            model.layers.iter().filter(|layer| own.lists(&layer.name)).flat_map(|layer| layer.elements.iter().map(|e| e.0)).map(move |id| (id, model))
         });
         own.table(name, total, elements.filter(|(id, _)| seen.insert(*id)).map(|(id, model)| (id, model.element_props(id))))
     }
