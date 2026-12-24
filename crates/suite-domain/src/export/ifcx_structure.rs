@@ -894,7 +894,7 @@ mod tests {
         // the project is the one root, and the tree runs down the spatial structure to the wall
         // and the zone beside it, which holds a space of the storey
         assert_eq!(s.roots, [s.index["#1"], s.index["#32"]]);
-        assert_eq!(node("#3").children, [("Wall A #4".to_string(), "#4".to_string()), ("0.01 #30".to_string(), "#30".to_string())]);
+        assert_eq!(node("#3").children, [("0.01 #30".to_string(), "#30".to_string()), ("Wall A #4".to_string(), "#4".to_string())]);
         assert_eq!(node("#32").children, [("0.01 #30".to_string(), "#30".to_string())]);
         // the relations are named as IFCX's are
         let kind = |from: &str, to: &str| s.links.iter().find(|l| l.from == s.index[from] && l.target == to).map(|l| l.kind);

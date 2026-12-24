@@ -602,7 +602,8 @@ impl App {
     pub fn marks_layer(&self, p: Palette, l: Language) -> Option<ViewMarks> {
         let view = self.shown_view()?;
         let frame = self.drawing_frame(view)?;
-        let (dimensions, crop) = self.document.view_marks(view)?;
+        let (_, crop) = self.document.view_marks(view)?;
+        let dimensions = self.document.view_dimensions(view);
         // sections are drawn on floor plans, and shown there
         let is_plan = self.document.plan(view).is_some();
         let rules = self.view_rules(view);
@@ -741,7 +742,7 @@ impl App {
                 tool(l.text("Lineair (horizontaal of verticaal)", "Linear (level or plumb)"), !self.dimension_aligned, Message::DimensionAligned(false)),
                 tool(l.text("Uitgelijnd (langs de lijn)", "Aligned (along the line)"), self.dimension_aligned, Message::DimensionAligned(true)),
             ]));
-            if self.modeller.in_modeller && is_plan {
+            if self.modeller.in_modeller && (is_plan || self.document.section(view).is_some_and(|s| s.is_upright())) {
                 use crate::app::kinds::modeller::base::DimensionReference as R;
                 let mine = self.modeller.dimension_reference;
                 rows = rows.push(hint(l.text("Meet naar", "Measure to")));
@@ -793,7 +794,11 @@ impl App {
             rows = rows.push(crate::app::view_props::said_field(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]), name, &e.size));
         }
         match self.mark_pick.filter(|_| self.annotates) {
-            Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {}
+            Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {
+                if let Some(index) = self.document.label_of_text(view, k) {
+                    rows = rows.push(self.label_rows(view, index, p, l));
+                }
+            }
             Some(MarkPick::Image(_)) => {
                 rows = rows.push(hint(l.text("Sleep de afbeelding op zijn plek; een hoek maakt hem groter of kleiner.", "Drag the image into place; a corner sizes it.")));
                 rows = rows.push(tool(l.text("Afbeelding verwijderen", "Remove image"), false, Message::RemoveMark));
@@ -958,8 +963,75 @@ impl App {
         self.boxed_marks = marks;
     }
 
+    /// What can be changed of label `index` of floor plan `view`: its type, which way it stands, its
+    /// leader, and the values of its element that are typed in the label.
+    fn label_rows(&self, view: &str, index: usize, p: Palette, l: Language) -> Element<'static, Message> {
+        use crate::app::LabelChange as C;
+        use crate::document::LabelField;
+        let Some(label) = self.document.view_labels(view).get(index) else { return iced::widget::Column::new().into() };
+        let path: Arc<str> = Arc::from(view);
+        let hint = |t: &'static str| text(t).size(11).color(p.text_secondary);
+        let send = |change: C| Message::ChangeLabel(path.clone(), index, change);
+        let tool = |name: &'static str, on: bool, change: C| -> Element<'static, Message> {
+            button(text(name).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(send(change)).into()
+        };
+        let choices = |items: Vec<Element<'static, Message>>| Row::with_children(items).spacing(4).wrap();
+        let names: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
+        let mine = names.iter().find(|n| **n == label.ty).cloned();
+        let by_type = path.clone();
+        let mut rows = iced::widget::Column::new().spacing(6).push(hint(l.text("Label", "Label"))).push(
+            iced::widget::pick_list(names, mine, move |name| Message::ChangeLabel(by_type.clone(), index, C::Type(name))).text_size(12),
+        );
+        for (field, value) in self.label_values(view, index) {
+            let name = match field {
+                LabelField::Name => l.text("Naam", "Name"),
+                LabelField::Height => l.text("Hoogte (m)", "Height (m)"),
+                LabelField::Grade => l.text("Sterkteklasse", "Strength class"),
+                _ => l.text("Merk", "Mark"),
+            };
+            let typing = self.label_typed.as_ref().filter(|(v, k, f, _)| **v == *view && *k == index && *f == field).map(|(.., t)| t.clone());
+            let shown = typing.unwrap_or(value);
+            let (typed, given, done) = ((path.clone(), field.clone()), (path.clone(), field), shown.clone());
+            rows = rows.push(hint(name)).push(crate::app::view_props::said_field(
+                text_input("", &shown)
+                    .on_input(move |t| Message::ChangeLabel(typed.0.clone(), index, C::Typing(typed.1.clone(), t)))
+                    .on_submit(Message::ChangeLabel(given.0, index, C::Value(given.1, done)))
+                    .size(12)
+                    .padding([3, 6]),
+                name,
+                &shown,
+            ));
+        }
+        use std::f64::consts::FRAC_PI_2;
+        let turned = |angle: f64| label.angle.is_some_and(|a| (a - angle).abs() < 1e-6);
+        rows = rows.push(hint(l.text("Stand", "Direction"))).push(choices(vec![
+            tool(l.text("Volgens type", "By type"), label.angle.is_none(), C::Turn(None)),
+            tool(l.text("Liggend", "Level"), turned(0.0), C::Turn(Some(0.0))),
+            tool(l.text("Staand", "Upright"), turned(FRAC_PI_2), C::Turn(Some(FRAC_PI_2))),
+        ]));
+        rows = rows.push(hint(l.text("Aanwijslijn", "Leader"))).push(choices(vec![
+            tool(l.text("Volgens type", "By type"), label.leader.is_none(), C::Leader(None)),
+            tool(l.text("Met", "With"), label.leader == Some(true), C::Leader(Some(true))),
+            tool(l.text("Zonder", "Without"), label.leader == Some(false), C::Leader(Some(false))),
+        ]));
+        rows.push(choices(vec![
+            tool(l.text("Terug op zijn plek", "Back in place"), false, C::Home),
+            tool(l.text("Label verwijderen", "Remove label"), false, C::Remove),
+        ]))
+        .into()
+    }
+
     /// Removes the dimensions and texts picked on the view shown. False when none is.
     pub fn remove_marks_picked(&mut self) -> bool {
+        // a label that is picked goes, and stays off when a rule placed it
+        if let (Some(MarkPick::Note(k)), Some(view), None) = (self.mark_pick, self.shown_view().map(str::to_string), self.active_doc_sheet.as_ref()) {
+            if let Some(index) = self.document.label_of_text(&view, k) {
+                self.document.remove_label(&view, index);
+                self.mark_pick = None;
+                self.tag_plans();
+                return true;
+            }
+        }
         let mut marks = self.marks_picked();
         let Some(view) = self.shown_view().map(str::to_string).filter(|_| !marks.is_empty() && self.active_doc_sheet.is_none()) else { return false };
         // from the last on, so the others keep their place

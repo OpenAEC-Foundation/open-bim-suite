@@ -7,16 +7,14 @@
 //! beam, a column, a floor) get from it, so the rules are read without a view.
 //!
 //! A drawing set of the project is changed here: its name and its scale, the order of its rules,
-//! which elements a rule takes (IFC classes and NL-SfB codes, typed between commas) and what it
-//! gives them, a rule added or taken away. A set of another library is taken into the project
-//! as a copy.
+//! which elements a rule takes (IFC classes and NL-SfB codes, typed between commas, a part of the
+//! name of their type and a property they have) and what it gives them, a rule added or taken
+//! away. A set of another library is taken into the project as a copy.
 //!
 //! A label type of a set of the project is changed too: what it reads (the fields typed as
 //! words between commas: `name, profile, grade`, a property as `prop:Key`, a fixed text between
-//! quotes), its text style, its frame, its place and whether it has a leader.
-//!
-//! Not yet: adding or removing a label type, giving a changed set back to a library, and the
-//! Modeller applying one to a view.
+//! quotes) and what stands between them, its text style, its frame, its place and whether it has
+//! a leader. A label type is added, and one that no rule gives is taken away.
 
 use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
@@ -212,6 +210,31 @@ pub impl App {
                                 rule.filter.codes = bim_library::annotate::list(&typed);
                             }
                         }
+                        Field::TypePart(rule) => {
+                            if let Some(rule) = set.rules.iter_mut().find(|r| r.key == *rule) {
+                                rule.filter.type_contains = Some(typed.trim().to_string()).filter(|part| !part.is_empty());
+                            }
+                        }
+                        Field::Property(rule) => {
+                            if let Some(rule) = set.rules.iter_mut().find(|r| r.key == *rule) {
+                                rule.filter.set_property_word(&typed);
+                            }
+                        }
+                        Field::RuleName(rule) => {
+                            if let Some(rule) = set.rules.iter_mut().find(|r| r.key == *rule).filter(|_| !typed.trim().is_empty()) {
+                                rule.names = bim_library::Names::same(typed.trim());
+                            }
+                        }
+                        Field::LabelName(label) => {
+                            if let Some(label) = set.labels.iter_mut().find(|l| l.key == *label).filter(|_| !typed.trim().is_empty()) {
+                                label.names = bim_library::Names::same(typed.trim());
+                            }
+                        }
+                        Field::Separator(label) => {
+                            if let Some(label) = set.labels.iter_mut().find(|l| l.key == *label) {
+                                label.separator.clone_from(&typed);
+                            }
+                        }
                     }
                     self.drawing_set_view.typing = Some((field, typed));
                 }
@@ -232,6 +255,19 @@ pub impl App {
                 let names = bim_library::Names::new("nieuwe regel", "new rule", "neue Regel", "nouvelle règle");
                 if let Some(set) = own(self) {
                     set.add_rule(names);
+                    self.drawing_set_view.typing = None;
+                }
+            }
+            DrawingSetMessage::LabelAdd => {
+                let names = bim_library::Names::new("nieuw label", "new label", "neues Etikett", "nouvelle étiquette");
+                if let Some(set) = own(self) {
+                    set.add_label(names);
+                    self.drawing_set_view.typing = None;
+                }
+            }
+            DrawingSetMessage::LabelRemove(label) => {
+                if let Some(set) = own(self) {
+                    set.remove_label(&label);
                     self.drawing_set_view.typing = None;
                 }
             }
@@ -331,7 +367,14 @@ pub impl App {
             if project {
                 let key = label.key.clone();
                 let words = label.fields.iter().map(LabelField::word).collect::<Vec<_>>().join(", ");
+                pane = pane.push(input(Field::LabelName(key.clone()), label.names.get(lang).to_string(), l.text("Naam", "Name")));
+                let between = input(Field::Separator(key.clone()), label.separator.clone(), "").width(52);
                 pane = pane.push(input(Field::Fields(key.clone()), words, "name, profile, grade"));
+                let mut under = row![line(l.text("Tussen de velden", "Between the fields").to_string()), between, Space::new().width(Fill)].spacing(6).align_y(Center);
+                if !set.label_used(&label.key) {
+                    under = under.push(small_button("×", DrawingSetMessage::LabelRemove(key.clone())));
+                }
+                pane = pane.push(under);
                 let frames: Vec<Named<Frame>> = Frame::ALL.map(|f| Named(f, frame_name(f, l).to_string())).to_vec();
                 let frame_key = key.clone();
                 let frame = pick_list(frames.clone(), frames.iter().find(|n| n.0 == label.frame).cloned(), move |n: Named<Frame>| Message::DrawingSet(DrawingSetMessage::LabelFrame(frame_key.clone(), n.0))).text_size(11).padding([2, 6]).width(Fill);
@@ -345,6 +388,9 @@ pub impl App {
                 pane = pane.push(row![frame, place].spacing(4)).push(row![style, leader].spacing(8).align_y(Center));
             }
         }
+        if project {
+            pane = pane.push(row![Space::new().width(Fill), small_button(l.text("+ Labeltype", "+ Label type"), DrawingSetMessage::LabelAdd)]);
+        }
         pane = pane.push(caption(l.text("Regels, in volgorde", "Rules, in order")));
         let choices = gives_choices(set, lang, l);
         for (k, rule) in set.rules.iter().enumerate() {
@@ -352,6 +398,9 @@ pub impl App {
             pane = pane.push(named(format!("{}. {}{off}", k + 1, rule.names.get(lang)))).push(line(rule_line(set, rule, lang, l)));
             if project {
                 let key = rule.key.clone();
+                let rule_name = input(Field::RuleName(key.clone()), rule.names.get(lang).to_string(), l.text("Naam", "Name"));
+                let part = input(Field::TypePart(key.clone()), rule.filter.type_contains.clone().unwrap_or_default(), l.text("type met…", "type with…"));
+                let property = input(Field::Property(key.clone()), rule.filter.property_word(), l.text("eigenschap = waarde", "property = value"));
                 let classes = input(Field::Classes(key.clone()), rule.filter.classes.join(", "), "IfcWall, IfcSlab");
                 let codes = input(Field::Codes(key.clone()), rule.filter.codes.join(", "), "21, 22.1").width(84);
                 let now = choices.iter().find(|c| c.gives == rule.gives).cloned();
@@ -360,7 +409,7 @@ pub impl App {
                 let buttons = row![gives, small_button("↑", DrawingSetMessage::Move(key.clone(), true)), small_button("↓", DrawingSetMessage::Move(key.clone(), false)), small_button("×", DrawingSetMessage::RuleRemove(key))].spacing(2).align_y(Center);
                 let on_key = rule.key.clone();
                 let on = checkbox(!rule.off).label(l.text("aan", "on")).on_toggle(move |on| Message::DrawingSet(DrawingSetMessage::RuleOn(on_key.clone(), on))).size(14).text_size(12);
-                pane = pane.push(row![classes, codes].spacing(4)).push(buttons).push(on);
+                pane = pane.push(rule_name).push(row![classes, codes].spacing(4)).push(row![part, property].spacing(4)).push(buttons).push(on);
             }
         }
         if project {

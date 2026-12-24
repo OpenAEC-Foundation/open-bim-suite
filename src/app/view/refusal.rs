@@ -46,6 +46,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::WallJoin => "Twee wanden worden stomp of op verstek verbonden, of los gehouden.",
         Refusal::NotPile => "Dat is geen paal.",
         Refusal::NotZone => "Dat is geen heizone.",
+        Refusal::InPlan => "Dit teken je in een plattegrond of in 3D.",
         #[allow(unreachable_patterns)]
         _ => return None,
     })
@@ -68,7 +69,7 @@ mod tests {
         assert_eq!(refusal_text(Refusal::WallJoin, Language::Dutch), "Twee wanden worden stomp of op verstek verbonden, of los gehouden.");
         assert_eq!(refusal_text(Refusal::WallJoin, Language::English), Refusal::WallJoin.reason());
         // none of the reasons that a person meets stays English in Dutch
-        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping] {
+        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping, Refusal::InPlan] {
             assert_ne!(refusal_text(r, Language::Dutch), r.reason(), "{r:?}");
         }
     }

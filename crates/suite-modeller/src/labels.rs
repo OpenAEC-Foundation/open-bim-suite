@@ -358,6 +358,9 @@ pub struct Applied {
     pub removed: usize,
     /// Labels moved aside to read well.
     pub nudged: usize,
+    /// Dimensions placed that were not there, and those no rule asks for now.
+    pub dimensions: usize,
+    pub dimensions_removed: usize,
 }
 
 #[easy_ext::ext(LabelsExt)]
@@ -455,6 +458,53 @@ pub impl App {
         true
     }
 
+    /// See [`App::label_values`].
+    fn label_values_impl(&self, view: &str, index: usize) -> Vec<(LabelField, String)> {
+        let types = self.document.label_types();
+        let Some(label) = self.document.view_labels(view).get(index).filter(|l| l.read.is_none()) else { return Vec::new() };
+        let (Some(element), Some(ty)) = (self.modeller.model.get(ElementId(label.element)), types.iter().find(|t| t.name == label.ty)) else { return Vec::new() };
+        let typed = |f: &&LabelField| matches!(f, LabelField::Name | LabelField::Height | LabelField::Grade | LabelField::Mark);
+        ty.fields.iter().filter(typed).filter_map(|f| Some((f.clone(), field_value(element, f.clone(), &[], &self.modeller.model.grid)?))).collect()
+    }
+
+    /// Changes label `index` of floor plan `view` as its panel asks.
+    fn alter_label(&mut self, view: &str, index: usize, change: crate::app::LabelChange) {
+        use crate::app::LabelChange as C;
+        self.label_typed = None;
+        match change {
+            C::Type(ty) => {
+                if self.document.label_types().iter().any(|t| t.name == ty) {
+                    self.change_label(view, index, |l| l.ty = ty);
+                }
+            }
+            C::Turn(Some(angle)) => {
+                self.turn_label(view, index, angle);
+            }
+            C::Turn(None) => {
+                self.change_label(view, index, |l| l.angle = None);
+            }
+            C::Leader(leader) => {
+                self.set_label_leader(view, index, leader);
+            }
+            C::Home => {
+                self.change_label(view, index, |l| (l.offset, l.angle) = ([0.0, 0.0], None));
+            }
+            C::Typing(field, text) => self.label_typed = Some((view.into(), index, field, text)),
+            C::Value(field, text) => {
+                let pick = self.mark_pick;
+                self.edit_label_value(view, index, field, text);
+                self.tag_plans();
+                self.mark_pick = pick;
+            }
+            C::Remove => {
+                if self.document.remove_label(view, index) {
+                    self.mark_pick = None;
+                    self.tag_plans();
+                }
+            }
+        }
+    }
+
     /// A value typed in label `index` for its `field`: it changes the element where the element
     /// has that value to give (its height, its name, its grade, a pile's mark). False where the
     /// field is only worked out from the element, or what was typed cannot be it.
@@ -549,7 +599,7 @@ pub impl App {
     /// Applies the drawing set a floor plan follows: each rule finds the elements it speaks of on
     /// the plan's level and gives them the label it says (marked as the rule's). What the user
     /// took off stays off, a label the user made or moved or turned stays as it is, and a label
-    /// of a rule that no longer takes its element goes. Then the labels the rules placed are
+    /// of a rule that no longer takes its element goes; its dimensions go the same way. Then the labels the rules placed are
     /// moved aside where they would lie over each other or over the line of an element.
     fn apply_drawing_set(&mut self, view: &str) -> Applied {
         let annotation = self.document.view_annotation(view);
@@ -582,6 +632,7 @@ pub impl App {
             }
         }
         done.nudged = self.nudge_rule_labels(view, scale, &level);
+        (done.dimensions, done.dimensions_removed) = crate::RuleDimensionsExt::apply_dimension_rules(self, view, &set);
         done
     }
 

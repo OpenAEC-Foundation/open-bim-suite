@@ -374,7 +374,8 @@ impl App {
             }
             out.push(Datum { clipped: None, line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1) }, kind: DatumKind::Grid(i) });
         }
-        for level in levels.iter().filter(|l| (v0 - 1e-6..=v1 + 1e-6).contains(&l.elevation)) {
+        let written = crate::drawing::view_look::writes(self.document.view_presentation(&s.path), "levels");
+        for level in levels.iter().filter(|l| written && (v0 - 1e-6..=v1 + 1e-6).contains(&l.elevation)) {
             // as far as its area reaches along the section, within its crop
             let (from, to) = match level.area {
                 Some(area) => {

@@ -9,6 +9,9 @@
 //!   code or property) shows or leaves out those.
 //! - **How**: the pens of what is cut and seen, a colour, hatched or not, or faint, each where
 //!   the template says it; the view's own line weights stand over the template's.
+//! - **How much**: a template of outlines alone draws what is cut in one tone, without a line
+//!   between what touches. Whether dimensions and levels are written is said by the uppermost
+//!   template for one kind of drawing; the view's own switches stand over it.
 //! - A template for one kind of drawing gives the view that kind and its scale when it is picked.
 //!
 //! A change of a template changes every view that follows it.
@@ -41,6 +44,28 @@ impl App {
     /// The templates view `path` is drawn by, the uppermost first; empty without one.
     pub(crate) fn view_pile(&self, path: &str) -> Vec<&ViewTemplate> {
         self.view_template_of(path).map_or(Vec::new(), |key| self.library.template_pile(key))
+    }
+
+    /// The level of detail the template of view `path` asks for; `None` where it says nothing.
+    pub fn template_detail(&self, path: &str) -> Option<bim_library::template::Detail> {
+        self.view_pile(path).iter().find_map(|t| t.otherwise.detail)
+    }
+
+    /// Writes with view `path` whether its template has dimensions and levels.
+    fn template_writes(&mut self, path: &str) {
+        let says = self.view_pile(path).into_iter().find(|t| !t.kind.is_empty()).map(|t| (t.dimensions, t.levels));
+        let mut all = self.document.view_presentation(path).clone();
+        let key = crate::drawing::view_look::BY_TEMPLATE;
+        if says.is_none() && all[key].is_null() {
+            return;
+        }
+        if let Some(all) = all.as_object_mut() {
+            match says {
+                Some((dimensions, levels)) => drop(all.insert(key.into(), serde_json::json!({"dimensions": dimensions, "levels": levels}))),
+                None => drop(all.remove(key)),
+            }
+        }
+        self.document.set_view_presentation(path, all);
     }
 
     /// Whether the template of view `path` shows layer `name`; `None` without a template, or
@@ -168,6 +193,7 @@ impl App {
             _ => {}
         }
         self.document.set_view_presentation(path, all);
+        self.template_writes(path);
     }
 
     /// A template was changed: the views that follow one are drawn again.
@@ -175,6 +201,7 @@ impl App {
         let views: Vec<String> = self.document.plans().iter().map(|v| v.path.clone()).chain(self.document.sections().iter().map(|v| v.path.clone())).collect();
         for path in views {
             if self.view_template_of(&path).is_some() {
+                self.template_writes(&path);
                 self.refresh_discipline(&path);
             }
         }

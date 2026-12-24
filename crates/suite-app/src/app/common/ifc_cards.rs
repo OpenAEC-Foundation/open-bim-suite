@@ -630,7 +630,7 @@ mod tests {
     }
     #[test]
     fn a_wire_is_named_after_its_relation_in_the_language_of_the_interface() {
-        assert_eq!(Relation::ALL.map(|r| wire_word(r, Language::English)), ["aggregates", "contains", "voids", "fills", "has part", "is typed by", "has material", "inherits"]);
+        assert_eq!(Relation::ALL.map(|r| wire_word(r, Language::English)), ["aggregates", "contains", "voids", "fills", "groups", "has part", "is typed by", "has material", "inherits"]);
         assert_eq!(wire_word(Relation::Material, Language::Dutch), "heeft materiaal");
     }
 }

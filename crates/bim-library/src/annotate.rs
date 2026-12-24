@@ -270,6 +270,18 @@ pub struct Annotation {
 }
 
 impl Filter {
+    /// The property it asks as it is typed: `LoadBearing = true`, or `FireRating` alone for any
+    /// value; empty when it asks none.
+    pub fn property_word(&self) -> String {
+        self.property.as_ref().map_or(String::new(), |(key, value)| if value.is_empty() { key.clone() } else { format!("{key} = {value}") })
+    }
+
+    /// Asks the property `typed` names, or none when nothing is typed.
+    pub fn set_property_word(&mut self, typed: &str) {
+        let (key, value) = typed.split_once('=').unwrap_or((typed, ""));
+        self.property = Some((key.trim().to_string(), value.trim().to_string())).filter(|(key, _)| !key.is_empty());
+    }
+
     /// Whether it takes `element`.
     pub fn takes(&self, element: &Described) -> bool {
         let class = self.classes.is_empty() || self.classes.iter().any(|c| c.eq_ignore_ascii_case(&element.class));
@@ -378,6 +390,28 @@ impl DrawingSet {
         let gives = self.labels.first().map_or(Gives::Dimension { measure: Measure::Length, chain: false }, |label| Gives::Label { label: label.key.clone() });
         self.rules.push(Rule { key: key.clone(), names, filter: Filter::default(), gives, off: true });
         key
+    }
+
+    /// Adds a label type at the end that reads the name of its element; its key.
+    pub fn add_label(&mut self, names: Names) -> String {
+        let key = (1..).map(|n| format!("label-{n}")).find(|key| self.labels.iter().all(|l| l.key != *key)).unwrap_or_default();
+        let text_style = self.labels.first().map_or("2.5".to_string(), |label| label.text_style.clone());
+        self.labels.push(LabelType { key: key.clone(), names, fields: vec![LabelField::Name], separator: space(), text_style, frame: Frame::None, leader: false, place: Place::Centre });
+        key
+    }
+
+    /// Whether a rule gives label type `key`, on or off.
+    pub fn label_used(&self, key: &str) -> bool {
+        self.rules.iter().any(|rule| matches!(&rule.gives, Gives::Label { label } if label == key))
+    }
+
+    /// Takes label type `key` away, unless a rule gives it; whether it is gone.
+    pub fn remove_label(&mut self, key: &str) -> bool {
+        let before = self.labels.len();
+        if !self.label_used(key) {
+            self.labels.retain(|l| l.key != key);
+        }
+        self.labels.len() != before
     }
 
     /// Whether it holds together: keys each once, labels with fields, and rules that name a

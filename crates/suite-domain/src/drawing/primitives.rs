@@ -907,7 +907,8 @@ fn elevation_section_marks(doc: &Document, view: &crate::document::SectionView) 
 
 /// The dimensions and texts of a view.
 fn marks<'a>(doc: &'a Document, path: &str) -> (&'a [Dimension], Vec<Note>, Option<([f64; 2], [f64; 2])>) {
-    let (dimensions, crop) = doc.view_marks(path).unwrap_or((&[], None));
+    let crop = doc.view_marks(path).and_then(|(_, crop)| crop);
+    let dimensions = doc.view_dimensions(path);
     // its own texts, then what the model says on it by itself (the names of its spaces)
     (dimensions, doc.view_notes(path).unwrap_or(&[]).iter().chain(doc.view_tags(path)).cloned().collect(), crop)
 }

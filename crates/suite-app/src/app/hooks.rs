@@ -23,6 +23,8 @@ pub struct Hooks {
     pub hold_drawing: fn(&mut App, &str, &[ElementId]),
     /// Provided by the Modeller; see [`App::label_says`].
     pub label_says: fn(&App, ElementId, &str) -> String,
+    /// Provided by the Modeller; see [`App::label_values`].
+    pub label_values: fn(&App, &str, usize) -> Vec<(crate::document::LabelField, String)>,
     /// Provided by the Modeller; see [`App::place_label`].
     pub place_label: fn(&mut App, &str, ElementId, &str, [f64; 2], f64) -> bool,
     /// Provided by the Modeller; see [`App::dimension_value_field`].
@@ -165,6 +167,12 @@ impl App {
     /// What a label of type `ty` says of `element`; empty when it says nothing.
     pub fn label_says(&self, element: ElementId, ty: &str) -> String {
         (hooks().label_says)(self, element, ty)
+    }
+
+    /// The fields of label `index` of floor plan `view` whose value can be typed in the label, with
+    /// what each says: a value that changes the element.
+    pub fn label_values(&self, view: &str, index: usize) -> Vec<(crate::document::LabelField, String)> {
+        (hooks().label_values)(self, view, index)
     }
 
     /// Labels `element` on floor plan `view` with label type `ty`, the middle of its text at

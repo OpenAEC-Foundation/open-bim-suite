@@ -73,6 +73,27 @@ pub impl App {
         lines
     }
 
+    /// What stands upright and is round (piles, round columns): its centre and radius in plan, its
+    /// foot and its top. Not element `except`.
+    fn rounds_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, f64, f64, f64)> {
+        let grid = self.modeller.model.grid;
+        self.modeller
+            .model
+            .iter()
+            .filter(|e| e.id != except)
+            .filter_map(|e| {
+                let Shape::Linear(l) = e.shape_in_project(&grid) else { return None };
+                if (l.end - l.start).truncate().length() > 1e-9 {
+                    return None;
+                }
+                let (axes, _) = bim_core::element::linear_axes(&l).ok()?;
+                let (centre, radius) = round_of(l.profile.profile().ok()?.outer())?;
+                let centre = (axes.origin + axes.x * centre.x + axes.y * centre.y).truncate();
+                Some((centre, radius, l.start.z.min(l.end.z), l.start.z.max(l.end.z)))
+            })
+            .collect()
+    }
+
     /// The faces of the elements as a click can land on them, in plan: the outline of each as a
     /// closed ring. Both sides and both ends of a wall and of a standing system (as thick as
     /// all its layers), the outline of a column's profile (the rectangle that holds it when it
@@ -193,6 +214,28 @@ pub fn best_snap<T: Copy>(candidates: impl IntoIterator<Item = (T, Snap, f32)>) 
     all.into_iter().filter(|c| c.2 <= nearest + TIE_PIXELS).min_by(|a, b| a.1.priority().cmp(&b.1.priority()).then(a.2.total_cmp(&b.2)))
 }
 
+/// The circle an outline of many short sides goes round; none for one that is not round.
+pub(crate) fn round_of(outline: &[DVec2]) -> Option<(DVec2, f64)> {
+    if outline.len() < 12 {
+        return None;
+    }
+    let centre = outline.iter().sum::<DVec2>() / outline.len() as f64;
+    let radius = outline.iter().map(|p| p.distance(centre)).fold(0.0, f64::max);
+    (radius > 1e-6 && outline.iter().all(|p| (p.distance(centre) - radius).abs() < radius * 1e-3)).then_some((centre, radius))
+}
+
+/// Where the two lines from `from` that just touch a circle meet it; none from inside it.
+pub(crate) fn tangent_points(from: DVec2, centre: DVec2, radius: f64) -> Option<[DVec2; 2]> {
+    let away = from - centre;
+    let far = away.length();
+    if far <= radius * (1.0 + 1e-9) {
+        return None;
+    }
+    let (cos, out) = (radius / far, away / far);
+    let sin = (1.0 - cos * cos).sqrt();
+    Some([1.0, -1.0].map(|side| centre + (out * cos + out.perp() * (sin * side)) * radius))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,8 +255,24 @@ mod tests {
     }
 
     #[test]
+    fn a_tangent_touches_the_circle_square_to_its_radius() {
+        let (from, centre) = (DVec2::new(5.0, 0.0), DVec2::ZERO);
+        let points = tangent_points(from, centre, 3.0).unwrap();
+        for p in points {
+            assert!((p.length() - 3.0).abs() < 1e-12 && (p - from).dot(p).abs() < 1e-9, "{p}");
+        }
+        assert!((points[0] - points[1]).length() > 1.0);
+        assert!(tangent_points(DVec2::new(1.0, 0.0), centre, 3.0).is_none(), "from inside there is none");
+        let ring: Vec<DVec2> = (0..32).map(|k| DVec2::from_angle(f64::from(k) * std::f64::consts::TAU / 32.0) * 0.25 + DVec2::new(1.0, 2.0)).collect();
+        let (centre, radius) = round_of(&ring).unwrap();
+        assert!(centre.distance(DVec2::new(1.0, 2.0)) < 1e-9 && (radius - 0.25).abs() < 1e-9);
+        let square: Vec<DVec2> = (0..16).map(|k| DVec2::new(f64::from(k % 4), f64::from(k / 4))).collect();
+        assert!(round_of(&square).is_none());
+    }
+
+    #[test]
     fn the_priorities_follow_the_order_of_the_kinds_of_point() {
-        let order = [Snap::End, Snap::Middle, Snap::Center, Snap::Intersection, Snap::Perpendicular, Snap::Line, Snap::Grid];
+        let order = [Snap::End, Snap::Middle, Snap::Center, Snap::Intersection, Snap::Perpendicular, Snap::Tangent, Snap::Line, Snap::Grid];
         assert!(order.windows(2).all(|w| w[0].priority() < w[1].priority()), "{order:?}");
         // the labels of the switches, and so of the marks, differ
         let names: std::collections::HashSet<_> = Snap::ALL.iter().map(|s| s.label(openaec_ui::Language::Dutch)).collect();

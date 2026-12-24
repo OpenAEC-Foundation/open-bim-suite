@@ -171,6 +171,7 @@ pub impl App {
                     match flag {
                         Flag::Dimensions => template.dimensions = on,
                         Flag::Levels => template.levels = on,
+                        Flag::ForNew => template.for_new = on,
                         Flag::Hatched => template.otherwise.hatched = Some(on),
                         Flag::Chains | Flag::LabelBars | Flag::LabelCastIn => {
                             if let Some(sheet) = &mut template.sheet {
@@ -351,6 +352,9 @@ pub impl App {
             let now = phases.iter().find(|c| c.value == template.phase).cloned();
             pane = pane.push(caption(l.text("Fase", "Phase"))).push(pick_list(phases, now, |c: Choice<Phase>| Message::ViewTemplate(ViewTemplateMessage::Phase(c.value))).text_size(12).padding([2, 6]).width(Fill));
             pane = pane.push(row![tick(l.text("Maten", "Dimensions"), template.dimensions, Flag::Dimensions), tick(l.text("Peilen", "Levels"), template.levels, Flag::Levels)].spacing(12));
+            if !template.kind.is_empty() {
+                pane = pane.push(tick(l.text("Voor nieuwe weergaven van deze soort", "For new views of this kind"), template.for_new, Flag::ForNew));
+            }
             let sets: Vec<Choice<Option<String>>> = std::iter::once(Choice { value: None, label: l.text("geen", "none").to_string() }).chain(library.drawing_sets.iter().map(|set| Choice { value: Some(set.key.clone()), label: set.name(lang).to_string() })).collect();
             let now = sets.iter().find(|c| c.value == template.drawing_set).cloned();
             pane = pane.push(caption(l.text("Tekeningset", "Drawing set"))).push(pick_list(sets, now, |c: Choice<Option<String>>| Message::ViewTemplate(ViewTemplateMessage::DrawingSet(c.value))).text_size(12).padding([2, 6]).width(Fill));

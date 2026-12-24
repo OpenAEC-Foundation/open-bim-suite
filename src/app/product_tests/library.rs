@@ -471,6 +471,36 @@ pub mod drawing_sets {
     }
 
     #[test]
+    fn a_rule_asks_a_type_and_a_property_and_a_label_type_is_added_and_taken_away() {
+        use suite_library::{LibrariesMessage, Source};
+        let mut app = App::default();
+        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
+        let key = "structural-plan-100".to_string();
+        app.drawing_set_update(DrawingSetMessage::Pick(key.clone()));
+        let set = |app: &App| app.library.drawing_set(&key).unwrap().clone();
+        let beam = |type_name: &str, steel: &str| Described { class: "IfcBeam".into(), name: "L1".into(), type_name: type_name.into(), props: vec![("Finish".into(), steel.into())], ..Described::default() };
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::TypePart("beams".into()), "hea".into()));
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::Property("beams".into()), "Finish = zinc".into()));
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::RuleName("beams".into()), "coated beams".into()));
+        let gets = |app: &App, beam: &Described| set(app).annotate(beam).label.is_some();
+        assert!(gets(&app, &beam("HEA 200", "Zinc")));
+        assert!(!gets(&app, &beam("IPE 200", "Zinc")) && !gets(&app, &beam("HEA 200", "none")));
+        assert_eq!(set(&app).rules.iter().find(|r| r.key == "beams").unwrap().names.get(bim_library::Lang::En), "coated beams");
+        // a label type more; one a rule gives stays, one no rule gives goes
+        app.drawing_set_update(DrawingSetMessage::LabelAdd);
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::LabelName("label-1".into()), "coating".into()));
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::Fields("label-1".into()), "name, prop:Finish".into()));
+        app.drawing_set_update(DrawingSetMessage::Typed(Field::Separator("label-1".into()), " / ".into()));
+        app.drawing_set_update(DrawingSetMessage::Gives("beams".into(), GivesChoice { gives: Gives::Label { label: "label-1".into() }, label: String::new() }));
+        assert_eq!(set(&app).annotate(&beam("HEA 200", "Zinc")).label.map(|l| l.1).as_deref(), Some("L1 / Zinc"));
+        app.drawing_set_update(DrawingSetMessage::LabelRemove("label-1".into()));
+        assert!(set(&app).label("label-1").is_some() && set(&app).check().is_ok());
+        app.drawing_set_update(DrawingSetMessage::Gives("beams".into(), GivesChoice { gives: Gives::Label { label: "member".into() }, label: String::new() }));
+        app.drawing_set_update(DrawingSetMessage::LabelRemove("label-1".into()));
+        assert!(set(&app).label("label-1").is_none() && set(&app).check().is_ok());
+    }
+
+    #[test]
     fn a_rule_added_in_the_editor_is_off_until_it_is_turned_on() {
         use suite_library::{LibrariesMessage, Source};
         let mut app = App::default();
@@ -2356,7 +2386,7 @@ pub mod view_templates {
     fn the_page_shows_the_view_templates_and_the_pane_the_picked_one() {
         let mut app = App::default();
         let p = app.theme.palette();
-        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 43);
+        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 45);
         app.view_template_update(ViewTemplateMessage::Pick("floor-plan-ov-100".into()));
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1400.0), app.view_template_pane(p, Language::English, &app.library));
         assert!(pane.find("floor plan OV 1:100").is_ok() && pane.find("Phase: building permit (OV)").is_ok() && pane.find("Dimensions: yes · Levels: yes").is_ok());
@@ -2421,7 +2451,7 @@ pub mod view_templates {
             assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the drawing template").is_err());
         }
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 44));
+        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 46));
         app.view_template_update(ViewTemplateMessage::Remove);
         assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (43, None));
     }

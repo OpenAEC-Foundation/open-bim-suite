@@ -342,6 +342,9 @@ pub struct ViewTemplate {
     pub dimensions: bool,
     #[serde(default)]
     pub levels: bool,
+    /// A view made new of its kind of drawing follows it from the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_new: bool,
     /// The key of the drawing set that annotates it, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing_set: Option<String>,
@@ -517,6 +520,7 @@ pub fn starter() -> Vec<ViewTemplate> {
             rules,
             dimensions: phase >= Final,
             levels: phase >= Final && key != "detail",
+            for_new: false,
             drawing_set: drawing_set.map(str::to_string),
             sheet: None,
         }
@@ -552,6 +556,7 @@ fn layers() -> Vec<ViewTemplate> {
         rules,
         dimensions: true,
         levels: true,
+        for_new: false,
         drawing_set: None,
         sheet: None,
     };
@@ -588,6 +593,25 @@ fn layers() -> Vec<ViewTemplate> {
         rule("openings", "deuren en ramen", "doors and windows", &["IfcDoor", "IfcWindow"], Look { hatched: Some(false), ..shown() }),
     ]);
     architecture.names = Names::new("bouwkundig", "architectural", "Architektur", "architecture");
+    // the piles are what it is about: the foundation on them in outline, and nothing else
+    let mut piles = drawing("structure-pile-plan", "structure", "palenplan", "pile plan", "pile-plan", 100, vec![
+        rule("piles", "palen", "piles", &["IfcPile"], Look { hatched: Some(false), ..pens("0.5", "0.5") }),
+        rule("foundation", "fundering", "foundation", &["IfcFooting"], Look { hatched: Some(false), ..pens("0.25", "0.18") }),
+    ]);
+    let coded = |cut: &str, beyond: &str| Rule {
+        filter: Filter { classes: vec!["IfcBeam".into(), "IfcSlab".into()], codes: vec!["11".into(), "13".into(), "16".into()], ..Filter::default() },
+        ..rule("foundation-by-code", "funderingsbalken en -platen", "foundation beams and slabs", &[], Look { hatched: Some(false), ..pens(cut, beyond) })
+    };
+    piles.rules.push(coded("0.25", "0.18"));
+    (piles.otherwise.hidden, piles.for_new) = (true, true);
+    // the foundation as it is cut or seen, on piles, with what stands on it thin
+    let mut foundation = drawing("structure-foundation-plan", "structure", "funderingsplattegrond", "foundation plan", "foundation-plan", 50, vec![
+        rule("foundation", "fundering", "foundation", &["IfcFooting"], pens("0.5", "0.35")),
+        rule("piles", "palen", "piles", &["IfcPile"], Look { hatched: Some(false), ..pens("0.25", "0.18") }),
+        rule("above", "wat op de fundering staat", "what stands on the foundation", &["IfcWall", "IfcColumn", "IfcSlab"], Look { hatched: Some(false), ..pens("0.25", "0.13") }),
+    ]);
+    foundation.rules.insert(0, coded("0.5", "0.35"));
+    (foundation.otherwise.hidden, foundation.for_new) = (true, true);
     let mut plan = drawing("architecture-plan", "architecture", "plattegrond", "floor plan", "floor-plan", 50, Vec::new());
     plan.drawing_set = Some("architectural-plan-50".into());
     vec![
@@ -604,6 +628,8 @@ fn layers() -> Vec<ViewTemplate> {
             rule("openings", "deuren, ramen en vliesgevels", "doors, windows and curtain walls", &["IfcDoor", "IfcWindow", "IfcCurtainWall", "IfcPlate"], faint()),
         ]),
         drawing("structure-plan", "structure", "plattegrond", "plan", "structural-plan", 50, Vec::new()),
+        piles,
+        foundation,
         drawing("structure-section", "structure", "doorsnede", "section", "section", 50, Vec::new()),
         drawing("structure-detail", "structure", "detail", "detail", "structural-detail", 10, Vec::new()),
         layer("services", "general", "installaties", "MEP", faint(), vec![
@@ -866,4 +892,24 @@ mod tests {
         assert!(template.look(&furniture).hidden && template.look(&wall) == before.0);
     }
 
+    #[test]
+    fn a_pile_plan_shows_the_piles_and_the_foundation_and_a_library_says_what_new_views_follow() {
+        let mut library = crate::Library::starter();
+        let pile = |library: &crate::Library| library.template_for_new("pile-plan");
+        assert_eq!(pile(&library).as_deref(), Some("structure-pile-plan"));
+        assert_eq!(library.template_for_new("floor-plan"), None, "a floor plan is drawn as it was");
+        let look = |key: &str, element: &Described| layered_look(&crate::Library::starter().template_pile(key), element);
+        assert!(!look("structure-pile-plan", &element("IfcPile")).hidden && !look("structure-pile-plan", &element("IfcFooting")).hidden);
+        assert!(["IfcWall", "IfcSlab", "IfcFurniture"].iter().all(|class| look("structure-pile-plan", &element(class)).hidden));
+        let raft = Described { code: "13.2".into(), ..element("IfcSlab") };
+        assert!(!look("structure-pile-plan", &raft).hidden);
+        assert!(!look("structure-foundation-plan", &element("IfcWall")).hidden && look("structure-foundation-plan", &element("IfcFurniture")).hidden);
+        // the library's own copy says itself whether it is for new views
+        let mut own = template("structure-pile-plan");
+        own.for_new = false;
+        library.view_templates.push(own.clone());
+        assert_eq!(pile(&library), None);
+        library.view_templates.push(ViewTemplate { key: "ours".into(), for_new: true, ..own });
+        assert_eq!(pile(&library).as_deref(), Some("ours"));
+    }
 }

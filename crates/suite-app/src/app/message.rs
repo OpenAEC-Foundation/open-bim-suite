@@ -1,5 +1,22 @@
 use super::*;
 
+/// What the panel of a picked label changes of it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LabelChange {
+    /// Its label type, by name.
+    Type(String),
+    /// The way it stands (radians); none: as its type has it.
+    Turn(Option<f64>),
+    /// With or without a leader; none: as its type has it.
+    Leader(Option<bool>),
+    /// Back where its type puts it.
+    Home,
+    /// A value of its element, while it is typed and when it is given.
+    Typing(crate::document::LabelField, String),
+    Value(crate::document::LabelField, String),
+    Remove,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     OpenDialog,
@@ -221,6 +238,8 @@ pub enum Message {
     LabelType(String),
     /// A click of the label tool at a point of a floor plan (model x, y).
     LabelAt(Arc<str>, [f64; 2]),
+    /// Change label `index` of a floor plan.
+    ChangeLabel(Arc<str>, usize, LabelChange),
     /// A key that walks through the model went down or up (W, A, S, D; Q and E down and up),
     /// `fast` with Shift: the camera moves every frame while one is held (`app::walk`).
     WalkKey { key: char, down: bool, fast: bool },

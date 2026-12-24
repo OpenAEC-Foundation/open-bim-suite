@@ -94,6 +94,11 @@ pub impl App {
             (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), None);
             return true;
         }
+        if let Some((tool, _)) = self.modeller.tool.filter(|_| self.upright_shown().is_some()) {
+            let at = self.section_point(tool, x, y, width, height);
+            (self.modeller.cursor, self.modeller.snap_mark) = (at.map(|(p, _)| p), at.and_then(|(_, kind)| kind));
+            return true;
+        }
         let (z, _, _) = self.work_plane();
         let at = self.plane_point(x, y, width, height, z).map(|p| self.snapped_as(p, x, y, width, height));
         self.modeller.cursor = at.map(|(p, _)| p);
@@ -326,6 +331,15 @@ impl PlacingOverlay {
                     b.move_to(Point::new(p.x - MARK, p.y));
                     b.line_to(Point::new(p.x, p.y));
                     b.line_to(Point::new(p.x, p.y - MARK));
+                }),
+            ),
+            // a tangent: a circle with a line on it
+            Snap::Tangent => (
+                Color::from_rgb8(120, 200, 80),
+                Path::new(|b| {
+                    b.circle(Point::new(p.x, p.y + MARK * 0.2), MARK * 0.8);
+                    b.move_to(Point::new(p.x - MARK, p.y - MARK * 0.6));
+                    b.line_to(Point::new(p.x + MARK, p.y - MARK * 0.6));
                 }),
             ),
             // held to an axis or rounded: the crosshair, no ring; rounding, as good as always on,

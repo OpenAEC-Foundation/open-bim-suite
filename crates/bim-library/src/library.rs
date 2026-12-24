@@ -488,6 +488,15 @@ impl Library {
         self.view_template(key).or_else(|| STARTER.get_or_init(template::starter).iter().find(|t| t.key == key))
     }
 
+    /// The template a new view of drawing kind `kind` follows from the start: one of its own
+    /// first, else one every library starts with; none: it follows none.
+    pub fn template_for_new(&self, kind: &str) -> Option<String> {
+        let fits = |t: &&ViewTemplate| t.for_new && t.kind == kind;
+        let own = self.view_templates.iter().find(fits).map(|t| t.key.clone());
+        // (one it has made its own copy of says itself whether it is still for new views)
+        own.or_else(|| template::starter().iter().filter(|t| self.view_template(&t.key).is_none()).find(fits).map(|t| t.key.clone()))
+    }
+
     /// Template `key` and those it builds on, the uppermost first; empty when it is not known.
     pub fn template_pile(&self, key: &str) -> Vec<&ViewTemplate> {
         let mut pile: Vec<&ViewTemplate> = Vec::new();

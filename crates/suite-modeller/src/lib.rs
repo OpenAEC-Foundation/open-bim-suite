@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{ModelCommandsExt, ConnectorsExt, GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -47,6 +47,10 @@ pub mod reinforcement;
 pub use reinforcement::ReinforcementExt;
 pub mod take_over;
 pub use take_over::TakeOverExt;
+pub mod rule_dimensions;
+pub use rule_dimensions::RuleDimensionsExt;
+pub mod in_section;
+pub use in_section::InSectionExt;
 pub mod transform;
 pub use transform::TransformExt;
 pub mod type_follow;
@@ -713,6 +717,19 @@ pub impl App {
                 }
             }
         }
+        // where a line from the last point just touches something round
+        if let Some(from) = start.filter(|_| snaps.tangent) {
+            let touches = snaps::SnapsExt::rounds_except(self, except)
+                .into_iter()
+                .filter_map(|(centre, radius, foot, top)| Some((snaps::tangent_points(from.truncate(), centre, radius)?, foot, top)))
+                .flat_map(|(points, foot, top)| points.map(|q| (q, foot, top)))
+                .filter_map(|(q, foot, top)| Some((q, seen(q, [p.z, foot, top])?)))
+                .filter(|(_, d)| *d <= SNAP_PIXELS)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((q, _)) = touches {
+                return (q.extend(p.z), Some(snaps::Snap::Tangent));
+            }
+        }
         // the nearest point of a line under the cursor
         if snaps.line {
             // square from the last point onto a line: where the line being drawn, held along x
@@ -929,12 +946,15 @@ pub impl App {
 
     /// A click in the viewport while a tool is on.
     fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
-        let Some((tool, _)) = self.modeller.tool else { return };
+        let Some((tool, name)) = self.modeller.tool else { return };
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
         }
         if tool.on_face() {
             return self.place_cast_in(x, y, width, height);
+        }
+        if self.section_click(tool, name, x, y, width, height) {
+            return;
         }
         let _ = self.click_work_plane(tool, x, y, width, height);
     }
@@ -1743,14 +1763,15 @@ pub impl App {
     /// What the tool places from `a` to `b` (scene coordinates, as clicked) with the strip's type
     /// and sizes: a wall on its location line, a beam with the side picked on the line.
     fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
-        let (z, storey, _) = self.work_plane();
+        let (z, storey, _) = if self.section_drawn(tool).is_some() { self.plane_under(a.z) } else { self.work_plane() };
         let s = self.modeller.placement.of(tool);
+        let clicked = (a, b);
         let (a, b) = match tool {
             ModelTool::Wall => self.wall_axis(a, b, &s),
             ModelTool::Linear(kind) if reference(kind) == Reference::Top => self.beam_axis(a, b, &s),
             _ => (a, b),
         };
-        tool_shape(tool, a, b, z, storey, &s, &self.library)
+        self.at_section_heights(tool, tool_shape(tool, a, b, z, storey, &s, &self.library), clicked.0, clicked.1)
     }
 
     /// Moves the end of wall `id` to `to` (in plan), if the kernel can make it so.

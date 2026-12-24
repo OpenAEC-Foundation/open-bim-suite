@@ -29,6 +29,9 @@ pub enum Field {
     /// Its grid lines, and the marks of sections, as every plan has them.
     Grids,
     SectionMarks,
+    /// Its dimensions and its levels: as its template says, until the view says it itself.
+    Dimensions,
+    Levels,
     /// A caption of its own on a sheet, and what that says.
     Caption,
     CaptionText,
@@ -43,7 +46,16 @@ pub enum Field {
 }
 
 /// The keys of a view's presentation these fields are kept under.
-pub const KEYS: [&str; 7] = ["drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
+pub const KEYS: [&str; 9] = ["drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade"];
+
+/// Where a view keeps what its drawing template says of its dimensions and levels.
+pub const BY_TEMPLATE: &str = "template_writes";
+
+/// Whether a view with presentation `shown` writes its `what` ("dimensions", "levels"): as it
+/// says itself, else as its drawing template does, else yes.
+pub fn writes(shown: &Value, what: &str) -> bool {
+    shown[what].as_bool().or_else(|| shown[BY_TEMPLATE][what].as_bool()).unwrap_or(true)
+}
 
 fn flag(on: bool) -> String {
     if on { "on" } else { "" }.to_string()
@@ -75,6 +87,8 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::LevelColour => hex(&look["level"]["color"]),
         Field::Grids => flag(shown["grids"] != false),
         Field::SectionMarks => flag(shown["section_marks"] != false),
+        Field::Dimensions => flag(writes(shown, "dimensions")),
+        Field::Levels => flag(writes(shown, "levels")),
         Field::Caption => flag(caption.is_object()),
         Field::CaptionText => caption["text"].as_str().unwrap_or("").to_string(),
         Field::CaptionRight => millimetres(&caption["offset"][0], 0.0),
@@ -126,6 +140,14 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
         Field::LevelColour => (&["look", "level", "color"], colour()?),
         Field::Grids => (&["grids"], if on { Value::Null } else { false.into() }),
         Field::SectionMarks => (&["section_marks"], if on { Value::Null } else { false.into() }),
+        Field::Dimensions | Field::Levels => {
+            let what = if *field == Field::Levels { "levels" } else { "dimensions" };
+            // (as its template has it: the view says nothing itself)
+            let own = shown[BY_TEMPLATE][what].as_bool().unwrap_or(true) != on;
+            let mut out = shown.clone();
+            set(&mut out, &[what], if own { on.into() } else { Value::Null });
+            return Some(out);
+        }
         Field::Caption if on == captioned => return Some(shown.clone()),
         Field::Caption => {
             // (its own takes the place of the one a sheet gives every view)

@@ -152,6 +152,8 @@ pub enum Refusal {
     NotPile,
     /// A driving zone was asked of something that is not one (a slab with a zone's values).
     NotZone,
+    /// What is drawn in plan was drawn in a section, or anything in an elevation.
+    InPlan,
 }
 
 impl Refusal {
@@ -197,6 +199,7 @@ impl Refusal {
             Refusal::WallJoin => "Two walls are joined butt, mitre or kept apart.",
             Refusal::NotPile => "That is not a pile.",
             Refusal::NotZone => "That is not a driving zone.",
+            Refusal::InPlan => "This is drawn in a floor plan or in 3D.",
         }
     }
 }

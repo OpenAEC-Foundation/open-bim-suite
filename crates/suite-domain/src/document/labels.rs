@@ -396,6 +396,17 @@ impl Document {
         }
     }
 
+    /// Which label of floor plan `view` text `index` of it is, counted over its own texts and then
+    /// what is tagged on it, as they are picked; `None` for any other text.
+    pub fn label_of_text(&self, view: &str, index: usize) -> Option<usize> {
+        let p = self.plan(view)?;
+        let tag = index.checked_sub(p.notes.len())?;
+        p.tag_targets.iter().find_map(|(k, target)| match target {
+            TagTarget::Label(label) if *k == tag && *label < p.labels.len() => Some(*label),
+            _ => None,
+        })
+    }
+
     /// The labels of a floor plan, to change.
     pub fn view_labels_mut(&mut self, view: &str) -> Option<&mut Vec<Label>> {
         self.plans.iter_mut().find(|p| p.path == view).map(|p| &mut p.labels)

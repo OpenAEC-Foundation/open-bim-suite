@@ -213,6 +213,79 @@ fn a_view_follows_a_drawing_template_and_lets_it_go() {
 }
 
 #[test]
+fn a_template_says_whether_dimensions_are_written_and_the_view_stands_over_it() {
+    use crate::drawing::view_look::Field;
+    let mut app = two_walls();
+    let level: std::sync::Arc<str> = app.document.levels()[0].path.as_str().into();
+    let _ = app.update(Message::NewPlan(level));
+    let plan = app.document.plans()[0].path.clone();
+    assert!(app.document.add_dimension(&plan, [0.0, 0.0], [4.0, 0.0]));
+    let _ = app.update(Message::Escape);
+    let drawn = |app: &App| app.document.view_dimensions(&plan).len();
+    assert_eq!(drawn(&app), 1);
+    // a preliminary design writes no dimensions; the dimension itself stays
+    let _ = app.update(Message::ViewTemplateFollow(Some("floor-plan-vo-200".into())));
+    assert_eq!((drawn(&app), app.document.view_marks(&plan).unwrap().0.len()), (0, 1));
+    assert_eq!(app.template_detail(&plan), Some(bim_library::template::Detail::Outline));
+    app.set_view_look(&plan, Field::Dimensions, "on".into());
+    assert_eq!(drawn(&app), 1, "the view says it itself");
+    app.set_view_look(&plan, Field::Dimensions, String::new());
+    assert_eq!(drawn(&app), 0);
+    // taken back with the template it followed
+    let _ = app.update(Message::Undo);
+    assert_eq!((drawn(&app), app.view_template_of(&plan)), (1, None));
+}
+
+#[test]
+fn a_beam_and_a_column_drawn_in_a_section_land_at_its_plane() {
+    use bim_core::{LinearKind, Refusal, Shape};
+    let mut app = two_walls();
+    // along x at y = 1, looking to the north
+    let section = app.document.add_section("Section A", [0.0, 1.0], [6.0, 1.0], 4.0).unwrap();
+    app.open_plan(&section);
+    app.finish_animation();
+    let at = |app: &mut App, x: f64, z: f64| {
+        let (x, y) = app.on_screen(DVec3::new(x, 1.0, z), 1000.0, 800.0).expect("in sight");
+        let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+    };
+    let newest = |app: &App| app.modeller.model.iter().max_by_key(|e| e.id.0).map(|e| e.shape_in_project(&app.modeller.model.grid)).unwrap();
+    let before = app.modeller.model.iter().count();
+    app.set_model_tool(Some((ModelTool::Linear(LinearKind::Beam), "Beam")));
+    at(&mut app, 1.0, 1.5);
+    at(&mut app, 3.0, 2.3);
+    let _ = app.update(Message::Escape);
+    let Shape::Linear(beam) = newest(&app) else { panic!("a beam") };
+    assert!(beam.start.distance(DVec3::new(1.0, 1.0, 1.5)) < 1e-6 && beam.end.distance(DVec3::new(3.0, 1.0, 2.3)) < 1e-6, "{beam:?}");
+    // a column stands on the level under the click
+    app.set_model_tool(Some((ModelTool::Linear(LinearKind::Column), "Column")));
+    at(&mut app, 5.0, 1.0);
+    let Shape::Linear(column) = newest(&app) else { panic!("a column") };
+    assert!(column.start.truncate().distance(glam::DVec2::new(5.0, 1.0)) < 1e-6 && column.start.z.min(column.end.z).abs() < 1e-6, "{column:?}");
+    // a floor needs its area: it says where it is drawn
+    app.set_model_tool(Some((ModelTool::Slab, "Slab")));
+    at(&mut app, 1.0, 0.5);
+    assert_eq!(app.modeller.refusal, Some(Refusal::InPlan));
+    assert_eq!(app.modeller.model.iter().count(), before + 2);
+    // one step to take back each
+    app.set_model_tool(None);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.iter().count(), before + 1);
+}
+
+#[test]
+fn a_pile_plan_made_new_follows_the_template_for_pile_plans() {
+    let mut app = two_walls();
+    let level = app.document.levels()[0].path.clone();
+    app.new_plan_of(&level, crate::document::PlanKind::StructuralUp, "Pile plan");
+    let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::StructuralUp).map(|p| p.path.clone()).expect("the pile plan");
+    assert_eq!(app.view_template_of(&plan), Some("structure-pile-plan"));
+    assert_eq!((app.template_shows(&plan, "Level 0 › IfcPile"), app.template_shows(&plan, "Level 0 › IfcWall")), (Some(true), Some(false)));
+    // a floor plan follows none by itself
+    app.new_plan(&level);
+    assert!(app.document.plans().iter().filter(|p| p.kind == crate::document::PlanKind::Floor).all(|p| app.view_template_of(&p.path).is_none()));
+}
+
+#[test]
 fn an_extra_is_said_to_be_a_starter_net_in_one_step() {
     let mut app = two_walls();
     app.select_modelled(WALLS[0]);

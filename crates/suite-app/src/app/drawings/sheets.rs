@@ -156,10 +156,10 @@ impl App {
             .iter()
             .map(|v| match (v.draft, v.drawing.as_deref().and_then(|path| Some((path, self.document.view_marks(path)?)))) {
                 (Some(k), _) => Placed::Draft(k),
-                (None, Some((path, (dimensions, crop)))) => Placed::View {
+                (None, Some((path, (_, crop)))) => Placed::View {
                     cut: self.cuts.get(path).cloned(),
                     crop,
-                    dimensions: dimensions.to_vec(),
+                    dimensions: self.document.view_dimensions(path).to_vec(),
                     notes: self.document.view_notes(path).unwrap_or(&[]).iter().chain(self.document.view_tags(path)).cloned().collect(),
                     lines: self.document.view_lines(path).iter().chain(self.document.view_symbols(path)).copied().collect(),
                     fills: self.document.view_fills(path).cloned().collect(),

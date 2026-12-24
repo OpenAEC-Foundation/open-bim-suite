@@ -1689,6 +1689,8 @@ fn f4_frees_the_next_click_of_snaps_and_the_snaps_and_angles_are_kept() {
     // a snap switched off and a step of 30 degrees are in the preferences
     let _ = studio.update(Msg::App(Message::SnapToggle(Snap::Middle)));
     let _ = studio.update(Msg::App(Message::AngleStep(30.0)));
+    // what changed is written with the message after it
+    let _ = studio.update(Msg::App(Message::WalkStop));
     assert!(!studio.prefs.snaps.is(Snap::Middle) && studio.prefs.snaps.is(Snap::End));
     assert_eq!(studio.prefs.angles.step, 30.0);
     // F3 puts them all off for now: what is kept stays

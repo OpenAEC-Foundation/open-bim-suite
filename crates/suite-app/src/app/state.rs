@@ -302,6 +302,8 @@ pub struct App {
     /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
     /// element of its kind on the level (`true`).
     pub label_tool: Option<bool>,
+    /// A value being typed in the picked label: which label of which plan, its field, the text.
+    pub label_typed: Option<(Arc<str>, usize, crate::document::LabelField, String)>,
     /// The label type the tool makes (its name); empty: the first the document has.
     pub label_type: String,
     pub reference_target: Option<(Arc<str>, usize)>,
@@ -665,6 +667,7 @@ impl Default for App {
             dimension_tool: false,
             dimension_aligned: false,
             label_tool: None,
+            label_typed: None,
             label_type: String::new(),
             reference_target: None,
             annotates: true,

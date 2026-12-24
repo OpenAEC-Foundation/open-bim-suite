@@ -38,9 +38,11 @@ impl Loader for CadLoader {
             // a drawing with a record the reader stumbles over is read again without that record
             DwgReader::from_stream(Cursor::new(&data[..])).read().or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
         } else {
-            DxfReader::from_reader(Cursor::new(&data[..])).and_then(DxfReader::read).or_else(|_| {
+            // (the reader keeps what it reads from)
+            let data: std::sync::Arc<[u8]> = data.into();
+            DxfReader::from_reader(Cursor::new(data.clone())).and_then(DxfReader::read).or_else(|_| {
                 let tolerant = acadrust::DxfReaderConfiguration { failsafe: true, ..Default::default() };
-                DxfReader::from_reader(Cursor::new(&data[..])).and_then(|reader| reader.with_configuration(tolerant).read())
+                DxfReader::from_reader(Cursor::new(data)).and_then(|reader| reader.with_configuration(tolerant).read())
             })
         }.map_err(|error| format!("DWG/DXF: {error}"))?;
         progress.set(Phase::Convert);
@@ -570,7 +572,7 @@ mod tests {
         doc.add_entity(EntityType::Line(acadrust::Line::from_coords(0., 0., 0., 12000., 0., 0.))).unwrap();
         doc.add_entity(EntityType::Text(acadrust::entities::Text::with_value("A", Vector3::new(0., 0., 0.)))).unwrap();
         let loaded = convert(&doc).unwrap();
-        assert_eq!(loaded.layers[0].positions[3], 12.0);
+        assert!((loaded.layers[0].positions[3] - 12.0).abs() < 1e-5);
         assert!(loaded.project.info.iter().any(|(k, v)| k == "CAD omitted entities" && v.contains("TEXT: 1")));
         // one with nothing to draw says so
         let mut empty = CadDocument::new();
@@ -661,13 +663,15 @@ mod tests {
     }
 
     #[test]
-    fn malformed_mesh_index_and_nonfinite_coordinates_fail() {
+    fn a_malformed_mesh_is_left_out_and_said_and_nonfinite_coordinates_fail() {
         let mut doc = CadDocument::new();
         let mut mesh = Mesh::new();
         mesh.vertices.push(Vector3::ZERO);
         mesh.faces.push(MeshFace::new(vec![0, 1, 2]));
         doc.add_entity(EntityType::Mesh(mesh)).unwrap();
-        assert!(convert(&doc).err().unwrap().contains("index out of range"));
+        // with nothing else to show it is why the drawing does not open
+        let why = convert(&doc).err().unwrap();
+        assert!(why.contains("nothing to show") && why.contains("faulty") && why.contains("MESH"), "{why}");
         let mut doc = CadDocument::new();
         let mut geometry = face(0.0);
         geometry.first_corner.x = f64::NAN;

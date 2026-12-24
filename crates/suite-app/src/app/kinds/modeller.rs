@@ -148,7 +148,7 @@ pub struct Modeller {
     /// The kind of snap that took the cursor's point where it is, for its mark; and what that
     /// kind is called, in the interface language.
     pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
-    pub snap_words: [&'static str; 11],
+    pub snap_words: [&'static str; 12],
     /// The series of grid lines being typed beside the picked one (see `grids`); `None`: closed.
     pub grid_series: Option<String>,
     /// New grid lines are locked as they are made (see `grids`); off to begin with.
@@ -1305,6 +1305,8 @@ pub enum Snap {
     Intersection,
     /// The foot of the perpendicular from the last point to a line.
     Perpendicular,
+    /// Where a line from the last point just touches something round (a pile, a round column).
+    Tangent,
     /// Whole centimetres.
     Round,
     /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
@@ -1313,7 +1315,7 @@ pub enum Snap {
 }
 
 impl Snap {
-    pub const ALL: [Snap; 11] = [Snap::End, Snap::Middle, Snap::Center, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+    pub const ALL: [Snap; 12] = [Snap::End, Snap::Middle, Snap::Center, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Tangent, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
 
     /// Which of two snaps within reach of the cursor at about the same distance wins: the lower
     /// number. The ends go before the middles, those before centres, crossings, perpendiculars
@@ -1325,6 +1327,7 @@ impl Snap {
             Snap::Center => 3,
             Snap::Intersection => 4,
             Snap::Perpendicular => 5,
+            Snap::Tangent => 6,
             Snap::Line => 8,
             Snap::Grid => 10,
             Snap::Ortho | Snap::Polar | Snap::Square | Snap::Round => 20,
@@ -1342,6 +1345,7 @@ impl Snap {
             Snap::Ortho => l.text("Ortho", "Ortho"),
             Snap::Intersection => l.text("Snijpunt", "Intersection"),
             Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
+            Snap::Tangent => l.text("Raaklijn", "Tangent"),
             Snap::Polar => l.text("Polair", "Polar"),
             Snap::Round => l.text("Hele cm", "Whole cm"),
             Snap::Square => l.text("Alleen haaks", "Square only"),
@@ -1359,6 +1363,7 @@ impl Snap {
             Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
             Snap::Intersection => l.text("Snap op het kruispunt van twee lijnen", "Snap to where two lines cross"),
             Snap::Perpendicular => l.text("Snap op het haakse punt van het vorige punt op een lijn", "Snap to the foot of the perpendicular from the last point to a line"),
+            Snap::Tangent => l.text("Snap waar een lijn vanaf het vorige punt een ronde paal of kolom raakt", "Snap to where a line from the last point touches a round pile or column"),
             Snap::Polar => l.text("Volg een richting om de 45 graden", "Track directions at 45 degree intervals"),
             Snap::Round => l.text("Rond af op hele centimeters", "Round to whole centimetres"),
             Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
@@ -1377,6 +1382,7 @@ pub struct Snaps {
     pub line: bool,
     pub intersection: bool,
     pub perpendicular: bool,
+    pub tangent: bool,
     pub ortho: bool,
     pub polar: bool,
     pub round: bool,
@@ -1386,7 +1392,7 @@ pub struct Snaps {
 
 impl Default for Snaps {
     fn default() -> Self {
-        Self { end: true, middle: true, center: true, grid: true, line: true, intersection: true, perpendicular: true, ortho: true, round: true, square: false, polar: false }
+        Self { end: true, middle: true, center: true, grid: true, line: true, intersection: true, perpendicular: true, tangent: true, ortho: true, round: true, square: false, polar: false }
     }
 }
 
@@ -1416,6 +1422,7 @@ impl Snaps {
             Snap::Line => &mut self.line,
             Snap::Intersection => &mut self.intersection,
             Snap::Perpendicular => &mut self.perpendicular,
+            Snap::Tangent => &mut self.tangent,
             Snap::Ortho => &mut self.ortho,
             Snap::Polar => &mut self.polar,
             Snap::Round => &mut self.round,

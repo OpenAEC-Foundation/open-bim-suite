@@ -1024,6 +1024,9 @@ pub enum DrawingSetMessage {
     Move(String, bool),
     RuleRemove(String),
     RuleAdd,
+    /// A label type more, and one (its key) that no rule gives taken away.
+    LabelAdd,
+    LabelRemove(String),
     Gives(String, GivesChoice),
     /// Turn a rule (its key) on or off.
     RuleOn(String, bool),
@@ -1045,6 +1048,13 @@ pub enum Field {
     Codes(String),
     /// The fields a label type (its key) reads, as words.
     Fields(String),
+    /// What the name of the type of a rule's elements has in it, and the property they have.
+    TypePart(String),
+    Property(String),
+    RuleName(String),
+    LabelName(String),
+    /// What stands between two fields of a label type.
+    Separator(String),
 }
 
 /// What a rule gives, as it is picked: a label of the set or a dimension.
@@ -1133,6 +1143,8 @@ pub enum Field {
 pub enum Flag {
     Dimensions,
     Levels,
+    /// Views made new of its kind of drawing follow it.
+    ForNew,
     /// Whether what no rule takes is hatched where it is cut.
     Hatched,
     /// Of the sheet of a piece: measured in chains, the bars labelled, what is cast in labelled.

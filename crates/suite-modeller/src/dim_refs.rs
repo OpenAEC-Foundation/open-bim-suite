@@ -9,6 +9,8 @@
 //! - **Which part.** What the tool's choice says (see [`DimensionReference`]): the end as
 //!   clicked, on the centre line of a wall (or of a beam), on the face of a wall nearer to the
 //!   click (it follows the wall's thickness), or on the nearest grid line (it follows the line).
+//!   In a section that holds for a wall it cuts square, a slab's face is its top or its
+//!   underside, and a grid line is where it crosses the section.
 //! - **Following.** After every change of the model each such end is put where its element has
 //!   it now. An end whose element is gone stays where it was and the dimension shows red; when
 //!   the element comes back (undo), it holds on again.
@@ -219,12 +221,12 @@ pub impl App {
     /// [`hold_at`](Self::hold_at) in `plane` with `choice`.
     fn hold_in(&self, plane: Plane, choice: DimensionReference, q: [f64; 2]) -> Option<([f64; 2], Anchor)> {
         let q = DVec2::from_array(q);
-        if choice == DimensionReference::Grids && plane == Plane::Plan {
-            return self.hold_on_grid(q, GRID_REACH);
+        if choice == DimensionReference::Grids {
+            return self.hold_on_grid(plane, q, GRID_REACH);
         }
         // an end put on a grid line (the click lands on one) holds on to it, unless it lies on
         // an element as well: then that is what it measures
-        let on_grid = || (plane == Plane::Plan).then(|| self.hold_on_grid(q, ON_GRID)).flatten();
+        let on_grid = || self.hold_on_grid(plane, q, ON_GRID);
         let project = self.modeller.model.grid;
         let found = self
             .modeller
@@ -259,11 +261,49 @@ pub impl App {
             }
             at = points[point] + u * offset[0] + u.perp() * offset[1];
         }
+        if let Plane::Section { along: line, .. } = plane {
+            match &shape {
+                // a wall the section cuts square: its centre line, or the face on this side of it
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) if (*end - *start).normalize_or_zero().dot(line).abs() < 1e-3 => match choice {
+                    DimensionReference::Centre => (offset[0], at.x) = (0.0, points[point].x),
+                    DimensionReference::Faces => {
+                        let left = face_step(&shape, plane, 1).map_or(0.0, |s| s.x);
+                        side = if (left >= 0.0) == (from.x >= 0.0) { 1 } else { -1 };
+                        (offset[0], at.x) = (0.0, points[point].x + left * f64::from(side));
+                    }
+                    _ => {}
+                },
+                // a slab: its top or its underside, whichever is nearer
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if choice == DimensionReference::Faces => {
+                    let point = (0..points.len()).min_by(|a, b| (points[*a].y - q.y).abs().total_cmp(&(points[*b].y - q.y).abs()))?;
+                    return Some(([q.x, points[point].y], Anchor { element: id.0, point, offset: [q.x - points[point].x, 0.0], lost: false, side: 0, grid: false }));
+                }
+                _ => {}
+            }
+        }
         Some((at.to_array(), Anchor { element: id.0, point, offset, lost: false, side, grid: false }))
     }
 
-    /// The end on the grid line nearest to `q` within [`GRID_REACH`]: its foot there.
-    fn hold_on_grid(&self, q: DVec2, reach: f64) -> Option<([f64; 2], Anchor)> {
+    /// Where grid line `g` crosses an upright section, along the section's line; `None` when it
+    /// runs along the section, or in a level one.
+    fn grid_across(&self, plane: Plane, g: &bim_core::GridDef) -> Option<f64> {
+        let Plane::Section { from, along, up } = plane else { return None };
+        let way = (g.end - g.start).try_normalize()?;
+        let square = way.dot(along.perp());
+        (up.z.abs() > 0.5 && square.abs() > 1e-3).then(|| {
+            let start = g.start - from;
+            (start - way * (start.dot(along.perp()) / square)).dot(along)
+        })
+    }
+
+    /// The end on the grid line nearest to `q` within `reach`: its foot there. In a section the
+    /// line stands upright where it crosses it, and the end keeps its height.
+    fn hold_on_grid(&self, plane: Plane, q: DVec2, reach: f64) -> Option<([f64; 2], Anchor)> {
+        if plane != Plane::Plan {
+            let crossings = self.modeller.model.grids().iter().enumerate().filter_map(|(i, g)| Some((i, self.grid_across(plane, g)?)));
+            let (index, u) = crossings.filter(|(_, u)| (u - q.x).abs() <= reach).min_by(|a, b| (a.1 - q.x).abs().total_cmp(&(b.1 - q.x).abs()))?;
+            return Some(([u, q.y], Anchor { element: index as u64, point: 0, offset: [0.0, q.y], lost: false, side: 0, grid: true }));
+        }
         let (index, g, _) = self
             .modeller
             .model
@@ -307,6 +347,9 @@ pub impl App {
         let [a, b] = anchor.offset;
         if anchor.grid {
             let g = self.modeller.model.grids().get(usize::try_from(anchor.element).ok()?)?;
+            if plane != Plane::Plan {
+                return Some([self.grid_across(plane, g)?, b]);
+            }
             let along = (g.end - g.start).try_normalize()?;
             return Some((g.start + along * a + along.perp() * b).to_array());
         }

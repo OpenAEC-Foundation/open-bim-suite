@@ -434,6 +434,8 @@ impl App {
         let solid = serde_json::from_value(style["solid"].clone()).ok();
         let dots = style["dots"] == true;
         let one_piece = style["one_piece"] == true;
+        // (what the view fills or joins itself stands over the detail its template asks)
+        let outline = style["solid"].is_null() && style["one_piece"].is_null() && self.template_detail(path) == Some(bim_library::template::Detail::Outline);
         // (every layer with bars switched off in the view: no signs of them)
         let off = style["bars"] == false || (switched(false).next().is_some() && switched(true).next().is_none());
         let bars = if off { Default::default() } else { self.element_bars(path, &without(self), scale) };
@@ -452,7 +454,7 @@ impl App {
             CutKind::Plan { .. } => Default::default(),
         };
         let joints = self.document.view_presentation(path)["floor_names"] != "span";
-        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, solid, dots, one_piece, looks, signs, bars })
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, joints, solid, dots, one_piece, outline, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
@@ -473,7 +475,7 @@ impl App {
                     (None, Some(extent)) => extent,
                     (None, None) => ([middle[0] - 2.0, middle[1] - 1.5], [middle[0] + 2.0, middle[1] + 1.5]),
                 };
-                for d in marks.map_or(&[][..], |(d, _)| d) {
+                for d in self.document.view_dimensions(view) {
                     for p in [d.from, d.to] {
                         lo = [lo[0].min(p[0]), lo[1].min(p[1])];
                         hi = [hi[0].max(p[0]), hi[1].max(p[1])];
@@ -499,7 +501,7 @@ impl App {
         const FIGURE: f64 = 0.005;
         const LETTER: f64 = 0.012;
         let mut reaches: Vec<Reach> = self.view_datums(view).iter().flat_map(|d| d.reaches(&|z| self.document.level_label(z))).collect();
-        for d in self.document.view_marks(view).map_or(&[][..], |(d, _)| d) {
+        for d in self.document.view_dimensions(view) {
             for (_, [a, b]) in d.intervals() {
                 let run = (b[0] - a[0]).hypot(b[1] - a[1]);
                 if run <= 0.0 {
@@ -644,7 +646,7 @@ impl App {
                     image: self.document.plan(&v.plan).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(marks.and_then(|(_, c)| c), |q| q))
                         .or_else(|| self.cuts.get(&v.plan)?.shade.as_ref()?.placed(marks.and_then(|(_, c)| c), |q| q)),
                     images: self.document.view_images(&v.plan).iter().filter_map(|i| i.placed(marks.and_then(|(_, c)| c), |q| q)).collect(),
-                    dimensions: marks.map_or(Vec::new(), |(d, _)| d.to_vec()),
+                    dimensions: self.document.view_dimensions(&v.plan).to_vec(),
                     notes: self.document.view_notes(&v.plan).unwrap_or(&[]).iter().chain(self.document.view_tags(&v.plan)).cloned().collect(),
                     pens: self.document.detail_pens(&v.plan),
                     lines: self.document.view_lines(&v.plan).iter().chain(self.document.view_symbols(&v.plan)).copied().collect(),

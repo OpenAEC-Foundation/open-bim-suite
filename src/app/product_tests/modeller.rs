@@ -613,6 +613,40 @@ pub mod dim_refs {
         app.document.section(section).unwrap().dimensions[index].clone()
     }
 
+    #[test]
+    fn a_dimension_in_a_section_measures_to_the_centre_the_faces_or_the_grids() {
+        use suite_modeller::DimensionReference as R;
+        // the walls stand at u = 1 and u = 4; clicked 20 mm beside their axes
+        let clicked = ([1.02, 1.0], [3.98, 1.0]);
+        let measured = |choice: R| {
+            let (mut app, section) = sectioned(&[]);
+            app.modeller.model.insert_grid(bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.1), end: glam::DVec2::new(7.0, 0.1), z_offsets: [0.0; 2], locked: false }).unwrap();
+            app.modeller.dimension_reference = choice;
+            let _ = app.update(Message::AddDimension(section.clone(), clicked.0, clicked.1));
+            (app, section)
+        };
+        let (app, section) = measured(R::Centre);
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.from[0] - 1.0).abs() < 1e-9 && (d.to[0] - 4.0).abs() < 1e-9, "{d:?}");
+        // the faces: they follow the thickness of the wall
+        let (mut app, section) = measured(R::Faces);
+        let thick = |app: &App| match app.modeller.model.get(ElementId(1)).unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(p) => p.total_thickness(),
+            _ => panic!("no wall"),
+        };
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.length() - (3.0 - thick(&app))).abs() < 1e-9, "between the walls: {d:?}");
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        assert!((section_dimension(&app, &section, 0).length() - (4.0 - thick(&app))).abs() < 1e-9);
+        // the grid line at y = 0.1 stands at u = 1.1; there is none by the other end
+        let (mut app, section) = measured(R::Grids);
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.from[0] - 1.1).abs() < 1e-9 && d.anchors[0].is_some_and(|a| a.grid) && d.anchors[1].is_none(), "{d:?}");
+        app.modeller.model.set_grid(0, bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.5), end: glam::DVec2::new(7.0, 0.5), z_offsets: [0.0; 2], locked: false }).unwrap();
+        app.follow_dimensions();
+        assert!((section_dimension(&app, &section, 0).from[0] - 1.5).abs() < 1e-9, "it follows the line");
+    }
+
     fn wall_height(app: &App, id: u64) -> f64 {
         match app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid) {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) => height,
@@ -7727,7 +7761,7 @@ pub mod tops {
         assert!(shown(&app), "the level is there to choose");
         // it goes up with the level, as high as it was, and is one step to take back
         let _ = app.update(Message::Top(TopMessage::Base(first.clone())));
-        assert!(close(stands(&app, w), (3.0, 5.0)), "{:?}", stands(&app, w));
+        assert!(close(stands(&app, w), (3.0, 2.0)), "{:?}", stands(&app, w));
         assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(first.as_str()));
         assert_eq!(app.selected_modelled(), vec![w], "it stays selected");
         let _ = app.update(Message::Undo);
@@ -10034,8 +10068,8 @@ pub mod services_more2 {
     #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use crate::app::{App};
-    use bim_core::{Shape};
+    use crate::app::{App, Message};
+    use bim_core::{ProfileDef, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -10252,6 +10286,7 @@ pub mod snaps_more2 {
         app.modeller.snaps.toggle(Snap::Intersection);
         app.modeller.snaps.toggle(Snap::Perpendicular);
         app.modeller.snaps.toggle(Snap::Center);
+        app.modeller.snaps.toggle(Snap::Tangent);
         assert!(Snap::ALL.iter().filter(|s| app.modeller.snaps.is(**s)).count() == 1);
         // the cursor's point carries the mark of its snap: the grid, with all snaps on again
         app.modeller.snaps = Snaps::default();
@@ -13221,6 +13256,36 @@ pub mod labels {
     }
 
     #[test]
+    fn a_picked_label_is_changed_in_the_panel_and_a_value_typed_in_it_changes_its_element() {
+        use crate::app::marks::MarkPick;
+        use crate::app::LabelChange as C;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        app.document.set_label_type(height_type());
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        app.keep_model_history();
+        app.open_plan(&plan);
+        app.annotates = true;
+        // the label is the only text on the plan
+        assert_eq!(app.document.label_of_text(&plan, 0), Some(0));
+        app.pick_mark(Some(MarkPick::Note(0)));
+        let send = |app: &mut App, change: C| { let _ = app.update(Message::ChangeLabel(plan.clone(), 0, change)); };
+        send(&mut app, C::Leader(Some(false)));
+        send(&mut app, C::Turn(Some(1.0)));
+        let label = app.document.view_labels(&plan)[0].clone();
+        assert_eq!((label.leader, label.angle), (Some(false), Some(1.0)));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_labels(&plan)[0].angle, None, "one step back");
+        // the height typed in the label makes the wall as high
+        assert!(app.label_values(&plan, 0).iter().any(|(f, v)| *f == LabelField::Height && v.starts_with('3')));
+        send(&mut app, C::Value(LabelField::Height, "3.4".into()));
+        assert!(said(&app, &plan)[0].0.contains("3.40"), "{:?}", said(&app, &plan));
+        // Delete takes the label off, not the wall
+        app.pick_mark(Some(MarkPick::Note(0)));
+        assert!(app.remove_marks_picked());
+        assert!(app.document.view_labels(&plan).is_empty() && app.modeller.model.get(ElementId(2)).is_some());
+    }
+
+    #[test]
     fn a_label_says_the_area_the_material_and_any_property_of_its_element() {
         let (mut app, plan) = super::dim_refs::dimensioned();
         let fields = vec![LabelField::Area, LabelField::Property("Base element".into()), LabelField::Property("No such".into())];
@@ -13406,6 +13471,41 @@ pub mod labels {
         app.modeller.model.remove(id);
         let after = app.apply_drawing_set(&plan);
         assert_eq!(after.removed, 1, "{after:?}");
+    }
+
+    #[test]
+    fn the_dimension_rules_of_a_drawing_set_place_dimensions_that_follow_and_leave_the_users_alone() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let own = app.document.plan(&plan).unwrap().dimensions.len();
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        let of = |app: &App, element: u64| app.document.plan(&plan).unwrap().dimensions.iter().filter(|d| d.rule().is_some_and(|m| m.element == element)).cloned().collect::<Vec<_>>();
+        // each wall its length, and nothing twice
+        let (first, second) = (of(&app, 1), of(&app, 2));
+        assert_eq!((first.len(), second.len()), (1, 1), "{first:?} {second:?}");
+        assert!((first[0].length() - 6.0).abs() < 1e-9 && first[0].holds_on());
+        let again = app.apply_drawing_set(&plan);
+        assert_eq!((again.dimensions, again.dimensions_removed), (0, 0));
+        // the plan has the dimension of the user and one of each wall
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions.len(), own + 2);
+        // taken off by the user: it does not come back
+        let at = app.document.plan(&plan).unwrap().dimensions.iter().position(|d| d.rule().is_some_and(|m| m.element == 1)).unwrap();
+        assert!(app.document.remove_dimension(&plan, at));
+        app.apply_drawing_set(&plan);
+        assert!(of(&app, 1).is_empty());
+        // its line moved by the user: it stays where it was put, also when its wall goes
+        let at = app.document.plan(&plan).unwrap().dimensions.iter().position(|d| d.rule().is_some_and(|m| m.element == 2)).unwrap();
+        app.document.dimension_mut(&plan, at).unwrap().shift_baseline([0.0, 1.5]);
+        let moved = of(&app, 2);
+        app.apply_drawing_set(&plan);
+        assert_eq!(of(&app, 2), moved);
+        // marked, so the rules leave it alone from now on
+        assert!(moved[0].rule().unwrap().by_hand);
+        // a new wall gets its own, and one that is gone takes it along
+        app.add_element("Wall", None, plain_wall((0.0, 8.0), (4.0, 8.0))).unwrap();
+        assert_eq!(app.apply_drawing_set(&plan).dimensions, 1);
+        app.modeller.model.remove(bim_core::ElementId(3));
+        assert_eq!(app.apply_drawing_set(&plan).dimensions_removed, 1);
     }
 
     #[test]

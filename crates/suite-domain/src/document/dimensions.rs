@@ -281,6 +281,27 @@ pub struct DimensionChain {
     /// How far each figure was moved along the line from the middle of what it measures (metres
     /// on paper, along the axis); one that is lacking was not.
     pub(super) shifts: Vec<f64>,
+    /// The rule of a drawing set that placed it; none: the user did.
+    pub(super) rule: Option<RuleMark>,
+}
+
+/// Which rule of a drawing set placed a dimension, and of what.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RuleMark {
+    /// The key of the rule.
+    pub rule: String,
+    /// The id of the element it is of.
+    pub element: u64,
+    /// Which of the dimensions the rule gives that element.
+    pub place: usize,
+    /// The user changed it (its line, its points or its figures): the rules leave it as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
+}
+
+/// How a dimension of a rule that the user took off is written among what was dismissed.
+fn dismissed(rule: &str, place: usize) -> String {
+    format!("#{rule}/{place}")
 }
 
 /// What an end of a dimension holds on to: a point of a modelled element (a wall's start or end,
@@ -347,10 +368,11 @@ impl Dimension {
         let figures = self.references().count() - 1;
         if index >= figures || !shift.is_finite() || self.from == self.to { return false; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
         chain.shifts.resize(figures, 0.0);
         chain.shifts[index] = shift;
         if chain.shifts.iter().all(|s| *s == 0.0) { chain.shifts.clear(); }
+        self.touch();
         true
     }
 
@@ -360,9 +382,22 @@ impl Dimension {
     pub fn shift_baseline(&mut self, delta: [f64; 2]) {
         if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
         let axis = self.axis();
-        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
+        self.touch();
+    }
+
+    /// The rule that placed it, if one did.
+    pub fn rule(&self) -> Option<&RuleMark> {
+        self.chain.as_ref()?.rule.as_ref()
+    }
+
+    /// Changed by the user: from now on the rules of a drawing set leave it as it is.
+    fn touch(&mut self) {
+        if let Some(mark) = self.chain.as_mut().and_then(|c| c.rule.as_mut()) {
+            mark.by_hand = true;
+        }
     }
 
     /// Whether it holds on to the model: an end or a point between lies on an element or a grid
@@ -467,9 +502,10 @@ impl Dimension {
         let offset = self.paper_offset();
         // the figures stay where they were put as long as they measure the same stretches
         let shifts = self.chain.as_mut().map(|c| std::mem::take(&mut c.shifts)).filter(|s| s.len() < refs.len()).unwrap_or_default();
+        let rule = self.chain.as_mut().and_then(|c| c.rule.take());
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
-        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts });
+        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some() || !shifts.is_empty() || rule.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec(), shifts, rule });
     }
 
     /// The dimension of a section as it is when the section looks the other way: its points
@@ -531,7 +567,7 @@ impl PlanView {
                 refs.push((q,anchor));
             }
             let mut d = segments[0].clone();
-            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new(), shifts: Vec::new() });
+            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new(), shifts: Vec::new(), rule: None });
             d.set_references(&refs,u);
             witnesses.extend(points.iter().map(|q| (axis,*q,offset)));
             replacements.insert(first,(end,d));
@@ -599,6 +635,12 @@ impl Document {
         self.section(path).map(|s| (&s.dimensions[..], s.crop))
     }
 
+    /// The dimensions a view draws: all it has, or none where it leaves them out.
+    pub fn view_dimensions(&self, path: &str) -> &[Dimension] {
+        let written = crate::drawing::view_look::writes(self.view_presentation(path), "dimensions");
+        self.view_marks(path).filter(|_| written).map_or(&[], |(dimensions, _)| dimensions)
+    }
+
     /// The dimensions and crop of a view, to change.
     pub(super) fn marks_mut(&mut self, path: &str) -> Option<(&mut Vec<Dimension>, &mut Option<([f64; 2], [f64; 2])>)> {
         if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
@@ -632,7 +674,7 @@ impl Document {
         let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
         // points that lie level or plumb already measure the same along their own line: such a
         // dimension is the plain one, as a file gives it back
-        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new() });
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new(), shifts: Vec::new(), rule: None });
         let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };
         dimensions.push(dimension);
@@ -660,6 +702,7 @@ impl Document {
         refs.push((at, anchor));
         refs.sort_by(|a,b| d.station(a.0).total_cmp(&d.station(b.0)));
         d.set_references(&refs, d.axis());
+        d.touch();
         true
     }
 
@@ -679,7 +722,7 @@ impl Document {
             return false;
         }
         let total = Dimension { from: d.from, to: d.to, style: d.style, anchors: d.anchors,
-            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new(), shifts: Vec::new() }) };
+            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new(), shifts: Vec::new(), rule: None }) };
         dims.push(total);
         true
     }
@@ -699,6 +742,7 @@ impl Document {
         if refs.len() <= 2 || reference >= refs.len() { return false; }
         refs.remove(reference);
         d.set_references(&refs, d.axis());
+        d.touch();
         true
     }
 
@@ -805,8 +849,61 @@ impl Document {
         if index >= dimensions.len() {
             return false;
         }
-        dimensions.remove(index);
+        let gone = dimensions.remove(index);
+        // one a rule placed stays off: the next application does not bring it back
+        if let Some(mark) = gone.rule().filter(|_| self.plan(view).is_some()) {
+            let mut annotation = self.view_annotation(view);
+            annotation.dismissed.push((mark.element, dismissed(&mark.rule, mark.place)));
+            self.set_view_annotation(view, &annotation);
+        }
         true
+    }
+
+    /// Gives floor plan `view` the dimension a rule of a drawing set asks for (its key, the
+    /// element and which of that element's it is) over `points`, its line `offset` from them
+    /// (metres on paper). One that is there is made anew where it differs, unless the user changed
+    /// it; one the user took off stays off. Whether it was added.
+    pub fn place_rule_dimension(&mut self, view: &str, (rule, element, place): (&str, u64, usize), points: &[([f64; 2], Option<Anchor>)], offset: f64) -> bool {
+        let (Some(&(from, _)), Some(&(to, _))) = (points.first(), points.last()) else { return false };
+        let run = (to[0] - from[0]).hypot(to[1] - from[1]);
+        if points.len() < 2 || !(run >= 0.001) || !offset.is_finite() {
+            return false;
+        }
+        let axis = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
+        let mark = RuleMark { rule: rule.to_string(), element, place, by_hand: false };
+        let mut d = Dimension { from, to, style: 0, anchors: [None, None], chain: Some(DimensionChain { baseline: None, offset, axis, inner: Vec::new(), shifts: Vec::new(), rule: Some(mark) }) };
+        d.set_references(points, axis);
+        if points.windows(2).any(|p| d.station(p[1].0) - d.station(p[0].0) < 0.0005) {
+            return false;
+        }
+        let off = self.view_annotation(view).dismissed.iter().any(|(e, what)| *e == element && *what == dismissed(rule, place));
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        let there = plan.dimensions.iter_mut().find(|d| d.rule().is_some_and(|m| m.rule == rule && m.element == element && m.place == place));
+        match there {
+            Some(old) => {
+                if old.rule().is_some_and(|m| !m.by_hand) {
+                    d.style = old.style;
+                    if *old != d {
+                        *old = d;
+                    }
+                }
+                false
+            }
+            None if off => false,
+            None => {
+                plan.dimensions.push(d);
+                true
+            }
+        }
+    }
+
+    /// Takes the dimensions off floor plan `view` that a rule placed and none of `wanted` (rule,
+    /// element, which of them) is, except those the user changed; how many.
+    pub fn keep_rule_dimensions(&mut self, view: &str, wanted: &[(String, u64, usize)]) -> usize {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return 0 };
+        let before = plan.dimensions.len();
+        plan.dimensions.retain(|d| d.rule().is_none_or(|m| m.by_hand || wanted.iter().any(|(rule, element, place)| *rule == m.rule && *element == m.element && *place == m.place)));
+        before - plan.dimensions.len()
     }
 }
 

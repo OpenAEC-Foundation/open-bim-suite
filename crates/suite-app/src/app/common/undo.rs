@@ -476,7 +476,14 @@ impl App {
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             let cropped: Vec<String> = then.views.iter().filter(|v| self.document.view_marks(&v.path).is_some_and(|(_, crop)| crop != v.crop)).map(|v| v.path.clone()).collect();
+            let followed: Vec<(String, Option<String>)> = then.views.iter().map(|v| (v.path.clone(), self.view_template_of(&v.path).map(str::to_string))).collect();
             self.document.set_annotations(then);
+            // a view that follows another template again shows other things
+            for (view, before) in followed {
+                if self.view_template_of(&view) != before.as_deref() {
+                    self.refresh_discipline(&view);
+                }
+            }
             // a view cropped otherwise shows more or less of the model
             if !cropped.is_empty() {
                 self.tag_plans();

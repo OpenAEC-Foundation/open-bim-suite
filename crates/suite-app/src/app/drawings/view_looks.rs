@@ -167,6 +167,10 @@ impl App {
             flags.push(flag(l.text("Vlakken in toon", "Shaded faces").to_string(), Field::Shade));
         } else {
             flags.push(flag(l.text("Stramienen en niveaus", "Grid lines and levels").to_string(), Field::Grids));
+            flags.push(flag(l.text("Maten", "Dimensions").to_string(), Field::Dimensions));
+            if !is_plan {
+                flags.push(flag(l.text("Peilen", "Levels").to_string(), Field::Levels));
+            }
         }
         if is_plan {
             flags.push(flag(l.text("Doorsnedelijnen", "Section lines").to_string(), Field::SectionMarks));
