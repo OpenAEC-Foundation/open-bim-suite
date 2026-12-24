@@ -26,7 +26,8 @@ plan=$(curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/api/drawings" -
 api drawings "{\"action\": \"place\", \"sheet\": \"Plans\", \"view\": \"$plan\"}"
 api export_sheets '{"action": "export", "format": "pdf", "path": "plans.pdf"}'
 api file.save '{"path": "house.ifcx"}'
-curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/files/plans.pdf" | head -c 4 | grep -q %PDF
+curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/files/plans.pdf" -o "$work/fetched.pdf"
+[[ "$(head -c 4 "$work/fetched.pdf")" == %PDF ]]
 [[ -s "$work/house.ifcx" ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 echo "a model and its drawing were made without a window"

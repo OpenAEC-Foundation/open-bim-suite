@@ -74,6 +74,9 @@ pub fn serve_on(page: PathBuf, projects: PathBuf, port: u16) -> io::Result<Strin
     Ok(format!("http://127.0.0.1:{port}/"))
 }
 
+/// How much of a refused file is read and let go, so that its sender hears why (bytes).
+const LET_GO: u64 = 256 * 1024 * 1024;
+
 struct Site {
     page: PathBuf,
     projects: PathBuf,
@@ -125,7 +128,15 @@ impl Site {
             let reply = self.answer(&request, &mut body);
             // what was not read of a refused file stands before the next request
             let done = body.limit() == 0 && !request.close;
-            if send(&mut write, reply, request.method == "HEAD", done).is_err() || !done {
+            if send(&mut write, reply, request.method == "HEAD", done).is_err() {
+                return;
+            }
+            if !done {
+                // a connection closed with some of the file still unread is broken off, and the
+                // answer that says why may be lost with it: the rest is read first, and let go
+                let _ = write.shutdown(std::net::Shutdown::Write);
+                let _ = write.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = io::copy(&mut body.take(LET_GO), &mut io::sink());
                 return;
             }
         }

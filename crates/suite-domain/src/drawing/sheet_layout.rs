@@ -6,7 +6,9 @@
 //! on a sheet before the next one starts.
 //!
 //! Sizes are paper metres; a view's drawing is given in model metres around the point its place
-//! on the paper stands for (the middle of its whole cut).
+//! on the paper stands for (the middle of its whole cut). What stands around it at a size of its
+//! own on paper (grid bubbles, the names of levels, dimension lines, the marks of sections) takes
+//! room too, and the view's name goes under it.
 
 /// Space between two views side by side or above each other (paper metres).
 pub const GAP: f64 = 0.012;
@@ -19,21 +21,59 @@ pub const LABEL: f64 = 0.010;
 pub const TITLE: f64 = 0.014;
 
 /// A view's drawing: its box in model metres around the point its place stands for.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub lo: [f64; 2],
     pub hi: [f64; 2],
+    /// The underside of its frame, under which its name stands (model metres).
+    pub foot: f64,
+    /// What stands around it at a size of its own on paper.
+    pub reaches: Vec<Reach>,
+}
+
+/// Something on a view whose size is that on paper at every scale: a point of the view (model
+/// metres, as an [`Item`]'s box) and how far it reaches from there to the left, down, to the right
+/// and up (paper metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reach {
+    pub at: [f64; 2],
+    pub paper: [f64; 4],
 }
 
 impl Item {
+    pub fn new(lo: [f64; 2], hi: [f64; 2]) -> Self {
+        Self { lo, hi, foot: lo[1], reaches: Vec::new() }
+    }
+
+    /// Its box around its place on the paper at 1 : `scale`, without its name.
+    fn bounds(&self, scale: f64) -> ([f64; 2], [f64; 2]) {
+        let mut lo = self.lo.map(|x| x / scale - PAD);
+        let mut hi = self.hi.map(|x| x / scale + PAD);
+        for r in &self.reaches {
+            for k in 0..2 {
+                lo[k] = lo[k].min(r.at[k] / scale - r.paper[k]);
+                hi[k] = hi[k].max(r.at[k] / scale + r.paper[k + 2]);
+            }
+        }
+        (lo, hi)
+    }
+
     /// The room it takes on the paper at 1 : `scale`, with its frame and name.
     fn size(&self, scale: f64) -> [f64; 2] {
-        [(self.hi[0] - self.lo[0]) / scale + 2.0 * PAD, (self.hi[1] - self.lo[1]) / scale + 2.0 * PAD + LABEL]
+        let (lo, hi) = self.bounds(scale);
+        [hi[0] - lo[0], hi[1] - lo[1] + LABEL]
     }
 
     /// Where its place is when its room's lower left corner is at `corner`.
     fn place(&self, scale: f64, corner: [f64; 2]) -> [f64; 2] {
-        [corner[0] + PAD - self.lo[0] / scale, corner[1] + PAD + LABEL - self.lo[1] / scale]
+        let (lo, _) = self.bounds(scale);
+        [corner[0] - lo[0], corner[1] + LABEL - lo[1]]
+    }
+
+    /// How far its name goes down from its place under the frame, to stand clear of what reaches
+    /// under the view (paper metres).
+    pub fn name_drop(&self, scale: f64) -> f64 {
+        (self.foot / scale - PAD - self.bounds(scale).0[1]).max(0.0)
     }
 }
 
@@ -142,7 +182,22 @@ mod tests {
 
     /// A floor plan of a room of 8 x 5 m, its place standing for its middle.
     fn room() -> Item {
-        Item { lo: [-4.0, -2.5], hi: [4.0, 2.5] }
+        Item::new([-4.0, -2.5], [4.0, 2.5])
+    }
+
+    #[test]
+    fn what_stands_around_a_view_takes_room_and_its_name_goes_under_it() {
+        // a bubble 3 m under the room and a level's name 40 mm long beside it
+        let mut marked = room();
+        marked.reaches = vec![Reach { at: [0.0, -5.5], paper: [0.004, 0.008, 0.004, 0.0] }, Reach { at: [5.0, 2.5], paper: [0.0, 0.002, 0.040, 0.002] }];
+        assert_eq!(room().name_drop(50.0), 0.0);
+        // 3 m at 1:50 is 60 mm, and the bubble 8 mm more; 10 mm of that was kept already
+        assert!((marked.name_drop(50.0) - 0.058).abs() < 1e-9);
+        let a3 = area(A3_LANDSCAPE);
+        let (scale, at) = arrange(&[marked.clone(), room()], a3, &SCALES);
+        let right = at[0][0] + 5.0 / scale + 0.040;
+        assert!(at[0][1] - 5.5 / scale - 0.008 - LABEL >= a3.0[1] - 1e-9, "inside the paper: {at:?}");
+        assert!((at[0][1] - at[1][1]).abs() > 1e-9 || right + GAP <= at[1][0] - 4.0 / scale - PAD + 1e-9, "beside each other: {at:?}");
     }
 
     /// The room an item takes at its place.
@@ -173,9 +228,9 @@ mod tests {
     #[test]
     fn a_drawing_off_its_middle_is_placed_by_its_own_box() {
         // a crop to the right of the cut's middle: the place moves left so the drawing is centred
-        let cropped = Item { lo: [2.0, -1.0], hi: [6.0, 1.0] };
+        let cropped = Item::new([2.0, -1.0], [6.0, 1.0]);
         let a3 = area(A3_LANDSCAPE);
-        let (scale, at) = arrange(&[cropped], a3, &SCALES);
+        let (scale, at) = arrange(std::slice::from_ref(&cropped), a3, &SCALES);
         assert_eq!(scale, 20.0);
         let (lo, hi) = bounds(&cropped, scale, at[0]);
         assert!(((lo[0] + hi[0]) / 2.0 - (a3.0[0] + a3.1[0]) / 2.0).abs() < 1e-9);
@@ -185,9 +240,9 @@ mod tests {
     #[test]
     fn a_large_building_gets_a_smaller_scale_and_too_large_the_smallest() {
         let a3 = area(A3_LANDSCAPE);
-        let tower = Item { lo: [-58.0, -15.0], hi: [58.0, 15.0] };
+        let tower = Item::new([-58.0, -15.0], [58.0, 15.0]);
         assert_eq!(arrange(&[tower], a3, &SCALES).0, 500.0);
-        let city = Item { lo: [-1000.0, -1000.0], hi: [1000.0, 1000.0] };
+        let city = Item::new([-1000.0, -1000.0], [1000.0, 1000.0]);
         let (scale, at) = arrange(&[city, room()], a3, &SCALES);
         assert_eq!((scale, at.len()), (1000.0, 2));
     }
@@ -196,7 +251,7 @@ mod tests {
     fn views_on_no_sheet_fill_as_few_sheets_as_they_need() {
         let a3 = area(A3_LANDSCAPE);
         // five rooms: two fit side by side at 1:50, a second row does not fit under them
-        let (scale, sheets) = fill(&[room(); 5], a3, &SCALES);
+        let (scale, sheets) = fill(&vec![room(); 5], a3, &SCALES);
         assert_eq!(scale, 50.0);
         assert_eq!(sheets.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
         assert_eq!(sheets.concat().iter().map(|(k, _)| *k).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);

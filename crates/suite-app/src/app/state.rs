@@ -315,6 +315,8 @@ pub struct App {
     pub section_tool: bool,
     /// What is picked on the sheet shown: a placed view or a dimension.
     pub sheet_pick: Option<paper::SheetPick>,
+    /// The field of a sheet's title block being typed into on the sheet, and what it said before.
+    pub title_typing: Option<(std::sync::Arc<str>, bim_library::house::Field, String)>,
     /// The cut height being typed for a floor plan: its path and the text.
     pub cut_edit: Option<(String, String)>,
     /// The view taken from the Views list while the mouse button is down, to drop on a sheet.
@@ -669,6 +671,7 @@ impl Default for App {
             drawing_on_paper: true,
             section_tool: false,
             sheet_pick: None,
+            title_typing: None,
             cut_edit: None,
             dragging_view: None,
             note_tool: false,
@@ -710,7 +713,7 @@ impl Default for App {
             online: crate::app::kinds::library::online::OnlineView::default(),
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
-            house: bim_library::house::HouseStyle::starter(),
+            house: crate::app::kinds::library::house::first_style(crate::app::kinds::library::house::kept_styles()),
             house_view: crate::app::kinds::library::house::HouseView::default(),
             house_styles: crate::app::kinds::library::house::kept_styles(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),

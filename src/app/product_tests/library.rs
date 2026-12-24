@@ -637,6 +637,19 @@ pub mod house {
     }
 
     #[test]
+    fn a_new_project_starts_with_the_kept_house_style_not_that_of_the_project_before() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
+        let _ = app.update(Message::House(HouseMessage::Keep));
+        // a project with another style was open
+        let _ = app.update(Message::House(HouseMessage::Style("openaec".into())));
+        let _ = app.update(Message::NewModel("Ground"));
+        assert_eq!(app.house.key, "3bm");
+        assert!(app.house.has_stamp());
+    }
+
+    #[test]
     fn a_whole_house_style_is_chosen_and_the_drawing_frame_apart() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -650,11 +663,14 @@ pub mod house {
         assert!(app.house.frame.is_none() && app.house.has_stamp());
         // what the project changes differs, until it takes the style again or keeps it
         let shown = |app: &App, word: &str| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.house_pane(app.theme.palette(), Language::English)).find(word).is_ok();
-        assert!(!shown(&app, "Back to the house style"));
+        assert!(!shown(&app, "Back to the house style") && shown(&app, "Use for every new project"));
         let _ = app.update(Message::House(HouseMessage::Typed(Typed::City, "Town".into(), Lang::Nl)));
         assert!(shown(&app, "Back to the house style"));
         let _ = app.update(Message::House(HouseMessage::Keep));
-        assert!(!shown(&app, "Back to the house style"));
+        assert!(!shown(&app, "Back to the house style") && !shown(&app, "Use for every new project"));
+        // a new project starts with the style kept last; with none kept, with the suite's own
+        assert_eq!(crate::app::kinds::library::house::first_style(app.house_styles.clone()), app.house);
+        assert_eq!(crate::app::kinds::library::house::first_style(Vec::new()).key, "openaec");
         let _ = app.update(Message::House(HouseMessage::Style("openaec".into())));
         let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
         assert_eq!(app.house.company.city, "Town", "as it was kept");

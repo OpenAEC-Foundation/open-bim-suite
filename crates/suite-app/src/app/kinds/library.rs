@@ -1182,7 +1182,13 @@ pub fn kept_styles() -> Vec<HouseStyle> {
     Vec::new()
 }
 
-/// Keeps `styles` on this machine, for every project.
+/// The house style a project starts with, until a file brings its own: the one kept last on this
+/// machine, else the suite's.
+pub fn first_style(mut kept: Vec<HouseStyle>) -> HouseStyle {
+    kept.pop().unwrap_or_else(HouseStyle::starter)
+}
+
+/// Keeps `styles` on this machine, for every project; a new one starts with the last.
 pub fn keep_styles(styles: &[HouseStyle]) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(file) = kept_file() {

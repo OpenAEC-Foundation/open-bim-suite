@@ -389,6 +389,30 @@ pub struct Drawing2d {
     pub dimensions: Vec<Dim2d>,
 }
 
+impl Datum2 {
+    /// The room its bubbles take on paper, or its name when it is a level that says its height as
+    /// `label` gives it: points of the view, and how far it reaches from there.
+    pub fn reaches(&self, label: &dyn Fn(f64) -> String) -> Vec<crate::sheet_layout::Reach> {
+        use crate::sheet_layout::Reach;
+        let (dx, dy) = (self.b[0] - self.a[0], self.b[1] - self.a[1]);
+        let run = dx.hypot(dy);
+        if run <= 0.0 {
+            return Vec::new();
+        }
+        if let Some(z) = self.level {
+            let long = TEXT * 0.6 + format!("{} {}", self.name, label(z)).chars().count() as f64 * TEXT * CHARACTER;
+            let right = if self.a[0] > self.b[0] { self.a } else { self.b };
+            return vec![Reach { at: right, paper: [0.0, TEXT, long, TEXT] }];
+        }
+        let u = [dx / run, dy / run];
+        [(self.a, [-u[0], -u[1]]), (self.b, u)]
+            .into_iter()
+            .skip(usize::from(self.one_head))
+            .map(|(at, out)| Reach { at, paper: [BUBBLE - out[0] * BUBBLE, BUBBLE - out[1] * BUBBLE, BUBBLE + out[0] * BUBBLE, BUBBLE + out[1] * BUBBLE] })
+            .collect()
+    }
+}
+
 impl Drawing2d {
     /// Draws grid lines and levels as the view's tab shows them: a grid with a bubble and its name
     /// past both ends, a level with its name and height past its right end.

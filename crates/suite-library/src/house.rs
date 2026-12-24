@@ -321,6 +321,8 @@ pub impl App {
         if !as_offered {
             fields = fields.push(text(l.text("Dit project wijkt af van de huisstijl.", "This project differs from the house style.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
             fields = fields.push(row![act(l.text("Terug naar de huisstijl", "Back to the house style"), HouseMessage::Style(style.key.clone())), act(l.text("Bewaren voor alle projecten", "Keep for all projects"), HouseMessage::Keep)].spacing(4).wrap());
+        } else if crate::app::kinds::library::house::first_style(self.house_styles.clone()).key != style.key {
+            fields = fields.push(act(l.text("Voor elk nieuw project gebruiken", "Use for every new project"), HouseMessage::Keep));
         }
         let c = &style.company;
         fields = fields.push(caption(l.text("Bedrijf", "Company")));

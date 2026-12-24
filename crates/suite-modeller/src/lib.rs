@@ -291,6 +291,8 @@ pub impl App {
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
+        // the style kept on this machine, not that of the project that was open
+        self.house = crate::app::kinds::library::house::first_style(self.house_styles.clone());
         // the first level, with its floor plan to draw in, as every level added later gets one
         if let Ok(index) = self.document.add_level(level, 0.0) {
             if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {
