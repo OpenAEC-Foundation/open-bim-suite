@@ -997,6 +997,10 @@ mod tests {
             let (first, left) = frame(camera, &units, false, Some(cutting));
             let other = differences(&first, &all);
             println!("cut {k}: {left:?} of {every:?}, {} pixels differ: {:?}", other.len(), &other[..other.len().min(12)]);
+            if let Some(dir) = std::env::var_os("O3V_TEST_PICTURES").map(std::path::PathBuf::from) {
+                crate::write_png(&dir.join(format!("cut{k}-all.png")), 800, 600, &all).expect("png");
+                crate::write_png(&dir.join(format!("cut{k}-less.png")), 800, 600, &first).expect("png");
+            }
             assert!(other.is_empty(), "cut {k}: what is cut away is left out");
             assert!(left.0 < every.0, "cut {k}: {left:?} of {every:?}");
             let (mut less, mut known) = (first, left);

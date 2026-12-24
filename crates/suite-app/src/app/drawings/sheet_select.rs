@@ -168,8 +168,8 @@ impl PaperDrawing {
     }
 
     /// What a box dragged from `from` to `to` (canvas pixels) takes. To the right it takes what
-    /// lies wholly in it, to the left also what it touches. A view it does not take, or in which
-    /// it lies, gives its title, texts and dimensions.
+    /// lies wholly in it, to the left also what it touches. A view in which it lies gives its texts
+    /// and dimensions; of a view it does not take, it may take the title.
     pub fn picks_in_box(&self, fit: &Fit, from: Point, to: Point) -> Vec<SheetPick> {
         let (area, touching) = (between(from, to), to.x < from.x);
         let whole = |r: &Rectangle| r.x >= area.x && r.y >= area.y && r.x + r.width <= area.x + area.width && r.y + r.height <= area.y + area.height;
@@ -188,7 +188,7 @@ impl PaperDrawing {
                 picks.push(SheetPick::Title(i));
             }
             // (the texts of a table are the table)
-            if placed.schedule {
+            if !within || placed.schedule {
                 continue;
             }
             for (k, note) in placed.notes.iter().enumerate() {

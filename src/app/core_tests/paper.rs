@@ -818,6 +818,7 @@ pub mod tests {
     fn sheet_move_shortcuts_commit_once_and_escape_cancels() {
         let (_, _, _, mut drawing) = sheet_with_plan(false);
         drawing.pick = Some(SheetPick::View(0));
+        drawing.picks = vec![SheetPick::View(0)];
         let fit = Fit::of(drawing.sheet.paper,bounds().size());
         let center = drawing.sheet.views[0].at;
         let start = fit.point(center);
@@ -985,7 +986,8 @@ pub mod tests {
         let (lo, hi, _) = drawing.frame(0);
         let (_, right, _) = drawing.frame(1);
         // to the right: what lies wholly in it; to the left also what it touches
-        drag(&mut app, px(lo[0] - 0.01, hi[1] + 0.01), px(right[0] - 0.02, lo[1] - 0.02));
+        // (half over the second view, with its text, but not over its title)
+        drag(&mut app, px(lo[0] - 0.01, hi[1] + 0.01), px(right[0] - 0.005, lo[1] - 0.001));
         assert_eq!((app.picked_on_sheet(), app.sheet_pick), (vec![View(0)], Some(View(0))));
         drag(&mut app, px(right[0] - 0.02, lo[1] - 0.02), px(hi[0] - 0.01, hi[1] + 0.01));
         assert_eq!((app.picked_on_sheet(), app.sheet_pick), (vec![View(0), View(1)], None));
