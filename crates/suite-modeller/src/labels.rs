@@ -1,11 +1,13 @@
-//! Labels: an object of its own on a floor plan that reads its element. The label holds on to one
+//! Labels: an object of its own on a drawing that reads its element. The label holds on to one
 //! element and says what its label type asks of it (its name, profile, grade, mark, level, length
 //! or height), so it follows the element when that moves or changes.
 //!
 //! - **Standing.** A label type that stands along a linear element puts the text above its line,
 //!   turned along it; another stands beside the element's place (a wall's middle, a slab's
 //!   middle, an object's point). A label that was moved or turned keeps that.
-//! - **Drawing.** What a label says becomes a text of its floor plan, with the frame and the
+//! - **Plans and sections.** On a section or an elevation a label stands at the middle of what
+//!   the view shows of its element; along a beam or a column it stands beside its edge.
+//! - **Drawing.** What a label says becomes a text of its view, with the frame and the
 //!   leader its type or the label asks for as lines; they go wherever the plan goes (sheets, PDF,
 //!   DXF, DWG).
 //! - **Gone.** A label whose element is gone keeps saying what it said last, marked with a cross
@@ -16,7 +18,8 @@
 
 use crate::edit::edit_points;
 use crate::app::App;
-use crate::document::{Align, Label, LabelField, LabelType, Note, PlanView, ReadElement};
+use crate::dim_refs::{DimRefsExt, Plane};
+use crate::document::{Align, Label, LabelField, LabelType, LabelsSaid, Note, ReadElement};
 use crate::model::Model;
 use bim_core::{Element, ElementId, Shape};
 use glam::DVec2;
@@ -271,7 +274,57 @@ fn place_of(shape: &Shape) -> Option<(DVec2, Option<DVec2>)> {
     Some((middle, along))
 }
 
-/// What one label says and draws on a plan of scale `scale`: its text, then the lines of its
+/// What a view shows of the model, as far as its labels go.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    plane: Plane,
+    /// What it shows of its drawing: a section its line and its crop; none: no end to it.
+    within: Option<(DVec2, DVec2)>,
+}
+
+impl Seen {
+    /// Where the label of `shape` stands and which way that runs: in a floor plan as [`place_of`];
+    /// in a section the middle of what it shows of it, and along a bar its upper or left edge.
+    fn place(&self, shape: &Shape) -> Option<(DVec2, Option<DVec2>)> {
+        if self.plane == Plane::Plan {
+            return place_of(shape);
+        }
+        let (mut lo, mut hi) = crate::dim_refs::box_in(shape, self.plane).or_else(|| {
+            let points: Vec<DVec2> = edit_points(shape).0.iter().map(|p| self.plane.project(*p)).collect();
+            let first = *points.first()?;
+            Some(points.iter().fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p))))
+        })?;
+        if let Some((from, to)) = self.within.filter(|(from, to)| lo.x < to.x && hi.x > from.x && lo.y < to.y && hi.y > from.y) {
+            (lo, hi) = (lo.max(from), hi.min(to));
+        }
+        let mut middle = (lo + hi) / 2.0;
+        let along = match shape {
+            // (a bar seen on its end runs no way)
+            Shape::Linear(l) => Some(self.plane.project(l.end) - self.plane.project(l.start)).filter(|run| run.length() > 0.05).and_then(DVec2::try_normalize),
+            _ => None,
+        };
+        match along {
+            Some(a) if a.y.abs() < 0.02 => middle.y = hi.y,
+            Some(a) if a.x.abs() < 0.02 => middle.x = lo.x,
+            _ => {}
+        }
+        Some((middle, along))
+    }
+
+    /// Where the corners `points` of an element that was read stand in the view, which way they
+    /// run, and its own sizes (see [`read_place`]).
+    fn read_place(&self, points: &[glam::Vec3]) -> Option<(DVec2, Option<DVec2>, [f64; 3])> {
+        let (middle, along, size) = read_place(points)?;
+        if self.plane == Plane::Plan {
+            return Some((middle, along, size));
+        }
+        let flat: Vec<glam::Vec3> = points.iter().map(|p| self.plane.project(p.as_dvec3()).extend(0.0).as_vec3()).collect();
+        let (middle, along, _) = read_place(&flat)?;
+        Some((self.within.map_or(middle, |(from, to)| middle.clamp(from, to)), along, size))
+    }
+}
+
+/// What one label says and draws on a view of scale `scale`: its text, then the lines of its
 /// frame and leader. `text` is what the element says now (`None` when it is gone).
 pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: Option<(DVec2, Option<DVec2>)>, scale: f64, fallback: DVec2) -> (Option<Note>, Vec<[[f64; 2]; 2]>) {
     let (said, gone) = match &text {
@@ -404,8 +457,8 @@ pub impl App {
     /// See [`App::place_label`].
     fn place_label_impl(&mut self, view: &str, element: ElementId, ty: &str, centre: [f64; 2], angle: f64) -> bool {
         let said = self.label_says_impl(element, ty);
-        let (Some(e), Some(look), Some(scale)) = (self.modeller.model.get(element), self.document.label_type(ty), self.document.plan(view).map(|p| p.scale)) else { return false };
-        let anchor = place_of(&e.shape_in_project(&self.modeller.model.grid));
+        let (Some(e), Some(look), Some(scale)) = (self.modeller.model.get(element), self.document.label_type(ty), self.document.view_scale(view)) else { return false };
+        let anchor = self.labels_seen(view).and_then(|seen| seen.place(&e.shape_in_project(&self.modeller.model.grid)));
         if said.is_empty() || anchor.is_none() || !self.document.add_label(view, element.0, ty) {
             return false;
         }
@@ -419,8 +472,46 @@ pub impl App {
         true
     }
 
-    /// Labels `element` on floor plan `view` with label type `ty`; false when it is no element,
-    /// there is no such plan or type, or it has such a label there already.
+    /// How view `view` shows the elements it labels; none for one that takes no labels.
+    fn labels_seen(&self, view: &str) -> Option<Seen> {
+        let plane = self.dimension_plane(view)?;
+        let within = self.document.section(view).map(|s| {
+            // (a level section shows no further than its crop)
+            let upright = s.is_upright();
+            let long = DVec2::from(s.from).distance(DVec2::from(s.to));
+            let (lo, hi) = s.crop.map_or((DVec2::splat(f64::NEG_INFINITY), DVec2::splat(f64::INFINITY)), |(lo, hi)| (DVec2::from(lo), DVec2::from(hi)));
+            if upright { (lo.max(DVec2::new(0.0, f64::NEG_INFINITY)), hi.min(DVec2::new(long, f64::INFINITY))) } else { (lo, hi) }
+        });
+        Some(Seen { plane, within })
+    }
+
+    /// The elements view `view` shows: on a floor plan those of its level; in a section those
+    /// between its line and its depth, with whether it cuts them. None for another view.
+    fn elements_seen(&self, view: &str) -> Vec<(ElementId, bool)> {
+        let model = &self.modeller.model;
+        if let Some(plan) = self.document.plan(view) {
+            return model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == plan.level)).map(|e| (e.id, true)).collect();
+        }
+        let (Some(section), Some(seen)) = (self.document.section(view), self.labels_seen(view)) else { return Vec::new() };
+        let (_, ahead) = section.axes();
+        let (from, ahead) = (DVec2::from(section.from), DVec2::from(ahead));
+        let level = section.level();
+        model.iter().filter_map(|e| {
+            let shape = e.shape_in_project(&model.grid);
+            let (lo, hi) = crate::dim_refs::box_in(&shape, seen.plane)?;
+            let inside = seen.within.is_none_or(|(a, b)| lo.x < b.x && hi.x > a.x && lo.y < b.y && hi.y > a.y);
+            // how far before it lies, away from the eye
+            let (low, high) = crate::dim_refs::bounds3(&shape)?;
+            let (near, far) = match level {
+                Some(z) => (z - high.z, z - low.z),
+                None => [DVec2::new(low.x, low.y), DVec2::new(high.x, low.y), DVec2::new(low.x, high.y), DVec2::new(high.x, high.y)].iter().map(|c| (*c - from).dot(ahead)).fold((f64::MAX, f64::MIN), |(a, b), d| (a.min(d), b.max(d))),
+            };
+            (inside && far > -1e-6 && near < section.depth).then_some((e.id, near <= 1e-6))
+        }).collect()
+    }
+
+    /// Labels `element` on view `view` with label type `ty`; false when it is no element,
+    /// there is no such view or type, or it has such a label there already.
     fn label_element(&mut self, view: &str, element: ElementId, ty: &str) -> bool {
         if self.modeller.model.get(element).is_none() || !self.document.add_label(view, element.0, ty) {
             return false;
@@ -429,12 +520,12 @@ pub impl App {
         true
     }
 
-    /// Labels with `ty` every element of the class of `element` that stands on the level of floor
-    /// plan `view` and has no label of that type there yet; how many were labelled.
+    /// Labels with `ty` every element of the class of `element` that view `view` shows (a floor
+    /// plan: those of its level) and that has no label of that type there yet; how many were
+    /// labelled.
     fn label_kind(&mut self, view: &str, element: ElementId, ty: &str) -> usize {
-        let Some(level) = self.document.plan(view).map(|p| p.level.clone()) else { return 0 };
         let Some(class) = self.modeller.model.get(element).map(|e| e.class()) else { return 0 };
-        let ids: Vec<ElementId> = self.modeller.model.iter().filter(|e| e.class() == class && e.level.as_deref().is_none_or(|l| l == level)).map(|e| e.id).collect();
+        let ids: Vec<ElementId> = self.elements_seen(view).into_iter().map(|(id, _)| id).filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.class() == class)).collect();
         let made = ids.into_iter().filter(|id| self.document.add_label(view, id.0, ty)).count();
         if made > 0 {
             self.tag_plans();
@@ -537,15 +628,23 @@ pub impl App {
         before != said(self)
     }
 
-    /// A click of the label tool at `q` of floor plan `view`: the element nearest there on the
-    /// plan's level (within two millimetres of paper, or 50 mm) is labelled with the type the tool
-    /// makes, or with `all` every element of its class on the level. How many were labelled.
+    /// A click of the label tool at `q` of view `view`: the element nearest there that the view
+    /// shows (within two millimetres of paper, or 50 mm) is labelled with the type the tool
+    /// makes, or with `all` every element of its class in the view. How many were labelled.
     fn label_at(&mut self, view: &str, q: [f64; 2], all: bool) -> usize {
-        let Some(plan) = self.document.plan(view) else { return 0 };
-        let (level, reach) = (plan.level.clone(), (plan.scale * 0.002).max(0.05));
+        let (Some(seen), Some(scale)) = (self.labels_seen(view), self.document.view_scale(view)) else { return 0 };
+        let reach = (scale * 0.002).max(0.05);
         let grid = self.modeller.model.grid;
         let at = DVec2::from_array(q);
-        let near = self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| Some((e.id, crate::dim_refs::off_shape(&e.shape_in_project(&grid), at).filter(|d| *d <= reach)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+        // in a section what it cuts lies before what it sees beyond, and the smaller before the larger
+        let near = self.elements_seen(view).into_iter().filter_map(|(id, cut)| {
+            let shape = self.modeller.model.get(id)?.shape_in_project(&grid);
+            let (off, large) = match seen.plane {
+                Plane::Plan => (crate::dim_refs::off_shape(&shape, at)?, 0.0),
+                plane => crate::dim_refs::off_section(&shape, plane, at)?,
+            };
+            (off <= reach).then_some((id, (off, !cut, large)))
+        }).min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)));
         // no modelled element there: an element of a model that was read
         let Some((id, _)) = near else { return self.label_read_at(view, q, all) };
         let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
@@ -557,16 +656,33 @@ pub impl App {
     }
 
     /// A click of the label tool on an element that was read from a file: the smallest element
-    /// of the storey of floor plan `view` that covers `q` (seen from above) is labelled, or
-    /// with `all` every element of its class on that storey. How many were labelled.
+    /// of the storey of floor plan `view` that covers `q` (seen from above) is labelled, in a
+    /// section the smallest it shows there; or with `all` every element of its class in that
+    /// view. How many were labelled.
     fn label_read_at(&mut self, view: &str, q: [f64; 2], all: bool) -> usize {
         let Some(model) = self.model.clone() else { return 0 };
-        let Some(plan) = self.document.plan(view) else { return 0 };
-        let reach = ((plan.scale * 0.002).max(0.05)) as f32;
-        // the storey: from the plan's level (and what it sees under it) up to the next level
-        let foot = self.document.level(&plan.level).map_or(0.0, |l| l.elevation);
-        let top = self.document.levels().iter().map(|l| l.elevation).filter(|e| *e > foot + 1e-6).fold(f64::INFINITY, f64::min);
-        let (low, high) = ((foot - plan.depth.max(0.0) - 0.05) as f32, top as f32);
+        let (Some(seen), Some(scale)) = (self.labels_seen(view), self.document.view_scale(view)) else { return 0 };
+        let reach = ((scale * 0.002).max(0.05)) as f32;
+        // how far a corner lies before the eye, in what the drawing says no height or depth of:
+        // in a section from its line on; on a plan the storey, from its level (and what it sees
+        // under it) up to the next level
+        let (low, high, ahead) = match (self.document.plan(view), self.document.section(view)) {
+            (Some(plan), _) => {
+                let foot = self.document.level(&plan.level).map_or(0.0, |l| l.elevation);
+                let top = self.document.levels().iter().map(|l| l.elevation).filter(|e| *e > foot + 1e-6).fold(f64::INFINITY, f64::min);
+                ((foot - plan.depth.max(0.0) - 0.05) as f32, top as f32, glam::DVec4::new(0.0, 0.0, 1.0, 0.0))
+            }
+            (None, Some(s)) => {
+                let (_, way) = s.axes();
+                let ahead = match s.level() {
+                    Some(z) => glam::DVec4::new(0.0, 0.0, -1.0, z),
+                    None => glam::DVec4::new(way[0], way[1], 0.0, -(s.from[0] * way[0] + s.from[1] * way[1])),
+                };
+                (0.0, s.depth as f32, ahead)
+            }
+            _ => return 0,
+        };
+        let laid = |p: glam::Vec3| seen.plane.project(p.as_dvec3()).extend(p.as_dvec3().extend(1.0).dot(ahead)).as_vec3();
         let shown = self.model_matrix();
         // what every element of the layers in sight covers: (min, max) of its corners
         let mut boxes: std::collections::HashMap<u64, (glam::Vec3, glam::Vec3)> = std::collections::HashMap::new();
@@ -578,7 +694,7 @@ pub impl App {
                 let b = boxes.entry(id).or_insert((glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY));
                 for &i in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]) {
                     if let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) {
-                        let p = shown.transform_point3(glam::Vec3::new(p[0], p[1], p[2]));
+                        let p = laid(shown.transform_point3(glam::Vec3::new(p[0], p[1], p[2])));
                         (b.0, b.1) = (b.0.min(p), b.1.max(p));
                     }
                 }
@@ -606,8 +722,8 @@ pub impl App {
         made
     }
 
-    /// Applies the drawing set a floor plan follows: each rule finds the elements it speaks of on
-    /// the plan's level and gives them the label it says (marked as the rule's). What the user
+    /// Applies the drawing set a view follows: each rule finds the elements it speaks of on the
+    /// level of a plan, or among those a section cuts, and gives them the label it says (marked as the rule's). What the user
     /// took off stays off, a label the user made or moved or turned stays as it is, and a label
     /// of a rule that no longer takes its element goes; its dimensions go the same way. Then the labels the rules placed are
     /// moved aside where they would lie over each other or over the line of an element.
@@ -615,17 +731,14 @@ pub impl App {
         let annotation = self.document.view_annotation(view);
         let Some(key) = annotation.set else { return Applied::default() };
         let Some(set) = self.library.drawing_set(&key).cloned() else { return Applied::default() };
-        if self.document.section(view).is_some() {
-            let (dimensions, dimensions_removed) = crate::RuleDimensionsExt::apply_section_rules(self, view, &set);
-            return Applied { dimensions, dimensions_removed, ..Applied::default() };
-        }
-        let Some((level, scale)) = self.document.plan(view).map(|p| (p.level.clone(), p.scale)) else { return Applied::default() };
+        let Some(scale) = self.document.view_scale(view).filter(|_| self.document.takes_labels(view)) else { return Applied::default() };
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
         self.use_drawing_set_labels(&key, lang);
         let (grid, levels): (_, Vec<(String, String)>) = (self.modeller.model.grid, self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect());
         // what the rules ask for: element, label type of the document and the rule's key
         let mut wanted: Vec<(u64, String, String)> = Vec::new();
-        for e in self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)) {
+        let cut: Vec<ElementId> = self.elements_seen(view).into_iter().filter(|(_, cut)| *cut).map(|(id, _)| id).collect();
+        for e in cut.iter().filter_map(|id| self.modeller.model.get(*id)) {
             let d = described(e, &grid, &levels, &self.library, lang);
             let Some((label, _)) = set.annotate(&d).label else { continue };
             let Some(rule) = set.rules.iter().find(|r| !r.off && r.filter.takes(&d) && matches!(&r.gives, bim_library::annotate::Gives::Label { label: l } if *l == label)) else { continue };
@@ -645,19 +758,25 @@ pub impl App {
                 done.added += 1;
             }
         }
-        done.nudged = self.nudge_rule_labels(view, scale, &level);
-        (done.dimensions, done.dimensions_removed) = crate::RuleDimensionsExt::apply_dimension_rules(self, view, &set);
+        done.nudged = self.nudge_rule_labels(view, scale);
+        (done.dimensions, done.dimensions_removed) = if self.document.section(view).is_some() {
+            crate::RuleDimensionsExt::apply_section_rules(self, view, &set)
+        } else {
+            crate::RuleDimensionsExt::apply_dimension_rules(self, view, &set)
+        };
         done
     }
 
-    /// Moves the labels the rules placed on floor plan `view` (and nobody touched) clear of the
-    /// other labels and of the lines of the elements on `level`; how many moved.
-    fn nudge_rule_labels(&mut self, view: &str, scale: f64, level: &str) -> usize {
+    /// Moves the labels the rules placed on view `view` (and nobody touched) clear of the other
+    /// labels and, on a floor plan, of the lines of the elements of its level; how many moved.
+    fn nudge_rule_labels(&mut self, view: &str, scale: f64) -> usize {
         use crate::annotate::{nudge_clear, Boxed};
+        let Some(seen) = self.labels_seen(view) else { return 0 };
         let grid = self.modeller.model.grid;
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let mut lines: Vec<(DVec2, DVec2)> = Vec::new();
-        for e in self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)) {
+        let level = self.document.plan(view).map(|p| p.level.clone());
+        for e in self.modeller.model.iter().filter(|e| level.is_some() && e.level.as_ref().is_none_or(|l| Some(l) == level.as_ref())) {
             let shape = e.shape_in_project(&grid);
             let (points, closed) = edit_points(&shape);
             let flat: Vec<DVec2> = points.iter().map(|p| p.truncate()).collect();
@@ -674,7 +793,7 @@ pub impl App {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
             let element = self.modeller.model.get(ElementId(label.element));
             let text = element.map(|e| ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks)));
-            let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
+            let anchor = element.and_then(|e| seen.place(&e.shape_in_project(&grid)));
             let mut bare = label.clone();
             bare.nudge = [0.0, 0.0];
             let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
@@ -765,8 +884,8 @@ pub impl App {
         }
     }
 
-    /// Says again what every label of every floor plan says and draws, from the model as it is:
-    /// added to what the plans tag by themselves. A label keeps what it said last, for when its
+    /// Says again what every label of every view says and draws, from the model as it is: added
+    /// to what the views tag by themselves. A label keeps what it said last, for when its
     /// element is gone.
     fn tag_plan_labels(&mut self) {
         let model = &self.modeller.model;
@@ -774,15 +893,17 @@ pub impl App {
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let types = self.document.label_types();
         let (read_from, shown, facts) = (self.model.clone(), self.model_matrix(), self.facts_source());
-        let marks = self.marks_said(self.document.plans().iter().flat_map(|p| &p.labels), &types);
+        let marks = self.marks_said(self.document.all_labels().map(|(_, l)| l), &types);
         let from = Said { model, levels: &levels, library: &self.library };
-        self.document.add_plan_label_tags(|plan: &mut PlanView| {
-            let scale = plan.scale;
-            let (mut notes, mut lines) = (Vec::new(), Vec::new());
+        let views: std::collections::BTreeSet<&str> = self.document.all_labels().map(|(view, _)| view).collect();
+        let seen: std::collections::HashMap<String, Seen> = views.into_iter().filter_map(|view| Some((view.to_string(), self.labels_seen(view)?))).collect();
+        self.document.add_label_tags(|path, scale, labels| {
+            let Some(seen) = seen.get(path) else { return LabelsSaid::default() };
+            let (mut notes, mut lines, mut whose) = (Vec::new(), Vec::new(), Vec::new());
             // the labels of elements that were read, drawn after the others: what each says and
             // where its element stands
             let mut of_read: Vec<(usize, String, DVec2, Option<DVec2>)> = Vec::new();
-            for (index, label) in plan.labels.iter_mut().enumerate() {
+            for (index, label) in labels.iter_mut().enumerate() {
                 let Some(ty) = types.iter().find(|t| t.name == label.ty) else { continue };
                 // of an element that was read: what its properties and its shape say; not drawn
                 // while its model is not among those shown
@@ -790,7 +911,7 @@ pub impl App {
                     let Some(scene) = &read_from else { continue };
                     let Some(id) = find_read(scene, read, label.element) else { continue };
                     label.element = id;
-                    let Some((middle, along, size)) = read_place(&read_points(scene, id, &shown)) else { continue };
+                    let Some((middle, along, size)) = seen.read_place(&read_points(scene, id, &shown)) else { continue };
                     let props = scene.element_props(id);
                     let mut text = ty.text(|f| read_field_value(&props, size, f.clone()).or_else(|| match f {
                         LabelField::Property(name) => facts.property(id, &name),
@@ -811,21 +932,19 @@ pub impl App {
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
                     label.last.clone_from(t);
                 }
-                let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
+                let anchor = element.and_then(|e| seen.place(&e.shape_in_project(&grid)));
                 let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
                 if note.is_some() {
-                    plan.tag_targets.push((plan.tags.len() + notes.len(), crate::document::TagTarget::Label(index)));
+                    whose.push((notes.len(), index));
                 }
                 notes.extend(note);
                 lines.append(&mut drawn);
             }
-            let (read_notes, mut read_lines, whose) = draw_read_labels(&mut plan.labels, &of_read, &types, &notes, scale);
-            for (n, index) in whose.into_iter().enumerate() {
-                plan.tag_targets.push((plan.tags.len() + notes.len() + n, crate::document::TagTarget::Label(index)));
-            }
+            let (read_notes, mut read_lines, read_whose) = draw_read_labels(labels, &of_read, &types, &notes, scale);
+            whose.extend(read_whose.into_iter().enumerate().map(|(n, index)| (notes.len() + n, index)));
             notes.extend(read_notes);
             lines.append(&mut read_lines);
-            (notes, lines)
+            LabelsSaid { notes, lines, whose }
         });
     }
 }

@@ -1070,13 +1070,13 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
         f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
     }
-    // the labels of the plans: an IfcAnnotation each, assigned to the element it labels
-    for (plan, label) in document.plans().iter().flat_map(|p| p.labels.iter().map(move |l| (p, l))) {
+    // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it labels
+    for (view, label) in document.all_labels() {
         let Some(&(element, storey, _)) = written.get(&label.element) else { continue };
         if label.last.trim().is_empty() {
             continue;
         }
-        let key = format!("label/{}/{}/{}", plan.path, label.element, label.ty);
+        let key = format!("label/{}/{}/{}", view, label.element, label.ty);
         let annotation = f.add(format!("IFCANNOTATION({},$,{},$,'Label',$,${})", text(&ids.get(&key)), text(&label.last), if x3 { ",.NOTDEFINED." } else { "" }))?;
         f.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{annotation}),$,#{element})", text(&ids.get(&format!("assigns/{key}")))))?;
         contained[storey].push(annotation);

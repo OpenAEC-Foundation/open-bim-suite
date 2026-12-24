@@ -620,7 +620,7 @@ pub impl App {
         self.document.set_section_marks(|s| {
             let Some(asked) = office_views::Asked::read(&s.presentation) else { return Default::default() };
             let made = office_views::annotate(&framed, &plain, ties, &office_views::Lens::section(s), s.scale, s.crop, &asked, &details, &say, &named);
-            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills }
+            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills, tag_targets: Vec::new() }
         });
         let rules = self.document.bar_rules();
         self.document.set_plan_tags(|plan| {

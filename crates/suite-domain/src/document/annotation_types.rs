@@ -438,7 +438,7 @@ impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
         let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
         Annotations { project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
     }
 
@@ -451,7 +451,7 @@ impl Document {
             return false;
         }
         let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None, &p.presentation, (&p.fills, p.crop)));
-        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
+        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &s.labels, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
         plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section, shown, (fills, crop)), v)| {
             let section_same = match (&v.section, section) {
                 (None, None) => true,
@@ -487,7 +487,7 @@ impl Document {
                 (p.fills, p.crop) = (v.fills.clone(), v.crop);
                 put_tag_places(p, &v.tags);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
-                (s.dimensions, s.notes, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.line_types.clone());
+                (s.dimensions, s.notes, s.labels, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
                 (s.fills, s.crop) = (v.fills.clone(), v.crop);
                 if let Some((ty, kind, depth, scale)) = &v.section {
                     (s.ty, s.kind, s.depth, s.scale) = (ty.clone(), *kind, *depth, *scale);
@@ -786,8 +786,6 @@ impl Document {
         true
     }
 }
-
-static EMPTY_LABELS: Vec<Label> = Vec::new();
 
 #[cfg(test)]
 mod tests {

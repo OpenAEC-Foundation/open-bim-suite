@@ -318,7 +318,7 @@ impl App {
     /// those elements are (a label of a model that came finds its element, one of a model that
     /// went is not drawn).
     pub fn retag_read_labels(&mut self) {
-        if self.document.plans().iter().any(|p| p.labels.iter().any(|l| l.read.is_some())) {
+        if self.document.all_labels().any(|(_, l)| l.read.is_some()) {
             self.tag_plans();
         }
     }

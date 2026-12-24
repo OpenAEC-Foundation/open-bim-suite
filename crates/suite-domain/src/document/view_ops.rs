@@ -150,7 +150,7 @@ impl Document {
         let bare = |shown: &Value| {
             let mut out = shown.clone();
             if let Some(all) = out.as_object_mut() {
-                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_caption" | "template"));
+                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_caption" | "template") || key == crate::drawing::view_look::CLASSES);
                 if let Some(look) = all.get_mut("look").and_then(Value::as_object_mut) {
                     look.remove("runs");
                 }
@@ -162,7 +162,7 @@ impl Document {
             self.plans.push(of);
         } else {
             let from = self.sections.iter().find(|s| s.path == path)?;
-            let of = SectionView { path: new.clone(), name, scale, presentation: bare(&from.presentation), dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: Some(crop), ..from.clone() };
+            let of = SectionView { path: new.clone(), name, scale, presentation: bare(&from.presentation), dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: Some(crop), ..from.clone() };
             self.sections.push(of);
         }
         Some(new)
@@ -188,7 +188,7 @@ impl Document {
             return None;
         }
         let path = self.new_path("section", name);
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default(), own: OwnMarks::default() });
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default(), own: OwnMarks::default() });
         Some(path)
     }
 

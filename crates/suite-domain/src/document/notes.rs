@@ -174,6 +174,13 @@ impl Document {
     pub fn move_view_tag(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
         if self.move_pile_tag(view, index, at) { return true; }
         if !at.iter().all(|x| x.is_finite()) { return false; }
+        if let Some(k) = self.section(view).and_then(|_| self.label_of_text(view, index)) {
+            let Some(s) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
+            let Some(from) = index.checked_sub(s.notes.len()).and_then(|i| s.own.tags.get(i)).map(|n| n.at) else { return false };
+            let offset = &mut s.labels[k].offset;
+            *offset = [offset[0] + at[0] - from[0], offset[1] + at[1] - from[1]];
+            return true;
+        }
         let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
         let Some(i) = index.checked_sub(p.notes.len()) else { return false };
         let Some(note) = p.tags.get(i) else { return false };

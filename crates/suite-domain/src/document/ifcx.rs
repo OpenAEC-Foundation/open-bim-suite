@@ -119,6 +119,7 @@ impl Document {
             });
             let mut view = shaped(view, &s.shapes, &s.lines);
             if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
+            if !s.labels.is_empty() { view["labels"] = s.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
             if let Some(ty) = &s.ty { view["type"] = ty.clone().into(); }
             if !s.presentation.is_null() { view["presentation"] = s.presentation.clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": without_nulls(with_hidden(with_drawing(view, &s.drawing), &s.hidden))}}));
@@ -400,6 +401,7 @@ impl Document {
                     notes: notes(s.get("notes")),
                     lines: geometry(s),
                     line_types: line_types(s),
+                    labels: s.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Label::from_ifcx).collect(),
                     ty: s.get("type").and_then(Value::as_str).map(String::from),
                     shapes: shapes(s),
                     fills: Fill::from_ifcx(s.get("fills")),

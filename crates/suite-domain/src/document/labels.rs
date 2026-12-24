@@ -214,6 +214,16 @@ pub struct ViewAnnotation {
     pub dismissed: Vec<(u64, String)>,
 }
 
+/// What the labels of a view say and draw.
+#[derive(Debug, Clone, Default)]
+pub struct LabelsSaid {
+    pub notes: Vec<Note>,
+    /// Their frames and leaders.
+    pub lines: Vec<[[f64; 2]; 2]>,
+    /// Which label (its place among the view's) each of those texts is of.
+    pub whose: Vec<(usize, usize)>,
+}
+
 impl Label {
     /// Whether the user changed it by hand (moved, turned, or gave it a leader): what the rules
     /// then leave as it is.
@@ -291,22 +301,34 @@ impl Document {
         }
     }
 
-    /// The labels of a floor plan.
+    /// The labels of a floor plan, a section or an elevation.
     pub fn view_labels(&self, view: &str) -> &[Label] {
-        self.plan(view).map_or(&[], |p| &p.labels[..])
+        self.plan(view).map(|p| &p.labels[..]).or_else(|| self.section(view).map(|s| &s.labels[..])).unwrap_or(&[])
     }
 
-    /// Labels `element` on floor plan `view` with the label type `ty`; false when there is no such
-    /// plan or type, or the element already has a label of that type there.
+    /// Every label there is, with the path of the view it is on.
+    pub fn all_labels(&self) -> impl Iterator<Item = (&str, &Label)> {
+        let plans = self.plans.iter().flat_map(|p| p.labels.iter().map(move |l| (p.path.as_str(), l)));
+        plans.chain(self.sections.iter().flat_map(|s| s.labels.iter().map(move |l| (s.path.as_str(), l))))
+    }
+
+    /// Whether elements can be labelled on view `view`: a floor plan, a section or an elevation,
+    /// not an isometric view.
+    pub fn takes_labels(&self, view: &str) -> bool {
+        self.plan(view).is_some() || self.section(view).is_some_and(|s| !s.is_isometric())
+    }
+
+    /// Labels `element` on view `view` with the label type `ty`; false when there is no such
+    /// view or type, or the element already has a label of that type there.
     pub fn add_label(&mut self, view: &str, element: u64, ty: &str) -> bool {
         if self.label_type(ty).is_none() {
             return false;
         }
-        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
-        if plan.labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
+        let Some(labels) = self.view_labels_mut(view) else { return false };
+        if labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
             return false;
         }
-        plan.labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
         true
     }
 
@@ -317,11 +339,11 @@ impl Document {
         if self.label_type(ty).is_none() {
             return false;
         }
-        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
-        if plan.labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
+        let Some(labels) = self.view_labels_mut(view) else { return false };
+        if labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
             return false;
         }
-        plan.labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
         true
     }
 
@@ -332,7 +354,7 @@ impl Document {
         if self.view_annotation(view).dismissed.iter().any(|(e, t)| *e == element && t == ty) || !self.add_label(view, element, ty) {
             return false;
         }
-        if let Some(label) = self.plans.iter_mut().find(|p| p.path == view).and_then(|p| p.labels.last_mut()) {
+        if let Some(label) = self.view_labels_mut(view).and_then(|l| l.last_mut()) {
             label.rule = Some(rule.to_string());
         }
         true
@@ -371,13 +393,10 @@ impl Document {
         true
     }
 
-    /// Takes label `index` off floor plan `view`.
+    /// Takes label `index` off view `view`.
     pub fn remove_label(&mut self, view: &str, index: usize) -> bool {
-        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
-        if index >= plan.labels.len() {
-            return false;
-        }
-        let gone = plan.labels.remove(index);
+        let Some(labels) = self.view_labels_mut(view).filter(|l| index < l.len()) else { return false };
+        let gone = labels.remove(index);
         // a label the rules placed stays off: the next application does not bring it back
         if gone.rule.is_some() {
             let mut annotation = self.view_annotation(view);
@@ -387,33 +406,45 @@ impl Document {
         true
     }
 
-    /// Adds to what every floor plan says and draws by itself (after [`Self::set_plan_tags`]) what
-    /// its labels say and draw: `of` makes that for a plan, and may change its labels.
-    pub fn add_plan_label_tags(&mut self, mut of: impl FnMut(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
-        for p in &mut self.plans {
-            if p.labels.is_empty() {
-                continue;
-            }
-            let (notes, lines) = of(p);
-            p.tags.extend(notes);
-            p.symbols.extend(lines);
+    /// Adds to what every view says and draws by itself (after [`Self::set_plan_tags`] and
+    /// [`Self::set_section_marks`]) what its labels say and draw: `of` makes that of the path, the
+    /// scale and the labels of a view, and may change its labels.
+    pub fn add_label_tags(&mut self, mut of: impl FnMut(&str, f64, &mut Vec<Label>) -> LabelsSaid) {
+        let taken = |said: LabelsSaid, tags: &mut Vec<Note>, targets: &mut Vec<(usize, TagTarget)>, lines: &mut Vec<[[f64; 2]; 2]>| {
+            targets.extend(said.whose.into_iter().map(|(note, label)| (tags.len() + note, TagTarget::Label(label))));
+            tags.extend(said.notes);
+            lines.extend(said.lines);
+        };
+        for p in self.plans.iter_mut().filter(|p| !p.labels.is_empty()) {
+            let said = of(&p.path, p.scale, &mut p.labels);
+            taken(said, &mut p.tags, &mut p.tag_targets, &mut p.symbols);
+        }
+        for s in self.sections.iter_mut().filter(|s| !s.labels.is_empty()) {
+            let said = of(&s.path, s.scale, &mut s.labels);
+            taken(said, &mut s.own.tags, &mut s.own.tag_targets, &mut s.own.symbols);
         }
     }
 
-    /// Which label of floor plan `view` text `index` of it is, counted over its own texts and then
+    /// Which label of view `view` text `index` of it is, counted over its own texts and then
     /// what is tagged on it, as they are picked; `None` for any other text.
     pub fn label_of_text(&self, view: &str, index: usize) -> Option<usize> {
-        let p = self.plan(view)?;
-        let tag = index.checked_sub(p.notes.len())?;
-        p.tag_targets.iter().find_map(|(k, target)| match target {
-            TagTarget::Label(label) if *k == tag && *label < p.labels.len() => Some(*label),
+        let (notes, targets, labels) = match self.plan(view) {
+            Some(p) => (p.notes.len(), &p.tag_targets, p.labels.len()),
+            None => self.section(view).map(|s| (s.notes.len(), &s.own.tag_targets, s.labels.len()))?,
+        };
+        let tag = index.checked_sub(notes)?;
+        targets.iter().find_map(|(k, target)| match target {
+            TagTarget::Label(label) if *k == tag && *label < labels => Some(*label),
             _ => None,
         })
     }
 
-    /// The labels of a floor plan, to change.
+    /// The labels of a floor plan, a section or an elevation, to change.
     pub fn view_labels_mut(&mut self, view: &str) -> Option<&mut Vec<Label>> {
-        self.plans.iter_mut().find(|p| p.path == view).map(|p| &mut p.labels)
+        match self.plans.iter_mut().find(|p| p.path == view) {
+            Some(p) => Some(&mut p.labels),
+            None => self.sections.iter_mut().find(|s| s.path == view).map(|s| &mut s.labels),
+        }
     }
 }
 

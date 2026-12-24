@@ -13661,6 +13661,41 @@ pub mod labels {
     }
 
     #[test]
+    fn a_section_labels_the_walls_it_cuts_and_its_labels_move_and_are_kept() {
+        let (mut app, _) = super::dim_refs::dimensioned();
+        // across both walls (at y 0 and y 3), looking along them
+        let section: std::sync::Arc<str> = app.document.add_section_of(crate::document::SectionKind::Section, "A", [2.0, -1.0], [2.0, 5.0], 1.0).unwrap().into();
+        app.keep_model_history();
+        app.annotates = true;
+        let _ = app.update(Message::LabelType("Name and level".into()));
+        let _ = app.update(Message::LabelTool(Some(false)));
+        // between the walls stands nothing; at u 4 the second wall is cut
+        let _ = app.update(Message::LabelAt(section.clone(), [2.5, 1.5]));
+        assert!(app.document.view_labels(&section).is_empty());
+        let _ = app.update(Message::LabelAt(section.clone(), [4.0, 1.0]));
+        assert_eq!(app.document.view_labels(&section).iter().map(|l| l.element).collect::<Vec<_>>(), [2]);
+        let at = app.document.view_tags(&section)[0].at;
+        assert!((at[0] - 4.0).abs() < 1e-6 && at[1] > 1.0 && at[1] < 3.0, "at the middle of the wall: {at:?}");
+        // it is picked, dragged and put back as one step
+        assert_eq!(app.document.label_of_text(&section, 0), Some(0));
+        let _ = app.update(Message::MoveNote(section.clone(), 0, [4.5, at[1]]));
+        assert!((app.document.view_tags(&section)[0].at[0] - 4.5).abs() < 1e-6);
+        let _ = app.update(Message::Undo);
+        assert!((app.document.view_tags(&section)[0].at[0] - 4.0).abs() < 1e-6);
+        // all of its kind: the other wall it cuts too
+        let _ = app.update(Message::LabelTool(Some(true)));
+        let _ = app.update(Message::LabelAt(section.clone(), [4.0, 1.0]));
+        assert_eq!(app.document.view_labels(&section).len(), 2);
+        // kept in the file
+        let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        assert!(nodes.iter().any(|(_, a)| a["o3v::view::section"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
+        // the wall gone: its label says so
+        let _ = app.modeller.model.remove(ElementId(2));
+        app.tag_plans();
+        assert!(app.document.view_tags(&section).iter().any(|n| n.text.starts_with(suite_modeller::labels::GONE)));
+    }
+
+    #[test]
     fn the_label_tool_labels_the_element_clicked_or_all_of_its_kind() {
         let (mut app, plan) = super::dim_refs::dimensioned();
         let count = |app: &App| app.document.view_labels(&plan).len();

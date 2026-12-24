@@ -52,7 +52,7 @@ pub enum Plane {
 
 impl Plane {
     /// Where model point `p` lies in the drawing.
-    fn project(self, p: DVec3) -> DVec2 {
+    pub(crate) fn project(self, p: DVec3) -> DVec2 {
         match self {
             Plane::Plan => p.truncate(),
             Plane::Section { from, along, up } => {
@@ -168,14 +168,20 @@ pub(crate) fn hold_height(plane: Plane, id: u64, shape: &Shape, u: f64, v: f64) 
     ([u, v], nearest.map(|point| Anchor { element: id, point, offset: [u - points[point].x, v - points[point].y], lost: false, side: 0, grid: false }))
 }
 
-/// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the
-/// box of the shape seen along the section.
-fn off_section(shape: &Shape, plane: Plane, q: DVec2) -> Option<(f64, f64)> {
+/// The box `shape` fills of a section, seen along it: its lower left and upper right corner.
+pub(crate) fn box_in(shape: &Shape, plane: Plane) -> Option<(DVec2, DVec2)> {
     let (lo, hi) = bounds3(shape)?;
     let corners = (0..8).map(|k| DVec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z }));
     let seen: Vec<DVec2> = corners.map(|c| plane.project(c)).collect();
     let min = seen.iter().fold(DVec2::splat(f64::MAX), |m, p| m.min(*p));
     let max = seen.iter().fold(DVec2::splat(f64::MIN), |m, p| m.max(*p));
+    Some((min, max))
+}
+
+/// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the
+/// box of the shape seen along the section.
+pub(crate) fn off_section(shape: &Shape, plane: Plane, q: DVec2) -> Option<(f64, f64)> {
+    let (min, max) = box_in(shape, plane)?;
     let off = DVec2::new((min.x - q.x).max(q.x - max.x).max(0.0), (min.y - q.y).max(q.y - max.y).max(0.0)).length();
     Some((off, (max.x - min.x) * (max.y - min.y)))
 }

@@ -321,6 +321,8 @@ pub struct SectionView {
     pub lines: Vec<[[f64; 2]; 2]>,
     /// The line type each of those lines holds (see [`PlanView::line_types`]).
     pub line_types: Vec<Option<String>>,
+    /// The labels of elements on it (see [`Label`]); how far one was moved is in (u, v).
+    pub labels: Vec<Label>,
     /// The section type it holds, by name; none: it is of the type whose values it has, if any.
     pub ty: Option<String>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
@@ -355,6 +357,8 @@ pub struct OwnMarks {
     pub symbols: Vec<[[f64; 2]; 2]>,
     pub pens: Vec<(usize, [u8; 3], f64)>,
     pub fills: Vec<Fill>,
+    /// Which of those texts are its labels (as [`PlanView::tag_targets`]).
+    pub tag_targets: Vec<(usize, TagTarget)>,
 }
 
 impl SectionView {

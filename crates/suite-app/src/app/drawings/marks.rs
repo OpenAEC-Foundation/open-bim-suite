@@ -646,7 +646,7 @@ impl App {
             noting: self.note_tool.then(|| self.note_to_place(l)),
             levelling: self.note_tool && self.level_tool && !is_plan,
             coordinating: self.note_tool && self.coordinate_tool && is_plan,
-            labelling: self.label_tool.filter(|_| is_plan),
+            labelling: self.label_tool.filter(|_| self.document.takes_labels(view)),
             heights: (self.document.reference_height(), self.document.level_basis()),
             spot_basis: self.spot_basis,
             level_hits: if self.annotates && self.modeller.in_modeller { self.level_hits(view) } else { Vec::new() },
@@ -763,13 +763,13 @@ impl App {
             if let DrawKind::Sign(sign) = kind {
                 rows = self.sign_rows(rows, view, &self.sign_draft(sign), p, l);
             }
-        } else if let Some(all) = self.label_tool.filter(|_| self.annotates && is_plan) {
+        } else if let Some(all) = self.label_tool.filter(|_| self.annotates && self.document.takes_labels(view)) {
             let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
             let chosen = Some(if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() });
             rows = rows.push(hint(l.text("Labeltype", "Label type")));
             rows = rows.push(iced::widget::pick_list(types, chosen, Message::LabelType).text_size(12).padding([3, 6]));
             rows = rows.push(hint(if all {
-                l.text("Klik een element: alle elementen van die soort in deze plattegrond krijgen een label. Esc stopt.", "Click an element: every element of its kind in this floor plan gets a label. Esc stops.")
+                l.text("Klik een element: alle elementen van die soort in deze weergave krijgen een label. Esc stopt.", "Click an element: every element of its kind in this view gets a label. Esc stops.")
             } else {
                 l.text("Klik het element dat een label krijgt. Esc stopt.", "Click the element to label. Esc stops.")
             }));
