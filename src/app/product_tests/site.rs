@@ -325,7 +325,7 @@ pub mod terrain {
         let (model, rain) = crate::app::site::terrain::rain_model(&done.tin, done.level, &names);
         assert!(rain.streams > 0 && rain.pools == 1 && rain.volume > 0.0, "{rain:?}");
         let ground = app.models[0].model.id;
-        let model = Arc::new(model);
+        let model = std::sync::Arc::new(model);
         send(&mut app, Message::Rained(ground, model.clone(), rain));
         assert_eq!(app.models.len(), 2);
         let scene = app.model.as_ref().unwrap();
@@ -337,7 +337,7 @@ pub mod terrain {
         assert!(app.zero_points().is_empty());
         // once more: in place of the last
         let (again, rain) = crate::app::site::terrain::rain_model(&done.tin, done.level, &names);
-        send(&mut app, Message::Rained(ground, Arc::new(again), rain));
+        send(&mut app, Message::Rained(ground, std::sync::Arc::new(again), rain));
         assert_eq!(app.models.len(), 2);
         assert!(app.models.iter().all(|m| m.model.id != model.id));
         // for a surface no longer there it adds nothing
