@@ -10483,8 +10483,8 @@ pub mod services_more2 {
         app.keep_model_history();
         app.select_modelled(first);
         // typed in the pane: the tree, the colour in 3D and the IFC follow
-        for typed in ["C", "Co", "Cold west"] {
-            let _ = app.update(Message::ElementField(F::SystemName, typed.into()));
+        for typed in 1..="Cold west".len() {
+            let _ = app.update(Message::ElementField(F::SystemName, "Cold west"[..typed].into()));
         }
         let _ = app.update(Message::ElementFieldDone);
         let _ = app.update(Message::ElementField(F::SystemColour, "#ff0080".into()));
@@ -10538,7 +10538,7 @@ pub mod services_more2 {
             let joined = app.modeller.model.connections_of(beam).next().map(|e| e.id);
             joined.unwrap_or_else(|| app.add_element("Connection", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, girder, beam))).unwrap())
         };
-        let joints = [on(2.0, 2.0, 0.2), on(6.0, 6.0, 0.2), on(10.0, 10.0, 0.2), on(14.0, 14.0, 0.3), on(16.0, 18.0, 0.2)];
+        let joints = [on(2.0, 2.0, 0.3), on(6.0, 6.0, 0.3), on(10.0, 10.0, 0.3), on(14.0, 14.0, 0.35), on(16.0, 18.0, 0.3)];
         let _ = app.update(Message::Escape);
         app.select_modelled(joints[0]);
         let plate = ConnectionKind::FinPlate(FinPlate::default());

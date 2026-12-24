@@ -642,8 +642,13 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     let mut sites = std::collections::BTreeMap::new();
     let default_site = document.reference_height().map(|_| (uuid(&format!("{file_name}/site")), "Site".to_string()));
     let needs_default = levels.is_empty() || !building_children.is_empty();
+    // what no branch says of (a level made here, an element without one) goes under the one
+    // building there is
+    let known = &model.project.level_branches;
+    let one: std::collections::BTreeSet<&String> = known.values().filter_map(|b| b.building.as_ref()).map(|(path, _)| path).collect();
+    let only = known.values().find(|b| b.building.is_some()).filter(|_| one.len() == 1);
     let mut by_level = |level: Option<&crate::document::Level>| {
-        let branch = level.and_then(|l| model.project.level_branches.get(&l.path));
+        let branch = level.and_then(|l| known.get(&l.path)).or(only);
         let site = branch.and_then(|b| b.site.clone()).or_else(|| default_site.clone());
         let (path,name) = branch.and_then(|b| b.building.clone()).unwrap_or_else(|| {
             let path = site.as_ref().map(|s| uuid(&format!("{}/building",s.0))).unwrap_or_else(||building.clone());

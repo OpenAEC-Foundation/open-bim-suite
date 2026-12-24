@@ -158,6 +158,8 @@ fn example(kind: &ConnectionKind, line: LineJoin, of: Material, depth: f64) -> R
     let member = |start: DVec3, end: DVec3, profile: &ProfileDef, roll| Shape::Linear(LinearDef { start: start + at, end: end + at, profile: profile.clone(), roll, role });
     let wall = |start: DVec2, end: DVec2, thickness| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: start + at.truncate(), end: end + at.truncate(), base: at.z - 0.4, height: 0.8 }, thickness, openings: Vec::new(), build_up: None });
     let (first, second) = match kind {
+        // (a bevel at its usual distance leaves a square corner as it is: it shows on a sharp one)
+        _ if line.finish == Some(crate::EdgeFinish::Bevel) => (wall(DVec2::new(-long, 0.0), DVec2::ZERO, 0.2), Some(wall(DVec2::ZERO, DVec2::from_angle(0.75 * std::f64::consts::PI) * long, 0.2))),
         _ if line.finish.is_some() => (wall(DVec2::new(-long, 0.0), DVec2::ZERO, 0.2), Some(wall(DVec2::ZERO, DVec2::new(0.0, long), 0.2))),
         // a pipe through a wall
         ConnectionKind::Cut => (

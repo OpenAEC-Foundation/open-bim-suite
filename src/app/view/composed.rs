@@ -51,7 +51,7 @@ pub impl App {
         let tabs = row![
             browser.then_some(tabs),
             tab(l.text("Model", "Model"), ExplorerTab::Model),
-            tab(l.text("Onderdelen", "Elements"), ExplorerTab::Elements),
+            tab(l.text("Onderdelen", "Element tree"), ExplorerTab::Elements),
             tab(l.text("Niveaus", "Levels"), ExplorerTab::Levels),
             tab(l.text("Weergaven", "Views"), ExplorerTab::Views),
             tab(l.text("Bibliotheek", "Library"), ExplorerTab::Library),

@@ -3690,6 +3690,7 @@
     "{n} connectors": "{n} bağlayıcı",
     "{n} made between {m} elements": "{m} eleman arasında {n} tane yapıldı",
     "Ø 0: no net in that face": "Ø 0: o yüzde hasır yok",
-    "… and {n} more: find them by name": "… ve {n} tane daha: adıyla arayın"
+    "… and {n} more: find them by name": "… ve {n} tane daha: adıyla arayın",
+    "Element tree": "Eleman ağacı"
   }
 }

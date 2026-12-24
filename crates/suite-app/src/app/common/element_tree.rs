@@ -1,4 +1,4 @@
-//! The explorer's Elements tab: one tree of the elements of every open model, by level, by class,
+//! The explorer's Element tree tab: one tree of the elements of every open model, by level, by class,
 //! by the groups, systems and zones of their IFC files, or by model. Under each branch the elements
 //! lie by class (by model: under their level). A branch and an element are selected with a click,
 //! with Ctrl or Shift beside what is selected; the field above the tree finds elements by name,
@@ -206,7 +206,7 @@ impl App {
         self.selection_changed();
     }
 
-    /// The Elements tab.
+    /// The Element tree tab.
     pub fn elements_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();

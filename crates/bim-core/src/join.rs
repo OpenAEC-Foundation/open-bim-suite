@@ -1400,6 +1400,14 @@ fn transition_body(first: &Member, second: &Member, (t0, t1, along): (DVec3, DVe
     }
     round.sort_by(f64::total_cmp);
     round.dedup_by(|a, b| *a - *b < 1e-6);
+    // an open profile (a cable tray) does not reach every way: its outline goes over into the
+    // other's point by point, where both have as many
+    let open = |m: &Member| round.iter().any(|angle| {
+        let d = DVec2::from_angle(*angle);
+        let dir = frame.x * d.x + frame.y * d.y;
+        reach(m.profile.outer(), DVec2::new(dir.dot(m.axes.x), dir.dot(m.axes.y))).is_none()
+    });
+    let by_point = (open(first) || open(second)) && first.profile.holes().is_empty() && second.profile.holes().is_empty();
     // how far a ring of a member's profile reaches each way
     let ring = |m: &Member, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
         round
@@ -1412,13 +1420,13 @@ fn transition_body(first: &Member, second: &Member, (t0, t1, along): (DVec3, DVe
             })
             .collect()
     };
-    let mut outlines = vec![(ring(first, first.profile.outer())?, ring(second, second.profile.outer())?)];
+    let mut outlines = vec![if by_point { point_by_point(first, second, along)? } else { (ring(first, first.profile.outer())?, ring(second, second.profile.outer())?) }];
     if let ([h0], [h1]) = (first.profile.holes(), second.profile.holes()) {
         outlines.push((ring(first, h0)?, ring(second, h1)?));
     }
-    let n = round.len() as u32;
+    let n = outlines[0].0.len() as u32;
     let last = sections.len() as u32 - 1;
-    let mut positions = Vec::with_capacity(outlines.len() * sections.len() * round.len());
+    let mut positions = Vec::with_capacity(outlines.len() * sections.len() * n as usize);
     let mut rings: Vec<Vec<u32>> = Vec::new();
     for (from, to) in &outlines {
         // (a hole runs round the other way)
@@ -1447,6 +1455,27 @@ fn transition_body(first: &Member, second: &Member, (t0, t1, along): (DVec3, DVe
     solid.check()?;
     result.parts.push(PartSolid { class: role.fitting_class(), solid, material: None });
     Ok(())
+}
+
+/// The outlines of two members from their axes, counter-clockwise seen against `along`, each point
+/// of the one beside the point of the other it goes over into.
+fn point_by_point(first: &Member, second: &Member, along: DVec3) -> Result<(Vec<DVec3>, Vec<DVec3>), Refusal> {
+    let outline = |m: &Member| {
+        let mut points: Vec<DVec3> = m.profile.outer().iter().map(|q| m.axes.x * q.x + m.axes.y * q.y).collect();
+        if m.axes.z.dot(along) < 0.0 {
+            points.reverse();
+        }
+        points
+    };
+    let (a, mut b) = (outline(first), outline(second));
+    if a.len() != b.len() {
+        return Err(Refusal::Degenerate);
+    }
+    // the point to begin with is the one that brings the two nearest to each other
+    let apart = |by: usize| -> f64 { a.iter().zip(b.iter().cycle().skip(by)).map(|(p, q)| p.distance_squared(*q)).sum() };
+    let by = (0..b.len()).min_by(|x, y| apart(*x).total_cmp(&apart(*y))).ok_or(Refusal::Degenerate)?;
+    b.rotate_left(by);
+    Ok((a, b))
 }
 
 /// How far `outline` reaches from the origin in direction `dir` (a unit vector): the farthest

@@ -125,7 +125,7 @@ mod tests {
         let cloud = Source { file, origin: [0.0; 3] };
         let to = folder.path().join("coloured.ply");
         let said = export(&cloud, &to, 20, None, &AtomicBool::new(false)).unwrap();
-        let points = ops::open_source(&to, &ops::never_stop).unwrap();
+        let points = pointcloud_core::open(&to, 10_000).unwrap();
         assert_eq!(points.total_points, 41 * 41, "{said}");
         let near = |rgb: Option<[u8; 3]>| rgb.is_some_and(|c| c[0].abs_diff(200) < 6 && c[1].abs_diff(10) < 6 && c[2].abs_diff(20) < 6);
         let at = |x: f64, y: f64| points.points.iter().find(|p| (p.xyz[0] - x).abs() < 0.01 && (p.xyz[1] - y).abs() < 0.01).unwrap().rgb;

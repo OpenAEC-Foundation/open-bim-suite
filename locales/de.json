@@ -3690,6 +3690,7 @@
     "{n} connectors": "{n} Verbinder",
     "{n} made between {m} elements": "{n} zwischen {m} Elementen hergestellt",
     "Ø 0: no net in that face": "Ø 0: kein Netz in dieser Seite",
-    "… and {n} more: find them by name": "… und {n} weitere: über den Namen suchen"
+    "… and {n} more: find them by name": "… und {n} weitere: über den Namen suchen",
+    "Element tree": "Elementbaum"
   }
 }

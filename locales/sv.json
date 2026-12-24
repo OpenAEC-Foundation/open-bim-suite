@@ -3690,6 +3690,7 @@
     "{n} connectors": "{n} förbindare",
     "{n} made between {m} elements": "{n} gjorda mellan {m} element",
     "Ø 0: no net in that face": "Ø 0: inget nät i den sidan",
-    "… and {n} more: find them by name": "… och {n} till: sök dem efter namn"
+    "… and {n} more: find them by name": "… och {n} till: sök dem efter namn",
+    "Element tree": "Elementträd"
   }
 }

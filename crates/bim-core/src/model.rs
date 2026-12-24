@@ -2918,7 +2918,7 @@ mod tests {
                 "Butt 11 9",
                 "Mitre 2 1",
                 "Tee(Tee { length: 0.1, role: Duct, make: Straight, turned: false }) 4 6",
-                "Transition(Transition { length: 0.3, role: Duct }) 7 5",
+                "Transition(Transition { length: 0.3, role: Duct, offset: None }) 7 5",
             ]
         );
     }

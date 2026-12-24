@@ -1217,6 +1217,9 @@ fn a_project_saved_into_its_file_keeps_what_another_program_wrote_there() {
         let mut app = App::default();
         app.modeller.in_modeller = true;
         app.set_model(std::sync::Arc::new(crate::loaders::load(&path).expect("read back")));
+        // seen from above, as it was drawn
+        let drawn = modelling();
+        (app.viewport_size, app.camera) = (drawn.viewport_size, drawn.camera);
         app
     };
     let mut app = two_walls();
