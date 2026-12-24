@@ -995,6 +995,57 @@ pub mod panel {
     }
 
     #[test]
+    fn issues_are_sorted_and_grouped_and_those_ticked_are_saved_and_sent_together() {
+        use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
+        let mut app = App::default();
+        let topic = |title: &str, status: &str, priority: &str, whom: &str| {
+            let mut t = Topic::new(title, "an");
+            (t.status, t.priority, t.assigned_to) = (status.into(), priority.into(), whom.into());
+            t
+        };
+        app.collab.issues.topics = vec![topic("Duct", "Closed", "Low", "bo"), topic("Door", "Open", "Critical", ""), topic("Beam", "Active", "High", "bo"), topic("Stair", "Open", "", "an")];
+        let titles = |app: &App| app.collab.issues_listed().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&app), ["Duct", "Door", "Beam", "Stair"]);
+        let _ = app.collab_update(Event::OrderIssues(IssueOrder::Priority));
+        assert_eq!(titles(&app), ["Door", "Beam", "Duct", "Stair"], "the highest first, none last");
+        // grouped, the order chosen stands within a group; Active is another word for Open
+        let _ = app.collab_update(Event::GroupIssues(IssueGrouping::Status));
+        assert_eq!(titles(&app), ["Door", "Beam", "Stair", "Duct"]);
+        let _ = app.collab_update(Event::GroupIssues(IssueGrouping::Assigned));
+        assert_eq!(titles(&app), ["Stair", "Beam", "Duct", "Door"], "those of nobody last");
+        // two ticked go in one file; the closed one too, for it was ticked
+        let guid = |app: &App, title: &str| app.collab.issues.topics.iter().find(|t| t.title == title).unwrap().guid.clone();
+        for title in ["Duct", "Beam"] {
+            let _ = app.collab_update(Event::TickIssue(guid(&app, title), true));
+        }
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-ticked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| Issues::read(&std::fs::read(dir.join(name)).unwrap()).unwrap().topics.iter().map(|t| t.title.clone()).collect::<std::collections::BTreeSet<_>>();
+        let two: std::collections::BTreeSet<String> = ["Beam".to_string(), "Duct".to_string()].into();
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(dir.join("saved.bcf"))));
+        assert_eq!(read("saved.bcf"), two);
+        let _ = app.collab_update(Event::SendTo(Some(dir.join("sent.bcf"))));
+        assert_eq!(read("sent.bcf"), two);
+        assert_eq!(app.collab.exchanges[0].issues, 2);
+        // ticking all takes what the list shows, and none ticked sends the open ones again
+        let _ = app.collab_update(Event::Search("door".into()));
+        let _ = app.collab_update(Event::TickShown(true));
+        assert_eq!(app.collab.issues_ticked().len(), 3);
+        let _ = app.collab_update(Event::TickShown(false));
+        let _ = app.collab_update(Event::SendTo(Some(dir.join("open.bcf"))));
+        assert_eq!(read("open.bcf").len(), 3);
+        // and over the remote: those named, and the list as it is grouped
+        app.collab.search.clear();
+        let beam = guid(&app, "Beam");
+        let _ = app.collab_command("collab_bcf", &serde_json::json!({ "action": "save", "path": dir.join("one.bcf"), "guids": [beam] })).unwrap();
+        assert_eq!(read("one.bcf").len(), 1);
+        let list = app.collab_command("collab_issue", &serde_json::json!({ "action": "list", "sort": "title", "group": "priority" })).unwrap();
+        assert_eq!(list["issues"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Door", "Beam", "Duct", "Stair"]);
+        assert!(app.collab_command("collab_issue", &serde_json::json!({ "action": "list", "sort": "colour" })).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn what_changed_since_the_last_exchange_is_told_after_a_file_is_taken_in_and_after_a_sync() {
         use crate::app::kinds::validator::share::Synced;
         let mut app = App::default();

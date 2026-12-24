@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
 use iced::widget::column;
 
 pub(crate) fn status_key(status: ValidationStatus) -> &'static str {
@@ -47,7 +48,7 @@ fn status_tone(status: &str) -> Option<Tone> {
 /// The kinds an issue can be, as BCF names them.
 pub(crate) const KINDS: [&str; 5] = ["Issue", "Clash", "Remark", "Request", "Fault"];
 
-fn kind_label(kind: &str, l: Language) -> String {
+pub(crate) fn kind_label(kind: &str, l: Language) -> String {
     match kind {
         "Issue" => l.text("Issue", "Issue").to_string(),
         "Clash" => l.text("Clash", "Clash").to_string(),
@@ -309,16 +310,7 @@ pub impl App {
                 ))
                 .into();
         }
-        let needle = state.search.trim().to_lowercase();
-        let fits = |t: &Topic| {
-            let said = [&t.title, &t.description, &t.assigned_to, &t.kind].iter().any(|s| s.to_lowercase().contains(&needle)) || t.labels.iter().any(|s| s.to_lowercase().contains(&needle));
-            let me = state.author.trim().to_lowercase();
-            let mine = !state.only_mine || (!me.is_empty() && t.assigned_to.to_lowercase().contains(&me));
-            let status = state.status_filter.is_empty() || status_label(&t.status, l) == status_label(&state.status_filter, l);
-            let whose = state.assignee_filter.is_empty() || t.assigned_to == state.assignee_filter;
-            (needle.is_empty() || said) && (state.show_closed || !closed(&t.status)) && mine && status && whose
-        };
-        let shown: Vec<&Topic> = state.issues.topics.iter().filter(|t| fits(t)).collect();
+        let shown = state.issues_listed();
         list = list.push(w::text_field(look, l.text("Zoeken in issues", "Search issues"), &state.search, Some(|t| go(Event::Search(t))), D::Compact, None));
         // the list narrowed to a status and to whom the issues are assigned
         let status_now = state.filter_statuses.iter().find(|c| c.0 > 0 && status_label(STATUSES[c.0 - 1], l) == status_label(&state.status_filter, l)).or(state.filter_statuses.first()).cloned();
@@ -330,8 +322,22 @@ pub impl App {
             ]
             .spacing(8),
         );
+        // and put in order and under headings
+        let order_now = IssueOrder::ALL.iter().position(|o| *o == state.issue_order).and_then(|k| state.issue_orders.get(k)).cloned();
+        let grouping_now = IssueGrouping::ALL.iter().position(|g| *g == state.issue_grouping).and_then(|k| state.issue_groupings.get(k)).cloned();
+        list = list.push(
+            row![
+                column![w::mono_label(look, l.text("Sorteren", "Sort")), w::select_named(look, l.text("Issues sorteren op", "Sort issues by"), &state.issue_orders, order_now, |c: Choice| go(Event::OrderIssues(IssueOrder::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Groeperen", "Group")), w::select_named(look, l.text("Issues groeperen op", "Group issues by"), &state.issue_groupings, grouping_now, |c: Choice| go(Event::GroupIssues(IssueGrouping::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+            ]
+            .spacing(8),
+        );
         let name = state.issues_path.as_ref().and_then(|path| path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let mut facts = vec![format!("{} / {}", shown.len(), state.issues.topics.len())];
+        let ticked = state.issues_ticked().len();
+        if ticked > 0 {
+            facts.push(format!("{ticked} {}", l.text("aangevinkt", "ticked")));
+        }
         facts.extend(name);
         if state.issues_changed {
             facts.push(l.text("gewijzigd", "changed").to_string());
@@ -345,8 +351,26 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center),
         );
+        let all = !shown.is_empty() && shown.iter().all(|t| state.ticked.contains(&t.guid));
+        list = list.push(w::checkbox(look, l.text("Alles aanvinken, om samen op te slaan of te versturen", "Tick all, to save or send together"), all, Some(|on| go(Event::TickShown(on)))));
+        // how many stand under each heading: the list itself may stop before the last
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        if state.issue_grouping != IssueGrouping::Off {
+            for t in &shown {
+                *counts.entry(state.issue_heading(t)).or_default() += 1;
+            }
+        }
+        let (more, mut heading) = (shown.len().saturating_sub(SHOWN), None);
         for topic in shown.into_iter().take(SHOWN) {
             let picked = state.topic.as_deref() == Some(topic.guid.as_str());
+            if state.issue_grouping != IssueGrouping::Off {
+                let now = state.issue_heading(topic);
+                if heading.as_ref() != Some(&now) {
+                    let words = format!("{now} · {}", counts.get(&now).copied().unwrap_or(0));
+                    list = list.push(named(w::heading(look, words.clone(), 12.0), Node::new(Role::Label, words)));
+                    heading = Some(now);
+                }
+            }
             let mut about = vec![kind_label(&topic.kind, l)];
             if !topic.priority.is_empty() {
                 about.push(priority_label(&topic.priority, l));
@@ -369,10 +393,21 @@ pub impl App {
             if let Some((small, _)) = small {
                 line = line.push(iced::widget::image(small.clone()).width(56).height(42).content_fit(iced::ContentFit::Cover));
             }
-            list = list.push(named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())));
+            let ticked = state.ticked.contains(&topic.guid);
+            let guid = topic.guid.clone();
+            list = list.push(
+                row![
+                    named(w::checkbox(look, "", ticked, Some(move |on| go(Event::TickIssue(guid.clone(), on)))), Node::new(Role::CheckBox, format!("{}: {}", l.text("Aanvinken", "Tick"), topic.title)).checked(ticked)),
+                    named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())),
+                ]
+                .align_y(Alignment::Center),
+            );
             if picked {
                 list = list.push(self.collab_topic(look, l, topic));
             }
+        }
+        if more > 0 {
+            list = list.push(w::secondary(look, format!("+{more}")));
         }
         list.into()
     }

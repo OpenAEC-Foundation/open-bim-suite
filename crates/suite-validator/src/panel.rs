@@ -13,6 +13,8 @@ pub use commands::CommandsExt;
 pub mod optimizer;
 pub use optimizer::OptimizerExt;
 mod events;
+mod issue_list;
+pub use issue_list::IssueListExt;
 mod report_jobs;
 pub use report_jobs::ReportJobsExt;
 mod run;
@@ -121,6 +123,8 @@ pub impl State {
             self.statuses = STATUSES.iter().map(|&s| Label(s, status_label(s, l))).collect();
             self.priorities = PRIORITIES.iter().map(|&s| Label(s, priority_label(s, l))).collect();
             self.groupings = groupings(l);
+            self.issue_orders = issue_list::issue_orders(l);
+            self.issue_groupings = issue_list::issue_groupings(l);
             self.labelled = Some(l);
         }
         let mut people: Vec<String> = std::iter::once(self.author.clone())

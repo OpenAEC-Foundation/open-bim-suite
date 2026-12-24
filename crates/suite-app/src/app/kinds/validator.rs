@@ -177,6 +177,13 @@ pub struct State {
     pub issues_changed: bool,
     /// The topic shown, by its guid.
     pub topic: Option<String>,
+    /// The issues ticked in the list, by their guids: what is saved or sent together.
+    pub ticked: std::collections::HashSet<String>,
+    /// How the list of issues is ordered and grouped, and what those are chosen from.
+    pub issue_order: crate::app::kinds::validator::state::IssueOrder,
+    pub issue_grouping: crate::app::kinds::validator::state::IssueGrouping,
+    pub issue_orders: Vec<Choice>,
+    pub issue_groupings: Vec<Choice>,
     pub comment: String,
     pub author: String,
     /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
@@ -344,6 +351,11 @@ impl Default for State {
             issues_path: None,
             issues_changed: false,
             topic: None,
+            ticked: Default::default(),
+            issue_order: Default::default(),
+            issue_grouping: Default::default(),
+            issue_orders: Vec::new(),
+            issue_groupings: Vec::new(),
             comment: String::new(),
             author,
             rule_sets: Vec::new(),
@@ -480,7 +492,13 @@ pub enum Event {
     SaveIssuesTo(Option<PathBuf>),
     /// Put away the overview of what the last exchange of issues changed.
     ChangesClose,
-    /// The issue picked in the list as a BCF file of its own: asks where, then writes.
+    /// An issue ticked in the list or not any more, and all the list shows ticked or none.
+    TickIssue(String, bool),
+    TickShown(bool),
+    /// How the list of issues is ordered and grouped.
+    OrderIssues(crate::app::kinds::validator::state::IssueOrder),
+    GroupIssues(crate::app::kinds::validator::state::IssueGrouping),
+    /// The issues ticked, else the one picked, as a BCF file of their own: asks where, then writes.
     SaveSelection,
     SaveSelectionTo(Option<PathBuf>),
     SaveRules,
@@ -1790,6 +1808,75 @@ pub enum Tab {
     Packages,
     /// The project's classifications by rules.
     Classes,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How the list of issues is ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueOrder {
+    #[default]
+    AsKept,
+    Title,
+    Status,
+    Priority,
+    Assigned,
+    Due,
+    /// The last changed first.
+    Changed,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl IssueOrder {
+    pub const ALL: [IssueOrder; 7] = [IssueOrder::AsKept, IssueOrder::Title, IssueOrder::Status, IssueOrder::Priority, IssueOrder::Assigned, IssueOrder::Due, IssueOrder::Changed];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            IssueOrder::AsKept => "none",
+            IssueOrder::Title => "title",
+            IssueOrder::Status => "status",
+            IssueOrder::Priority => "priority",
+            IssueOrder::Assigned => "assigned_to",
+            IssueOrder::Due => "due_date",
+            IssueOrder::Changed => "changed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IssueOrder> {
+        IssueOrder::ALL.into_iter().find(|o| o.key() == s.trim())
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the issues of the list are put together by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueGrouping {
+    #[default]
+    Off,
+    Status,
+    Priority,
+    Kind,
+    Assigned,
+    Label,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl IssueGrouping {
+    pub const ALL: [IssueGrouping; 6] = [IssueGrouping::Off, IssueGrouping::Status, IssueGrouping::Priority, IssueGrouping::Kind, IssueGrouping::Assigned, IssueGrouping::Label];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            IssueGrouping::Off => "none",
+            IssueGrouping::Status => "status",
+            IssueGrouping::Priority => "priority",
+            IssueGrouping::Kind => "type",
+            IssueGrouping::Assigned => "assigned_to",
+            IssueGrouping::Label => "label",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IssueGrouping> {
+        IssueGrouping::ALL.into_iter().find(|g| g.key() == s.trim())
+    }
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

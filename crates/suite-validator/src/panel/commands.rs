@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
 
 #[easy_ext::ext(CommandsExt)]
 pub impl App {
@@ -293,6 +294,18 @@ pub impl App {
             }
             "collab_issue" => match action.as_str() {
                 "list" | "" => {
+                    // in an order or under headings: as the panel then lists them
+                    if text("sort").is_some() || text("group").is_some() {
+                        if let Some(key) = text("sort") {
+                            self.collab.issue_order = IssueOrder::parse(&key).ok_or(format!("collab_issue: cannot sort by {key} (none, title, status, priority, assigned_to, due_date, changed)"))?;
+                        }
+                        if let Some(key) = text("group") {
+                            self.collab.issue_grouping = IssueGrouping::parse(&key).ok_or(format!("collab_issue: cannot group by {key} (none, status, priority, type, assigned_to, label)"))?;
+                        }
+                        let status = text("status").map(|s| s.to_lowercase());
+                        let rows = self.collab.issues_listed().into_iter().filter(|t| status.as_deref().is_none_or(|s| t.status.to_lowercase() == s));
+                        return Ok(json!({ "issues": rows.map(|t| { let mut v = topic_json(t, false); v["group"] = json!(self.collab.issue_heading(t)); v }).collect::<Vec<_>>() }));
+                    }
                     let status = text("status").map(|s| s.to_lowercase());
                     Ok(json!({ "issues": self.collab.issues.topics.iter().filter(|t| status.as_deref().is_none_or(|s| t.status.to_lowercase() == s)).map(|t| topic_json(t, false)).collect::<Vec<_>>() }))
                 }
@@ -336,6 +349,14 @@ pub impl App {
             },
             "collab_bcf" => {
                 let path = text("path").map(PathBuf::from).ok_or("give the .bcfzip path")?;
+                // the issues named, alone in the file, in place of what is ticked in the panel
+                let named: Option<Vec<String>> = a.get("guids").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|g| g.as_str().map(str::to_string)).collect());
+                if let Some(gone) = named.iter().flatten().find(|g| !self.collab.issues.topics.iter().any(|t| &t.guid == *g)) {
+                    return Err(format!("no issue {gone}"));
+                }
+                if named.as_ref().is_some_and(|n| n.is_empty()) {
+                    return Err("give the guids of the issues, or leave guids out for all".into());
+                }
                 match action.as_str() {
                     "open" => {
                         let _ = self.collab_handle(Event::Opened(File::Bcf, Some(path)));
@@ -348,10 +369,20 @@ pub impl App {
                         if let Some(version) = text("version") {
                             self.collab.bcf3 = version.starts_with('3');
                         }
-                        let _ = self.collab_handle(Event::SaveIssuesTo(Some(path.clone())));
+                        let count = named.as_ref().map_or(self.collab.issues.topics.len(), |n| n.len());
+                        match named {
+                            Some(named) => {
+                                let ticked = std::mem::replace(&mut self.collab.ticked, named.into_iter().collect());
+                                let _ = self.collab_handle(Event::SaveSelectionTo(Some(path.clone())));
+                                self.collab.ticked = ticked;
+                            }
+                            None => {
+                                let _ = self.collab_handle(Event::SaveIssuesTo(Some(path.clone())));
+                            }
+                        }
                         match &self.collab.notice {
                             Some((Tone::Error, e)) => Err(e.clone()),
-                            _ => Ok(json!({ "saved": path.display().to_string(), "issues": self.collab.issues.topics.len() })),
+                            _ => Ok(json!({ "saved": path.display().to_string(), "issues": count })),
                         }
                     }
                     "send" => {
@@ -364,7 +395,9 @@ pub impl App {
                         if let Some(version) = text("version") {
                             self.collab.bcf3 = version.starts_with('3');
                         }
+                        let ticked = std::mem::replace(&mut self.collab.ticked, named.unwrap_or_default().into_iter().collect());
                         let _ = self.collab_handle(Event::SendTo(Some(path.clone())));
+                        self.collab.ticked = ticked;
                         match &self.collab.notice {
                             Some((Tone::Error, e)) => Err(e.clone()),
                             _ => Ok(json!({ "sent": path.display().to_string(), "exchanges": self.collab.exchanges })),
