@@ -1087,6 +1087,10 @@ impl Studio {
     /// What `make` makes, made again only when something other than the camera changed: a panel
     /// of a large model takes longer to make than the model takes to draw.
     fn kept<'a>(&self, make: impl Fn() -> Element<'static, Msg> + 'a) -> Element<'a, Msg> {
+        // what is kept does not tell what its open menu holds, so for reading it is made anew
+        if self.reading.get() {
+            return make();
+        }
         iced::widget::lazy(self.panels_made, move |_| make()).into()
     }
 

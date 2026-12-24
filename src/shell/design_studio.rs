@@ -21,6 +21,14 @@ impl Studio {
         {
             return Task::none();
         }
+        // without the linked editor beside the app its own tool does the work
+        #[cfg(not(target_arch = "wasm32"))]
+        if studio_program(editor).is_err() && studio_design::selection(&self.app, editor).is_none() {
+            use crate::app::modeller::ModelTool;
+            let tool = if editor == "stair" { ModelTool::Stair } else { self.app.modeller.placement.frame };
+            let label = tool.label(self.l());
+            return self.update(Msg::App(Message::ModelTool(Some((tool, label)))));
+        }
         let project = self.project;
         if self.studio_links.contains(&(project, editor)) {
             self.app.status =
@@ -141,6 +149,18 @@ impl Studio {
     }
 }
 
+/// The program of the linked editor, when it and its files stand beside the app.
+#[cfg(not(target_arch = "wasm32"))]
+fn studio_program(editor: &str) -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("Missing application folder")?;
+    let program = dir.join(format!("open-{editor}-studio.exe"));
+    if program.is_file() && dir.join("studios").join(editor).join("index.html").is_file() {
+        return Ok(program);
+    }
+    Err(format!("Missing {editor} Studio files. Install the linked Studio build or use the basic frame or stair."))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn run(
     session: &Return,
@@ -152,21 +172,9 @@ fn run(
         process::{Command, Stdio},
     };
     let editor = session.editor;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("Missing application folder")?;
-    let program = dir.join(format!("open-{editor}-studio.exe"));
-    if !dir
-        .join("studios")
-        .join(editor)
-        .join("index.html")
-        .is_file()
-        || !program.is_file()
-    {
-        return Err(format!(
-            "Missing {editor} Studio files. Install the linked Studio build or use the basic frame or stair."
-        ));
-    }
-    let mut child = Command::new(program)
+    let program = studio_program(editor)?;
+    let dir = program.parent().ok_or("Missing application folder")?;
+    let mut child = Command::new(&program)
         .arg(format!("--{editor}"))
         .current_dir(dir)
         .stdin(Stdio::piped())

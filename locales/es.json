@@ -1440,6 +1440,7 @@
     "Products of manufacturers": "Productos de fabricantes",
     "Drawing frame": "Marco de plano",
     "Drawing frame (all sheets)": "Marco de plano (todas las hojas)",
+    "Date, phase, status and names on all sheets": "Fecha, fase, estado y nombres en todas las hojas",
     "This project differs from the house style.": "Este proyecto difiere del estilo de la casa.",
     "Back to the house style": "Volver al estilo de la casa",
     "Keep for all projects": "Guardar para todos los proyectos",
@@ -2951,6 +2952,7 @@
     "Scan for the data": "Escanear para ver los datos",
     "Scan for the page": "Escanear para abrir la página",
     "QR code opens (empty: the data itself)": "El código QR abre (vacío: los datos)",
-    "Top plates between the end studs": "Testeros superiores entre los montantes extremos"
+    "Top plates between the end studs": "Testeros superiores entre los montantes extremos",
+    "Hairpins into the slab": "Horquillas a la losa"
   }
 }

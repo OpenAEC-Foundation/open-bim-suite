@@ -146,7 +146,12 @@ pub impl App {
         self.house_apply(message);
         // the project's file holds its house style: what the model shows is made again
         if self.house != before && self.modeller.shown.is_some() {
+            let picked = self.selected_modelled();
             self.show_modelled();
+            // (the one element it was chosen from stays selected)
+            if let [one] = picked[..] {
+                self.select_modelled(one);
+            }
         }
         Task::none()
     }

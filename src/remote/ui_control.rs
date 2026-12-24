@@ -9,7 +9,8 @@
 
 use openaec_ui::design::a11y::{Collect, Found, Role};
 use openaec_ui::iced::advanced::layout::{self, Layout};
-use openaec_ui::iced::advanced::widget::Tree;
+use openaec_ui::iced::advanced::overlay;
+use openaec_ui::iced::advanced::widget::{Operation, Tree};
 use openaec_ui::iced::{self, Element, Rectangle, Size};
 use serde_json::{json, Value};
 
@@ -19,14 +20,50 @@ pub(crate) fn renderer() -> iced::Renderer {
     iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(openaec_ui::fonts::BODY, iced::Pixels(12.0)))
 }
 
-/// The controls of a view laid out at `size`, in reading order.
-pub fn controls<M>(mut element: Element<'_, M>, size: Size) -> Vec<Found> {
+/// Runs `operation` over a view laid out at `size`, and over what lies on top of it: an open menu.
+fn walk<M>(mut element: Element<'_, M>, size: Size, operation: &mut dyn Operation) {
     let mut tree = Tree::new(&element);
     let renderer = renderer();
     let limits = layout::Limits::new(Size::ZERO, size);
     let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, operation);
+    let screen = Rectangle::with_size(size);
+    let above = element.as_widget_mut().overlay(&mut tree, Layout::new(&node), &renderer, &screen, iced::Vector::ZERO);
+    if let Some(mut above) = above.map(overlay::Nested::new) {
+        let node = above.layout(&renderer, size);
+        above.operate(Layout::new(&node), &renderer, operation);
+    };
+}
+
+/// The texts a view laid out at `size` shows, each with its place, in reading order: what a
+/// person reads and clicks on, also where the control under it has no name of its own.
+pub fn texts<M>(element: Element<'_, M>, size: Size) -> Vec<(String, Rectangle)> {
+    struct Texts(Vec<(String, Rectangle)>);
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+            if !text.trim().is_empty() {
+                self.0.push((text.trim().to_owned(), bounds));
+            }
+        }
+    }
+    let mut found = Texts(Vec::new());
+    walk(element, size, &mut found);
+    found.0
+}
+
+/// The text a command names, when no control has that name: the `nth` of those that read exactly so.
+pub fn find_text(texts: &[(String, Rectangle)], name: &str, nth: usize) -> Option<Rectangle> {
+    let name = name.trim().to_lowercase();
+    texts.iter().filter(|(t, _)| t.to_lowercase() == name).nth(nth).map(|(_, b)| *b)
+}
+
+/// The controls of a view laid out at `size`, in reading order; those of an open menu last.
+pub fn controls<M>(element: Element<'_, M>, size: Size) -> Vec<Found> {
     let mut collect = Collect::default();
-    element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
+    walk(element, size, &mut collect);
     // Keep controls without visible text addressable, including the small
     // toggles in repeated rows and pick lists with no selected value.
     let mut previous: Option<(Role, Rectangle)> = None;

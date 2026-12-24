@@ -616,11 +616,31 @@ fn an_element_sheet_follows_the_template_of_the_project() {
 }
 
 #[test]
+fn a_beam_with_a_catalogue_section_is_named_with_its_size() {
+    let mut app = house();
+    let mut beam = app.modeller.model.iter().find(|e| e.name == "FB1").unwrap().clone();
+    let Shape::Linear(line) = &mut beam.shape else { panic!() };
+    line.profile = bim_core::ProfileDef::Catalogue { designation: "Concrete 400x600".into(), shape: bim_library::ProfileShape::Rectangle { width: 0.4, depth: 0.6 } };
+    app.modeller.model.replace(beam).unwrap();
+    let words: Vec<String> = crate::drawing::workshop_views::Plain::all(&app.modeller.model).into_iter().map(|p| p.words).filter(|w| w.starts_with("FB1")).collect();
+    assert!(words.len() == 2 && words.iter().all(|w| w.starts_with("FB1 400 x 600, ")), "{words:?}");
+}
+
+#[test]
 fn the_drawing_set_is_one_step_to_take_back() {
     let mut app = office_house();
     app.keep_model_history();
     let count = |app: &App| (app.document.sheets().len(), app.document.plans().len(), app.document.sections().len());
     let before = count(&app);
+    // the drawing frame is chosen from the wall the set is made from, which stays selected
+    let wall = app.modeller.model.iter().find(|e| e.name == "W01").unwrap().id;
+    app.select_modelled(wall);
+    let frame = app.house.framed().key.clone();
+    let other = app.offered_styles().into_iter().map(|s| s.key).find(|k| *k != frame).unwrap();
+    for key in [other, frame] {
+        let _ = app.update(Message::House(crate::app::kinds::library::house::HouseMessage::Frame(key.clone())));
+        assert_eq!((app.house.framed().key.as_str(), app.selected_modelled()), (key.as_str(), vec![wall]));
+    }
     let _ = app.update(Message::FramedSet(Language::Dutch));
     let made = count(&app);
     assert!(made.0 > before.0 + 10 && app.active_doc_sheet.is_some());

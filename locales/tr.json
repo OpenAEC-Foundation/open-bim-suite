@@ -1440,6 +1440,7 @@
     "Products of manufacturers": "Üretici ürünleri",
     "Drawing frame": "Çizim çerçevesi",
     "Drawing frame (all sheets)": "Çizim çerçevesi (tüm paftalar)",
+    "Date, phase, status and names on all sheets": "Tarih, aşama, durum ve adlar tüm paftalarda",
     "This project differs from the house style.": "Bu proje kurumsal stilden farklı.",
     "Back to the house style": "Kurumsal stile dön",
     "Keep for all projects": "Tüm projeler için sakla",
@@ -2951,6 +2952,7 @@
     "Scan for the data": "Veriler için tarayın",
     "Scan for the page": "Sayfa için tarayın",
     "QR code opens (empty: the data itself)": "QR kodu açar (boş: verilerin kendisi)",
-    "Top plates between the end studs": "Üst başlıklar uç dikmeler arasında"
+    "Top plates between the end studs": "Üst başlıklar uç dikmeler arasında",
+    "Hairpins into the slab": "Döşemeye firketeler"
   }
 }

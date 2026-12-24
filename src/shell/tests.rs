@@ -1041,6 +1041,10 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     if cfg!(windows) {
         assert!(matches!(studio.command("model.frame").message, Msg::DesignStudio("frame")));
         assert!(matches!(studio.command("model.stair").message, Msg::DesignStudio("stair")));
+        // no linked editor beside the test: the button starts the tool of the app itself
+        let _ = studio.update(Msg::DesignStudio("stair"));
+        assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(crate::app::modeller::ModelTool::Stair));
+        let _ = studio.update(Msg::App(Message::ModelTool(None)));
     }
     assert!(matches!(studio.command("studio.quick-stair").message,
         Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
@@ -1857,7 +1861,7 @@ fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
         let bounds = |name: String| found.nodes.iter().find(|f| f.node.name == name)
             .unwrap_or_else(|| panic!("missing {name}")).bounds;
         let underlay = bounds(format!("{} {}", language.text("Onderlegger", "Underlay"), top.name));
-        let edit = bounds(format!("{} {}", language.text("Bewerken", "Edit"), top.path));
+        let edit = bounds(format!("{} {}", language.text("Bewerken", "Edit"), top.name));
         let mut ui = iced_test::simulator(studio.view());
         let elevation = format!("{} m", studio.app.document.level_label(top.elevation));
         let height = ui.find(elevation.as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
@@ -2595,4 +2599,41 @@ fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
     let _ = studio.update(Msg::App(Message::ModelTool(None)));
     assert!(studio.panels_made > made);
     assert_eq!(frame(&studio, cache, 0.0).1, by);
+}
+
+/// A command on the window, as a remote client sends it, and its answer.
+#[cfg(not(target_arch = "wasm32"))]
+fn window_command(studio: &mut Studio, cmd: &str, args: serde_json::Value) -> serde_json::Value {
+    let (call, answer) = crate::remote::RemoteCall::new(cmd, args);
+    let _ = studio.ui_command(call);
+    answer.try_recv().expect("an answer").expect("a command that works")
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_window_can_be_worked_by_what_it_shows() {
+    use serde_json::json;
+    let mut studio = modeller();
+    let _ = studio.update(Msg::Sized(iced::Size::new(2560.0, 1200.0)));
+    // the tools of an open list on the ribbon are controls like the buttons beside it
+    let item = json!({ "filter": "Mass timber" });
+    assert_eq!(window_command(&mut studio, "ui_controls", item.clone())["count"], 0);
+    let _ = studio.update(Msg::RibbonFold(Some("systems.more")));
+    assert_eq!(window_command(&mut studio, "ui_controls", item)["controls"][0]["role"], "MenuItem");
+    let _ = window_command(&mut studio, "ui_press", json!({ "name": "Mass timber" }));
+    assert!(studio.ribbon_open.is_none() && studio.command("system.mass-timber").kind.is_on());
+    // the Library: a kind in the tree and a tile are pressed by name, a text by what it says
+    let _ = studio.update(Msg::Product(Product::Library));
+    let shown = window_command(&mut studio, "ui_controls", json!({ "texts": true }));
+    let text = shown["texts"].as_array().unwrap().iter().filter_map(|t| t["text"].as_str()).collect::<Vec<_>>();
+    assert!(text.contains(&"Walls"), "{text:?}");
+    let floors = window_command(&mut studio, "ui_press", json!({ "name": "Systems · Floor", "dry_run": true }));
+    assert_eq!(floors["answered"], true, "{floors}");
+    // a text typed into a field arrives in one go, in place of what was there
+    let name = "Search the libraries…";
+    for word in ["concrete", "timber"] {
+        let typed = window_command(&mut studio, "ui_type", json!({ "name": name, "text": word }));
+        assert_eq!(typed["messages"].as_array().map(Vec::len), Some(1), "{typed}");
+        assert_eq!(studio.app.libraries.query, word);
+    }
 }

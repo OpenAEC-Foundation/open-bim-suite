@@ -1440,6 +1440,7 @@
     "Products of manufacturers": "Prodotti dei produttori",
     "Drawing frame": "Cornice del disegno",
     "Drawing frame (all sheets)": "Cornice del disegno (tutti i fogli)",
+    "Date, phase, status and names on all sheets": "Data, fase, stato e nomi su tutti i fogli",
     "This project differs from the house style.": "Questo progetto si discosta dallo stile aziendale.",
     "Back to the house style": "Torna allo stile aziendale",
     "Keep for all projects": "Conserva per tutti i progetti",
@@ -2951,6 +2952,7 @@
     "Scan for the data": "Scansiona per i dati",
     "Scan for the page": "Scansiona per la pagina",
     "QR code opens (empty: the data itself)": "Il codice QR apre (vuoto: i dati)",
-    "Top plates between the end studs": "Correnti superiori tra i montanti di estremità"
+    "Top plates between the end studs": "Correnti superiori tra i montanti di estremità",
+    "Hairpins into the slab": "Forcine nella soletta"
   }
 }

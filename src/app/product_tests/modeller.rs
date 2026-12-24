@@ -3097,7 +3097,7 @@ pub mod levels {
         let _ = app.update(Message::NewLevel("Level"));
         let _ = app.update(Message::AddLevel);
         assert_eq!(app.document.plans().len(), 1);
-        assert!(app.level_edit_button(&added, crate::theme::ThemeKind::Light.palette(), Language::English).is_none());
+        assert!(app.level_edit_button(&added, "Level", crate::theme::ThemeKind::Light.palette(), Language::English).is_none());
     }
 }
 
@@ -4751,6 +4751,67 @@ pub mod rebar {
         let _ = app.update(Message::RebarTool(RebarTool::Stirrups));
         click(&mut app, DVec3::new(3.0, 4.0, 0.0));
         assert!(app.modeller.rebar_on.is_none());
+    }
+
+    #[test]
+    fn a_line_with_hairpins_starts_and_ends_on_the_very_points_given() {
+        let (mut app, _, slab) = model();
+        app.modeller.in_modeller = true;
+        app.annotates = true;
+        // the tool with its points in metres: taken as given, no snap and no rounding
+        let _ = app.update(Message::RebarTool(RebarTool::Hairpins));
+        assert_eq!(app.place_model_point(1.503, 2.104, None, None).unwrap()["started"], true);
+        assert_eq!(app.place_model_point(4.507, 2.104, None, None).unwrap()["extras"], 1);
+        // on the very corner of the slab, where nothing is hit on the screen
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) = app.modeller.model.get(slab).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        let (from, to) = (outline[3], outline[0]);
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::RebarTool(RebarTool::Hairpins));
+        app.select_modelled(slab);
+        if app.modeller.rebar_tool.is_none() {
+            let _ = app.update(Message::RebarTool(RebarTool::Hairpins));
+        }
+        assert_eq!(app.place_model_point(from.x, from.y, None, None).unwrap()["started"], true);
+        assert_eq!(app.place_model_point(to.x, to.y, None, None).unwrap()["extras"], 2);
+        let Extra::Line { a, b, .. } = app.modeller.model.get(slab).unwrap().extras[0] else { panic!() };
+        assert!((a - DVec2::new(1.503, 0.104)).length() < 1e-6 && (b - DVec2::new(4.507, 0.104)).length() < 1e-6, "{a} {b}");
+    }
+
+    #[test]
+    fn beams_are_tied_to_the_slab_over_them_with_one_button_in_one_step() {
+        use bim_core::{LinearDef, ProfileDef};
+        let (mut app, _, slab) = model();
+        let Shape::Planar(def) = app.modeller.model.get(slab).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        let PlanarForm::Slab { top, .. } = def.form else { panic!() };
+        let foot = top - def.total_thickness();
+        let mut beam = |y: f64, z: f64| {
+            let shape = Shape::Linear(LinearDef { start: DVec3::new(1.0, y, z), end: DVec3::new(5.0, y, z), profile: ProfileDef::Rectangle { width: 0.4, height: 0.6 }, roll: 0.0, role: Default::default() });
+            let id = app.add_element("Beam", None, shape).unwrap();
+            app.select_modelled(id);
+            let _ = app.update(Message::Reinforce(true));
+            id
+        };
+        // one under the slab, one a metre lower
+        let (under, low) = (beam(3.0, foot - 0.3), beam(4.0, foot - 1.3));
+        app.keep_model_history();
+        let before = app.modeller.model.len();
+        app.select_modelled(low);
+        let _ = app.update(Message::TieToSlab);
+        assert_eq!(app.modeller.model.len(), before, "no slab lies on it");
+        app.select_modelled(under);
+        let _ = app.update(Message::TieToSlab);
+        let ties: Vec<_> = app.modeller.model.iter().filter(|e| e.hairpin_leg() == Some(0.45)).cloned().collect();
+        assert_eq!((ties.len(), app.modeller.model.len()), (8, before + 8), "one per half metre");
+        for t in &ties {
+            let Shape::Linear(l) = t.shape_in_project(&app.modeller.model.grid) else { panic!() };
+            assert!((l.start.distance(l.end) - 0.22).abs() < 1e-9 && l.start.z < top - 0.03 && l.start.z > foot);
+        }
+        // a second press adds none; one undo takes them all away
+        let _ = app.update(Message::TieToSlab);
+        assert_eq!(app.modeller.model.len(), before + 8);
+        app.keep_model_history();
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), before);
     }
 
     #[test]
@@ -10586,6 +10647,41 @@ pub mod lib_more3 {
         app.modeller.sketch.as_mut().unwrap().segments.extend([Segment::line(p(0.3, 0.3), p(0.9, 0.3)), Segment::line(p(0.9, 0.3), p(0.6, 0.9)), Segment::line(p(0.6, 0.9), p(0.3, 0.3))]);
         app.finish_sketch();
         assert_eq!(app.modeller.sketch.as_ref().unwrap().error, Some(SketchError::OpeningNotSquare));
+    }
+
+    #[test]
+    fn a_gable_is_drawn_in_the_sketch_of_a_framed_wall_with_points_in_metres() {
+        use crate::app::kinds::modeller::sketch::SketchTool;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(2.0, 7.0), base: 3.0, height: 4.2, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
+        let s = generic.typed_from(&app.library, "system.timber-frame-140").unwrap();
+        let grid = app.modeller.model.grid;
+        let id = app.modeller.model.add(Element::in_project(&grid, "Gable", None, Shape::System(s))).unwrap();
+        app.show_modelled();
+        app.open_sketch(id);
+        // the slopes of the roof across the wall, from 1.2 up its sides to the ridge
+        app.sketch_set_tool(SketchTool::Line);
+        for (x, y) in [(0.0, 1.2), (3.0, 4.2), (6.0, 1.2)] {
+            app.place_model_point(x, y, None, None).unwrap();
+        }
+        // and what stands out above them cut off
+        app.sketch_set_tool(SketchTool::Trim);
+        for (x, y) in [(0.0, 2.5), (1.0, 4.2), (5.0, 4.2), (6.0, 2.5)] {
+            app.place_model_point(x, y, None, None).unwrap();
+        }
+        assert!(app.place_model_point(3.0, 2.0, None, None).is_err(), "no line lies there");
+        // with no tool a line is selected
+        app.sketch_set_tool(SketchTool::Pick);
+        let picked = app.place_model_point(3.0, 0.0, None, None).unwrap();
+        assert_eq!((&picked["sketch_lines"], &picked["selected_lines"]), (&serde_json::json!(5), &serde_json::json!(1)));
+        assert_eq!(picked["point"], serde_json::json!([2.0, 4.0, 3.0]));
+        app.finish_sketch();
+        assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let Shape::System(made) = &app.modeller.model.get(id).unwrap().shape else { panic!() };
+        let mm = |q: &glam::DVec2| ((q.x * 1000.0).round() as i64, (q.y * 1000.0).round() as i64);
+        let corners: std::collections::BTreeSet<_> = made.outline.iter().map(mm).collect();
+        assert_eq!(corners, [(0, 0), (6000, 0), (6000, 1200), (3000, 4200), (0, 1200)].into_iter().collect());
     }
 
     #[test]

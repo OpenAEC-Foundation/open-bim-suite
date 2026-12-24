@@ -109,7 +109,8 @@ impl Plain {
             let words = match (&e.shape, &e.reinforcement) {
                 (Shape::Planar(p), _) => format!("{} {} mm", e.name, mm(p.total_thickness())),
                 (Shape::Linear(l), Some(_)) => match &l.profile {
-                    bim_core::ProfileDef::Rectangle { width, height } => format!("{} {} x {}", e.name, mm(*width), mm(*height)),
+                    bim_core::ProfileDef::Rectangle { width, height } | bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Rectangle { width, depth: height }, .. } => format!("{} {} x {}", e.name, mm(*width), mm(*height)),
+                    bim_core::ProfileDef::Catalogue { designation, .. } => format!("{} {designation}", e.name),
                     _ => e.name.clone(),
                 },
                 _ => return None,

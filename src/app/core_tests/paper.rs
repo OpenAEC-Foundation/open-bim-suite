@@ -316,6 +316,27 @@ pub mod tests {
     }
 
     #[test]
+    fn the_date_and_status_of_a_sheet_go_on_every_sheet_in_one_step() {
+        use bim_library::house::Field;
+        let (mut app, first, _, _) = sheet_with_plan(false);
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let others: Vec<String> = app.document.sheets().iter().map(|s| s.path.clone()).filter(|p| p.as_str() != first.as_ref()).collect();
+        assert!(!others.is_empty());
+        let said = |app: &App, path: &str, field| app.document.title_value(app.document.sheet(path).unwrap(), field).to_string();
+        let _ = app.update(Message::SheetField(first.clone(), Field::Status, "CONCEPT".into()));
+        let _ = app.update(Message::SheetField(first.clone(), Field::Date, "20-11-2026".into()));
+        let number = said(&app, &others[0], Field::Number);
+        let _ = app.update(Message::SheetFieldsEverywhere(first.clone()));
+        for other in &others {
+            assert_eq!((said(&app, other, Field::Status).as_str(), said(&app, other, Field::Date).as_str()), ("CONCEPT", "20-11-2026"));
+        }
+        assert_eq!(said(&app, &others[0], Field::Number), number, "its own number stays");
+        app.undo_step();
+        assert_eq!(said(&app, &others[0], Field::Status), "");
+        assert_eq!(said(&app, &first, Field::Status), "CONCEPT");
+    }
+
+    #[test]
     fn sheet_wheel_keeps_cursor_anchor_and_panned_click_picks_the_same_view() {
         let (mut app, _, _, drawing) = sheet_with_plan(false);
         let mut state = PaperState::default();

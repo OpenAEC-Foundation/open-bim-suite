@@ -128,6 +128,7 @@ pub impl App {
                 .style(move |_, s| p.row_button(s)).on_press(Message::ToggleFolder(key)),
                 Node::new(Role::Button, title))
         };
+        let mixed = self.document.levels().iter().any(|level| !level.added);
         for ((site_id, site_name), buildings) in sites {
             let key = format!("levels/site/{site_id}");
             let closed = self.folded.contains(&key);
@@ -162,17 +163,21 @@ pub impl App {
                         container(text(l.text("Onderlegger toevoegen", "Add underlay")).size(11)).padding(4).style(move |_|p.overlay()),
                         iced::widget::tooltip::Position::Top);
                     let mut item = row![name,elevation,underlay].spacing(3).align_y(Center);
-                    if level.added && self.document.level_basis() != bim_core::LevelBasis::Both {
+                    // (said of the levels beside those of the file; where all are, it only takes the names' room)
+                    if level.added && mixed && self.document.level_basis() != bim_core::LevelBasis::Both {
                         item = item.push(text(l.text("toegevoegd", "added")).size(10).color(p.accent).wrapping(Wrapping::None));
                     }
-                    item = item.push(self.level_edit_button(&level.path, p, l));
+                    item = item.push(self.level_edit_button(&level.path, &level.name, p, l));
                     if level.added {
                         let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
                             .width(12)
                             .height(12)
                             .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
                         item = item.push(
-                            button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
+                            named(
+                                button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
+                                Node::new(Role::Button, format!("{} {}", l.text("Verwijderen", "Remove"), level.name)),
+                            ),
                         );
                     }
                     body = body.push(container(item).padding(Padding {left:24.,right:2.,..Padding::ZERO}).width(Fill));

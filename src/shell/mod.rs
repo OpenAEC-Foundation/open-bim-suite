@@ -298,6 +298,8 @@ pub struct Studio {
     /// Goes up with everything but a view that moves: the side panels are made again when it
     /// did, and stay as they are while the camera turns, pans or zooms.
     panels_made: u64,
+    /// The view is made to be read (its controls and texts listed), not to be shown.
+    reading: std::cell::Cell<bool>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
     movement_keys: Vec<(char, KeyPress, Instant)>,
@@ -439,6 +441,7 @@ impl Studio {
             app,
             commands_kept: std::sync::Mutex::new(None),
             panels_made: 0,
+            reading: std::cell::Cell::new(false),
             project: 0,
             parked: Vec::new(),
             tabs: vec![0],

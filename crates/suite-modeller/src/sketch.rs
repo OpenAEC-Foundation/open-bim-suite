@@ -1472,10 +1472,28 @@ pub impl App {
 
     /// A point of the sketch given in metres (see `place_model_point`): the tool on takes it as
     /// it takes a click there, the point as given and not rounded to the centimetre a cursor is
-    /// rounded to. Gives the number of lines the sketch has then; None when no sketch is open or
-    /// its tool takes no points.
+    /// rounded to. Trim cuts the line at the point, and with no tool that line is selected.
+    /// Gives the number of lines the sketch has then; None when no sketch is open, its tool takes
+    /// no points or no line lies there.
     fn sketch_place_at(&mut self, p: DVec2) -> Option<usize> {
+        /// How near a point given in metres lies to the line it means.
+        const NEAR: f64 = 0.05;
         let sketch = self.modeller.sketch.as_mut()?;
+        if matches!(sketch.tool, SketchTool::Trim | SketchTool::Pick) {
+            let near = sketch.segments.iter().map(|s| s.distance(p)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1));
+            let (index, _) = near.filter(|(_, d)| *d <= NEAR)?;
+            if sketch.tool == SketchTool::Pick {
+                sketch.corners.clear();
+                sketch.vertex = None;
+                sketch.choose(vec![index]);
+            } else {
+                sketch.segments = trimmed(&sketch.segments, index, p);
+                sketch.picked = None;
+                sketch.error = None;
+            }
+            self.modeller.refusal = None;
+            return Some(self.modeller.sketch.as_ref()?.segments.len());
+        }
         if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path) {
             return None;
         }

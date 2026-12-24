@@ -39,6 +39,18 @@ const HAIRPIN: (f64, f64, f64) = (0.008, 0.15, 0.6);
 const COVER: f64 = 35.0;
 const COVERS: [u32; 8] = [20, 25, 30, 35, 40, 45, 50, 60];
 const STRAIGHT: (f64, f64, f64) = (0.012, 0.15, 2.0);
+/// The hairpins that tie a beam to the slab over it (metres): their diameter, how far apart they
+/// stand at least, the length of their legs, how far they stay from the sides of the beam and
+/// how far their tips stay under the cover of the slab (its nets lie there).
+const TIE: Tie = Tie { diameter: 0.01, spacing: 0.5, leg: 0.45, side: 0.09, under: 0.025 };
+
+struct Tie {
+    diameter: f64,
+    spacing: f64,
+    leg: f64,
+    side: f64,
+    under: f64,
+}
 
 pub use crate::app::kinds::modeller::rebar::{AreaField, AreaMessage, RebarTool};
 
@@ -151,6 +163,10 @@ pub impl App {
             }
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }) => {
                 let p = self.plane_point(x, y, width, height, top)?;
+                // a point given in metres (see `place_model_point`) is taken as given
+                if let Some(given) = self.modeller.exact.filter(|g| g.truncate().distance(p.truncate()) < 1e-3) {
+                    return Some(given.truncate().extend(top));
+                }
                 Some(self.snapped(p, x, y, width, height))
             }
             _ => None,
@@ -359,6 +375,78 @@ pub impl App {
             }
         }
         signs
+    }
+
+    /// The hairpins between the selected level reinforced beams and the slab that lies on each,
+    /// not yet in the model: evenly over the beam, square to it, their legs down in it. A beam
+    /// without a slab on it gives none, nor does one that has them.
+    fn slab_ties(&self) -> Vec<bim_core::Element> {
+        use bim_core::{Element, LinearData, LinearDef, ProfileDef};
+        let model = &self.modeller.model;
+        let slabs: Vec<_> = model
+            .iter()
+            .filter_map(|e| match e.shape_in_project(&model.grid) {
+                Shape::Planar(def) => match &def.form {
+                    PlanarForm::Slab { outline, top, slope: None, .. } => Some((outline.clone(), *top, top - def.total_thickness(), e.covers().top)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let pins: Vec<DVec3> = model
+            .iter()
+            .filter(|e| e.hairpin_leg().is_some())
+            .filter_map(|e| match e.shape_in_project(&model.grid) {
+                Shape::Linear(l) => Some((l.start + l.end) / 2.0),
+                _ => None,
+            })
+            .collect();
+        let mut ties = Vec::new();
+        for e in self.selected_modelled().into_iter().filter_map(|id| model.get(id)).filter(|e| e.reinforcement.is_some()) {
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { continue };
+            let Ok(profile) = l.profile.profile() else { continue };
+            let (lo, hi) = profile.outer().iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
+            let (a, b) = (l.start.truncate(), l.end.truncate());
+            let (Some(way), length, half) = ((b - a).try_normalize(), a.distance(b), (hi.x - lo.x) / 2.0 - TIE.side) else { continue };
+            if (l.start.z - l.end.z).abs() > 1e-6 || l.roll.abs() > 1e-9 || half <= 0.0 {
+                continue;
+            }
+            let head = l.start.z + hi.y;
+            let on = |q: DVec2| slabs.iter().find(|(outline, top, foot, _)| head > foot - 0.005 && head < *top && bim_core::predicates::point_in_ring(q, outline) != bim_core::predicates::Inside::Outside);
+            let count = (length / TIE.spacing).floor().max(1.0) as usize;
+            let mut own = Vec::with_capacity(count);
+            for k in 0..count {
+                let at = a + way * (length * (k as f64 + 0.5) / count as f64);
+                let Some((_, top, _, cover)) = on(at) else { continue };
+                let (tip, side) = (top - cover - TIE.under, way.perp() * half);
+                if pins.iter().any(|p| p.distance(at.extend(tip)) < 0.05) {
+                    continue;
+                }
+                let shape = Shape::Linear(LinearDef { start: (at - side).extend(tip), end: (at + side).extend(tip), profile: ProfileDef::Circle { diameter: TIE.diameter }, roll: 0.0, role: Default::default() });
+                let mut bar = Element::in_project(&model.grid, "Koppelhaarspeld", e.level.clone(), shape);
+                bar.kind_data = LinearData::bar_of(Some(TIE.leg));
+                own.push(bar);
+            }
+            ties.extend(own);
+        }
+        ties
+    }
+
+    /// Puts them in the model, all in one step; the beams stay selected.
+    fn tie_to_slab(&mut self) {
+        let (beams, ties) = (self.selected_modelled(), self.slab_ties());
+        if ties.is_empty() {
+            return;
+        }
+        self.modeller.refusal = None;
+        match self.modeller.model.add_all(ties) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_members(&beams);
+                self.selection_changed();
+            }
+            Err((_, refusal)) => self.modeller.refusal = Some(refusal),
+        }
     }
 
     /// The bars in every reinforced element of the model by the element, or those of `of` alone.

@@ -1440,6 +1440,7 @@
     "Products of manufacturers": "Produkty producentów",
     "Drawing frame": "Ramka rysunku",
     "Drawing frame (all sheets)": "Ramka rysunku (wszystkie arkusze)",
+    "Date, phase, status and names on all sheets": "Data, faza, status i nazwiska na wszystkich arkuszach",
     "This project differs from the house style.": "Ten projekt odbiega od stylu firmowego.",
     "Back to the house style": "Wróć do stylu firmowego",
     "Keep for all projects": "Zachowaj dla wszystkich projektów",
@@ -2951,6 +2952,7 @@
     "Scan for the data": "Zeskanuj, aby zobaczyć dane",
     "Scan for the page": "Zeskanuj, aby otworzyć stronę",
     "QR code opens (empty: the data itself)": "Kod QR otwiera (puste: same dane)",
-    "Top plates between the end studs": "Oczepy między słupkami skrajnymi"
+    "Top plates between the end studs": "Oczepy między słupkami skrajnymi",
+    "Hairpins into the slab": "Szpilki do płyty"
   }
 }

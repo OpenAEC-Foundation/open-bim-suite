@@ -715,6 +715,26 @@ fn cut_parts(d: &mut Sketch, f: &Framed, k: usize, map: &dyn Fn(DVec3) -> DVec3,
     }
 }
 
+/// The order to draw boxes (their lowest and highest corner) in, looking along `look`: a box that
+/// lies behind another before it. Where neither lies behind the other, the farthest first.
+fn far_first(boxes: &[[DVec3; 2]], look: DVec3) -> Vec<usize> {
+    const TOUCH: f64 = 1e-5;
+    // whether a plane square to an axis parts them, with `a` on its far side
+    let beyond = |a: &[DVec3; 2], b: &[DVec3; 2]| (0..3).any(|i| if look[i] > 0.0 { a[0][i] >= b[1][i] - TOUCH } else { look[i] < 0.0 && a[1][i] <= b[0][i] + TOUCH });
+    let behind = |a: usize, b: usize| a != b && beyond(&boxes[a], &boxes[b]) && !beyond(&boxes[b], &boxes[a]);
+    let far = |i: usize| (boxes[i][0] + boxes[i][1]).dot(look);
+    let mut waits: Vec<usize> = (0..boxes.len()).map(|b| (0..boxes.len()).filter(|a| behind(*a, b)).count()).collect();
+    let mut left: Vec<usize> = (0..boxes.len()).collect();
+    let mut order = Vec::with_capacity(boxes.len());
+    // (boxes that lie behind one another all round leave none free: the least held up goes)
+    while let Some(at) = (0..left.len()).min_by(|a, b| waits[left[*a]].cmp(&waits[left[*b]]).then(far(left[*b]).total_cmp(&far(left[*a])))) {
+        let i = left.swap_remove(at);
+        left.iter().filter(|b| behind(i, **b)).for_each(|b| waits[*b] -= 1);
+        order.push(i);
+    }
+    order
+}
+
 /// The unit in space, seen from outside and a little from above, what lies behind left out.
 fn space(f: &Framed, k: usize) -> Option<Sketch> {
     let mut d = Sketch::new(SPACE_SCALE);
@@ -724,9 +744,12 @@ fn space(f: &Framed, k: usize) -> Option<Sketch> {
     let map = |q: DVec3| [q.dot(right) as f32, q.dot(up) as f32, q.dot(look) as f32];
     let (mut faces, mut edges) = (Vec::new(), Vec::new());
     // its faces that look this way, in the colour of what they are, darker as they turn away;
-    // the farthest first
+    // those of a part behind another first
     let mut sides: Vec<(f64, Vec<[f64; 2]>, Rgb)> = Vec::new();
-    for p in f.unit(k) {
+    let parts: Vec<&Bit> = f.unit(k).collect();
+    let boxes: Vec<[DVec3; 2]> = parts.iter().map(|p| [p.lo, p.hi]).collect();
+    for p in far_first(&boxes, look).into_iter().map(|i| parts[i]) {
+        let own = sides.len();
         for rings in &p.faces {
             let corners: Vec<Vec<DVec3>> = rings.iter().map(|r| r.iter().map(|i| p.points[*i as usize]).collect()).collect();
             faces.extend(bim_core::mesh::flat(&corners).into_iter().map(|t| t.map(map)));
@@ -743,8 +766,8 @@ fn space(f: &Framed, k: usize) -> Option<Sketch> {
                 edges.extend((0..r.len()).map(|i| [map(r[i]), map(r[(i + 1) % r.len()])]));
             }
         }
+        sides[own..].sort_by(|a, b| b.0.total_cmp(&a.0));
     }
-    sides.sort_by(|a, b| b.0.total_cmp(&a.0));
     sides.iter().for_each(|(_, round, color)| d.fill(round, *color));
     let least = faces.iter().flatten().map(|q: &[f32; 3]| q[2]).fold(f32::INFINITY, f32::min) - 1.0;
     faces.iter_mut().flatten().for_each(|q| q[2] -= least);
@@ -983,7 +1006,26 @@ pub fn sheet_list(sheets: &[[String; 4]], say: Say) -> Marks {
 
 #[cfg(test)]
 mod tests {
-    use super::hull;
+    use super::{far_first, hull, DVec3};
+
+    #[test]
+    fn a_member_behind_a_board_is_drawn_before_it() {
+        let look = DVec3::new(0.45, -0.35, -0.82).normalize();
+        let of = |lo: [f64; 3], hi: [f64; 3]| [DVec3::from(lo), DVec3::from(hi)];
+        // a short member behind a large board: its middle is nearer than the board's
+        let (board, member) = (of([0.0, 0.0, 0.2], [1.2, 3.0, 0.218]), of([0.05, 2.0, 0.0], [0.1, 3.0, 0.2]));
+        let middle = |b: &[DVec3; 2]| (b[0] + b[1]).dot(look);
+        assert!(middle(&member) < middle(&board));
+        assert_eq!(far_first(&[board, member], look), [1, 0]);
+        assert_eq!(far_first(&[member, board], look), [0, 1]);
+        // seen from the other side the board comes first
+        assert_eq!(far_first(&[member, board], -look), [1, 0]);
+        // every box comes once, three that lie behind one another all round too
+        let round = [of([0.0, 0.0, 0.0], [3.0, 1.0, 1.0]), of([2.0, 0.5, 1.0], [3.0, 3.0, 2.0]), of([0.0, 1.0, 0.5], [2.0, 2.0, 3.0])];
+        let mut all = far_first(&round, look);
+        all.sort_unstable();
+        assert_eq!(all, [0, 1, 2]);
+    }
 
     #[test]
     fn corners_a_rounding_apart_are_all_kept() {

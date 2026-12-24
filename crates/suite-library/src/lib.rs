@@ -86,6 +86,7 @@ use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, text_input, Column};
 use iced::{Center, Color, Element, Fill, Point, Rectangle, Size, Task};
+use openaec_ui::design::a11y;
 use openaec_ui::Language;
 use std::sync::OnceLock;
 
@@ -197,6 +198,7 @@ fn tile_frame(p: Palette, on: bool) -> container::Style {
 /// A tile of the page: a look at one thing, its name and a line about it; `on` when it is the
 /// one picked. A click sends `press`; a tile without one only shows.
 pub(crate) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
+    let spoken = name.clone();
     let body = column![
         container(look).width(Fill).height(LOOK).align_y(Center).clip(true),
         text(name).size(12).font(FONT_BOLD).color(p.text).wrapping(Wrapping::WordOrGlyph),
@@ -205,7 +207,7 @@ pub(crate) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, abo
     .spacing(4);
     let framed = container(body).width(TILE).height(TILE_HEIGHT).padding(8).clip(true).style(move |_| tile_frame(p, on));
     match press {
-        Some(message) => button(framed).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into(),
+        Some(message) => a11y::named(button(framed).padding(0).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, spoken),
         None => framed.into(),
     }
 }
@@ -213,7 +215,7 @@ pub(crate) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, abo
 /// The last tile of a category of the project: it makes one more.
 pub(crate) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
     let body = container(text(label).size(13).color(p.accent)).width(TILE).height(TILE_HEIGHT).align_x(Center).align_y(Center).style(move |_| container::Style { border: iced::Border { color: p.border, width: 1.0, radius: 6.0.into() }, ..Default::default() });
-    button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into()
+    a11y::named(button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label)
 }
 
 #[easy_ext::ext(LibraryExt)]
@@ -615,7 +617,7 @@ pub impl App {
     fn libraries_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let view = &self.libraries;
         let chip = |label: &'static str, on: bool, message: LibrariesMessage| -> Element<'_, LibrariesMessage> {
-            button(text(label).size(12).font(if on { FONT_BOLD } else { FONT }).color(if on { p.text } else { p.text_secondary })).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message).into()
+            a11y::node(button(text(label).size(12).font(if on { FONT_BOLD } else { FONT }).color(if on { p.text } else { p.text_secondary })).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message), a11y::Node::new(a11y::Role::Tab, label).selected(on))
         };
         // the search field is the pane's own: it looks in every library at once
         let name = l.text("Zoeken in de bibliotheken…", "Search the libraries…");
@@ -645,7 +647,10 @@ pub impl App {
                 .spacing(4)
                 .align_y(Center);
                 let top = if alone { 8.0 } else { 0.0 };
+                // (floors are a category of elements and one of systems: the heading tells them apart)
+                let spoken = if alone { category.label(l).to_string() } else { format!("{} · {}", heading.label(l), category.label(l)) };
                 let leaf = button(line).width(Fill).padding([4, 6]).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(LibrariesMessage::Category(category));
+                let leaf = a11y::node(leaf, a11y::Node::new(a11y::Role::Button, spoken).selected(on));
                 tree = tree.push(container(leaf).padding(iced::Padding { top, right: 0.0, bottom: 0.0, left: if alone { 0.0 } else { 8.0 } }));
             }
         }

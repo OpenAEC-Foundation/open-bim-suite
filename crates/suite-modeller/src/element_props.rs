@@ -1814,6 +1814,10 @@ pub impl App {
                         .push(add(l.text("Bijleg onder over de lengte", "Extra bars below along it"), MemberExtra::Below))
                         .push(add(l.text("Bijleg boven aan beide einden", "Extra bars on top at both ends"), MemberExtra::EndTops));
                 }
+                if !self.slab_ties().is_empty() {
+                    let label = l.text("Koppelhaarspelden naar de vloer", "Hairpins into the slab");
+                    rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TieToSlab), a11y::Role::Button, label));
+                }
                 if let Some(row) = self.reinforce_type_row(e, p, l) {
                     rows = rows.push(row);
                 }
@@ -1821,7 +1825,7 @@ pub impl App {
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
         if matches!(&shape, Shape::Planar(_)) {
-            rows = rows.push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
+            rows = rows.push(field(l.text("Sterkteklasse", "Grade"), F::Grade)).push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
             let label = match (e.nets.is_some(), e.bar_areas.is_empty()) {
                 (true, true) => l.text("Wapening verwijderen", "Remove reinforcement"),
                 (true, false) => l.text("Basisnet verwijderen", "Remove base net"),
@@ -2149,6 +2153,16 @@ pub impl App {
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
                 rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
+                // the frame is chosen first: what stands on a sheet is laid out round its title block
+                rows = rows.push(text(l.text("Tekeningkader (alle bladen)", "Drawing frame (all sheets)")).size(12).color(p.text_secondary));
+                let framed = &self.house.framed().key;
+                let frames = self.offered_styles().into_iter().map(|style| {
+                    let on = style.key == *framed;
+                    let name = style.company.name.clone();
+                    let choose = Message::House(crate::app::kinds::library::house::HouseMessage::Frame(style.key));
+                    button(text(name).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(choose).into()
+                });
+                rows = rows.push(iced::widget::Row::with_children(frames).spacing(4).wrap());
                 let set = l.text("Hele tekeningset op bladen", "Whole drawing set on sheets");
                 rows = rows.push(a11y::named(button(text(set).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FramedSet(l)), a11y::Role::Button, set));
             }

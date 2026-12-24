@@ -417,6 +417,8 @@ pub enum Message {
     /// Give a sheet another paper (width, height in metres).
     SetPaper(Arc<str>, [f64; 2]),
     SheetField(Arc<str>, bim_library::house::Field, String),
+    /// The date, phase, status and names of this sheet on every sheet.
+    SheetFieldsEverywhere(Arc<str>),
     ProjectAddress(String),
     SheetRevision(Arc<str>, usize, bool, String),
     /// The cut height being typed, and its use.
@@ -732,6 +734,8 @@ pub enum Message {
     ReinforceEqual,
     /// Give every element of the type of the selected one that has no reinforcement its own.
     ReinforceType,
+    /// Hairpins that tie the selected beams to the slab over them, as loose bars.
+    TieToSlab,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.

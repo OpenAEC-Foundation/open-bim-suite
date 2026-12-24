@@ -362,6 +362,7 @@ pub impl App {
             Message::Basket(on) => self.set_basket(on),
             Message::ReinforceEqual => self.reinforce_equal(),
             Message::ReinforceType => self.reinforce_type(),
+            Message::TieToSlab => self.tie_to_slab(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
@@ -1345,9 +1346,13 @@ pub impl App {
             Message::SheetField(sheet, field, value) => {
                 self.document.set_title_value(&sheet, field, value);
                 // (what the cover and the codes on the element drawings say)
-                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber) {
+                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber | bim_library::house::Field::Date | bim_library::house::Field::Status) {
                     self.tag_plans();
                 }
+            }
+            Message::SheetFieldsEverywhere(sheet) => {
+                self.document.share_title_values(&sheet);
+                self.tag_plans();
             }
             Message::SetPaper(sheet, paper) => {
                 self.document.set_paper(&sheet, paper);

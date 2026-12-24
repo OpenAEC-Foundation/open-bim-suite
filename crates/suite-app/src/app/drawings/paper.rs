@@ -895,6 +895,9 @@ impl App {
                     rows = rows.push(row![container(label(l.text(nl, en))).width(92), input].align_y(Center).spacing(4));
                 }
             }
+            if self.document.sheets().len() > 1 {
+                rows = rows.push(small(l.text("Datum, fase, status en namen op alle bladen", "Date, phase, status and names on all sheets").to_string(), false, Message::SheetFieldsEverywhere(key.clone())));
+            }
             rows = rows.push(row![container(label(l.text("Projectadres", "Project address"))).width(92),
                     crate::app::view_props::said_field(iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6]), l.text("Projectadres", "Project address"), &self.document.project_address)].align_y(Center).spacing(4));
                 rows = rows.push(label(l.text("Revisies", "Revisions")));
