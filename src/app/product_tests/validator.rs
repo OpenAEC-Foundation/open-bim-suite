@@ -381,6 +381,7 @@ pub mod panel {
         assert!((p[1] - 0.25).abs() < 1e-4 && (q[1] - 0.2).abs() < 1e-4, "{p:?} {q:?}");
         assert!((Vec3::from_array(p).distance(Vec3::from_array(q)) - 0.05).abs() < 1e-4 && (found[0].distance - 0.05).abs() < 1e-4);
         // picked, the 3D view draws the line between the two points in its own colour
+        let (app_model, near) = (model.clone(), found[0].clone());
         let mut app = App::default();
         app.set_model(model);
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
@@ -391,6 +392,22 @@ pub mod panel {
         assert_eq!(across.len(), 1, "one line across the gap");
         let [from, to] = across[0].0;
         assert!((Vec3::from_array(from).distance(Vec3::from_array(to)) - 0.05).abs() < 1e-4, "{from:?} {to:?}");
+        // with its length written half way
+        let lengths = app.collab_lengths_impl();
+        assert_eq!(lengths.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["50 mm"]);
+        assert!((lengths[0].0.y - 0.225).abs() < 1e-3, "{lengths:?}");
+        // two clashes of a group, none of them picked: a line and a length for each, and both in its issue
+        {
+            let mut app = App::default();
+            app.set_model(app_model.clone());
+            app.collab.clashes = vec![near.clone(), ClashRow { nearest: Some([[2.0, 0.3, 1.0], [2.0, 0.2, 1.0]]), ..near.clone() }];
+            app.collab.open_group = Some(near.group);
+            assert_eq!(app.collab_lengths_impl().iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["50 mm", "100 mm"]);
+            assert_eq!(app.collab_marks_impl().len(), 2);
+            let _ = app.collab_update(Event::IssueFromGroup(near.group));
+            let lines = &app.collab.issues.topics[0].viewpoints[0].lines;
+            assert_eq!(lines.len(), 2, "{lines:?}");
+        }
         // the issue carries it as a dimension line
         let topics = app.collab.issues.topics.len();
         let _ = app.collab_update(Event::IssueFromClash(0));

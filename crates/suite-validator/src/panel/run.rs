@@ -701,7 +701,11 @@ pub impl App {
         let mut ids: Vec<u64> = rows.iter().flat_map(|r| [r.a, r.b]).collect();
         ids.sort_unstable();
         ids.dedup();
-        topic.viewpoints.push(self.collab_viewpoint_at(middle, reach.min(30.0), &ids));
+        topic.labels = self.class_labels(&ids);
+        let mut view = self.collab_viewpoint_at(middle, reach.min(30.0), &ids);
+        // the shortest distance of each clash on clearance, as a dimension line in the viewpoint
+        view.lines.extend(rows.iter().filter_map(|r| r.nearest).map(|[p, q]| (self.collab_to_world(Vec3::from_array(p)), self.collab_to_world(Vec3::from_array(q)))));
+        topic.viewpoints.push(view);
         // each remark is a comment on the issue, at its view
         let at = topic.viewpoints.first().map(|v| v.guid.clone());
         for remark in remarks {

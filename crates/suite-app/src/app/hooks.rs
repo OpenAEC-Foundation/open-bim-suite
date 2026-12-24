@@ -100,6 +100,9 @@ pub struct Hooks {
     /// Provided by the Validator; see [`App::collab_marks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab_marks: fn(&App) -> Vec<crate::views3d::Colored>,
+    /// Provided by the Validator; see [`App::collab_lengths`].
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub collab_lengths: fn(&App) -> Vec<(glam::Vec3, String)>,
     /// Provided by the Validator; see [`App::refresh_package_index`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub refresh_package_index: fn(&mut App),
@@ -186,6 +189,13 @@ impl App {
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub(crate) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         (hooks().collab_marks)(self)
+    }
+
+    /// The length of each shortest distance the 3D view draws for clashes on clearance: where
+    /// it is written, and the text.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn collab_lengths(&self) -> Vec<(glam::Vec3, String)> {
+        (hooks().collab_lengths)(self)
     }
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
