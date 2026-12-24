@@ -938,7 +938,7 @@ pub impl App {
         }
         for (field, name) in listed {
             // a typed element's thickness is its type's
-            let members = tool.linear_kind().is_some_and(bim_core::LinearKind::is_member);
+            let members = tool.linear_kind().is_some_and(|k| k.is_member() || k == bim_core::LinearKind::Pile);
             let fixed = field == PlaceField::Width && s.kind.is_some() && (matches!(tool, ModelTool::Wall | ModelTool::Slab) || members) && one_layer.is_none();
             let fixed = fixed || (field == PlaceField::Depth && s.kind.is_some() && members);
             // the size of an object is its type's

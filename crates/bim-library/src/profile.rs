@@ -717,7 +717,11 @@ impl LinearType {
 pub fn starter() -> Vec<LinearType> {
     use LinearRole::*;
     let rect = |w: f64, d: f64| ProfileShape::Rectangle { width: w, depth: d };
-    vec![
+    // piles: square ones that are driven and round ones cast in the ground, by their size alone
+    // (what one bears is calculated, not looked up here)
+    let driven = [220, 250, 290, 320, 350, 380, 400, 450].map(|w| LinearType::new(&format!("pile.precast-{w}x{w}"), Pile, "precast-concrete", rect(w as f64 / 1000.0, w as f64 / 1000.0)));
+    let cast = [300, 400, 500, 600].map(|d| LinearType::new(&format!("pile.in-situ-round-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 }));
+    let mut types = vec![
         LinearType::new("column.concrete-300x300", Column, "concrete", rect(0.3, 0.3)),
         LinearType::new("column.concrete-round-300", Column, "concrete", ProfileShape::Circle { diameter: 0.3 }),
         LinearType::new("column.steel-200x200", Column, "steel", rect(0.2, 0.2)),
@@ -749,7 +753,9 @@ pub fn starter() -> Vec<LinearType> {
         LinearType::new("beam.precast-l-400x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.4, web: 0.25, left: 0.0, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-inverted-t-600x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.6, web: 0.3, left: 0.15, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-ring-570x1030", Beam, "concrete", ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 }),
-    ]
+    ];
+    types.extend(driven.into_iter().chain(cast));
+    types
 }
 
 /// Open BIM Studio's steel table, per series: nominal size (0 when the designation is its
@@ -979,13 +985,14 @@ mod tests {
 
     #[test]
     fn linear_types_are_named_by_rule() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         let types = starter();
         let name = |id: &str, lang| types.iter().find(|t| t.id == id).unwrap().rule_name(&materials, lang);
         assert_eq!(name("column.concrete-300x300", Lang::Nl), "Beton 300x300");
         assert_eq!(name("column.concrete-round-300", Lang::Nl), "Beton rond 300");
         assert_eq!(name("column.concrete-round-300", Lang::De), "Beton rund 300");
         assert_eq!(name("skirting.timber-12x70", Lang::En), "Timber 12x70");
+        assert_eq!((name("pile.precast-320x320", Lang::Nl), name("pile.in-situ-round-500", Lang::En)), ("Prefab beton 320x320".to_string(), "Concrete, cast in situ round 500".to_string()));
         let hea = LinearType::steel("column.hea-200", LinearRole::Column, "HEA 200").unwrap();
         assert_eq!(hea.rule_name(&materials, Lang::Fr), "HEA 200");
         assert_eq!(hea.material, "steel");
@@ -1021,7 +1028,7 @@ mod tests {
 
     #[test]
     fn linear_types_are_checked() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         for t in starter() {
             assert_eq!(t.check(&materials), Ok(()), "{}", t.id);
         }

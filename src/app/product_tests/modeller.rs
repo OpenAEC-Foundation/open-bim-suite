@@ -9364,6 +9364,34 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_pile_is_placed_of_a_type_of_the_library_and_changed_to_another() {
+        use suite_modeller::placement::PlaceMessage;
+        use suite_modeller::type_select::{Current, TypeSelectMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        let offered = app.tool_types(Language::English).unwrap().0;
+        for wanted in ["pile.precast-320x320", "pile.in-situ-round-500"] {
+            assert!(offered.iter().any(|(id, _)| id.as_deref() == Some(wanted)), "{wanted} in {offered:?}");
+        }
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("pile.precast-320x320".into()))));
+        click(&mut app, 2.0, 3.0);
+        app.set_model_tool(None);
+        let id = app.modeller.model.iter().last().unwrap().id;
+        assert!(app.modeller.model.get(id).unwrap().is_pile());
+        let name = |app: &App| {
+            let Shape::Linear(l) = &app.modeller.model.get(id).unwrap().shape else { panic!("a pile is linear") };
+            l.profile.name()
+        };
+        assert_eq!(name(&app), "Precast concrete 320x320");
+        app.select_modelled(id);
+        assert!(matches!(app.type_choices(Language::English).unwrap().current, Current::Type(t) if t.id.as_deref() == Some("pile.precast-320x320")));
+        let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("pile.in-situ-round-500".into()))));
+        assert_eq!(name(&app), "Concrete, cast in situ round 500");
+        let _ = app.update(Message::Undo);
+        assert_eq!(name(&app), "Precast concrete 320x320", "one step");
+    }
+
+    #[test]
     fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         use bim_core::PointRole;
