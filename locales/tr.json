@@ -3727,6 +3727,17 @@
     "Winders per turn": "Dönüş başına dengeli basamak",
     "Winders": "Dengeli basamaklar",
     "Spiral": "Döner",
-    "Clockwise": "Saat yönünde"
+    "Clockwise": "Saat yönünde",
+    "Own schedule": "Kendi listeniz",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Seçtiğiniz öğelerin kendi sütunları, formülleri, gruplanmış eşit satırları ve toplamı olan tablosu; paftaya ve Excel’e gider.",
+    "Elements (none chosen: all)": "Öğeler (seçim yoksa: hepsi)",
+    "Columns: heading and property, or a formula": "Sütunlar: başlık ve özellik ya da formül",
+    "Property or formula": "Özellik veya formül",
+    "The formula goes wrong at: {rest}": "Formül şurada hatalı: {rest}",
+    "Add a column": "Sütun ekle",
+    "Add a formula": "Formül ekle",
+    "Group equal rows": "Eşit satırları grupla",
+    "Heading": "Başlık",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Formül [Özellik], + - * / ( ) ve round, ceil, floor, abs, sqrt, min, max ile çalışır; uzunluklar metredir."
   }
 }

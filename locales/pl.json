@@ -3727,6 +3727,17 @@
     "Winders per turn": "Stopnie zabiegowe na zakręt",
     "Winders": "Stopnie zabiegowe",
     "Spiral": "Kręcone",
-    "Clockwise": "Zgodnie z ruchem wskazówek"
+    "Clockwise": "Zgodnie z ruchem wskazówek",
+    "Own schedule": "Własne zestawienie",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Tabela wybranych elementów z własnymi kolumnami, formułami, zgrupowanymi równymi wierszami i sumą; trafia na arkusz i do Excela.",
+    "Elements (none chosen: all)": "Elementy (brak wyboru: wszystkie)",
+    "Columns: heading and property, or a formula": "Kolumny: nagłówek i właściwość lub formuła",
+    "Property or formula": "Właściwość lub formuła",
+    "The formula goes wrong at: {rest}": "Błąd formuły przy: {rest}",
+    "Add a column": "Dodaj kolumnę",
+    "Add a formula": "Dodaj formułę",
+    "Group equal rows": "Grupuj równe wiersze",
+    "Heading": "Nagłówek",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Formuła używa [Właściwość], + - * / ( ) oraz round, ceil, floor, abs, sqrt, min i max; długości są w metrach."
   }
 }

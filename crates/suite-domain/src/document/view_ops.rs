@@ -51,12 +51,44 @@ impl Document {
         }
     }
 
-    /// Keeps the view at `path`, about to be removed, when it stands on a sheet.
-    fn set_aside(&mut self, path: &str) {
-        if self.sheets.iter().any(|s| s.views.iter().any(|v| v.plan == path)) {
-            self.aside.0.extend(self.plans.iter().find(|p| p.path == path).cloned());
-            self.aside.1.extend(self.sections.iter().find(|s| s.path == path).cloned());
+    /// Keeps the view at `path`, about to be removed, for when that is taken back.
+    pub(super) fn set_aside(&mut self, path: &str) {
+        if let Some(plan) = self.plans.iter().find(|p| p.path == path) {
+            self.aside.0.retain(|p| p.path != path);
+            self.aside.0.push(plan.clone());
         }
+        if let Some(section) = self.sections.iter().find(|s| s.path == path) {
+            self.aside.1.retain(|s| s.path != path);
+            self.aside.1.push(section.clone());
+        }
+    }
+
+    /// Makes the plans and sections those there were at `then`, in that order: one removed since
+    /// is back, one made since is gone. Whether anything changed.
+    pub fn set_views_there(&mut self, then: &super::Annotations) -> bool {
+        let there: Vec<&str> = then.views.iter().map(|v| v.path.as_str()).collect();
+        if self.plans.iter().map(|p| p.path.as_str()).chain(self.sections.iter().map(|s| s.path.as_str())).eq(there.iter().copied()) {
+            return false;
+        }
+        let since: Vec<String> = self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).filter(|p| !there.contains(&p.as_str())).cloned().collect();
+        for path in &since {
+            if !self.remove_section(path) {
+                self.remove_plan(path);
+            }
+        }
+        for path in there.iter().filter(|p| self.view_name(p).is_none()).copied().collect::<Vec<_>>() {
+            if let Some(i) = self.aside.0.iter().position(|p| p.path == path) {
+                let plan = self.aside.0.remove(i);
+                self.plans.push(plan);
+            } else if let Some(i) = self.aside.1.iter().position(|s| s.path == path) {
+                let section = self.aside.1.remove(i);
+                self.sections.push(section);
+            }
+        }
+        let place = |path: &str| there.iter().position(|p| *p == path);
+        self.plans.sort_by_key(|p| place(&p.path));
+        self.sections.sort_by_key(|s| place(&s.path));
+        true
     }
 
     /// Before the sheets are as they were `then`: the views they had that were removed with a

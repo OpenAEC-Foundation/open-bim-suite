@@ -1453,6 +1453,8 @@ pub impl App {
         steps.done("bolts");
         self.list_planks();
         steps.done("planks");
+        self.list_own_schedules();
+        steps.done("own schedules");
     }
 
     /// Reuse authored meshes when only the geometry in an imported layer changed.

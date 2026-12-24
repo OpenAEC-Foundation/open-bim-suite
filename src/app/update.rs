@@ -982,6 +982,7 @@ pub impl App {
             Message::RemovePlan(plan) => {
                 self.close_plan(&plan);
                 self.document.remove_plan(&plan);
+                self.list_own_schedules();
                 self.cuts.remove(&*plan);
                 self.cut_epoch += 1;
             }
@@ -1453,6 +1454,7 @@ pub impl App {
             Message::OpenSchedule(i) => return self.open_schedule(i),
             Message::ShowSchedule(i) => return self.show_schedule(i),
             Message::CloseSchedule(i) => return self.close_schedule(i),
+            Message::OwnSchedule(message) => return self.own_schedule_update(message),
             Message::ExportSchedules => return self.export_schedules(),
             Message::ExportBars => return self.export_bars(),
             Message::BarRules(rules) => {

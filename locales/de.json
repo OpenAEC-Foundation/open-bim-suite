@@ -3727,6 +3727,17 @@
     "Winders per turn": "Wendelstufen je Ecke",
     "Winders": "Wendelstufen",
     "Spiral": "Wendeltreppe",
-    "Clockwise": "Im Uhrzeigersinn"
+    "Clockwise": "Im Uhrzeigersinn",
+    "Own schedule": "Eigene Liste",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Eine Tabelle der gewählten Elemente mit eigenen Spalten, Formeln, zusammengefassten gleichen Zeilen und einer Summe; sie kann auf einen Plan und nach Excel.",
+    "Elements (none chosen: all)": "Elemente (keine gewählt: alle)",
+    "Columns: heading and property, or a formula": "Spalten: Überschrift und Eigenschaft oder Formel",
+    "Property or formula": "Eigenschaft oder Formel",
+    "The formula goes wrong at: {rest}": "Die Formel stimmt nicht bei: {rest}",
+    "Add a column": "Spalte hinzufügen",
+    "Add a formula": "Formel hinzufügen",
+    "Group equal rows": "Gleiche Zeilen zusammenfassen",
+    "Heading": "Überschrift",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Eine Formel rechnet mit [Eigenschaft], + - * / ( ) und round, ceil, floor, abs, sqrt, min und max; Längen sind in Metern."
   }
 }

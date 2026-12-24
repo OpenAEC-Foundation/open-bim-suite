@@ -59,6 +59,7 @@ impl App {
     /// Tables embedded alongside drawing views open in the same table editor
     /// as tables supplied directly by a model loader.
     pub fn register_sheet_schedules(&mut self) {
+        self.list_own_schedules();
         use crate::model::ScheduleRow;
         for plan in self.document.plans() {
             let data = &self.document.view_presentation(&plan.path)["schedule"];

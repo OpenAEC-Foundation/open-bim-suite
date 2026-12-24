@@ -674,6 +674,10 @@ impl Studio {
                 .detail(l.text("Een weergave zonder model, om een renvooi of een toelichting op te tekenen.", "A view without the model, to draw a legend or a note on.")),
         );
         list.push(
+            Command::new("schedule.own", l.text("Eigen staat", "Own schedule"), go(Message::OwnSchedule(crate::app::common::own_schedules::OwnScheduleMessage::New))).icon(small("panel.schedules"), large("panel.schedules")).enabled(loaded && !app.document.levels().is_empty())
+                .detail(l.text("Een tabel van de elementen die je kiest, met eigen kolommen, formules, gelijke rijen samen en een totaal; hij kan op een blad en naar Excel.", "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.")),
+        );
+        list.push(
             Command::new("project.lap-table", l.text("Renvooi wapening", "Reinforcement legend"), go(Message::NewEmptyView(l.text("Renvooi wapening", "Reinforcement legend"), true))).icon(small("view.grid"), large("view.grid")).enabled(!app.document.levels().is_empty())
                 .detail(l.text("De tabel met overlappingslengten; de lengten vul je zelf in.", "The table of lap lengths; you fill in the lengths yourself.")),
         );

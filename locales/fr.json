@@ -3727,6 +3727,17 @@
     "Winders per turn": "Marches balancées par virage",
     "Winders": "Marches balancées",
     "Spiral": "Hélicoïdal",
-    "Clockwise": "Sens horaire"
+    "Clockwise": "Sens horaire",
+    "Own schedule": "Nomenclature propre",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Un tableau des éléments choisis, avec vos colonnes, des formules, les lignes égales regroupées et un total ; il va sur une feuille et vers Excel.",
+    "Elements (none chosen: all)": "Éléments (aucun choisi : tous)",
+    "Columns: heading and property, or a formula": "Colonnes : titre et propriété, ou formule",
+    "Property or formula": "Propriété ou formule",
+    "The formula goes wrong at: {rest}": "La formule est fausse à : {rest}",
+    "Add a column": "Ajouter une colonne",
+    "Add a formula": "Ajouter une formule",
+    "Group equal rows": "Regrouper les lignes égales",
+    "Heading": "Titre",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Une formule utilise [Propriété], + - * / ( ) et round, ceil, floor, abs, sqrt, min et max ; les longueurs sont en mètres."
   }
 }

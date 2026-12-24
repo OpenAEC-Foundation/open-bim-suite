@@ -563,6 +563,19 @@ pub impl App {
             })
             .collect();
         let levels: Vec<(String, f64)> = self.document.levels().iter().map(|l| (l.path.clone(), l.elevation)).collect();
+        // the schedules put together in the project, as texts: a column of figures stands right
+        self.work_out_own_schedules();
+        let own: Vec<(String, String, Vec<Vec<String>>, Vec<usize>)> = (self.document.plans().iter())
+            .filter_map(|p| {
+                let table = self.own_table_of(&p.path)?;
+                let said = |r: &crate::model::ScheduleRow| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>();
+                let figures = (0..table.columns.len()).filter(|&c| {
+                    let mut said = table.rows.iter().filter(|r| !r.total).filter_map(|r| r.cells.get(c)?.as_deref()).filter(|t| !t.is_empty()).peekable();
+                    said.peek().is_some() && said.all(|t| crate::document::own_schedule::number(t).is_some())
+                });
+                Some((p.path.clone(), table.title.clone(), std::iter::once(table.columns.clone()).chain(table.rows.iter().map(said)).collect(), figures.collect()))
+            })
+            .collect();
         let top_word = if self.modeller.top_word.is_empty() { "top" } else { self.modeller.top_word };
         let model = &self.modeller.model;
         let source = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown && m.visible).map(|i| i as u32);
@@ -624,6 +637,9 @@ pub impl App {
         });
         let rules = self.document.bar_rules();
         self.document.set_plan_tags(|plan| {
+            if let Some(table) = own.iter().find(|t| t.0 == plan.path) {
+                return super::structure::tables::table_drawing(plan, &table.1, &table.2, &table.3);
+            }
             let made = if let Some(asked) = office_views::Asked::read(&plan.presentation) {
                 Some(office_views::annotate(&framed, &plain, ties, &office_views::Lens::plan(height(plan)), plan.scale, plan.crop, &asked, &details, &say, &named))
             } else {

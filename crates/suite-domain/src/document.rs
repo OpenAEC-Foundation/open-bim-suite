@@ -14,6 +14,7 @@ mod ifcx;
 mod labels;
 mod levels;
 mod notes;
+pub mod own_schedule;
 mod sheets;
 
 mod soundings;
@@ -86,8 +87,8 @@ pub struct Document {
     /// What the reinforcement of the project is detailed with: the concrete of an element that
     /// names none, the steel, the length bars are delivered in, and the part lapped at one place.
     bar_rules: bim_core::reinforcement::detailing::Detailing,
-    /// Views taken out of the project with the sheet they stood on, for when that sheet is put
-    /// back as it was (see [`Self::set_sheets`]). Not saved.
+    /// Views taken out of the project, for when that is taken back (see [`Self::set_sheets`] and
+    /// [`Self::set_views_there`]). Not saved.
     aside: (Vec<PlanView>, Vec<SectionView>),
 }
 

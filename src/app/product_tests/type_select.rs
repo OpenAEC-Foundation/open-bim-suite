@@ -1100,6 +1100,88 @@ fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view
 }
 
 #[test]
+fn making_and_removing_a_view_is_a_step_each() {
+    let mut app = model();
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let names = |app: &App| app.document.plans().iter().map(|p| p.name.clone()).chain(app.document.sections().iter().map(|s| s.name.clone())).collect::<Vec<_>>();
+    let before = names(&app);
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Ceiling, "A view"));
+    let made = names(&app);
+    assert_eq!(made.len(), before.len() + 1);
+    let view = app.document.plans().last().unwrap().path.clone();
+    // on a sheet, and removed: it leaves the sheet too
+    let _ = app.update(Message::NewSheet("Sheet"));
+    let sheet = app.document.sheets()[0].path.clone();
+    app.document.place_plan(&sheet, &view).unwrap();
+    app.keep_model_history();
+    let _ = app.update(Message::RemovePlan(view.as_str().into()));
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (before.clone(), 0));
+    let _ = app.update(Message::Undo);
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (made.clone(), 1), "back, and on its sheet");
+    let _ = app.update(Message::Redo);
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (before.clone(), 0));
+    // back to before it was made: the view, the placing, the sheet
+    while app.can_undo() {
+        let _ = app.update(Message::Undo);
+    }
+    assert_eq!((names(&app), app.document.sheets().len()), (before.clone(), 0));
+    let _ = app.update(Message::Redo);
+    assert_eq!(names(&app), made);
+}
+
+#[test]
+fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
+    use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
+    let mut app = model();
+    let wall = |x: f64, length: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, length), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+    for (x, length) in [(0.0, 4.0), (5.0, 6.0)] {
+        app.add_element("Wall", None, wall(x, length)).unwrap();
+    }
+    let _ = floor(&mut app, "Floor", 20.0, None);
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::OwnSchedule(M::New));
+    let table = |app: &App| {
+        let s = &app.schedules[app.active_schedule.expect("its table shows")];
+        s.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect::<Vec<_>>()
+    };
+    // of the walls alone; both are called the same, so they are one row
+    let (view, own) = app.shown_own_schedule().unwrap();
+    assert_eq!((own.kinds.len(), app.schedules[app.active_schedule.unwrap()].rows[0].elements.clone()), (1, vec![1, 2]));
+    assert!(table(&app)[0].ends_with("|2"), "{:?}", table(&app));
+    app.keep_model_history();
+    let _ = app.update(Message::OwnSchedule(M::Add("=[Length]*[Height]".into())));
+    assert!(table(&app)[0].ends_with("|2|30"), "{:?}", table(&app));
+    // one step back, and forward again
+    let _ = app.update(Message::Undo);
+    assert!(table(&app)[0].ends_with("|2"));
+    let _ = app.update(Message::Redo);
+    assert!(table(&app)[0].ends_with("|2|30"));
+    // a heading typed is taken over with Enter
+    let _ = app.update(Message::OwnSchedule(M::Typed(OwnField::Heading(2), "m²".into())));
+    let _ = app.update(Message::OwnSchedule(M::Apply));
+    assert_eq!(app.schedules[app.active_schedule.unwrap()].columns[2], "m²");
+    // a wall more is in it at once, and on the drawing of its view
+    app.add_element("Wall", None, wall(9.0, 1.0)).unwrap();
+    assert!(table(&app)[0].ends_with("|3|33"), "{:?}", table(&app));
+    assert!(app.document.plan(&view).unwrap().tags.iter().any(|n| n.text == "33"));
+    // renamed it is the same schedule still
+    let n = app.schedules.len();
+    let _ = app.update(Message::OwnSchedule(M::Typed(OwnField::Name, "Walls".into())));
+    let _ = app.update(Message::OwnSchedule(M::Apply));
+    assert_eq!((app.schedules.len(), app.schedules[app.active_schedule.unwrap()].name.as_str()), (n, "Walls"));
+    assert!(app.own_schedule_pane(app.theme.palette(), Language::English).is_some());
+    // taken away its table goes too, and the step back brings it again
+    let _ = app.update(Message::RemovePlan(view.as_str().into()));
+    assert_eq!((app.schedules.len(), app.active_schedule), (n - 1, None));
+    let _ = app.update(Message::Undo);
+    assert!(app.schedules.iter().any(|s| s.name == "Walls" && s.rows.len() > 1));
+    // and it is kept with the project
+    let nodes = serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap();
+    assert!(nodes.contains("=[Length]*[Height]") && nodes.contains("m²"));
+}
+
+#[test]
 fn purging_takes_out_the_types_no_element_has_in_one_step() {
     use crate::app::LibrariesMessage;
     use bim_library::{BuildUp, Layer};

@@ -432,7 +432,7 @@ pub struct ViewMarks {
 
 /// The keys of a view's presentation that are marks on it: its signs, how it looks
 /// ([`crate::drawing::view_look::KEYS`]), its colour scheme and which drawing template it follows.
-const OWN_MARKS: [&str; 15] = ["signs", crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend", "drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade", "template", crate::drawing::view_look::BY_TEMPLATE];
+const OWN_MARKS: [&str; 16] = ["signs", "schedule", crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend", "drawingStyle", "look", "grids", "section_marks", "dimensions", "levels", "caption", "sheet_caption", "shade", "template", crate::drawing::view_look::BY_TEMPLATE];
 
 impl Document {
     /// The marks and types of the document, for the history.
@@ -463,7 +463,7 @@ impl Document {
     }
 
     /// Puts back the marks and types as they were: a view that is still there gets its own as
-    /// they were then; one made since keeps what it has.
+    /// they were then; one made since keeps what it has (see [`Document::set_views_there`]).
     pub fn set_annotations(&mut self, then: &Annotations) {
         (self.project_fields, self.project_address) = then.project.clone();
         self.dimension_styles.0 = then.dimension_styles.clone();

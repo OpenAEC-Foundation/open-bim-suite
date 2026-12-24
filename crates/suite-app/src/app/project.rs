@@ -267,6 +267,7 @@ impl App {
         self.active_schedule = None;
         self.close_ifc();
         self.schedules.clear();
+        self.own_tables = Default::default();
         self.schedules_pending = false;
         self.open_sheets.clear();
         self.open_drafts.clear();

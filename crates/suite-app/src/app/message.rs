@@ -493,6 +493,8 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// Makes or changes a schedule put together in the project.
+    OwnSchedule(crate::app::common::own_schedules::OwnScheduleMessage),
     /// Writes the schedules to an Excel workbook, asked where.
     ExportSchedules,
     /// Writes the bending schedule as a file for the bending machine, asked where.

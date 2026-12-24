@@ -3727,6 +3727,17 @@
     "Winders per turn": "Degraus em leque por curva",
     "Winders": "Degraus em leque",
     "Spiral": "Caracol",
-    "Clockwise": "Sentido horário"
+    "Clockwise": "Sentido horário",
+    "Own schedule": "Mapa próprio",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Uma tabela dos elementos escolhidos, com colunas próprias, fórmulas, linhas iguais agrupadas e um total; vai para uma folha e para o Excel.",
+    "Elements (none chosen: all)": "Elementos (nenhum escolhido: todos)",
+    "Columns: heading and property, or a formula": "Colunas: título e propriedade, ou uma fórmula",
+    "Property or formula": "Propriedade ou fórmula",
+    "The formula goes wrong at: {rest}": "A fórmula falha em: {rest}",
+    "Add a column": "Adicionar coluna",
+    "Add a formula": "Adicionar fórmula",
+    "Group equal rows": "Agrupar linhas iguais",
+    "Heading": "Título",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Uma fórmula usa [Propriedade], + - * / ( ) e round, ceil, floor, abs, sqrt, min e max; os comprimentos são em metros."
   }
 }

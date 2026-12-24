@@ -377,6 +377,8 @@ pub struct App {
     /// Schedules open in a document tab, in tab order, and the one shown under the viewport.
     pub open_schedules: Vec<usize>,
     pub active_schedule: Option<usize>,
+    /// The schedules put together in the project, as they were last worked out.
+    pub own_tables: super::common::own_schedules::OwnTables,
     /// The table of the shown schedule: scrolled offset and height (logical pixels).
     pub schedule_scroll: (f32, f32),
     /// The IFC tab: how the model's IFCX file is built up.
@@ -713,6 +715,7 @@ impl Default for App {
             draft_pick: None,
             open_schedules: Vec::new(),
             active_schedule: None,
+            own_tables: Default::default(),
             schedule_scroll: (0.0, 0.0),
             ifc: IfcTab::default(),
             booklet: paper::Booklet::default(),

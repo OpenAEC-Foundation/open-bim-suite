@@ -3727,6 +3727,17 @@
     "Winders per turn": "Peldaños de abanico por giro",
     "Winders": "Peldaños de abanico",
     "Spiral": "Caracol",
-    "Clockwise": "Sentido horario"
+    "Clockwise": "Sentido horario",
+    "Own schedule": "Tabla propia",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Una tabla de los elementos que elija, con columnas propias, fórmulas, filas iguales agrupadas y un total; va a una lámina y a Excel.",
+    "Elements (none chosen: all)": "Elementos (ninguno elegido: todos)",
+    "Columns: heading and property, or a formula": "Columnas: título y propiedad, o una fórmula",
+    "Property or formula": "Propiedad o fórmula",
+    "The formula goes wrong at: {rest}": "La fórmula falla en: {rest}",
+    "Add a column": "Añadir columna",
+    "Add a formula": "Añadir fórmula",
+    "Group equal rows": "Agrupar filas iguales",
+    "Heading": "Título",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Una fórmula usa [Propiedad], + - * / ( ) y round, ceil, floor, abs, sqrt, min y max; las longitudes van en metros."
   }
 }

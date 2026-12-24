@@ -3727,6 +3727,17 @@
     "Winders per turn": "Gradini a ventaglio per svolta",
     "Winders": "Gradini a ventaglio",
     "Spiral": "A chiocciola",
-    "Clockwise": "Senso orario"
+    "Clockwise": "Senso orario",
+    "Own schedule": "Abaco proprio",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "Una tabella degli elementi scelti, con colonne proprie, formule, righe uguali raggruppate e un totale; va su una tavola e in Excel.",
+    "Elements (none chosen: all)": "Elementi (nessuno scelto: tutti)",
+    "Columns: heading and property, or a formula": "Colonne: titolo e proprietà, o una formula",
+    "Property or formula": "Proprietà o formula",
+    "The formula goes wrong at: {rest}": "La formula è errata a: {rest}",
+    "Add a column": "Aggiungi colonna",
+    "Add a formula": "Aggiungi formula",
+    "Group equal rows": "Raggruppa righe uguali",
+    "Heading": "Titolo",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "Una formula usa [Proprietà], + - * / ( ) e round, ceil, floor, abs, sqrt, min e max; le lunghezze sono in metri."
   }
 }

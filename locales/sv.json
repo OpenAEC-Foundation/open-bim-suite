@@ -3727,6 +3727,17 @@
     "Winders per turn": "Svängsteg per sväng",
     "Winders": "Svängsteg",
     "Spiral": "Spiral",
-    "Clockwise": "Medurs"
+    "Clockwise": "Medurs",
+    "Own schedule": "Egen förteckning",
+    "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.": "En tabell över valda element med egna kolumner, formler, lika rader samlade och en summa; den kan läggas på ett blad och i Excel.",
+    "Elements (none chosen: all)": "Element (inget valt: alla)",
+    "Columns: heading and property, or a formula": "Kolumner: rubrik och egenskap, eller en formel",
+    "Property or formula": "Egenskap eller formel",
+    "The formula goes wrong at: {rest}": "Formeln blir fel vid: {rest}",
+    "Add a column": "Lägg till kolumn",
+    "Add a formula": "Lägg till formel",
+    "Group equal rows": "Samla lika rader",
+    "Heading": "Rubrik",
+    "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.": "En formel räknar med [Egenskap], + - * / ( ) och round, ceil, floor, abs, sqrt, min och max; längder är i meter."
   }
 }

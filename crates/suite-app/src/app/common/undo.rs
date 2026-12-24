@@ -484,6 +484,11 @@ impl App {
         // the drawing sets that were there, before the sheets that show their views: one made since
         // goes, one taken back comes again
         self.restore_drawing_sets(&step.drawing_sets);
+        // the plans and sections there were: one made since goes, one removed comes again
+        let views = step.annotations.as_ref().is_some_and(|then| self.document.set_views_there(then));
+        if views {
+            self.cut_epoch += 1;
+        }
         // the sheets as they stood, before what is on their views: a drawing's views come and go
         // with its sheet
         let sheets = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then) || self.document.sheets_lack(then)).cloned();
@@ -529,7 +534,7 @@ impl App {
             self.modeller.mark_typed = None;
         }
         // the tab of a sheet that is gone closes, and of a view
-        if sheets.is_some() {
+        if sheets.is_some() || views {
             let gone: Vec<_> = self.open_plans.iter().filter(|v| self.document.view_name(&v.path).is_none() && self.document.view_3d(&v.path).is_none()).map(|v| v.path.to_string()).collect();
             for view in gone {
                 self.close_plan(&view);
@@ -553,6 +558,8 @@ impl App {
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
+        } else {
+            self.list_own_schedules();
         }
         // what follows the model by itself (the dimensions of a drawing, the labels of a plan) was
         // made again from it and may differ a hair from what the step kept: that is no change of

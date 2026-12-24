@@ -211,9 +211,15 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
     if rows.is_empty() || rows.len() == 1 && what != "element" {
         rows.push(vec![l.text("geen", "none").to_string()]);
     }
+    Some(table_drawing(plan, title, &rows, numbers))
+}
+
+/// A table on view `plan`: `title` over `rows`, the first of them its headings, the columns in
+/// `numbers` with their figures under each other. The crop is made as large as the table.
+pub fn table_drawing(plan: &mut PlanView, title: &str, rows: &[Vec<String>], numbers: &[usize]) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
     let face = crate::typeface::Face::default();
     let wide = |text: &str| f64::from(face.measure(text, (NOTE_HEIGHT * 10_000.0) as f32)) / 10.0;
-    let columns = rows[0].len();
+    let columns = rows.first().map_or(0, Vec::len);
     let widths: Vec<f64> = (0..columns).map(|c| rows.iter().filter_map(|r| r.get(c)).map(|t| wide(t)).fold(0.0, f64::max) + 2.0 * PAD).collect();
     let edge: Vec<f64> = std::iter::once(0.0).chain(widths.iter().scan(0.0, |x, w| { *x += w; Some(*x) })).collect();
     let full = edge[columns];
@@ -236,5 +242,5 @@ pub fn assembly_table(model: &Model, rules: &Detailing, plan: &mut PlanView, wor
     lines.extend((0..=rows.len()).map(|r| top + r as f64 * ROW).map(|y| [at(0.0, y), at(full, y)]));
     // (a hair of room, so the outer lines are not cut by the crop)
     plan.crop = Some((at(-0.2, bottom + 0.2), at(full + 0.2, 0.0)));
-    Some((notes, lines))
+    (notes, lines)
 }
