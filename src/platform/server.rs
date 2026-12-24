@@ -41,6 +41,7 @@ use crate::app::Message;
 use crate::export::source::sha256_hex;
 use crate::mcp::{self, Reply};
 use crate::product::{Edition, Product};
+use crate::remote::client::Viewer;
 use crate::shell::{Msg, Studio};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::{clipboard, widget};
@@ -54,7 +55,7 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Finds where the view under its tabs lies.
@@ -81,10 +82,19 @@ enum Event {
     Call(RemoteCall),
 }
 
+/// Where commands go.
+#[derive(Clone)]
+enum To {
+    /// The app without a window, in this process.
+    Here(stream::UnboundedSender<Event>),
+    /// The app the user has open.
+    OpenApp(Arc<Mutex<Viewer>>),
+}
+
 /// Sends commands to the app and waits for their answers.
 #[derive(Clone)]
-struct Line {
-    events: stream::UnboundedSender<Event>,
+pub(super) struct Line {
+    to: To,
     /// How many commands asked for under `/v1` are being done.
     busy: Arc<AtomicUsize>,
 }
@@ -109,9 +119,17 @@ impl Line {
         (before < AT_ONCE).then_some(place)
     }
 
-    fn call(&self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+    pub(super) fn to_open_app(viewer: Arc<Mutex<Viewer>>) -> Self {
+        Self { to: To::OpenApp(viewer), busy: Arc::default() }
+    }
+
+    pub(super) fn call(&self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+        let events = match &self.to {
+            To::Here(events) => events,
+            To::OpenApp(viewer) => return viewer.lock().unwrap_or_else(|e| e.into_inner()).call(cmd, args, timeout),
+        };
         let (call, answer) = RemoteCall::new(cmd, args.clone());
-        self.events.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
+        events.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
         answer.recv_timeout(timeout).unwrap_or_else(|e| match e {
             mpsc::RecvTimeoutError::Timeout => Err(format!("{TOO_LONG} {} s", timeout.as_secs())),
             mpsc::RecvTimeoutError::Disconnected => Err("the command was dropped".to_string()),
@@ -123,7 +141,7 @@ const TOO_LONG: &str = "no answer within";
 
 /// The app without a window: it runs the app's update function, what its tasks and subscriptions
 /// bring, and draws a frame only when a picture is asked for.
-struct Runner {
+pub(super) struct Runner {
     studio: Studio,
     size: Size,
     window: window::Id,
@@ -163,7 +181,7 @@ impl Runner {
         };
         runner.studio.app.viewport_size = runner.studio.viewport_in(size.width, size.height);
         runner.update(Msg::Sized(size));
-        Ok((runner, Line { events: sender, busy: Arc::default() }))
+        Ok((runner, Line { to: To::Here(sender), busy: Arc::default() }))
     }
 
     fn update(&mut self, message: Msg) {
@@ -188,7 +206,7 @@ impl Runner {
         true
     }
 
-    fn run(mut self) {
+    pub(super) fn run(mut self) {
         // the frames a window would draw: they carry the steps of a load or an animation. Close
         // together while something happens, and far apart at rest
         let (mut frame, mut busy) = (Instant::now(), Instant::now());
@@ -568,7 +586,7 @@ fn openapi_v1() -> Value {
 
 // ---- the program --------------------------------------------------------------------------------
 
-struct Options {
+pub(super) struct Options {
     file: Option<PathBuf>,
     host: IpAddr,
     port: u16,
@@ -581,7 +599,7 @@ struct Options {
 const USAGE: &str = "open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR] [--product modeller] [--language en|nl] [--size 1600x1000]\n\
 The key clients send is one made at the start, or your own: its SHA-256 in API_KEY_SHA256, or itself in OPEN_BIM_TOKEN.";
 
-fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
+pub(super) fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
         file: None,
         host: IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -639,12 +657,61 @@ pub fn main() {
     }
 }
 
-fn serve(o: Options) -> Result<(), String> {
+/// What the app has at its start in a window: its parts joined and its fonts.
+fn ready() -> Result<(), String> {
     crate::app::wiring::install();
     openaec_ui::fonts::install_fallback();
     for font in [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(openaec_ui::fonts::FILES.iter().copied()) {
         iced::advanced::graphics::text::font_system().write().map_err(|e| e.to_string())?.load_font(std::borrow::Cow::Borrowed(font));
     }
+    Ok(())
+}
+
+/// The suite without a window for the command line. The person at the keyboard named its files,
+/// so they may be anywhere.
+pub(super) fn in_memory(file: Option<PathBuf>) -> Result<(Runner, Line), String> {
+    ready()?;
+    crate::managed::fix_work_folder(false);
+    let mut app = studio(Product::Modeller, None);
+    app.app.pending_open = file;
+    Runner::new(app, Size::new(1600.0, 1000.0))
+}
+
+/// The API of the app the user has open, on this computer only.
+pub(super) fn serve_open_app(line: Line, port: u16) -> Result<(), String> {
+    let hash = std::env::var("API_KEY_SHA256").ok().filter(|t| !t.trim().is_empty());
+    std::env::remove_var("API_KEY_SHA256");
+    let made = hash.is_none().then(crate::remote::new_token);
+    let host = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let config = match hash {
+        Some(hash) => mcp::HttpConfig::of_hash(host, port, &hash, sha256_hex).map_err(|e| format!("API_KEY_SHA256: {e}"))?,
+        None => mcp::HttpConfig::new(host, port, made.clone().unwrap_or_default())?.hashed(sha256_hex),
+    };
+    let port = listen(config, line)?;
+    let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(host, port)) });
+    if let Some(key) = made {
+        started["key"] = json!(key);
+    }
+    println!("{started}");
+    // (the requests are answered on threads of their own)
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Answers the requests that come in for `line`; the port they come in at.
+fn listen(config: mcp::HttpConfig, line: Line) -> Result<u16, String> {
+    let api = line.clone();
+    config
+        .serve_with(
+            move |body| mcp::handle_text(body, mcp::Names::Commands, &mut |cmd: &str, args: &Value, timeout| line.call(cmd, args, timeout)),
+            Some(std::sync::Arc::new(move |method: &str, target: &str, body: &[u8]| answer(&api, method, target, body))),
+        )
+        .map_err(|e| e.to_string())
+}
+
+pub(super) fn serve(o: Options) -> Result<(), String> {
+    ready()?;
     // the token leaves the environment before a child process can read it
     let set = |name: &str| std::env::var(name).ok().filter(|t| !t.trim().is_empty());
     let (given, hash) = (set("OPEN_BIM_TOKEN"), set("API_KEY_SHA256"));
@@ -667,13 +734,7 @@ fn serve(o: Options) -> Result<(), String> {
     let (runner, line) = Runner::new(app, o.size)?;
     #[cfg(unix)]
     super::stop_on_sigterm();
-    let api = line.clone();
-    let port = config
-        .serve_with(
-            move |body| mcp::handle_text(body, mcp::Names::Commands, &mut |cmd: &str, args: &Value, timeout| line.call(cmd, args, timeout)),
-            Some(std::sync::Arc::new(move |method: &str, target: &str, body: &[u8]| answer(&api, method, target, body))),
-        )
-        .map_err(|e| format!("{}:{}: {e}", o.host, o.port))?;
+    let port = listen(config, line).map_err(|e| format!("{}:{}: {e}", o.host, o.port))?;
     let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(o.host, port)), "folder": crate::managed::work_folder() });
     if let Some(key) = made {
         // (`token` is what this line called it before)
@@ -685,23 +746,25 @@ fn serve(o: Options) -> Result<(), String> {
     Ok(())
 }
 
+/// A server in this process: the app on a thread of its own, as `main` has it.
+#[cfg(test)]
+pub(super) fn started_here() -> Line {
+    let (tell, line) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let (runner, line) = Runner::new(studio(Product::Modeller, Some(Language::English)), Size::new(1200.0, 800.0)).unwrap();
+            tell.send(line).unwrap();
+            runner.run();
+        })
+        .unwrap();
+    line.recv_timeout(Duration::from_secs(60)).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::started_here as started;
     use super::*;
-
-    /// A server in this process: the app on a thread of its own, as `main` has it.
-    fn started() -> Line {
-        let (tell, line) = mpsc::channel();
-        std::thread::Builder::new()
-            .stack_size(16 << 20)
-            .spawn(move || {
-                let (runner, line) = Runner::new(studio(Product::Modeller, Some(Language::English)), Size::new(1200.0, 800.0)).unwrap();
-                tell.send(line).unwrap();
-                runner.run();
-            })
-            .unwrap();
-        line.recv_timeout(Duration::from_secs(60)).unwrap()
-    }
 
     fn post(line: &Line, target: &str, body: Value) -> (u16, Value) {
         let reply = answer(line, "POST", target, body.to_string().as_bytes());

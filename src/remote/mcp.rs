@@ -81,13 +81,14 @@ pub enum Names {
 }
 
 /// The names the Blueprint gives to what every app can do, and the command behind each.
-const COMMAND_NAMES: [(&str, &str); 10] = [
+const COMMAND_NAMES: [(&str, &str); 11] = [
     ("file.new", "new_project"),
     ("file.open", "open_file"),
     ("file.save", "save_file"),
     ("document.inspect", "get_state"),
     ("app.screenshot", "screenshot"),
     ("app.show", "show"),
+    ("app.folders", "folders"),
     ("edit.undo", "undo"),
     ("edit.redo", "redo"),
     ("view.fit", "zoom_to"),
@@ -209,9 +210,101 @@ pub fn described() -> Vec<Value> {
     commands().into_iter().map(|c| json!({ "id": c["name"], "about": c["description"], "params": c["inputSchema"]["properties"], "required": c["inputSchema"]["required"] })).collect()
 }
 
+/// Every command, or those a search finds (the best first), as every OpenAEC app describes its
+/// own for programs, with the other words people use for it.
+#[allow(dead_code)] // the MCP program gives only a search
+pub fn catalog(search: Option<&str>) -> Vec<Value> {
+    let all = commands();
+    let told = |c: &Value| {
+        let id = c["name"].as_str().unwrap_or_default();
+        json!({ "id": id, "description": c["description"], "params": c["inputSchema"], "needsApp": false, "changes": c["annotations"]["readOnlyHint"] != true, "keywords": keywords(id).split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>() })
+    };
+    match search {
+        Some(search) => ranked(&all, &words(search)).into_iter().map(|k| told(&all[k])).collect(),
+        None => all.iter().map(told).collect(),
+    }
+}
+
+/// The parameters a command cannot do without.
+#[allow(dead_code)] // the command line asks before it runs anything
+pub fn required(id: &str) -> Vec<String> {
+    let plain = plain_command(id);
+    let all = commands();
+    let found = all.iter().find(|c| c["name"] == id).or_else(|| all.iter().find(|c| plain.is_some() && c["name"].as_str().and_then(plain_command) == plain));
+    found.and_then(|c| c["inputSchema"]["required"].as_array()).into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect()
+}
+
 /// Whether there is a command of this name.
 pub fn is_command(id: &str) -> bool {
     if id.starts_with("model.") { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
+}
+
+/// Other words people use for a command, which are in neither its name nor its explanation. Only a
+/// search reads them.
+const KEYWORDS: [(&str, &str); 54] = [
+    ("model.level", "storey floor height elevation"),
+    ("model.grid", "axis axes bay stramien"),
+    ("model.add", "create draw build wall slab column beam roof door window stair pile footing duct pipe"),
+    ("model.copy", "duplicate repeat array storey"),
+    ("model.move", "shift displace offset"),
+    ("model.change", "edit modify set resize thickness material"),
+    ("model.delete", "remove erase"),
+    ("model.list", "count inventory read"),
+    ("model.types", "library catalogue profile family"),
+    ("file.new", "create blank"),
+    ("file.open", "load import read"),
+    ("file.save", "write export store ifc"),
+    ("document.inspect", "status summary info"),
+    ("app.screenshot", "picture image render photo"),
+    ("app.show", "film video movie record"),
+    ("app.folders", "directory permission allowed"),
+    ("edit.undo", "revert back mistake"),
+    ("edit.redo", "again repeat"),
+    ("view.fit", "zoom frame centre extents"),
+    ("view.set", "camera top front side perspective parallel"),
+    ("navigate", "pan rotate zoom orbit walk"),
+    ("find_elements", "search filter query where"),
+    ("get_element", "properties parameters volume area size"),
+    ("get_project_info", "rooms levels storeys address"),
+    ("set_layer_visibility", "category hide isolate"),
+    ("hide_elements", "invisible"),
+    ("show_all_elements", "unhide reveal"),
+    ("export_sheets", "pdf print plot paper"),
+    ("export_drawing", "pdf svg dxf dwg print plot"),
+    ("element_drawings", "shop workshop fabrication pdf"),
+    ("drawings", "dimension label tag text detail annotate layout title block floor plan"),
+    ("open_drawing", "floor plan section elevation tab"),
+    ("underlays", "background trace pdf dwg"),
+    ("openings", "hole recess penetration"),
+    ("reinforce", "rebar bars mesh stirrup"),
+    ("numbering", "mark tag sequence"),
+    ("groups", "block assembly prefab"),
+    ("modeller_options", "alternative variant scenario"),
+    ("hatch_standard", "pattern fill"),
+    ("surface_patterns", "texture brick tile hatch"),
+    ("color_elements", "paint highlight gradient"),
+    ("model_opacity", "transparent ghost"),
+    ("section_box", "crop clip cut"),
+    ("section_plane", "clip cut slice"),
+    ("measure_distance", "length ruler dimension"),
+    ("place_service_runs", "duct pipe cable mep"),
+    ("place_service_points", "sanitary radiator fixture equipment"),
+    ("set_gis_location", "coordinates address rd georeference"),
+    ("load_map", "aerial satellite background"),
+    ("load_surroundings", "context buildings terrain neighbourhood"),
+    ("collab_issue", "remark comment topic bcf"),
+    ("collab_clashes", "collision interference overlap detection"),
+    ("collab_check", "validate verify quality rules"),
+    ("collab_takeoff", "quantities quantity bill schedule excel"),
+];
+
+fn keywords(id: &str) -> &'static str {
+    KEYWORDS.iter().find(|(name, _)| *name == id).map_or("", |(_, words)| words)
+}
+
+/// The words of a search.
+fn words(search: &str) -> Vec<String> {
+    search.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
 /// How many commands a search gives when the agent does not say.
@@ -222,7 +315,7 @@ const MAX_FOUND: usize = 20;
 /// most `max` of them (and in `total` how many there are when that is more). When none fits, the
 /// `groups` there are.
 fn list_commands(args: &Value) -> Value {
-    let words: Vec<String> = args["search"].as_str().unwrap_or_default().to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let words = words(args["search"].as_str().unwrap_or_default());
     let ids: Vec<&str> = args["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let all = commands();
     let name = |c: &Value| c["name"].as_str().unwrap_or_default().to_string();
@@ -252,15 +345,15 @@ fn list_commands(args: &Value) -> Value {
 /// The commands that fit the words of a search, the best first. Not every word has to be there,
 /// and one that is found in few commands counts for more than one that is everywhere.
 fn ranked(all: &[Value], words: &[String]) -> Vec<usize> {
-    let texts: Vec<(String, String)> = all.iter().map(|c| (c["name"].as_str().unwrap_or_default().to_lowercase(), c["description"].as_str().unwrap_or_default().to_lowercase())).collect();
+    let texts: Vec<(String, String, &str)> = all.iter().map(|c| (c["name"].as_str().unwrap_or_default().to_lowercase(), c["description"].as_str().unwrap_or_default().to_lowercase(), keywords(c["name"].as_str().unwrap_or_default()))).collect();
     let mut points = vec![0.0; all.len()];
     for word in words {
         // "walls" finds what is said of a wall
         let word = word.strip_suffix('s').filter(|w| w.len() > 2).unwrap_or(word);
-        let weight = |(name, about): &(String, String)| {
+        let weight = |(name, about, others): &(String, String, &str)| {
             if name.split(['.', '_']).any(|part| part.strip_suffix('s').unwrap_or(part) == word) {
                 4.0
-            } else if name.contains(word) {
+            } else if name.contains(word) || others.split(' ').any(|w| w.strip_suffix('s').unwrap_or(w) == word) {
                 3.0
             } else if about.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word)) {
                 1.0
@@ -384,6 +477,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "path": { "type": "string", "description": "Path of the file: absolute, or relative to the work folder (OPENAEC_MAP) when there is one" }, "paths": { "type": "array", "items": { "type": "string" }, "description": "Several files at once, instead of path: all are read and shown together (much faster than one call per file)" }, "add": { "type": "boolean", "description": "Add beside the models open (as Add does), instead of opening in their place" } }), &[], false),
         save,
         screenshot,
+        tool("folders", "The folders an AI agent may open files from and write in, as the user chose them (empty: every folder), and the work folder a path that is not absolute is taken from.", json!({}), &[], true),
         tool("list_layers", "The model's layers (Revit categories, SketchUp tags, glTF materials, OBJ groups) with index, visibility, triangle and element counts and colour, a page at a time (total and truncated tell whether there are more).",
             paging(json!({ "filter": { "type": "string", "description": "Only layers whose name contains this" } }), 100, 200), &[], true),
         tool("set_layer_visibility", "Show or hide layers, or isolate them (show only these).",
@@ -896,6 +990,24 @@ fn call_tool(call: &mut Call, name: &str, args: &Value) -> Value {
             json!({ "content": content, "isError": false })
         }
         Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+    }
+}
+
+/// Serves MCP over the standard input and output, a message a line, until the input ends.
+#[allow(dead_code)] // (the viewer serves it over HTTP)
+pub fn over_stdio(names: Names, call: &mut Call) {
+    use std::io::{BufRead, Write};
+    let mut out = std::io::stdout();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(answer) = handle_text(&line, names, call) {
+            if out.write_all(format!("{answer}\n").as_bytes()).and_then(|_| out.flush()).is_err() {
+                break;
+            }
+        }
     }
 }
 
@@ -1432,6 +1544,14 @@ mod tests {
         assert_eq!(ids(&many).len(), 20);
         assert!(many["total"].as_u64().unwrap() > 20);
         assert_eq!(ids(&list_commands(&json!({ "search": "the", "max": 3 }))).len(), 3);
+        // the words people use beside those of the command
+        for (search, best) in [("video", "app.show"), ("rebar", "reinforce"), ("collision", "collab_clashes"), ("storey height", "model.level"), ("unhide", "show_all_elements")] {
+            assert_eq!(ids(&list_commands(&json!({ "search": search })))[0], best, "{search}");
+        }
+        for (name, words) in KEYWORDS {
+            assert!(commands().iter().any(|c| c["name"] == name), "{name} is no command");
+            assert!(!words.is_empty());
+        }
         // nothing fits: the groups there are, to look further in
         let none = list_commands(&json!({ "search": "qqqq" }));
         assert!(ids(&none).is_empty() && none["groups"].as_array().unwrap().iter().any(|g| g == "model"), "{none}");

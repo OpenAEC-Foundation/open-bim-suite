@@ -923,10 +923,32 @@ fn the_tools_of_an_extension_are_listed_under_it_and_switch_off() {
 }
 
 #[test]
+fn the_user_chooses_whether_an_ai_agent_may_use_the_app_and_where() {
+    use crate::remote::choice::{Choice, WhenClosed};
+    use agents::AgentsMsg;
+    let dir = std::env::temp_dir().join(format!("o3v-agents-page-{}", std::process::id()));
+    let mut studio = Studio::new(App::default());
+    studio.prefs_path = Some(dir.join("prefs.json"));
+    studio.dialog = Some(Dialog::Settings);
+    let _ = studio.update(Msg::SettingsPage(SettingsPage::Agents));
+    assert!(studio.agents.agents.allow, "until the user says otherwise");
+    let _ = studio.update(Msg::Agents(AgentsMsg::WhenClosed(WhenClosed::Headless)));
+    let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, Some(dir.clone()))));
+    let _ = studio.update(Msg::Agents(AgentsMsg::Allow(false)));
+    // it is kept at once, for the next command of an agent
+    let kept = Choice::of(&dir).agents;
+    assert_eq!((kept.allow, kept.when_app_closed, kept.read_folder.as_str(), kept.write_folder), (false, WhenClosed::Headless, "", dir.to_string_lossy().into_owned()));
+    // every folder again
+    let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, None)));
+    assert_eq!(Choice::of(&dir).agents.write_folder, "");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn every_control_has_a_name_in_every_view() {
     let mut studio = Studio::new(App::default());
     studio.update = Some(Available { app: studio.edition.app_id().into(), current: VERSION.into(), latest: "2099.1.0".into(), page_url: None, installer: None });
-    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
+    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::Settings), SettingsPage::Agents), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
         studio.backstage = backstage;
         studio.dialog = dialog;
         studio.settings_page = page;

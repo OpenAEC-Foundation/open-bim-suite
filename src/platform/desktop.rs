@@ -45,6 +45,10 @@ pub(crate) mod headless;
 #[path = "server.rs"]
 pub mod server;
 
+#[cfg(feature = "modeller")]
+#[path = "cli.rs"]
+pub mod cli;
+
 #[derive(Default)]
 struct Args {
     headless: bool,
@@ -284,6 +288,10 @@ pub fn main() {
 /// (`open-bim-modeller`, `open-bim-validator`).
 pub fn main_as(edition: crate::product::Edition) {
     crate::app::wiring::install();
+    #[cfg(feature = "modeller")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--cli") {
+        cli::main(std::env::args().skip(2));
+    }
     #[cfg(feature = "validator")]
     if let Some(command) = std::env::args_os().nth(1).and_then(|a| a.to_str()?.strip_prefix("--headless-json=" ).map(str::to_owned)) {
         crate::managed::fix_work_folder(false);

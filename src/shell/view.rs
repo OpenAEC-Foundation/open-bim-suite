@@ -205,10 +205,12 @@ impl Studio {
         let l = self.l();
         let c = look.color;
         let status = if self.app.remote.enabled { link_status() } else { LinkStatus::Off };
+        #[cfg(not(target_arch = "wasm32"))]
+        let status = if self.agents.agents.allow { status } else { LinkStatus::Off };
         let (color, label, tip) = match status {
             LinkStatus::Connected => (iced::Color::from_rgb8(0x2e, 0xa0, 0x43), l.text("MCP verbonden", "MCP connected"), l.text("Een AI-agent is verbonden via open-3d-viewer-mcp", "An AI agent is connected through open-3d-viewer-mcp")),
             LinkStatus::Ready => (iced::Color::from_rgb8(0xd2, 0x99, 0x22), l.text("MCP beschikbaar", "MCP available"), l.text("Klaar voor een AI-agent via open-3d-viewer-mcp", "Ready for an AI agent through open-3d-viewer-mcp")),
-            LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("Afstandsbediening staat uit (--no-remote of O3V_REMOTE=0)", "Remote control is off (--no-remote or O3V_REMOTE=0)")),
+            LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("AI-agents mogen deze app niet gebruiken: zie Instellingen, Verbinden met AI (of gestart met --no-remote of O3V_REMOTE=0)", "AI agents may not use this app: see Settings, Connect with AI (or started with --no-remote or O3V_REMOTE=0)")),
         };
         let dot = container(Space::new().width(8).height(8)).style(move |_| container::Style {
             background: Some(color.into()),
@@ -1107,6 +1109,8 @@ impl Studio {
             Dialog::Settings => {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
+                #[cfg(not(target_arch = "wasm32"))]
+                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI")));
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
@@ -1212,6 +1216,8 @@ impl Studio {
                         iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
                     }
                     SettingsPage::Shortcuts => self.shortcuts_page(look),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    SettingsPage::Agents => settings_scrolled(self.agents_page(look)),
                 };
                 w::dialog(
                     look,

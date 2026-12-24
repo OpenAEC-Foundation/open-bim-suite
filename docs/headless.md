@@ -61,6 +61,36 @@ curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" http://127.0.0.1:8765/files/
 
 Lengths are metres and angles degrees, x east, y north, z up.
 
+## On the command line
+
+`suite-cli` runs the same commands without a server in between.
+
+```sh
+suite-cli commands                       # the names of all commands
+suite-cli commands --search clash        # those that fit, with what they take
+suite-cli commands --json                # everything, for programs
+suite-cli run --in house.ifcx --cmd 'model.add={"kind":"wall","level":"Ground","at":[[0,0],[8,0]]}' --out wall.ifcx
+suite-cli run --script steps.txt --out house.ifcx
+suite-cli send app.screenshot '{"save_to":"view.png"}'   # in the open app
+suite-cli mcp                            # the MCP server for an AI agent
+suite-cli serve --in house.ifcx          # this API; serve --app is that of the open app
+```
+
+`run` works without a window and starts an empty project when there is no `--in`. A script has one
+command per line, as `ID` or `ID={JSON}`; lines that begin with `#` do not count. The result of each
+command is one line of JSON. The exit status is 0 when all is done, 1 when a command failed and 2
+when the call was wrong, and then nothing was run. An existing `--out` is replaced only with
+`--overwrite`.
+
+## What an AI agent may do
+
+`suite-cli mcp`, `suite-cli send`, `suite-cli serve --app` and `open-3d-viewer-mcp` do what the user
+chose in the app, in the settings under *Connect with AI*: whether an agent is let in, the folders it
+may open from and write in, and whether a closed app is started, is worked without, or stays closed.
+The choice is read for every command. It is in `agents.json` in the settings folder of the app; when
+the OpenAEC launcher is there, `launcher/agents.json` beside that folder goes first. `run` and
+`serve` are started by the user and not held to it.
+
 ## Without a graphics card
 
 Modelling, drawings and files need no graphics adapter. A picture (`app.screenshot`) does; on Linux

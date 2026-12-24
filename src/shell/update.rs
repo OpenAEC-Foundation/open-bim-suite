@@ -329,7 +329,13 @@ impl Studio {
                 }
                 return read;
             }
-            Msg::SettingsPage(page) => self.settings_page = page,
+            Msg::SettingsPage(page) => {
+                self.settings_page = page;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.read_agents();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Agents(message) => return self.agents_message(message),
             Msg::Shortcuts(message) => return self.shortcuts_message(message),
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();

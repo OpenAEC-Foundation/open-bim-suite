@@ -4,6 +4,8 @@
 //! properties with splitters, status bar, settings with themes and own shortcuts, and one command
 //! list for buttons, menus and shortcuts. The viewer (`App`) fills the workspace and the panels.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod agents;
 mod commands;
 mod design_studio;
 mod feedback;
@@ -166,6 +168,9 @@ pub enum SettingsPage {
     Shortcuts,
     /// The extension manager: the integrated tools, each switched on or off.
     Extensions,
+    /// Whether an AI agent may use the app, and which folders.
+    #[cfg(not(target_arch = "wasm32"))]
+    Agents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +207,8 @@ pub enum Msg {
     Dialog(Option<Dialog>),
     Feedback(FeedbackMsg),
     SettingsPage(SettingsPage),
+    #[cfg(not(target_arch = "wasm32"))]
+    Agents(agents::AgentsMsg),
     Shortcuts(ShortcutsMsg),
     Theme(ThemeId),
     Workspace(WorkspaceSetting),
@@ -325,6 +332,9 @@ pub struct Studio {
     /// What the feedback form holds while it is open.
     feedback: Feedback,
     settings_page: SettingsPage,
+    /// What the user chose about AI agents, as it was read last.
+    #[cfg(not(target_arch = "wasm32"))]
+    agents: crate::remote::choice::Choice,
     update: Option<Available>,
     maximized: bool,
     last_title_press: Option<Instant>,
@@ -457,6 +467,8 @@ impl Studio {
             dialog: None,
             feedback: Feedback::default(),
             settings_page: SettingsPage::General,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: Default::default(),
             update: None,
             maximized: false,
             last_title_press: None,

@@ -5,6 +5,10 @@
 
 pub mod clash;
 pub mod link;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod choice;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod client;
 pub mod structural;
 pub mod drawings;
 pub mod aids;
@@ -115,7 +119,9 @@ fn start_mcp_http(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>
     let served = config.serve(move |body| {
         let tx = tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
         crate::mcp::handle_text(body, crate::mcp::Names::Prefixed, &mut |cmd: &str, args: &Value, timeout| {
-            let (call, rx) = RemoteCall::new(cmd, args.clone());
+            let mut args = args.clone();
+            admitted(cmd, &mut args)?;
+            let (call, rx) = RemoteCall::new(cmd, args);
             tx.unbounded_send(call).map_err(|_| "the viewer is closing".to_string())?;
             rx.recv_timeout(timeout).unwrap_or_else(|e| match e {
                 mpsc::RecvTimeoutError::Timeout => Err(format!("the viewer did not answer within {} s", timeout.as_secs())),
@@ -173,9 +179,14 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
         let (answer, close) = match serde_json::from_str::<Value>(&line) {
             Err(e) => (Err(format!("bad request: {e}")), false),
             Ok(req) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
-            Ok(req) => {
-                let (call, rx) = RemoteCall::new(req["cmd"].as_str().unwrap_or(""), req["args"].clone());
-                if tx.unbounded_send(call).is_err() {
+            Ok(mut req) => {
+                let cmd = req["cmd"].as_str().unwrap_or("").to_string();
+                let mut args = req["args"].take();
+                let admitted = admitted(&cmd, &mut args);
+                let (call, rx) = RemoteCall::new(&cmd, args);
+                if let Err(why) = admitted {
+                    (Err(why), false)
+                } else if tx.unbounded_send(call).is_err() {
                     (Err("the viewer is closing".to_string()), true)
                 } else {
                     (rx.recv().unwrap_or_else(|_| Err("the viewer dropped the command".to_string())), false)
@@ -189,6 +200,17 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
         if write.write_all(format!("{out}\n").as_bytes()).is_err() || close {
             break;
         }
+    }
+}
+
+/// Whether the user lets an agent do this, and where its files are then.
+fn admitted(cmd: &str, args: &mut Value) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return choice::Choice::now().admit(cmd, args);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (cmd, args);
+        Ok(())
     }
 }
 
@@ -383,6 +405,12 @@ pub impl App {
                     let result = crate::desktop::headless::execute(&call.cmd, call.args.clone());
                     call.answer(result);
                 });
+                return Task::none();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "folders" => {
+                let chosen = choice::Choice::now();
+                call.answer(Ok(json!({ "read": chosen.agents.read_folder, "write": chosen.agents.write_folder, "work_folder": crate::managed::work_folder(), "chosen_by_launcher": chosen.launcher })));
                 return Task::none();
             }
             "load_map" | "load_surroundings" => {

@@ -215,6 +215,8 @@ impl Studio {
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.read_agents();
         let keymap = dir.join("shortcuts.json");
         self.keymap = Keymap::load(&keymap);
         self.keymap_path = Some(keymap);
