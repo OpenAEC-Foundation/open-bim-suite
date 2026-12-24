@@ -62,14 +62,14 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) numberings: Vec<crate::numbering::Rule>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
-    /// for, and again after every change of the elements.
+    /// for, and kept up to date with every element put in or taken out.
     #[serde(skip)]
     index: Kept,
 }
 
 /// What evaluating an element looks up among the others, so it does not go through all of them:
 /// a model of twenty thousand walls is not read twenty thousand times over.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Index {
     /// The connections each element is a member of, in id order.
     joints: std::collections::HashMap<ElementId, Vec<ElementId>>,
@@ -89,6 +89,67 @@ struct Index {
 /// The size of the cells walls are found by (metres), and how many cells a wall may lie in.
 const CELL: f64 = 4.0;
 const MOST_CELLS: i64 = 1024;
+
+/// Puts `id` in its place in a list in id order.
+fn put_in(ids: &mut Vec<ElementId>, id: ElementId) {
+    if let Err(at) = ids.binary_search(&id) {
+        ids.insert(at, id);
+    }
+}
+
+/// Takes `id` out of the list of `key`; a list with nothing left in it goes.
+fn take_from<K: std::hash::Hash + Eq>(lists: &mut std::collections::HashMap<K, Vec<ElementId>>, key: K, id: ElementId) {
+    let Some(ids) = lists.get_mut(&key) else { return };
+    if let Ok(at) = ids.binary_search(&id) {
+        ids.remove(at);
+    }
+    if ids.is_empty() {
+        lists.remove(&key);
+    }
+}
+
+/// The cells `e` is found by when it is a wall: those its box in plan lies in, larger by its half
+/// thickness and what counts as touching; `None` for one too long for the grid.
+fn wall_cells(grid: &TileGrid, e: &Element, start: DVec2, end: DVec2, thickness: f64) -> Option<Vec<(i64, i64)>> {
+    let origin = grid.origin(e.tile).truncate();
+    let reach = thickness.abs() / 2.0 + 4.0 * JOIN_TOLERANCE;
+    let (lo, hi) = (start.min(end) + origin - reach, start.max(end) + origin + reach);
+    let cell = |v: f64| (v / CELL).floor() as i64;
+    let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
+    if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
+        return None;
+    }
+    Some((x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).collect())
+}
+
+impl Index {
+    /// Puts `e` in, or takes it out: what it costs is what `e` itself is found by, however many
+    /// elements there are.
+    fn note(&mut self, grid: &TileGrid, e: &Element, there: bool) {
+        self.volumes = Default::default();
+        if let Some(c) = &e.cast_in {
+            if there { put_in(self.cast_ins.entry(c.host).or_default(), e.id) } else { take_from(&mut self.cast_ins, c.host, e.id) }
+        }
+        match &e.shape {
+            Shape::Connection(c) => {
+                for m in c.members() {
+                    if there { put_in(self.joints.entry(m).or_default(), e.id) } else { take_from(&mut self.joints, m, e.id) }
+                }
+            }
+            Shape::Point(PointDef { opening: Some(_), .. }) => {
+                if there { put_in(&mut self.openings, e.id) } else { self.openings.retain(|id| *id != e.id) }
+            }
+            Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => match wall_cells(grid, e, *start, *end, p.total_thickness()) {
+                None if there => put_in(&mut self.long_walls, e.id),
+                None => self.long_walls.retain(|id| *id != e.id),
+                Some(cells) => for cell in cells {
+                    if there { put_in(self.walls.entry(cell).or_default(), e.id) } else { take_from(&mut self.walls, cell, e.id) }
+                },
+            },
+            _ => {}
+        }
+    }
+}
 
 /// The index of a model's elements, made when first asked for. It is no part of what the model
 /// is: a copy finds its own, and two models are the same whatever they have found.
@@ -146,41 +207,31 @@ impl Model {
         self.index.0.get_or_init(|| {
             let mut index = Index::default();
             for e in self.iter() {
-                if let Some(c) = &e.cast_in {
-                    index.cast_ins.entry(c.host).or_default().push(e.id);
-                }
-                match &e.shape {
-                    Shape::Connection(c) => {
-                        let mut members: Vec<ElementId> = c.members().collect();
-                        members.sort_unstable();
-                        members.dedup();
-                        for m in members {
-                            index.joints.entry(m).or_default().push(e.id);
-                        }
-                    }
-                    Shape::Point(PointDef { opening: Some(_), .. }) => index.openings.push(e.id),
-                    Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => {
-                        // its box in plan, larger by its half thickness and what counts as touching
-                        let origin = self.grid.origin(e.tile).truncate();
-                        let reach = p.total_thickness().abs() / 2.0 + 4.0 * JOIN_TOLERANCE;
-                        let (lo, hi) = (start.min(*end) + origin - reach, start.max(*end) + origin + reach);
-                        let cell = |v: f64| (v / CELL).floor() as i64;
-                        let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
-                        if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
-                            index.long_walls.push(e.id);
-                            continue;
-                        }
-                        for x in x0..=x1 {
-                            for y in y0..=y1 {
-                                index.walls.entry((x, y)).or_default().push(e.id);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                index.note(&self.grid, e, true);
             }
             index
         })
+    }
+
+    /// Puts `element` in under its id, in the place of the one that is there.
+    fn put(&mut self, element: Element) {
+        let (id, held) = (element.id, held::Held::new(element));
+        let old = self.elements.insert(id, held);
+        if let Some(index) = self.index.0.get_mut() {
+            if let Some(old) = &old {
+                index.note(&self.grid, old, false);
+            }
+            index.note(&self.grid, &self.elements[&id], true);
+        }
+    }
+
+    /// Takes element `id` out.
+    fn take_out(&mut self, id: ElementId) -> Option<Element> {
+        let old = self.elements.remove(&id)?;
+        if let Some(index) = self.index.0.get_mut() {
+            index.note(&self.grid, &old, false);
+        }
+        Some(old.take())
     }
 
     /// The ids of the cast-in items element `host` holds, in id order.
@@ -232,8 +283,7 @@ impl Model {
         element.mark = None;
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
-        self.elements.insert(id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
         self.next = id.0 + 1;
         Ok(id)
     }
@@ -265,10 +315,9 @@ impl Model {
     pub fn remove_all(&mut self, ids: &[ElementId]) -> Vec<Element> {
         let mut gone: std::collections::BTreeSet<ElementId> = ids.iter().copied().collect();
         gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
-        let joined: Vec<ElementId> = self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.members().any(|m| gone.contains(&m)))).map(|e| e.id).collect();
+        let joined: Vec<ElementId> = gone.iter().flat_map(|id| self.connections_of(*id).map(|e| e.id)).collect();
         gone.extend(joined);
-        let removed: Vec<Element> = gone.iter().filter_map(|id| self.elements.remove(id).map(held::Held::take)).collect();
-        self.index = Kept::default();
+        let removed: Vec<Element> = gone.iter().filter_map(|id| self.take_out(*id)).collect();
         self.ungroup_removed(&removed);
         removed
     }
@@ -277,8 +326,7 @@ impl Model {
     /// so nothing is lost; its evaluation reports the refusal.
     pub fn insert(&mut self, element: Element) {
         self.next = self.next.max(element.id.0 + 1);
-        self.elements.insert(element.id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
     }
 
     /// Changes an element, if the change evaluates.
@@ -306,8 +354,7 @@ impl Model {
             return Ok(());
         }
         self.evaluate_element(&element)?;
-        self.elements.insert(element.id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
         Ok(())
     }
 
@@ -347,13 +394,12 @@ impl Model {
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
         // what is cast into it goes with it
         let held = self.cast_ins_of(id);
-        let Some(element) = self.elements.remove(&id).map(held::Held::take) else { return Vec::new() };
-        self.index = Kept::default();
+        let Some(element) = self.take_out(id) else { return Vec::new() };
         let joined: Vec<ElementId> = held
             .into_iter()
-            .chain(self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id))).map(|e| e.id))
+            .chain(self.connections_of(id).map(|e| e.id).filter(|j| *j != id))
             .collect();
-        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j).map(held::Held::take))).collect();
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.take_out(j))).collect();
         self.ungroup_removed(&removed);
         removed
     }
@@ -516,9 +562,8 @@ impl Model {
             })
             .collect();
         for id in &broken {
-            self.elements.remove(id);
+            self.take_out(*id);
         }
-        self.index = Kept::default();
         // New automatic joins require a changed linear member. Broken connections were
         // still checked above, including those between systems.
         if changed.is_some_and(|ids| !ids.iter().any(|id| self.member(*id).is_ok())) {
@@ -1537,6 +1582,44 @@ mod tests {
 
     fn beam(start: DVec3, end: DVec3) -> Shape {
         Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() })
+    }
+
+    #[test]
+    fn what_elements_are_found_by_is_kept_up_to_date_as_finding_it_anew_gives() {
+        let mut m = Model::new(TileGrid::default());
+        let wall = |x: f64, y: f64, long: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, y), end: DVec2::new(x + long, y), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let same = |m: &Model| {
+            let mut anew = m.clone();
+            anew.index = Kept::default();
+            m.index();
+            assert_eq!(m.index(), anew.index());
+        };
+        same(&m);
+        let walls: Vec<ElementId> = (0..12).map(|k| add(&mut m, wall(f64::from(k) * 7.0, 0.0, 6.0))).collect();
+        // one too long for the cells
+        let long = add(&mut m, wall(0.0, 20.0, 50_000.0));
+        let (a, b) = (add(&mut m, beam(DVec3::new(0.0, 5.0, 0.0), DVec3::new(4.0, 5.0, 0.0))), add(&mut m, beam(DVec3::new(4.0, 5.0, 0.0), DVec3::new(4.0, 9.0, 0.0))));
+        assert!(!m.update_joins("join", None).0.is_empty());
+        same(&m);
+        assert_eq!(m.connections_of(a).count(), 1);
+        // moved, turned into something else, put back over itself, taken out
+        let mut moved = m.get(walls[3]).unwrap().clone();
+        moved.shape = wall(300.0, 40.0, 9.0);
+        m.replace(moved).unwrap();
+        same(&m);
+        let mut short = m.get(long).unwrap().clone();
+        short.shape = wall(0.0, 20.0, 5.0);
+        m.insert(short);
+        same(&m);
+        m.remove(b);
+        same(&m);
+        assert_eq!(m.connections_of(a).count(), 0);
+        m.remove_all(&walls[5..9]);
+        same(&m);
+        assert!(m.volumes().0 > 0.0);
+        let before = m.volumes().0;
+        m.remove(walls[0]);
+        assert!(m.volumes().0 < before, "the volume is worked out again after a change");
     }
 
     /// A straight member of a rectangle.

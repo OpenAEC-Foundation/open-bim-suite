@@ -149,26 +149,82 @@ pub fn signed_area(ring: &[DVec2]) -> f64 {
     (0..n).map(|k| ring[k].perp_dot(ring[(k + 1) % n])).sum::<f64>() / 2.0
 }
 
+/// The size of the cells walls are found by (metres), and the most cells one may lie in.
+const CELL: f64 = 4.0;
+const MOST_CELLS: i64 = 1024;
+
+/// Boxes found by where they lie, so what is near one is found without a look at all of them.
+#[derive(Default)]
+struct Near {
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+    /// Those too large for the cells: near everything.
+    large: Vec<usize>,
+}
+
+impl Near {
+    fn cell(p: DVec2) -> (i64, i64) {
+        ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64)
+    }
+
+    /// The cells the box from `lo` to `hi` lies in; `None` when they are too many.
+    fn cells(lo: DVec2, hi: DVec2) -> Option<impl Iterator<Item = (i64, i64)>> {
+        let ((x0, y0), (x1, y1)) = (Self::cell(lo), Self::cell(hi));
+        let few = lo.is_finite() && hi.is_finite() && x1.saturating_sub(x0).saturating_add(1).saturating_mul(y1.saturating_sub(y0).saturating_add(1)) <= MOST_CELLS;
+        few.then(|| (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))))
+    }
+
+    /// Box `k`, reaching from `a` to `b` and `margin` further on every side.
+    fn put(&mut self, k: usize, a: DVec2, b: DVec2, margin: f64) {
+        match Self::cells(a.min(b) - margin, a.max(b) + margin) {
+            Some(cells) => cells.for_each(|c| self.cells.entry(c).or_default().push(k)),
+            None => self.large.push(k),
+        }
+    }
+
+    /// The first box after `after` that may lie at `p`.
+    fn next_at(&self, p: DVec2, after: Option<usize>) -> Option<usize> {
+        let first = |ids: &[usize]| ids.get(after.map_or(0, |a| ids.partition_point(|k| *k <= a))).copied();
+        let here = self.cells.get(&Self::cell(p)).and_then(|ids| first(ids));
+        here.into_iter().chain(first(&self.large)).min()
+    }
+
+    /// The boxes after `k`, of `count`, that may meet the box from `a` to `b`, in order.
+    fn after(&self, k: usize, a: DVec2, b: DVec2, margin: f64, count: usize) -> Vec<usize> {
+        let Some(cells) = Self::cells(a.min(b) - margin, a.max(b) + margin) else { return (k + 1..count).collect() };
+        let mut ids: Vec<usize> = cells.filter_map(|c| self.cells.get(&c)).flatten().chain(&self.large).copied().filter(|j| *j > k).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+}
+
 /// The regions `bounds` close in: each the corners of a region between the walls' inner faces,
 /// anticlockwise.
 pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // where each axis is cut: its own ends, where another ends on it, and where another crosses it
     let mut ends: Vec<(DVec2, DVec2)> = bounds.iter().map(|w| (w.a, w.b)).collect();
     let mut cuts: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; bounds.len()];
+    // (a wall is looked for by where it lies: ten thousand walls are not each laid beside ten
+    // thousand others)
+    let mut near = Near::default();
+    for (j, w) in bounds.iter().enumerate() {
+        near.put(j, w.a, w.b, w.reach + REACH + SAME);
+    }
     for i in 0..bounds.len() {
-        for j in 0..bounds.len() {
-            if i == j {
-                continue;
-            }
-            let (c, d) = (bounds[j].a, bounds[j].b);
-            let r = d - c;
-            let length = r.length();
-            if length < SAME {
-                continue;
-            }
-            // an end of wall i that lies on wall j, between its ends: it ends there
-            for end in 0..2 {
+        // an end of wall i that lies on wall j, between its ends: it ends there, and is looked
+        // for from there on
+        for end in 0..2 {
+            let mut last = None;
+            loop {
                 let p = if end == 0 { ends[i].0 } else { ends[i].1 };
+                let Some(j) = near.next_at(p, last) else { break };
+                last = Some(j);
+                let (c, d) = (bounds[j].a, bounds[j].b);
+                let r = d - c;
+                let length = r.length();
+                if i == j || length < SAME {
+                    continue;
+                }
                 let t = (p - c).dot(r) / (length * length);
                 let foot = c + r * t;
                 if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
@@ -182,8 +238,12 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
             }
         }
     }
+    let mut near = Near::default();
+    for (j, (a, b)) in ends.iter().enumerate() {
+        near.put(j, *a, *b, SAME);
+    }
     for i in 0..bounds.len() {
-        for j in i + 1..bounds.len() {
+        for j in near.after(i, ends[i].0, ends[i].1, SAME, bounds.len()) {
             let ((a, b), (c, d)) = (ends[i], ends[j]);
             let (r, s) = (b - a, d - c);
             let denom = r.perp_dot(s);
@@ -199,20 +259,27 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     }
     // the points, each once, and the stretches between them with their wall's half thickness
     let mut points: Vec<DVec2> = Vec::new();
-    let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= SAME * 10.0) {
-        Some(k) => k,
-        None => {
+    // (by cells twice as large as points may lie apart and be one: those beside a point's own
+    // cell hold every point it may be)
+    let mut placed: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
+    let mut node = |p: DVec2| {
+        let (x, y) = ((p.x / (SAME * 20.0)).floor() as i64, (p.y / (SAME * 20.0)).floor() as i64);
+        let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x.saturating_add(dx), y.saturating_add(dy))));
+        let there = around.filter_map(|c| placed.get(&c)).flatten().copied().filter(|k| points[*k].distance(p) <= SAME * 10.0).min();
+        there.unwrap_or_else(|| {
             points.push(p);
+            placed.entry((x, y)).or_default().push(points.len() - 1);
             points.len() - 1
-        }
+        })
     };
     let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    let mut joined: std::collections::HashSet<(usize, usize)> = Default::default();
     for (i, cut) in cuts.iter_mut().enumerate() {
         cut.sort_by(f64::total_cmp);
         let (a, b) = ends[i];
         let along: Vec<usize> = cut.iter().map(|t| node(a + (b - a) * *t)).collect();
         for pair in along.windows(2) {
-            if pair[0] != pair[1] && !edges.iter().any(|e| (e.0, e.1) == (pair[0], pair[1]) || (e.0, e.1) == (pair[1], pair[0])) {
+            if pair[0] != pair[1] && joined.insert((pair[0].min(pair[1]), pair[0].max(pair[1]))) {
                 edges.push((pair[0], pair[1], bounds[i].half));
             }
         }
@@ -226,18 +293,23 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         degree[e.1] += 1;
     }
     let mut kept = vec![true; edges.len()];
-    loop {
-        let mut gone = false;
-        for (k, e) in edges.iter().enumerate() {
-            if kept[k] && (degree[e.0] < 2 || degree[e.1] < 2) {
-                kept[k] = false;
-                degree[e.0] -= 1;
-                degree[e.1] -= 1;
-                gone = true;
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (k, e) in edges.iter().enumerate() {
+        at[e.0].push(k);
+        at[e.1].push(k);
+    }
+    // (a stretch taken away may leave the next one loose: it is followed from there)
+    let mut loose: Vec<usize> = (0..points.len()).filter(|p| degree[*p] == 1).collect();
+    while let Some(p) = loose.pop() {
+        for &k in &at[p] {
+            if std::mem::replace(&mut kept[k], false) {
+                for q in [edges[k].0, edges[k].1] {
+                    degree[q] -= 1;
+                    if q != p && degree[q] == 1 {
+                        loose.push(q);
+                    }
+                }
             }
-        }
-        if !gone {
-            break;
         }
     }
     let mut kept = kept.into_iter();
@@ -245,6 +317,10 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // each stretch walked both ways; at its head the walk turns to the next stretch clockwise, so
     // a region is walked with its inside on the left
     let halves: Vec<(usize, usize, f64)> = edges.iter().flat_map(|e| [(e.0, e.1, e.2), (e.1, e.0, e.2)]).collect();
+    let mut leaving: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (k, h) in halves.iter().enumerate() {
+        leaving[h.0].push(k);
+    }
     let angle = |h: &(usize, usize, f64)| {
         let d = points[h.1] - points[h.0];
         d.y.atan2(d.x)
@@ -253,8 +329,10 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         let (from, at, _) = halves[h];
         let back = angle(&(at, from, 0.0));
         // the outgoing stretch at the smallest turn clockwise from the way back
-        (0..halves.len())
-            .filter(|k| halves[*k].0 == at && halves[*k].1 != from)
+        leaving[at]
+            .iter()
+            .copied()
+            .filter(|k| halves[*k].1 != from)
             .min_by(|x, y| {
                 let turn = |k: usize| (back - angle(&halves[k])).rem_euclid(std::f64::consts::TAU);
                 turn(*x).total_cmp(&turn(*y))
@@ -305,13 +383,31 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // A region that lies around others (the cavity round the inner leaf of a house) is as wide
     // as what is left of it between them
     let around = |ring: &[DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
-    let holds = |outer: &[DVec2], other: &[DVec2]| signed_area(other) < signed_area(outer) && other.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0));
+    // each ring's box and area, and the rings by where their first corner lies: only those with
+    // theirs in the box of a ring may lie in it
+    let boxes: Vec<(DVec2, DVec2, f64)> = found.iter().map(|(ring, _)| (ring.iter().copied().fold(DVec2::INFINITY, DVec2::min) - SAME * 10.0, ring.iter().copied().fold(DVec2::NEG_INFINITY, DVec2::max) + SAME * 10.0, signed_area(ring))).collect();
+    let mut by_x: Vec<usize> = (0..found.len()).collect();
+    by_x.sort_by(|a, b| found[*a].0[0].x.total_cmp(&found[*b].0[0].x));
+    let holds = |k: usize, j: usize| {
+        let ((lo, hi, area), other) = (boxes[k], boxes[j]);
+        // (both boxes are larger by the same)
+        other.2 < area && other.0.cmpge(lo - SAME * 10.0).all() && other.1.cmple(hi + SAME * 10.0).all() && {
+            let outer = &found[k].0;
+            found[j].0.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0))
+        }
+    };
     (0..found.len())
         .filter(|&k| {
             let (ring, inner) = &found[k];
-            let within: Vec<usize> = (0..found.len()).filter(|&j| j != k && holds(ring, &found[j].0)).collect();
+            let within: Vec<usize> = {
+                let (lo, hi, _) = boxes[k];
+                let from = by_x.partition_point(|j| found[*j].0[0].x < lo.x);
+                let mut within: Vec<usize> = by_x[from..].iter().copied().take_while(|j| found[*j].0[0].x <= hi.x).filter(|&j| j != k && holds(k, j)).collect();
+                within.sort_unstable();
+                within
+            };
             // those lying in another of them are counted with it
-            let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(&found[i].0, &found[j].0)));
+            let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(i, j)));
             let (mut area, mut edge) = (signed_area(inner), around(inner));
             for &j in islands {
                 area -= signed_area(&found[j].0);
@@ -812,4 +908,226 @@ mod tests {
         assert_eq!(areas(&crossed), vec![2.8 * 1.8; 4]);
     }
 
+    /// The regions as they are defined: every wall laid beside every other. What the search by
+    /// place finds must be this.
+    fn plainly(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
+        // where each axis is cut: its own ends, where another ends on it, and where another crosses it
+        let mut ends: Vec<(DVec2, DVec2)> = bounds.iter().map(|w| (w.a, w.b)).collect();
+        let mut cuts: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; bounds.len()];
+        for i in 0..bounds.len() {
+            for j in 0..bounds.len() {
+                if i == j {
+                    continue;
+                }
+                let (c, d) = (bounds[j].a, bounds[j].b);
+                let r = d - c;
+                let length = r.length();
+                if length < SAME {
+                    continue;
+                }
+                // an end of wall i that lies on wall j, between its ends: it ends there
+                for end in 0..2 {
+                    let p = if end == 0 { ends[i].0 } else { ends[i].1 };
+                    let t = (p - c).dot(r) / (length * length);
+                    let foot = c + r * t;
+                    if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
+                        if end == 0 {
+                            ends[i].0 = foot;
+                        } else {
+                            ends[i].1 = foot;
+                        }
+                        cuts[j].push(t);
+                    }
+                }
+            }
+        }
+        for i in 0..bounds.len() {
+            for j in i + 1..bounds.len() {
+                let ((a, b), (c, d)) = (ends[i], ends[j]);
+                let (r, s) = (b - a, d - c);
+                let denom = r.perp_dot(s);
+                if denom.abs() < 1e-9 * r.length() * s.length() {
+                    continue;
+                }
+                let (t, u) = ((c - a).perp_dot(s) / denom, (c - a).perp_dot(r) / denom);
+                if t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0 {
+                    cuts[i].push(t);
+                    cuts[j].push(u);
+                }
+            }
+        }
+        // the points, each once, and the stretches between them with their wall's half thickness
+        let mut points: Vec<DVec2> = Vec::new();
+        let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= SAME * 10.0) {
+            Some(k) => k,
+            None => {
+                points.push(p);
+                points.len() - 1
+            }
+        };
+        let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+        for (i, cut) in cuts.iter_mut().enumerate() {
+            cut.sort_by(f64::total_cmp);
+            let (a, b) = ends[i];
+            let along: Vec<usize> = cut.iter().map(|t| node(a + (b - a) * *t)).collect();
+            for pair in along.windows(2) {
+                if pair[0] != pair[1] && !edges.iter().any(|e| (e.0, e.1) == (pair[0], pair[1]) || (e.0, e.1) == (pair[1], pair[0])) {
+                    edges.push((pair[0], pair[1], bounds[i].half));
+                }
+            }
+        }
+        // what ends loose closes nothing in
+        // (how many stretches meet at each point is kept, not counted again for every stretch: a
+        // storey of some hundreds of walls is searched in a moment)
+        let mut degree = vec![0usize; points.len()];
+        for e in &edges {
+            degree[e.0] += 1;
+            degree[e.1] += 1;
+        }
+        let mut kept = vec![true; edges.len()];
+        loop {
+            let mut gone = false;
+            for (k, e) in edges.iter().enumerate() {
+                if kept[k] && (degree[e.0] < 2 || degree[e.1] < 2) {
+                    kept[k] = false;
+                    degree[e.0] -= 1;
+                    degree[e.1] -= 1;
+                    gone = true;
+                }
+            }
+            if !gone {
+                break;
+            }
+        }
+        let mut kept = kept.into_iter();
+        edges.retain(|_| kept.next().unwrap_or(true));
+        // each stretch walked both ways; at its head the walk turns to the next stretch clockwise, so
+        // a region is walked with its inside on the left
+        let halves: Vec<(usize, usize, f64)> = edges.iter().flat_map(|e| [(e.0, e.1, e.2), (e.1, e.0, e.2)]).collect();
+        let angle = |h: &(usize, usize, f64)| {
+            let d = points[h.1] - points[h.0];
+            d.y.atan2(d.x)
+        };
+        let next = |h: usize| -> usize {
+            let (from, at, _) = halves[h];
+            let back = angle(&(at, from, 0.0));
+            // the outgoing stretch at the smallest turn clockwise from the way back
+            (0..halves.len())
+                .filter(|k| halves[*k].0 == at && halves[*k].1 != from)
+                .min_by(|x, y| {
+                    let turn = |k: usize| (back - angle(&halves[k])).rem_euclid(std::f64::consts::TAU);
+                    turn(*x).total_cmp(&turn(*y))
+                })
+                .unwrap_or(h ^ 1)
+        };
+        let mut walked = vec![false; halves.len()];
+        // each region found: the ring of its walls' axes and the outline between their inner faces
+        let mut found: Vec<(Vec<DVec2>, Vec<DVec2>)> = Vec::new();
+        for start in 0..halves.len() {
+            if walked[start] {
+                continue;
+            }
+            let (mut ring, mut thick, mut h) = (Vec::new(), Vec::new(), start);
+            while !walked[h] {
+                walked[h] = true;
+                ring.push(points[halves[h].0]);
+                thick.push(halves[h].2);
+                h = next(h);
+            }
+            if h != start || ring.len() < 3 || signed_area(&ring) <= SAME {
+                continue;
+            }
+            // each side half its wall's thickness in: the corners where the inner faces meet
+            let n = ring.len();
+            let side = |k: usize| {
+                let (a, b) = (ring[k], ring[(k + 1) % n]);
+                let inward = (b - a).normalize_or_zero().perp() * thick[k];
+                (a + inward, b + inward)
+            };
+            // where two sides run on in one line (a thin wall going on as a thick one) their inner
+            // faces do not cross: the outline steps from the one face to the other there
+            let inner: Vec<DVec2> = (0..n)
+                .flat_map(|k| {
+                    let ((a, b), (c, d)) = (side((k + n - 1) % n), side(k));
+                    let (r, s) = ((b - a).normalize_or_zero(), (d - c).normalize_or_zero());
+                    if r.perp_dot(s).abs() < STRAIGHT {
+                        return if b.distance(c) <= SAME { vec![c] } else { vec![b, c] };
+                    }
+                    vec![crate::grips::crossing(a, b, c, d).unwrap_or(c)]
+                })
+                .collect();
+            if signed_area(&inner) > SAME {
+                found.push((ring, inner));
+            }
+        }
+        // a cavity between two leaves or a slit between two walls is no room: what is narrow goes.
+        // A region that lies around others (the cavity round the inner leaf of a house) is as wide
+        // as what is left of it between them
+        let around = |ring: &[DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
+        let holds = |outer: &[DVec2], other: &[DVec2]| signed_area(other) < signed_area(outer) && other.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0));
+        (0..found.len())
+            .filter(|&k| {
+                let (ring, inner) = &found[k];
+                let within: Vec<usize> = (0..found.len()).filter(|&j| j != k && holds(ring, &found[j].0)).collect();
+                // those lying in another of them are counted with it
+                let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(&found[i].0, &found[j].0)));
+                let (mut area, mut edge) = (signed_area(inner), around(inner));
+                for &j in islands {
+                    area -= signed_area(&found[j].0);
+                    edge += around(&found[j].0);
+                }
+                2.0 * area >= NARROW * edge
+            })
+            .map(|k| found[k].1.clone())
+            .collect()
+    }
+
+    #[test]
+    fn spaces_found_by_place_are_those_found_among_all_walls() {
+        // numbers that look drawn by lot, and are the same in every run
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut lot = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut rooms = 0;
+        for round in 0..150 {
+            // on a coarse raster walls meet end to end, on each other and across; a small
+            // shift lets some just meet and others just not
+            let step = [1.0, 2.5, 0.5][round % 3];
+            let bounds: Vec<Bound> = (0..12 + round % 40).map(|_| {
+                let mut at = |far: u64| lot(far) as f64 * step + [0.0, 0.0, 0.0, 0.004, 0.09, -0.11][lot(6) as usize];
+                let a = DVec2::new(at(9), at(9));
+                let b = match round % 4 {
+                    0 => DVec2::new(at(9), at(9)),
+                    _ if at(2) > 0.5 => DVec2::new(at(9), a.y),
+                    _ => DVec2::new(a.x, at(9)),
+                };
+                let half = [0.05, 0.1, 0.15][lot(3) as usize];
+                Bound { a, b, half, reach: half + [0.0, 0.2][lot(2) as usize] }
+            }).chain((round % 5 == 0).then(|| wall((-9000.0, 3.0), (9000.0, 3.001)))).collect();
+            let found = regions(&bounds);
+            assert_eq!(found, plainly(&bounds), "round {round}");
+            rooms += found.len();
+        }
+        assert!(rooms > 300, "{rooms}");
+    }
+
+    #[test]
+    fn the_rooms_of_a_large_storey_are_all_found() {
+        // 60 by 60 rooms of 4 by 4 m, a wall for every side: 7320 walls
+        let mut walls = Vec::new();
+        for i in 0..=60 {
+            for k in 0..60 {
+                let (i, k) = (f64::from(i) * 4.0, f64::from(k) * 4.0);
+                walls.push(wall((k, i), (k + 4.0, i)));
+                walls.push(wall((i, k), (i, k + 4.0)));
+            }
+        }
+        let found = regions(&walls);
+        assert_eq!(found.len(), 3600);
+        assert!(found.iter().all(|r| (signed_area(r) - 3.8 * 3.8).abs() < 1e-9));
+    }
 }
