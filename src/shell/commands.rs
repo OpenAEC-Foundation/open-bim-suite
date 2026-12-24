@@ -253,7 +253,7 @@ impl Studio {
             Command::new("docs.link", l.text("Koppelen aan selectie", "Link to selection"), go(Message::Docs(crate::app::DocsMessage::Link)))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .enabled(app.docs_can_link()),
-            Command::new("view.ifc", l.text("IFC-structuur", "IFC structure"), go(Message::OpenIfc))
+            Command::new("view.ifc", l.text("IFC-structuur", "IFC structure"), go(if app.ifc.shown && !app.ifc.full { Message::CloseIfc } else { Message::OpenIfc }))
                 .icon(small("panel.model-tree"), large("panel.model-tree"))
                 .toggle(app.ifc.shown)
                 .enabled(loaded),

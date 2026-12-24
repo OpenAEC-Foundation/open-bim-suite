@@ -3178,6 +3178,15 @@ pub mod openings {
         let whole = 6.0 * 3.0;
         let face = |app: &App, wall: u64| app.modeller.model.evaluate(ElementId(wall)).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>() / app.modeller.model.get(ElementId(wall)).map(|e| match &e.shape { Shape::Planar(p) => p.total_thickness(), _ => 1.0 }).unwrap();
         assert!((face(&app, 1) - whole).abs() < 1e-6 && face(&app, 2) < whole - 1.0, "{} {}", face(&app, 1), face(&app, 2));
+        // the wall put on another level takes its door along
+        let height = |app: &App| match app.modeller.model.get(door).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Point(p) => p.at.z, _ => panic!() };
+        let (below, _) = (height(&app), app.document.add_level("Level 1", 3.0).unwrap());
+        let first = app.document.levels().iter().find(|l| l.name == "Level 1").unwrap().path.clone();
+        app.select_modelled(ElementId(2));
+        let _ = app.update(Message::Top(suite_modeller::tops::TopMessage::Base(first.clone())));
+        assert_eq!((app.modeller.refusal, cut(&app, 2)), (None, 1));
+        assert!((height(&app) - below - 3.0).abs() < 1e-9);
+        assert_eq!(app.modeller.model.get(door).unwrap().level, Some(first));
         // the wall deleted, its door still stands
         app.select_modelled(ElementId(2));
         let _ = app.update(Message::DeletePicked);
@@ -7705,6 +7714,39 @@ pub mod tops {
         let beam = Shape::Linear(LinearDef { start: DVec3::new(0.0, 5.0, 2.8), end: DVec3::new(4.0, 5.0, 2.8), profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() });
         let b = app.add_element("Beam", Some(ground), beam).unwrap();
         assert!(app.top_choices(app.modeller.model.get(b).unwrap(), openaec_ui::Language::English).is_empty());
+    }
+
+    #[test]
+    fn the_properties_put_an_element_on_another_base_level() {
+        use crate::app::Message;
+        let (mut app, ground, first) = two_levels();
+        let w = wall(&mut app, &ground, 2.0);
+        app.select_modelled(w);
+        app.keep_model_history();
+        let shown = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.base_level_row(app.modeller.model.get(w).unwrap(), app.theme.palette(), openaec_ui::Language::English).unwrap()).find("Base level").is_ok();
+        assert!(shown(&app), "the level is there to choose");
+        // it goes up with the level, as high as it was, and is one step to take back
+        let _ = app.update(Message::Top(TopMessage::Base(first.clone())));
+        assert!(close(stands(&app, w), (3.0, 5.0)), "{:?}", stands(&app, w));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(first.as_str()));
+        assert_eq!(app.selected_modelled(), vec![w], "it stays selected");
+        let _ = app.update(Message::Undo);
+        assert!(close(stands(&app, w), (0.0, 2.0)));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(ground.as_str()));
+        // a wall whose top reaches the first floor cannot stand on it: nothing changes
+        app.select_modelled(w);
+        let _ = app.update(Message::Top(TopMessage::Level(Some(first.clone()))));
+        let _ = app.update(Message::Top(TopMessage::Base(first.clone())));
+        assert!(app.modeller.refusal.is_some());
+        assert!(close(stands(&app, w), (0.0, 3.0)), "{:?}", stands(&app, w));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(ground.as_str()));
+        // a beam goes too, as far under the level as it lay
+        let beam = Shape::Linear(LinearDef { start: DVec3::new(0.0, 5.0, -0.2), end: DVec3::new(4.0, 5.0, -0.2), profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() });
+        let b = app.add_element("Beam", Some(ground), beam).unwrap();
+        app.select_modelled(b);
+        let _ = app.update(Message::Top(TopMessage::Base(first)));
+        let Shape::Linear(l) = app.modeller.model.get(b).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.start.z - 2.8).abs() < 1e-9 && (l.end.z - 2.8).abs() < 1e-9);
     }
 
     #[test]

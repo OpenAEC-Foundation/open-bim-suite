@@ -595,6 +595,17 @@ fn every_setting_has_a_name_in_every_language() {
 }
 
 #[test]
+fn the_ifc_structure_button_closes_what_it_opened() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    let _ = studio.update(studio.command("view.ifc").message);
+    assert!(studio.app.ifc.shown);
+    let _ = studio.update(studio.command("view.ifc").message);
+    assert!(!studio.app.ifc.shown && !studio.app.ifc.open);
+}
+
+#[test]
 fn no_two_commands_share_a_shortcut() {
     let studio = Studio::new(App::default());
     assert_eq!(cm::conflicts(&studio.default_commands()), Vec::<(&str, &str)>::new());

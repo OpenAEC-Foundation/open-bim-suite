@@ -1870,6 +1870,7 @@ pub impl App {
             rows = rows.push(prop_row(p, label, value));
         }
         // between levels: the level it stands on and the one its top reaches
+        rows = rows.push(self.base_level_row(e, p, l));
         rows = rows.push(self.top_rows(e, p, l));
         // a wall: how it is joined to the walls it meets
         rows = rows.push(self.wall_joint_rows(e, p, l));
