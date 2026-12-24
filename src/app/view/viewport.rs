@@ -40,6 +40,7 @@ pub impl App {
             caps: self.section_fill,
             grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
             ambient: self.ambient,
+            sun: self.sun_towards(),
             point_size: self.point_size,
             cloud_depth: self.cloud_depth,
             cloud_color: self.cloud_color,

@@ -40,6 +40,8 @@ const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Flo
 const SHADOW_REACH: f32 = 0.45;
 const SHADOW_STRENGTH: f32 = 1.6;
 const SHADOW_DARKEST: f32 = 0.5;
+/// The shadows of the sun are drawn from a depth of at most this many pixels a side.
+const SUN_TEXELS: u32 = 4096;
 /// The depth shading of point clouds: how strong, and how far the neighbours it compares a
 /// point with lie (logical pixels).
 const DOME_STRENGTH: f32 = 60.0;
@@ -92,6 +94,9 @@ pub struct RenderSettings {
     /// Ambient shadows: surfaces darker in corners, under overhangs and behind what stands in
     /// front of them (shaded styles only).
     pub ambient: bool,
+    /// Towards the sun (world, of length 1), where it lights the model and throws its shadows;
+    /// `None`: the light comes from a fixed side, without shadows.
+    pub sun: Option<Vec3>,
     /// The size a point of a cloud is drawn at (logical pixels).
     pub point_size: f32,
     /// Depth shading of point clouds: a point is darker where it lies behind its neighbours.
@@ -131,6 +136,7 @@ struct Uniforms {
     clip: [[f32; 4]; 3],
     cap: [f32; 4],
     plane: [[f32; 4]; 2],
+    sun: [f32; 4],
 }
 
 /// One frame of the viewport, created by the widget's `draw`.
@@ -230,6 +236,9 @@ struct Targets {
     shadow_depth: wgpu::TextureView,
     /// The same with the points of the clouds over it: what their depth shading reads.
     cloud_depth: wgpu::TextureView,
+    /// How far the opaque surfaces lie from the sun, and its pixels a side (1 until it is asked for).
+    sun_depth: wgpu::TextureView,
+    sun_texels: u32,
     blit_group: wgpu::BindGroup,
 }
 
@@ -286,8 +295,14 @@ pub struct ScenePipeline {
     /// the chunks in view, without the elements too small to show.
     lit_draws: Vec<(u32, u32, u32)>,
     glass_draws: Vec<(u32, u32, u32)>,
+    /// What the view from the sun sees of them.
+    sun_draws: Vec<(u32, u32, u32)>,
     /// This frame draws the ambient shadows.
     shadows: bool,
+    /// This frame draws the shadows of the sun.
+    sun: bool,
+    sun_uniforms: wgpu::Buffer,
+    sun_group: wgpu::BindGroup,
     /// This frame shades the clouds by depth.
     dome: bool,
     /// The exploded view moves elements: everything is drawn then.
@@ -386,11 +401,13 @@ impl ScenePipeline {
         let model_uniforms = make_uniforms("o3v.uniforms.model");
         let world_uniforms = make_uniforms("o3v.uniforms.world");
         let edge_uniforms = make_uniforms("o3v.uniforms.edges");
+        let sun_uniforms = make_uniforms("o3v.uniforms.sun");
         let offsets = offsets_texture(device, 1);
         let looks = offsets_texture(device, 1);
         let model_group = uniform_group(device, &uniform_layout, &model_uniforms, &offsets, &looks);
         let world_group = uniform_group(device, &uniform_layout, &world_uniforms, &offsets, &looks);
         let edge_group = uniform_group(device, &uniform_layout, &edge_uniforms, &offsets, &looks);
+        let sun_group = uniform_group(device, &uniform_layout, &sun_uniforms, &offsets, &looks);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("o3v.scene.shader"),
@@ -673,6 +690,13 @@ impl ScenePipeline {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                // the depth the shadows of the sun read
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let blit_shader = device.create_shader_module
@@ -708,7 +732,7 @@ impl ScenePipeline {
         });
         let blit_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("o3v.blit.uniforms"),
-            size: 64,
+            size: 224,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -754,7 +778,11 @@ impl ScenePipeline {
             layers: Vec::new(),
             lit_draws: Vec::new(),
             glass_draws: Vec::new(),
+            sun_draws: Vec::new(),
             shadows: false,
+            sun: false,
+            sun_uniforms,
+            sun_group,
             dome: false,
             moved: false,
             grid: None,
@@ -778,11 +806,15 @@ impl ScenePipeline {
         }
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+    /// The textures a frame of `size` is drawn in; `sun`: with one for the shadows of the sun (it
+    /// is kept once it is there).
+    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), sun: bool) {
+        let had = self.targets.as_ref().map_or(1, |t| t.sun_texels);
+        let sun_texels = if sun { SUN_TEXELS.min(device.limits().max_texture_dimension_2d) } else { had };
+        if self.targets.as_ref().is_some_and(|t| t.size == size && t.sun_texels == sun_texels) {
             return;
         }
-        let texture = |label, format, samples, usage| {
+        let sized = |size: (u32, u32), label, format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -796,6 +828,8 @@ impl ScenePipeline {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
+        let texture = |label, format, samples, usage| sized(size, label, format, samples, usage);
+        let sun_depth = sized((sun_texels, sun_texels), "o3v.sun_depth", SHADOW_DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let msaa = texture("o3v.msaa", self.format, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let resolve = texture(
             "o3v.resolve",
@@ -814,9 +848,10 @@ impl ScenePipeline {
                 wgpu::BindGroupEntry { binding: 1, resource: self.blit_uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&shadow_depth) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&cloud_depth) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&sun_depth) },
             ],
         });
-        self.targets = Some(Targets { size, msaa, resolve, depth, shadow_depth, cloud_depth, blit_group });
+        self.targets = Some(Targets { size, msaa, resolve, depth, shadow_depth, cloud_depth, sun_depth, sun_texels, blit_group });
     }
 
     /// Makes room for the offsets of `units` units of the exploded view (all zero) and binds it.
@@ -830,6 +865,7 @@ impl ScenePipeline {
         self.model_group = uniform_group(device, &self.uniform_layout, &self.model_uniforms, &self.offsets, &self.looks);
         self.world_group = uniform_group(device, &self.uniform_layout, &self.world_uniforms, &self.offsets, &self.looks);
         self.edge_group = uniform_group(device, &self.uniform_layout, &self.edge_uniforms, &self.offsets, &self.looks);
+        self.sun_group = uniform_group(device, &self.uniform_layout, &self.sun_uniforms, &self.offsets, &self.looks);
     }
 
     fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, units: Option<&Arc<ExplodeIndex>>) {
@@ -1076,13 +1112,20 @@ impl ScenePipeline {
         let w = ((bounds.width * scale).round() as u32).clamp(1, target.width - x);
         let h = ((bounds.height * scale).round() as u32).clamp(1, target.height - y);
         self.rect = (x, y, w, h);
-        self.ensure_targets(device, (w, h));
         // the ambient shadows: in the shaded styles, read from the depth of the model
         let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges);
         // The viewport requests a full frame at rest. Avoid a second geometry pass
         // and the screen-space shadow filter while navigating dense scenes.
-        self.shadows = primitive.settings.ambient && shaded
-            && primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
+        let light = primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
+        self.shadows = primitive.settings.ambient && shaded && light;
+        // the shadows of the sun, while it is up: with the hidden lines too
+        let model_bounds = primitive.settings.bounds.or_else(|| primitive.model.as_ref().map(|m| transform_bounds(&m.bounds, &primitive.settings.model_matrix))).filter(Bounds::is_valid);
+        let sun = primitive.settings.sun.filter(|sun| light && sun.z > 0.02 && primitive.settings.mode != RenderMode::Wireframe).zip(model_bounds);
+        self.sun = sun.is_some();
+        self.ensure_targets(device, (w, h), self.sun);
+        let sun_texels = self.targets.as_ref().map_or(1, |t| t.sun_texels);
+        let seen = primitive.camera.view_proj(w as f32 / h as f32);
+        let sun = sun.map(|(sun, bounds)| (sun, bounds, suite_domain::view3d::sun::light(sun, &bounds, seen, sun_texels)));
         // the depth shading of the clouds, where the model has one
         self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
         {
@@ -1098,7 +1141,16 @@ impl ScenePipeline {
             let on = if self.shadows { 1.0 } else { 0.0 };
             let parallel = if camera.ortho { 1.0 } else { 0.0 };
             let dome = if self.dome { 1.0 } else { 0.0 };
-            let params: [f32; 16] = [x as f32, y as f32, 0.0, 0.0, on, parallel, near, far, per_metre, SHADOW_REACH, SHADOW_STRENGTH, SHADOW_DARKEST, dome, DOME_STRENGTH, (DOME_RADIUS * scale).max(1.0), 0.0];
+            let mut params: Vec<f32> = vec![x as f32, y as f32, 0.0, 0.0, on, parallel, near, far, per_metre, SHADOW_REACH, SHADOW_STRENGTH, SHADOW_DARKEST, dome, DOME_STRENGTH, (DOME_RADIUS * scale).max(1.0), 0.0];
+            params.extend(seen.as_dmat4().inverse().as_mat4().to_cols_array());
+            match &sun {
+                Some((sun, bounds, light)) => {
+                    params.extend(light.view_proj.to_cols_array());
+                    params.extend([sun.x, sun.y, sun.z, 1.0]);
+                    params.extend([light.size / sun_texels as f32, light.depth, suite_domain::view3d::sun::ground(bounds), if self.srgb { 1.0 } else { 0.0 }]);
+                }
+                None => params.extend([0.0; 24]),
+            }
             queue.write_buffer(&self.blit_uniforms, 0, bytemuck::cast_slice(&params));
         }
 
@@ -1165,6 +1217,7 @@ impl ScenePipeline {
             clip,
             cap: [CAP_COLOR[0], CAP_COLOR[1], CAP_COLOR[2], CAP_HATCH * viewport.scale_factor() as f32],
             plane,
+            sun: sun.as_ref().map_or([0.0; 4], |(s, _, _)| [s.x, s.y, s.z, 1.0]),
         };
         // what of the layers this frame draws
         let sight = chunks::Sight {
@@ -1205,6 +1258,17 @@ impl ScenePipeline {
                     chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
                 }
             }
+        }
+        // what the sun sees, in the frame or not: that throws its shadows
+        self.sun_draws.clear();
+        if let Some((_, _, light)) = &sun {
+            let from_sun = chunks::Sight { clip: light.view_proj * settings.model_matrix, eye: Vec3::ZERO, scale: sun_texels as f32 / light.size, parallel: true, all: self.moved, still: !primitive.moving };
+            for (l, layer) in self.layers.iter().enumerate() {
+                if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
+                    chunks::draws(&layer.chunks, &from_sun, false, l as u32, &mut self.sun_draws);
+                }
+            }
+            queue.write_buffer(&self.sun_uniforms, 0, bytemuck::bytes_of(&Uniforms { view_proj: light.view_proj.to_cols_array_2d(), ..uniforms(settings.model_matrix, 1.0, clip, plane) }));
         }
         let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
         self.prepare_meshes(device,primitive,caps,*STATS);
@@ -1278,8 +1342,25 @@ impl ScenePipeline {
         } else {
             wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }
         };
-        // the depth of the opaque surfaces for the ambient shadows, before the frame itself
-        if self.shadows || self.dome {
+        // how far the opaque surfaces lie from the sun
+        if self.sun {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("o3v.sun_depth.pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.sun_depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow_depth);
+            pass.set_bind_group(0, &self.sun_group, &[]);
+            self.draw_layers(&mut pass, &self.sun_draws);
+        }
+        // the depth of the opaque surfaces for the shadows, before the frame itself
+        if self.shadows || self.dome || self.sun {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("o3v.shadow_depth.pass"),
                 color_attachments: &[],
@@ -1855,6 +1936,30 @@ mod tests {
         b.positions[0] = 0.;
         b.elements.clear();
         assert!(!same_mesh_buffers(&a,&b));
+    }
+
+    /// naga validates the shader that lays the shadows over the frame, and translates it to GLSL
+    /// ES 3.0 for the browser. Its uniforms are as large as the buffer they are written in.
+    #[test]
+    fn the_shader_of_the_shadows_validates_and_translates_to_webgl2() {
+        use naga::back::glsl;
+        let source = include_str!("blit.wgsl");
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        let span = module.types.iter().find_map(|(_, t)| match &t.inner {
+            naga::TypeInner::Struct { span, .. } if t.name.as_deref() == Some("BlitParams") => Some(*span),
+            _ => None,
+        });
+        assert_eq!(span, Some(224));
+        for (stage, entry) in [(naga::ShaderStage::Vertex, "vs_blit"), (naga::ShaderStage::Fragment, "fs_blit")] {
+            let options = glsl::Options { version: glsl::Version::Embedded { version: 300, is_webgl: true }, ..Default::default() };
+            let pipeline = glsl::PipelineOptions { shader_stage: stage, entry_point: entry.to_string(), multiview: None };
+            let mut out = String::new();
+            let mut writer = glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default()).unwrap_or_else(|e| panic!("{entry}: {e}"));
+            writer.write().unwrap_or_else(|e| panic!("{entry}: {e}"));
+        }
     }
 
     #[test]

@@ -17,6 +17,8 @@ struct Uniforms {
     // zero), and the middle of its fill square + half size
     plane_a: vec4<f32>,
     plane_b: vec4<f32>,
+    // xyz: towards the sun, w: on (1); without it the light comes from a fixed side
+    sun: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -157,7 +159,7 @@ fn shade(in: VertexOut) -> vec3<f32> {
     if (in.look.x > 0.5) {
         base = unpacked(in.look.x);
     }
-    let key = normalize(vec3<f32>(0.45, -0.35, 0.82));
+    let key = select(normalize(vec3<f32>(0.45, -0.35, 0.82)), u.sun.xyz, u.sun.w > 0.5);
     let fill = normalize(vec3<f32>(-0.6, 0.5, 0.35));
     let sky = 0.5 + 0.5 * n.z;
     let light = 0.28 + 0.12 * sky

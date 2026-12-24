@@ -93,7 +93,7 @@ impl ScenePipeline {
     ) {
         let Some(model) = &self.model else { return };
         let mut wanted = vec![Vec::new(); self.layers.len()];
-        for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws) {
+        for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws).chain(&self.sun_draws) {
             wanted[l as usize].push((a, b));
         }
         let resident: u64 = self.layers.iter().enumerate()
@@ -213,7 +213,7 @@ impl ScenePipeline {
             }
             bytes += gpu.vertices.size() + gpu.indices.size();
         }
-        for (l, a, b) in self.lit_draws.iter_mut().chain(&mut self.glass_draws) {
+        for (l, a, b) in self.lit_draws.iter_mut().chain(&mut self.glass_draws).chain(&mut self.sun_draws) {
             if let Some(mesh) = &self.layers[*l as usize].mesh {
                 let start = mesh.state.offset(*a, *b).expect("prepared draw range");
                 *b = start + (*b - *a);

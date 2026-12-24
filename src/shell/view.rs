@@ -329,7 +329,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.thin-lines"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
@@ -1127,6 +1127,14 @@ impl Studio {
                         w::property_row(look, l.text("Interfacegrootte", "Interface size"), w::select(look, &Scale::ALL, scale, |s: Scale| Msg::Scale(s.0), D::Regular)),
                         w::mono_label(look, l.text("3D-weergave", "3D view")),
                         w::checkbox(look, l.text("Omgevingsschaduw tonen", "Show ambient shadows"), self.app.ambient, Some(|_| Msg::App(Message::ToggleAmbient))),
+                        w::checkbox(look, l.text("Zon met slagschaduw tonen", "Show the sun with its shadows"), self.app.sun.on, Some(|_| Msg::App(Message::ToggleSun))),
+                        {
+                            let (day, time) = crate::app::common::sun::said(self.app.sun, l);
+                            let dated = w::slider(look, 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
+                            // by the quarter of an hour
+                            let timed = w::slider(look, 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
+                            column![w::property_row(look, l.text("Datum van de zon", "Date of the sun"), dated), w::property_row(look, l.text("Tijd van de zon", "Time of the sun"), timed)].spacing(6)
+                        },
                         w::checkbox(look, l.text("Model afsnijden bij inzoomen (parallelle weergave)", "Cut the model when zooming in (parallel view)"), self.app.front_cut, Some(|_| Msg::App(Message::ToggleFrontCut))),
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),

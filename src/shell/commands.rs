@@ -88,6 +88,7 @@ impl Studio {
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .mode(app.mode == RenderMode::HiddenLine),
             Command::new("view.shadows", l.text("Schaduw", "Shadows"), go(Message::ToggleAmbient)).icon(small("theme.light"), large("theme.light")).toggle(app.ambient),
+            Command::new("view.sun", l.text("Zon", "Sun"), go(Message::ToggleSun)).icon(small("theme.light"), large("theme.light")).toggle(app.sun.on),
             Command::new("view.grid", l.text("Raster", "Grid"), go(Message::ToggleGrid)).icon(small("view.grid"), large("view.grid")).shortcut(key('g')).toggle(app.grid),
             Command::new("view.grid-lines", l.text("Stramien", "Grid lines"), go(Message::ToggleGrids))
                 .icon(small("measure.distance"), large("measure.distance"))

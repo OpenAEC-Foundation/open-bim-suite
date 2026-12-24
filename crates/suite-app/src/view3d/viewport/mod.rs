@@ -630,6 +630,7 @@ mod tests {
             caps: false,
             grids: false,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),

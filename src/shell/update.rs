@@ -115,6 +115,10 @@ impl Studio {
                     (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) = kept;
                     self.save_prefs();
                 }
+                if self.app.sun != self.prefs.sun {
+                    self.prefs.sun = self.app.sun;
+                    self.save_prefs();
+                }
                 // the snaps and the angles; all snaps off (F3) is for now, not for the next time
                 let snaps = self.app.modeller.snaps_saved.unwrap_or(self.app.modeller.snaps);
                 if (snaps, self.app.modeller.angles) != (self.prefs.snaps, self.prefs.angles) {

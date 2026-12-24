@@ -390,6 +390,11 @@ pub enum Message {
     ToggleViewsIn3d,
     /// Ambient shadows in the 3D view on or off.
     ToggleAmbient,
+    /// The sun of the 3D view with its shadows on or off, its day of the year, and its time
+    /// (minutes from midnight).
+    ToggleSun,
+    SunDay(u16),
+    SunTime(u16),
     /// What a drag with each mouse button does in the viewport.
     MouseButtons(crate::viewport::MouseButtons),
     /// The setting of what W, A, S and D do in the 3D view.

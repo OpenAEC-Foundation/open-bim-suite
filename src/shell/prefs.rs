@@ -237,6 +237,8 @@ pub(super) struct Prefs {
     pub(super) thin_lines: bool,
     /// The 3D view draws ambient shadows in its shaded styles.
     pub(super) ambient: bool,
+    /// The sun of the 3D view: on or off, its day and its time.
+    pub(super) sun: suite_domain::view3d::sun::Sun,
     /// A parallel view cuts the model at the eye when zoomed in.
     pub(super) front_cut: bool,
     /// What a drag with each mouse button does in the viewport.
@@ -272,6 +274,7 @@ impl Default for Prefs {
             angles: Default::default(),
             thin_lines: false,
             ambient: false,
+            sun: Default::default(),
             front_cut: false,
             mouse_buttons: MouseButtons::default(),
             key_navigation: KeyNavigation::default(),

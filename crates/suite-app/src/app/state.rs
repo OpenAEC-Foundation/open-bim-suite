@@ -249,6 +249,8 @@ pub struct App {
     pub thin_lines: bool,
     /// The 3D view draws ambient shadows (in its shaded styles).
     pub ambient: bool,
+    /// The sun that lights the 3D view and throws its shadows.
+    pub sun: suite_domain::view3d::sun::Sun,
     /// What a drag with each mouse button does in the viewport (kept between sessions).
     pub mouse_buttons: crate::viewport::MouseButtons,
     /// What W, A, S and D do in the 3D view: fly, walk or nothing (a setting).
@@ -641,6 +643,7 @@ impl Default for App {
             views_in_3d: false,
             thin_lines: false,
             ambient: false,
+            sun: Default::default(),
             mouse_buttons: Default::default(),
             key_navigation: Default::default(),
             point_size: 2.5,
@@ -795,6 +798,7 @@ impl App {
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
         app.gizmo_parts = self.gizmo_parts;
+        app.sun = self.sun;
         app.front_cut = self.front_cut;
         app.thin_lines = self.thin_lines;
         app.point_size = self.point_size;

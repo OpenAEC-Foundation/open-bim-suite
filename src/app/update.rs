@@ -1229,6 +1229,9 @@ pub impl App {
             }
             Message::ToggleThinLines => self.thin_lines = !self.thin_lines,
             Message::ToggleAmbient => self.ambient = !self.ambient,
+            Message::ToggleSun => self.sun.on = !self.sun.on,
+            Message::SunDay(day) => self.sun.day = day.clamp(1, 365),
+            Message::SunTime(minutes) => self.sun.minutes = minutes.min(24 * 60 - 1),
             Message::MouseButtons(buttons) => self.mouse_buttons = buttons,
             Message::KeyNavigation(nav) => {
                 self.key_navigation = nav;

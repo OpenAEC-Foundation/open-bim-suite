@@ -1476,6 +1476,28 @@ fn leaving_the_modeller_ends_its_tool_in_every_project() {
 }
 
 #[test]
+fn the_sun_of_the_3d_view_is_kept_with_its_day_and_time() {
+    use suite_domain::view3d::sun::Sun;
+    let dir = std::env::temp_dir().join(format!("o3v-sun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut studio = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert!(studio.app.sun_towards().is_none(), "off to start with");
+    for message in [Message::ToggleSun, Message::SunDay(355), Message::SunTime(12 * 60 + 30)] {
+        let _ = studio.update(Msg::App(message));
+    }
+    // (the preferences are written with the message after the change)
+    let _ = studio.update(Msg::App(Message::Escape));
+    let kept = Sun { on: true, day: 355, minutes: 750 };
+    let again = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!((studio.prefs.sun, again.app.sun), (kept, kept));
+    // low in the south at noon in winter, over the Netherlands where no model says where it lies
+    let to = again.app.sun_towards().unwrap();
+    assert!(to.y < -0.9 && (0.2..0.3).contains(&to.z), "{to}");
+    assert_eq!(suite_app::app::common::sun::said(kept, Language::Dutch), ("21 december".to_string(), "12:30".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_product_chosen_last_shows_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("o3v-products-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
