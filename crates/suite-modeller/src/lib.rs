@@ -1010,7 +1010,10 @@ pub impl App {
         }
         let name = self.placed_name(tool, name);
         // a run of a service starting where one ends at another height: a riser between them
-        let service = self.tool_service(tool);
+        let service = match &shape {
+            Shape::Linear(run) => self.run_service(tool, run.start, run.end),
+            _ => self.tool_service(tool),
+        };
         if let Some(riser) = self.riser_to(tool, service, &shape) {
             let _ = self.add_element_served(name, level.clone(), None, service, riser);
         }
@@ -2256,6 +2259,14 @@ fn nlsfb_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim
         Shape::System(s) => library.system_type(&s.system_type.as_ref()?.id).map(|t| t.nlsfb()),
         _ => None,
     }
+}
+
+/// The properties of an element as its pane shows them, from the model as it is now.
+pub(crate) fn told(model: &bim_core::Model, e: &Element, level: Option<&str>, library: &bim_library::Library) -> Vec<(String, String)> {
+    let parts = model.evaluate(e.id).unwrap_or_default();
+    let json = properties(model, e, &parts, &[], level, linear_type_of(e, library), library);
+    let props: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&json).unwrap_or_default();
+    props.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect()
 }
 
 /// An element's properties as a flat JSON object.

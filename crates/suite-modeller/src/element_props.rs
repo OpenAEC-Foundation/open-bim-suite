@@ -285,6 +285,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Linear(l), F::Base) if l.role.is_service() => Some(l.start.z),
         (Shape::Linear(l), F::Turn) => Some(l.roll.to_degrees()),
         (Shape::Linear(l), F::Fall) => fall(l),
+        (Shape::Linear(l), F::Invert) => inverts(l).map(|(start, _)| start),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => Some(*height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => Some(*base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => Some(*top),
@@ -360,6 +361,21 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
 
 /// The openings of `shape` and how long it is, if it can have openings: a wall, or a system whose
 /// type is framed (a timber frame).
+/// The levels of the inside bottom of a pipe or a duct that does not stand upright, at its start
+/// and at its end: its axis less half its height inside.
+pub(crate) fn inverts(l: &bim_core::LinearDef) -> Option<(f64, f64)> {
+    use bim_library::ProfileShape;
+    if !l.role.is_service() || (l.end - l.start).truncate().length() < 1e-6 {
+        return None;
+    }
+    let under = match &l.profile {
+        ProfileDef::Catalogue { shape: ProfileShape::Chs { d, t }, .. } => d / 2.0 - t,
+        ProfileDef::Catalogue { shape: ProfileShape::Rhs { h, t, .. }, .. } => h / 2.0 - t,
+        _ => return None,
+    };
+    Some((l.start.z - under, l.end.z - under))
+}
+
 /// The fall of a pipe that does not stand upright, as the n of 1:n; 0 when it lies level.
 fn fall(l: &bim_core::LinearDef) -> Option<f64> {
     let run = (l.end - l.start).truncate().length();
@@ -429,6 +445,12 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
             l.end = l.start + (l.end - l.start).try_normalize()? * v;
         }
         (Shape::Linear(l), F::Turn) => l.roll = v.to_radians(),
+        // the whole run goes up or down with it
+        (Shape::Linear(l), F::Invert) => {
+            let by = v - inverts(l)?.0;
+            l.start.z += by;
+            l.end.z += by;
+        }
         // its high end stays where it is, its low end drops (the end, when it lies level)
         (Shape::Linear(l), F::Fall) if v >= 0.0 && fall(l).is_some() => {
             let drop = if v > 0.0 { (l.end - l.start).truncate().length() / v } else { 0.0 };
@@ -582,7 +604,7 @@ pub impl App {
                 let shape = e.shape_in_project(&self.modeller.model.grid);
                 use ElementField as F;
                 let service=e.linear_kind().is_some_and(bim_core::LinearKind::is_service);
-                if field!=F::AxisLength && !(service && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Turn)) {return}
+                if field!=F::AxisLength && !(service && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Invert|F::Turn)) {return}
                 if let Some(updated) = number(&typed).and_then(|v| with_value(&shape, field, v)).filter(|s| *s != shape) {
                     let mut updated = updated;
                     if let (Shape::Linear(old), Shape::Linear(new)) = (&shape, &mut updated) {
@@ -622,7 +644,7 @@ pub impl App {
         self.modeller.refusal = None;
         use ElementField as F;
         if field == F::AxisLength || (e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
-            && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Turn)) {
+            && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Invert|F::Turn)) {
             self.modeller.typing = Some((e.id, field, typed));
             return;
         }
@@ -1672,7 +1694,7 @@ pub impl App {
             rows = rows.push(a11y::named(button(text(label).size(12)).on_press(Message::DesignatePiles), a11y::Role::Button, label));
         }
         let has = |f: F| value(&shape, f).is_some();
-        let fields: [(F, &str); 13] = [
+        let fields: [(F, &str); 14] = [
             (F::Height, l.text("Hoogte (m)", "Height (m)")),
             (F::Risers, l.text("Aantal optreden", "Risers")),
             (F::Thickness, l.text("Dikte (m)", "Thickness (m)")),
@@ -1684,6 +1706,7 @@ pub impl App {
             (F::Slope, l.text("Helling (°)", "Slope (°)")),
             (F::Eave, l.text("Dakvoet (rand nr.)", "Eave (edge no.)")),
             (F::Fall, l.text("Afschot (1:n)", "Fall (1:n)")),
+            (F::Invert, l.text("Binnenonderkant begin (m)", "Invert at start (m)")),
             (F::SpacingAlong, l.text("Raster langs (m)", "Spacing along (m)")),
             (F::SpacingUp, l.text("Raster omhoog (m)", "Spacing up (m)")),
         ];

@@ -57,6 +57,55 @@ pub impl App {
         self.modeller.placement.of(tool).service.filter(|v| tool == ModelTool::Appliance || Some(v.role()) == tool.service())
     }
 
+    /// The service a run of `tool` from `a` to `b` is of: the strip's, or with none there the one
+    /// of the run or the connector it starts on, else of the one it ends on. Over or under it
+    /// counts, as a riser goes there.
+    fn run_service(&self, tool: ModelTool, a: glam::DVec3, b: glam::DVec3) -> Option<bim_core::Service> {
+        let role = tool.service()?;
+        if let Some(service) = self.tool_service(tool) {
+            return Some(service);
+        }
+        let model = &self.modeller.model;
+        let on_run = |q: glam::DVec3| {
+            model.iter().filter(|e| tool.linear_kind().is_some() && e.linear_kind() == tool.linear_kind()).find_map(|e| {
+                let Shape::Linear(l) = e.shape_in_project(&model.grid) else { return None };
+                let ends = [l.start, l.end].into_iter().any(|end| (end - q).truncate().length() < ON);
+                e.service.filter(|_| ends || bim_core::join::to_segment(q, l.start, l.end) < ON)
+            })
+        };
+        let on_connector = |q: glam::DVec3| {
+            model.iter().filter(|e| matches!(e.shape, Shape::Point(_))).flat_map(|e| model.connectors(e.id).into_iter().map(|(c, _)| (c, e.service))).find_map(|(c, own)| c.service.or(own).filter(|v| c.role == role && v.role() == role && (c.at - q).truncate().length() < ON))
+        };
+        [a, b].into_iter().find_map(|q| on_run(q).or_else(|| on_connector(q)))
+    }
+
+    /// Gives the selected run `service`, and with it every run and fitting connected to it that
+    /// is in the same service as it was, so that they stay joined. What it lands on is not
+    /// changed: a connector of an appliance keeps its own service.
+    fn set_network_service(&mut self, service: Option<bim_core::Service>) {
+        let Some(e) = self.defined().filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service)).cloned() else { return };
+        self.modeller.refusal = None;
+        if e.service == service {
+            return;
+        }
+        // through its own service only: past a boiler the return pipe is another system
+        let reached = self.modeller.model.network(e.id);
+        let mut changed: Vec<Element> = Vec::new();
+        for id in reached.iter().copied().chain((!reached.contains(&e.id)).then_some(e.id)) {
+            let Some(other) = self.modeller.model.get(id).filter(|o| o.service == e.service && !matches!(o.shape, Shape::Point(_))) else { continue };
+            let mut other = other.clone();
+            other.service = service;
+            changed.push(other);
+        }
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_modelled(e.id);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
     /// The open connectors a run of `tool` can land on: those of its kind of run and of its
     /// service, no run on them yet.
     fn open_connectors(&self, tool: ModelTool) -> Vec<Connector> {
@@ -117,7 +166,21 @@ pub impl App {
             };
             rows = rows.push(prop_row(p, format!("{} {}", l.text("Aansluiting", "Connector"), what.to_lowercase()), state));
         }
-        if e.linear_kind().is_some_and(bim_core::LinearKind::is_service) {
+        if let (true, Shape::Linear(run)) = (e.linear_kind().is_some_and(bim_core::LinearKind::is_service), e.shape_in_project(&model.grid)) {
+            let label = l.text("Systeem", "System");
+            let options = crate::placement::served(Some(run.role), l);
+            let picked = options.iter().find(|o| o.0 == e.service).copied();
+            rows = rows.push(
+                iced::widget::row![
+                    text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
+                    iced::widget::pick_list(options, picked, |o: crate::placement::Served| Message::NetworkService(o.0)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            );
+            if let Some((_, end)) = crate::element_props::inverts(&run) {
+                rows = rows.push(prop_row(p, l.text("Binnenonderkant eind (m)", "Invert at end (m)").to_string(), format!("{end:.3}")));
+            }
             let open = model.open_service_ends(e.id);
             rows = rows.push(prop_row(p,l.text("Open uiteinden","Open ends").to_string(),open.len().to_string()));
             for (i,pt) in open.iter().enumerate() {

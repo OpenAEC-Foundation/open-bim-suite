@@ -98,7 +98,7 @@ pub impl App {
 
     /// The rows of a parent's kinds and their elements (`depth` the kinds'), for `elements`.
     fn kind_rows(&self, rows: &mut Vec<ExplorerRow>, parent: &str, depth: u8, elements: &[&Element], picked: &std::collections::HashSet<ElementId>, l: Language) {
-        for class in CLASSES.into_iter().filter(|c| listed(c)) {
+        for class in CLASSES.iter().copied().filter(|c| listed(c)) {
             let of_kind: Vec<&&Element> = elements.iter().filter(|e| e.class() == class).collect();
             if of_kind.is_empty() {
                 continue;

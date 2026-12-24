@@ -318,6 +318,7 @@ pub impl App {
             Message::BodyTool(tool) => self.start_body_tool(tool),
             Message::PushPull => self.push_pull(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
+            Message::NetworkService(service) => self.set_network_service(service),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),

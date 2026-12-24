@@ -254,7 +254,12 @@ impl std::fmt::Display for Soort {
 
 /// A service in the strip (`None`: not given), named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Served(Option<bim_core::Service>, &'static str);
+pub(crate) struct Served(pub(crate) Option<bim_core::Service>, &'static str);
+
+/// The services a run of `role` can be of (every one when none is given), none first.
+pub(crate) fn served(role: Option<bim_core::LinearRole>, l: Language) -> Vec<Served> {
+    std::iter::once(Served(None, "-")).chain(bim_core::Service::ALL.into_iter().filter(|v| role.is_none_or(|role| v.role() == role)).map(|v| Served(Some(v), service_label(v, l)))).collect()
+}
 
 impl std::fmt::Display for Served {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -959,7 +964,7 @@ pub impl App {
         if tool.service().is_some() || tool == ModelTool::Appliance {
             // the service the run is of: it is coloured by it and joins only runs of its own
             let role = tool.service();
-            let options: Vec<Served> = std::iter::once(Served(None, "-")).chain(bim_core::Service::ALL.into_iter().filter(|v| role.is_none_or(|role| v.role() == role)).map(|v| Served(Some(v), service_label(v, l)))).collect();
+            let options = served(role, l);
             let picked = options.iter().find(|o| o.0 == s.service).copied();
             let pick = pick_list(options, picked, |o: Served| Message::Place(PlaceMessage::Service(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Systeem", "System")), pick));

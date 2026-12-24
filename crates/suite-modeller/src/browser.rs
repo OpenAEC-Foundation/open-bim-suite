@@ -43,12 +43,39 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcMember" => l.text("Staven", "Members"),
         "IfcCurtainWall" => l.text("Vliesgevels", "Curtain walls"),
         "IfcBuildingElementProxy" => l.text("Objecten", "Objects"),
+        "IfcRamp" => l.text("Hellingbanen", "Ramps"),
+        "IfcPile" => l.text("Palen", "Piles"),
+        "IfcPlate" => l.text("Platen", "Plates"),
+        "IfcReinforcingBar" => l.text("Wapening", "Reinforcement"),
+        "IfcDiscreteAccessory" => l.text("Instortvoorzieningen", "Cast-in items"),
+        "IfcSpatialZone" => l.text("Zones", "Zones"),
+        "IfcDuctSegment" => l.text("Kanalen", "Ducts"),
+        "IfcDuctFitting" => l.text("Kanaalhulpstukken", "Duct fittings"),
+        "IfcPipeSegment" => l.text("Leidingen", "Pipes"),
+        "IfcPipeFitting" => l.text("Leidinghulpstukken", "Pipe fittings"),
+        "IfcCableCarrierSegment" => l.text("Kabelgoten", "Cable trays"),
+        "IfcCableCarrierFitting" => l.text("Kabelgoothulpstukken", "Cable tray fittings"),
+        "IfcSpaceHeater" => l.text("Radiatoren", "Radiators"),
+        "IfcBoiler" => l.text("Ketels", "Boilers"),
+        "IfcPump" => l.text("Pompen", "Pumps"),
+        "IfcFan" => l.text("Ventilatoren", "Fans"),
+        "IfcUnitaryEquipment" => l.text("Luchtbehandelingskasten", "Air handling units"),
+        "IfcAirTerminal" => l.text("Roosters", "Air terminals"),
+        "IfcSanitaryTerminal" => l.text("Sanitair", "Sanitary fittings"),
+        "IfcValve" => l.text("Afsluiters", "Valves"),
+        "IfcTank" => l.text("Vaten", "Tanks"),
+        "IfcOutlet" => l.text("Wandcontactdozen", "Outlets"),
+        "IfcLightFixture" => l.text("Verlichting", "Light fixtures"),
         _ => l.text("Verbindingen", "Connections"),
     }
 }
 
 /// The order of the kinds in the list.
-pub(super) const CLASSES: [&str; 15] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: &[&str] = &[
+    "IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcRamp", "IfcColumn", "IfcBeam", "IfcMember", "IfcPile", "IfcPlate", "IfcCurtainWall", "IfcReinforcingBar",
+    "IfcDiscreteAccessory", "IfcDuctSegment", "IfcDuctFitting", "IfcPipeSegment", "IfcPipeFitting", "IfcCableCarrierSegment", "IfcCableCarrierFitting", "IfcSpaceHeater", "IfcBoiler", "IfcPump", "IfcFan", "IfcUnitaryEquipment",
+    "IfcAirTerminal", "IfcSanitaryTerminal", "IfcValve", "IfcTank", "IfcOutlet", "IfcLightFixture", "IfcSpatialZone", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements",
+];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {
@@ -61,7 +88,7 @@ pub impl App {
     /// either class count as one kind.
     fn component_counts(&self) -> Vec<(&'static str, usize)> {
         let mut counts: Vec<(&'static str, usize)> = Vec::new();
-        for class in CLASSES {
+        for &class in CLASSES {
             let n = self.modeller.model.iter().filter(|e| e.class() == class).count();
             if n == 0 {
                 continue;

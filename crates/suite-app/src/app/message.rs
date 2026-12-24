@@ -680,6 +680,9 @@ pub enum Message {
     PushPull,
     /// The zone picked for the selected pile in its properties: none, or a driving zone.
     PileZone(Option<bim_core::ElementId>),
+    /// The service picked for the selected run in its properties: the runs and fittings connected
+    /// to it in the same service take it too.
+    NetworkService(Option<bim_core::Service>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.

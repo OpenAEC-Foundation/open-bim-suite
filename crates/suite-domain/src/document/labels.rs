@@ -26,15 +26,26 @@ pub enum LabelField {
     Reinforcement,
     /// What something cast in is called in a list: "M30".
     Designation,
+    /// Its NL-SfB code.
+    Code,
+    /// What it is made of.
+    Material,
+    /// The area of a wall, a floor or a roof, in square metres.
+    Area,
+    /// A property of it, by its name.
+    Property(String),
     /// A fixed text ("d=").
     Text(String),
 }
 
 impl LabelField {
     /// The fields that read the element (a fixed text reads nothing).
-    pub const ALL: [LabelField; 11] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness, Self::Reinforcement, Self::Designation];
+    pub const ALL: [LabelField; 14] = [
+        Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness, Self::Reinforcement, Self::Designation, Self::Code, Self::Material, Self::Area,
+    ];
 
-    /// How the file names it: its word, a fixed text as `text:` and the text.
+    /// How the file names it: its word, a fixed text as `text:` and the text, a property as
+    /// `property:` and its name.
     pub fn key(&self) -> String {
         match self {
             Self::Name => "name".into(),
@@ -48,6 +59,10 @@ impl LabelField {
             Self::Thickness => "thickness".into(),
             Self::Reinforcement => "reinforcement".into(),
             Self::Designation => "designation".into(),
+            Self::Code => "code".into(),
+            Self::Material => "material".into(),
+            Self::Area => "area".into(),
+            Self::Property(name) => format!("property:{name}"),
             Self::Text(text) => format!("text:{text}"),
         }
     }
@@ -55,6 +70,9 @@ impl LabelField {
     pub fn from_key(key: &str) -> Option<Self> {
         if let Some(text) = key.strip_prefix("text:") {
             return Some(Self::Text(text.to_string()));
+        }
+        if let Some(name) = key.strip_prefix("property:").filter(|name| !name.trim().is_empty()) {
+            return Some(Self::Property(name.to_string()));
         }
         Self::ALL.into_iter().find(|f| f.key() == key)
     }

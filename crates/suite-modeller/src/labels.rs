@@ -52,7 +52,27 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
         LabelField::Designation => element.cast_in.as_ref().map(|c| if c.designation.is_empty() { element.name.clone() } else { c.designation.clone() }),
         // (with its mark, which takes the whole model: see `said_of`)
         LabelField::Reinforcement => reinforcement(element, None),
+        LabelField::Area => match &shape {
+            Shape::Planar(p) => face_area(p).map(|a| format!("{a:.2} m²")),
+            _ => None,
+        },
+        // (of its properties, which take the library: see `said_of`)
+        LabelField::Code | LabelField::Material | LabelField::Property(_) => None,
         LabelField::Text(text) => Some(text),
+    }
+}
+
+/// The area of one face of a wall (its openings not taken off) or of a slab less its holes.
+fn face_area(p: &bim_core::PlanarDef) -> Option<f64> {
+    use bim_core::element::PlanarForm;
+    match &p.form {
+        PlanarForm::Wall { start, end, height, .. } => Some(start.distance(*end) * height),
+        PlanarForm::Slab { outline, holes, slope, .. } => {
+            let flat = crate::spaces::signed_area(outline).abs() - holes.iter().map(|h| crate::spaces::signed_area(h).abs()).sum::<f64>();
+            // a sloping one is larger than what it covers
+            Some(flat / slope.map_or(1.0, |s| s.angle.cos()).max(1e-6))
+        }
+        _ => None,
     }
 }
 
@@ -90,9 +110,25 @@ fn first_marks(model: &bim_core::Model) -> std::collections::HashMap<ElementId, 
     }).collect()
 }
 
-/// [`field_value`], with the marks of the bending schedule.
-fn said_of(element: &Element, field: LabelField, levels: &[(String, String)], grid: &bim_core::TileGrid, marks: &std::collections::HashMap<ElementId, usize>) -> Option<String> {
+/// What the labels are said from: the model, its levels (path and name) and the library.
+#[derive(Clone, Copy)]
+struct Said<'a> {
+    model: &'a bim_core::Model,
+    levels: &'a [(String, String)],
+    library: &'a bim_library::Library,
+}
+
+/// [`field_value`], with the marks of the bending schedule and the element's properties.
+fn said_of(element: &Element, field: LabelField, from: Said, marks: &std::collections::HashMap<ElementId, usize>) -> Option<String> {
+    let (levels, grid) = (from.levels, &from.model.grid);
+    let prop = |name: &str| {
+        let level = element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.as_str());
+        crate::told(from.model, element, level, from.library).into_iter().find(|(k, v)| k.eq_ignore_ascii_case(name) && !v.trim().is_empty()).map(|(_, v)| v)
+    };
     match field {
+        LabelField::Code => prop(crate::export::ifc::NLSFB),
+        LabelField::Material => prop("Material"),
+        LabelField::Property(name) => prop(&name),
         LabelField::Reinforcement => reinforcement(element, marks.get(&element.id).copied()),
         field => field_value(element, field, levels, grid),
     }
@@ -120,6 +156,10 @@ pub fn read_field_value(props: &[(String, String)], size: [f64; 3], field: Label
         LabelField::Thickness => Some(format!("{:.0}", size[1] * 1000.0)),
         LabelField::Reinforcement => prop(&["Reinforcement"]),
         LabelField::Designation => prop(&["Designation", "Reference", "Name"]),
+        LabelField::Code => prop(&[crate::export::ifc::NLSFB, "Assembly Code", "AssemblyCode"]),
+        LabelField::Material => prop(&["Material", "Materials"]),
+        LabelField::Area => prop(&["Area", "NetArea", "GrossArea", "NetSideArea", "GrossSideArea"]),
+        LabelField::Property(name) => prop(&[&name]),
         LabelField::Text(text) => Some(text),
     }
 }
@@ -189,19 +229,21 @@ pub(crate) fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<gla
 }
 
 /// The label type of a document that is what a drawing set of the library says: its fields as far as a
-/// label can read them (the code, the material, the area and a property are left out), a frame
-/// when it has one, a leader, and standing along its element when the set says so.
+/// label can read them, a frame when it has one, a leader, and standing along its element when the set says so.
 pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) -> LabelType {
     use bim_library::annotate::{Frame, LabelField as Lib, Place};
-    let fields = label.fields.iter().filter_map(|f| match f {
-        Lib::Name | Lib::Type => Some(LabelField::Name),
-        Lib::Profile => Some(LabelField::Profile),
-        Lib::Length => Some(LabelField::Length),
-        Lib::Level => Some(LabelField::Level),
-        Lib::Grade => Some(LabelField::Grade),
-        Lib::Thickness => Some(LabelField::Thickness),
-        Lib::Text(text) => Some(LabelField::Text(text.clone())),
-        Lib::Code | Lib::Material | Lib::Area | Lib::Property(_) => None,
+    let fields = label.fields.iter().map(|f| match f {
+        Lib::Name | Lib::Type => LabelField::Name,
+        Lib::Profile => LabelField::Profile,
+        Lib::Length => LabelField::Length,
+        Lib::Level => LabelField::Level,
+        Lib::Grade => LabelField::Grade,
+        Lib::Thickness => LabelField::Thickness,
+        Lib::Text(text) => LabelField::Text(text.clone()),
+        Lib::Code => LabelField::Code,
+        Lib::Material => LabelField::Material,
+        Lib::Area => LabelField::Area,
+        Lib::Property(name) => LabelField::Property(name.clone()),
     });
     // the text style of the standard names the letter height in millimetres on paper ("2.5")
     let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
@@ -343,7 +385,7 @@ pub impl App {
         let (Some(e), Some(ty)) = (self.modeller.model.get(element), self.document.label_type(ty)) else { return String::new() };
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let marks = if ty.fields.contains(&LabelField::Reinforcement) { first_marks(&self.modeller.model) } else { Default::default() };
-        ty.text(|f| said_of(e, f, &levels, &self.modeller.model.grid, &marks))
+        ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks))
     }
 
     /// See [`App::place_label`].
@@ -566,7 +608,7 @@ pub impl App {
         for label in self.document.view_labels(view) {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
             let element = self.modeller.model.get(ElementId(label.element));
-            let text = element.map(|e| ty.text(|f| said_of(e, f, &levels, &grid, &marks)));
+            let text = element.map(|e| ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks)));
             let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
             let mut bare = label.clone();
             bare.nudge = [0.0, 0.0];
@@ -664,8 +706,9 @@ pub impl App {
         let grid = model.grid;
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let types = self.document.label_types();
-        let (read_from, shown) = (self.model.clone(), self.model_matrix());
+        let (read_from, shown, facts) = (self.model.clone(), self.model_matrix(), self.facts_source());
         let marks = self.marks_said(self.document.plans().iter().flat_map(|p| &p.labels), &types);
+        let from = Said { model, levels: &levels, library: &self.library };
         self.document.add_plan_label_tags(|plan: &mut PlanView| {
             let scale = plan.scale;
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
@@ -682,7 +725,12 @@ pub impl App {
                     label.element = id;
                     let Some((middle, along, size)) = read_place(&read_points(scene, id, &shown)) else { continue };
                     let props = scene.element_props(id);
-                    let mut text = ty.text(|f| read_field_value(&props, size, f));
+                    let mut text = ty.text(|f| read_field_value(&props, size, f.clone()).or_else(|| match f {
+                        LabelField::Property(name) => facts.property(id, &name),
+                        LabelField::Material => facts.property(id, "Material"),
+                        LabelField::Area => facts.property(id, "NetArea").or_else(|| facts.property(id, "NetSideArea")).or_else(|| facts.property(id, "GrossArea")),
+                        _ => None,
+                    }));
                     if text.is_empty() {
                         // an element that has nothing of what the type asks still says what it is
                         text = [LabelField::Name, LabelField::Class].into_iter().find_map(|f| read_field_value(&props, size, f)).unwrap_or_default();
@@ -692,7 +740,7 @@ pub impl App {
                     continue;
                 }
                 let element = model.get(ElementId(label.element));
-                let text = element.map(|e| ty.text(|f| said_of(e, f, &levels, &grid, &marks)));
+                let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks)));
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
                     label.last.clone_from(t);
                 }

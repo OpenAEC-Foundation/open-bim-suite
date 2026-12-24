@@ -10084,6 +10084,66 @@ pub mod services_more2 {
     }
 
     #[test]
+    fn a_run_takes_the_service_it_starts_on_and_a_network_changes_service_as_one() {
+        use bim_core::Service;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 6.0, 0.0);
+        app.modeller.points.clear();
+        // with no service in the strip the next one, from the end of the first, is of the first's
+        app.place_message(PlaceMessage::Service(None));
+        click(&mut app, 6.0, 0.0);
+        click(&mut app, 6.0, 5.0);
+        app.modeller.points.clear();
+        // one that starts on nothing is of none, and one of another service is not of this network
+        click(&mut app, 0.0, 20.0);
+        click(&mut app, 6.0, 20.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let services = |app: &App| app.modeller.model.iter().map(|e| (e.class(), e.service)).collect::<Vec<_>>();
+        let (pipe, bend) = ("IfcPipeSegment", "IfcPipeFitting");
+        let cold = Some(Service::ColdWater);
+        assert_eq!(services(&app), [(pipe, cold), (pipe, cold), (bend, cold), (pipe, None)]);
+        app.keep_model_history();
+        // the service picked for one of them: the network follows, its bend too, the loose one not
+        let first = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(first);
+        let _ = app.update(Message::NetworkService(Some(Service::HotWater)));
+        let hot = Some(Service::HotWater);
+        assert_eq!(services(&app), [(pipe, hot), (pipe, hot), (bend, hot), (pipe, None)]);
+        assert_eq!(app.modeller.refusal, None);
+        let _ = app.update(Message::Undo);
+        assert_eq!(services(&app), [(pipe, cold), (pipe, cold), (bend, cold), (pipe, None)], "one step back");
+        // the tree lists them by what they are
+        assert_eq!(app.component_counts(), [(pipe, 3), (bend, 1)]);
+    }
+
+    #[test]
+    fn the_inside_bottom_of_a_pipe_is_typed_and_takes_the_run_along() {
+        use suite_modeller::element_props::ElementField as F;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(bim_core::Service::Waste)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 5.0, 0.0);
+        app.set_model_tool(None);
+        let id = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(id);
+        let line = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l, _ => unreachable!() };
+        let before = line(&app);
+        let ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
+        app.type_element_field(F::Invert, "-0.8".into());
+        app.finish_element_field();
+        let after = line(&app);
+        assert!((after.start.z - (-0.8 + d / 2.0 - t)).abs() < 1e-9, "{after:?}");
+        assert!(((after.end.z - after.start.z) - (before.end.z - before.start.z)).abs() < 1e-9, "its fall is kept");
+        let e = app.defined().unwrap().clone();
+        assert_eq!(app.element_field_text(&e, F::Invert), "-0.800");
+    }
+
+    #[test]
     fn a_waste_pipe_falls_as_it_runs_and_the_next_goes_on_from_where_it_ended() {
         use suite_modeller::placement::PlaceField;
         let mut app = modelling();
@@ -13158,6 +13218,29 @@ pub mod labels {
         // the wall made higher: the text says so
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::Height, "3.4".into());
         assert_eq!(said(&app, &plan)[0].0, format!("[{name} h=3.40 m]"));
+    }
+
+    #[test]
+    fn a_label_says_the_area_the_material_and_any_property_of_its_element() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let fields = vec![LabelField::Area, LabelField::Property("Base element".into()), LabelField::Property("No such".into())];
+        assert_eq!(fields.iter().map(|f| LabelField::from_key(&f.key()).unwrap()).collect::<Vec<_>>(), fields, "the file gives them back");
+        app.document.set_label_type(LabelType { fields, separator: " | ".into(), prefix: String::new(), suffix: String::new(), ..height_type() });
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        let e = app.modeller.model.get(ElementId(2)).unwrap().clone();
+        let bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start, end, height, .. }, .. }) = &e.shape else { panic!() };
+        assert_eq!(said(&app, &plan)[0].0, format!("{:.2} m² | {}", start.distance(*end) * height, e.base().name()));
+        // its type's material, from the library
+        let build_up = app.library.buildups.iter().find(|b| b.role == bim_library::Role::Wall && b.layers.len() == 1).expect("a wall of one layer").clone();
+        let named = app.library.material(&build_up.layers[0].material).unwrap().name(bim_library::Lang::En).to_string();
+        let mut wall = e;
+        if let bim_core::Shape::Planar(p) = &mut wall.shape {
+            p.build_up = Some(bim_core::BuildUpDef { id: build_up.id.clone(), layers: vec![bim_core::LayerDef { material: build_up.layers[0].material.clone(), thickness: 0.2, cavity: false }] });
+        }
+        app.modeller.model.replace(wall).unwrap();
+        app.document.set_label_type(LabelType { fields: vec![LabelField::Material], prefix: String::new(), suffix: String::new(), ..height_type() });
+        app.show_modelled();
+        assert_eq!(said(&app, &plan)[0].0, named);
     }
 
     #[test]

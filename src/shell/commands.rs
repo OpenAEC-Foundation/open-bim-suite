@@ -575,6 +575,7 @@ impl Studio {
         list.push(Command::new("project.grid", l.text("Stramienas", "Grid axis"), go(Message::GridTool)).icon(small("modeller.axis"), large("modeller.axis")).mode(app.modeller.grid_tool).enabled(app.modeller.shown.is_some()));
         list.push(plan("project.floor-plan", l.text("Plattegrond", "Floor plan"), PlanKind::Floor));
         list.push(plan("project.structural-plan", l.text("Constructieplan", "Structural plan"), PlanKind::Structural));
+        list.push(plan("project.pile-plan", l.text("Palenplan", "Pile plan"), PlanKind::StructuralUp).detail(l.text("De constructie van onderaf gezien, getekend als van boven: palen en funderingsbalken.", "The structure seen from below, drawn as from above: piles and foundation beams.")));
         list.push(plan("project.ceiling-plan", l.text("Plafondplan", "Ceiling plan"), PlanKind::Ceiling));
         list.push(Command::new("project.sheet", l.text("Tekenblad", "Sheet"), go(Message::NewSheet(l.text("Tekenblad", "Sheet")))).icon(small("drawing.sheet-new"), large("drawing.sheet-new")).enabled(loaded));
         let sheets = !app.document.sheets().is_empty();

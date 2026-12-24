@@ -1186,6 +1186,8 @@ pub enum ElementField {
     Eave,
     /// A pipe's fall, as the n of 1:n (0: level): how far it runs for every metre it drops.
     Fall,
+    /// The level of the inside bottom of a pipe or a duct at its start.
+    Invert,
 }
 
 /// A door's and a window's size and sill when added (metres).
@@ -1365,7 +1367,8 @@ impl Snap {
 }
 
 /// Which snaps are on. All of them, until switched off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Snaps {
     pub end: bool,
     pub middle: bool,
@@ -1443,7 +1446,8 @@ pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
 
 /// The angle a drawn line is held to: steps of `step` degrees, counted from the x axis or from
 /// the last segment drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AngleSettings {
     /// The step, in degrees: 90, 45, 30, 15 or a value typed (above 0, up to 180).
     pub step: f64,
