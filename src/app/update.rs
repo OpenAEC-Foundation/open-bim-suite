@@ -1478,6 +1478,7 @@ pub impl App {
             Message::OpenSchedule(i) => return self.open_schedule(i),
             Message::ShowSchedule(i) => return self.show_schedule(i),
             Message::CloseSchedule(i) => return self.close_schedule(i),
+            Message::PickWall => self.pick_wall(),
             Message::Circuit(message) => return self.circuit_update(message),
             Message::Phase(message) => return self.phase_update(message),
             Message::OwnSchedule(message) => return self.own_schedule_update(message),

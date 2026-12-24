@@ -325,7 +325,7 @@ pub impl App {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
         // a tool on: its sizes and settings, right under its type and before those of the view
-        if let Some(rows) = self.placement_bar(p, l) {
+        if let Some(rows) = self.placement_bar(p, l).filter(|_| self.modeller.rehosting.is_none()) {
             let name = self.modeller.tool.map_or("", |(t, _)| self.placed_name(t, t.label(l)));
             content = content.push(section(name)).push(rows).push(rule::horizontal(1));
         }

@@ -332,6 +332,7 @@ pub impl App {
         self.modeller.ceiling_room = false;
         self.modeller.split = false;
         self.modeller.matching = None;
+        self.modeller.rehosting = None;
         self.modeller.ramp = None;
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
@@ -376,6 +377,7 @@ pub impl App {
         }
         self.modeller.refusal = None;
         if self.modeller.points.is_empty() {
+            self.modeller.rehosting = None;
             self.modeller.tool = None;
             self.modeller.placement.studio = None;
             self.modeller.cursor = None;

@@ -3291,6 +3291,37 @@ pub mod openings {
     }
 
     #[test]
+    fn a_window_goes_to_another_wall_with_its_size_and_its_sill() {
+        let mut app = a_wall();
+        app.modeller.in_modeller = true;
+        let form = bim_core::element::PlanarForm::Wall { start: glam::DVec2::new(8.0, 0.0), end: glam::DVec2::new(8.0, 6.0), base: 0.0, height: 3.0 };
+        let other = app.add_element("Wall", None, Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.set_model_tool(Some((ModelTool::Window, "Window")));
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        let window = app.modeller.model.iter().find(|e| e.class() == "IfcWindow").unwrap().id;
+        let first = app.modeller.model.hosted_openings(app.modeller.model.get(ElementId(1)).unwrap());
+        assert_eq!(first.len(), 1);
+        app.keep_model_history();
+        app.select_modelled(window);
+        let _ = app.update(crate::app::Message::PickWall);
+        // beside the walls: it waits
+        click(&mut app, 3.0, 2.0);
+        assert_eq!(app.modeller.rehosting, Some(window));
+        click(&mut app, 8.0, 3.0);
+        assert_eq!((app.modeller.rehosting, app.modeller.tool), (None, None));
+        app.keep_model_history();
+        let model = &app.modeller.model;
+        assert!(model.hosted_openings(model.get(ElementId(1)).unwrap()).is_empty());
+        let now = model.hosted_openings(model.get(other).unwrap());
+        assert_eq!((now.len(), now[0].0), (1, window), "the same window");
+        let (was, now) = (first[0].1, now[0].1);
+        assert!((now.width - was.width).abs() < 1e-9 && (now.height - was.height).abs() < 1e-9 && (now.sill - was.sill).abs() < 1e-9, "{now:?}");
+        let _ = app.update(crate::app::Message::Undo);
+        assert_eq!(app.modeller.model.hosted_openings(app.modeller.model.get(ElementId(1)).unwrap()).len(), 1, "one step");
+    }
+
+    #[test]
     fn a_click_on_a_wall_puts_a_door_there_and_a_window_on_its_sill() {
         let mut app = a_wall();
         app.set_model_tool(Some((ModelTool::Door, "Door")));

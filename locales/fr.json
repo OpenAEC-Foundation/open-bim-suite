@@ -3784,6 +3784,8 @@
     "Ask of all {kind}": "Demander à tous les {kind}",
     "Asked by the project": "Demandé par le projet",
     "Cables (number x mm)": "Câbles (nombre x mm)",
-    "Newer version on disk": "Version plus récente sur le disque"
+    "Newer version on disk": "Version plus récente sur le disque",
+    "To another wall": "Vers un autre mur",
+    "Click the wall": "Cliquez sur le mur"
   }
 }

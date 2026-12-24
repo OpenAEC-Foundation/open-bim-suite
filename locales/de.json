@@ -3784,6 +3784,8 @@
     "Ask of all {kind}": "Von allen {kind} verlangen",
     "Asked by the project": "Vom Projekt verlangt",
     "Cables (number x mm)": "Kabel (Anzahl x mm)",
-    "Newer version on disk": "Neuere Version auf dem Datenträger"
+    "Newer version on disk": "Neuere Version auf dem Datenträger",
+    "To another wall": "In eine andere Wand",
+    "Click the wall": "Wand anklicken"
   }
 }

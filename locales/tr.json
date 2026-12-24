@@ -3784,6 +3784,8 @@
     "Ask of all {kind}": "Tüm {kind} için iste",
     "Asked by the project": "Projenin istedikleri",
     "Cables (number x mm)": "Kablolar (adet x mm)",
-    "Newer version on disk": "Diskte daha yeni sürüm"
+    "Newer version on disk": "Diskte daha yeni sürüm",
+    "To another wall": "Başka duvara",
+    "Click the wall": "Duvara tıklayın"
   }
 }

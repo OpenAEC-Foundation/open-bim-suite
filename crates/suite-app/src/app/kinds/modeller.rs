@@ -106,6 +106,8 @@ pub struct Modeller {
     pub split: bool,
     /// Match type is on: the type it gives, once an element that has it was picked.
     pub matching: Option<Matching>,
+    /// A door, a window or an opening that goes to the wall clicked next.
+    pub rehosting: Option<bim_core::ElementId>,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,

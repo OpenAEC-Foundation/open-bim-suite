@@ -505,6 +505,8 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// The door, the window or the opening selected goes to the wall clicked next.
+    PickWall,
     /// Circuits of the electric installation: of the appliances or the board selected.
     Circuit(crate::app::kinds::modeller::circuits::CircuitMessage),
     /// The phases the project is built in: of the elements selected, of the view shown, or their list.
