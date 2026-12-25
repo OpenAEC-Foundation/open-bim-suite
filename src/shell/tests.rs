@@ -2023,6 +2023,9 @@ fn a_key_reaches_a_field_below_the_end_of_its_pane() {
     let id = model.add(Element::in_project(&model.grid.clone(), "Terminal", None, shape)).unwrap();
     studio.app.show_modelled();
     studio.app.select_modelled(id);
+    // (the size of the window, which is asked for when it is not known)
+    let _ = studio.update(Msg::Sized(iced::Size::new(1280.0, 800.0)));
+    studio.sized = true;
     let mut ask = |cmd: &str, args: serde_json::Value| {
         let (call, answer) = crate::remote::RemoteCall::new(cmd, args);
         let _ = studio.update(Msg::App(Message::Remote(call)));
