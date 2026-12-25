@@ -3924,6 +3924,7 @@
     "Text style": "Textstil",
     "Highest speed [m/s]": "Högsta hastighet [m/s]",
     "Size by speed": "Storlek efter hastighet",
-    "Sleeves": "Genomföringar"
+    "Sleeves": "Genomföringar",
+    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Ingen genomföring behövs: dessa ledningar går inte igenom något där det inte redan finns plats."
   }
 }

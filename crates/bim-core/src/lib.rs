@@ -117,6 +117,8 @@ pub enum Refusal {
     Parallel,
     /// The members of a connection do not meet: no end of one lies at the other.
     NotTouching,
+    /// The runs go through no wall and no floor where they have no room yet.
+    HasRoom,
     /// The tile size is not a whole number of metres between 1 m and 100 km.
     BadTileSize,
     /// A boolean would leave nothing.
@@ -189,6 +191,7 @@ impl Refusal {
             Refusal::SameMember => "An element cannot be joined to itself.",
             Refusal::Parallel => "Parallel members cannot be joined.",
             Refusal::NotTouching => "The members do not meet.",
+            Refusal::HasRoom => "No sleeve is needed: these runs go through nothing where they have no room yet.",
             Refusal::BadTileSize => "The tile size must be whole metres, from 1 m to 100 km.",
             Refusal::Empty => "Nothing would be left.",
             Refusal::MarkTaken => "Another assembly has this mark.",

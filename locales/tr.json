@@ -3924,6 +3924,7 @@
     "Text style": "Metin stili",
     "Highest speed [m/s]": "En yüksek hız [m/s]",
     "Size by speed": "Hıza göre boyut",
-    "Sleeves": "Geçişler"
+    "Sleeves": "Geçişler",
+    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Geçiş gerekmiyor: bu hatlar, yeri zaten açılmamış hiçbir elemandan geçmiyor."
   }
 }

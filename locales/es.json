@@ -3924,6 +3924,7 @@
     "Text style": "Estilo de texto",
     "Highest speed [m/s]": "Velocidad máxima [m/s]",
     "Size by speed": "Tamaño según la velocidad",
-    "Sleeves": "Pasamuros"
+    "Sleeves": "Pasamuros",
+    "No sleeve is needed: these runs go through nothing where they have no room yet.": "No hace falta ningún pasamuros: estos conductos no atraviesan nada donde no tengan ya hueco."
   }
 }

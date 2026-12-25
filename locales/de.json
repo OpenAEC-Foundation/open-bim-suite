@@ -3924,6 +3924,7 @@
     "Text style": "Textstil",
     "Highest speed [m/s]": "Höchste Geschwindigkeit [m/s]",
     "Size by speed": "Größe nach Geschwindigkeit",
-    "Sleeves": "Durchführungen"
+    "Sleeves": "Durchführungen",
+    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Keine Durchführung nötig: Diese Leitungen gehen nirgends ohne vorhandene Öffnung durch ein Bauteil."
   }
 }

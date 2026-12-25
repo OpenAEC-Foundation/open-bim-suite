@@ -125,7 +125,7 @@ pub impl App {
                 }
             }
         }
-        self.modeller.refusal = (!made).then_some(bim_core::Refusal::NotTouching);
+        self.modeller.refusal = (!made).then_some(bim_core::Refusal::HasRoom);
         if made {
             self.show_modelled();
             self.select_modelled_all(&selected);

@@ -11109,7 +11109,7 @@ pub mod services_more2 {
         assert!(volume(&app) < whole - 1e-3);
         // once is enough
         let _ = app.update(Message::SleeveRuns);
-        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), Some(bim_core::Refusal::NotTouching)));
+        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), Some(bim_core::Refusal::HasRoom)));
         let _ = app.update(Message::Undo);
         assert_eq!((made(&app), app.modeller.model.iter().count()), ((0, 0), count), "both are one step");
         assert!((volume(&app) - whole).abs() < 1e-9);
