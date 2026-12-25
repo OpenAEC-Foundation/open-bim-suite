@@ -924,6 +924,22 @@ pub impl App {
             if size.is_some() { element.service_type = settings.kind.clone(); }
             ids.push(next.add(element).map_err(|r| format!("Run {}: {}", i + 1, r.reason()))?);
         }
+        // an upright run among them turns its profile as the level run it meets lies, whichever
+        // of the two was given first
+        if kind.has_risers() {
+            for &id in &ids {
+                let Some(mut element) = next.get(id).cloned() else { continue };
+                let Shape::Linear(run) = element.shape_in_project(&next.grid) else { continue };
+                if (run.end - run.start).truncate().length() > 1e-6 || (run.end.z - run.start.z).abs() < 1e-6 {
+                    continue;
+                }
+                let Some(flat) = level_run_at(&next, kind, &run, Some(id)) else { continue };
+                if let Shape::Linear(l) = &mut element.shape {
+                    l.roll = upright_roll(flat, run.end.z > run.start.z);
+                }
+                next.replace(element).map_err(|r| r.reason().to_string())?;
+            }
+        }
         let before: std::collections::HashSet<_> = next.iter().map(|e| e.id).collect();
         self.modeller.model = next;
         self.joins_follow(&ids);
@@ -1220,14 +1236,8 @@ pub impl App {
         if (run.end - run.start).truncate().length() > 1e-6 || (run.end.z - run.start.z).abs() < 1e-6 || run.roll != 0.0 {
             return;
         }
-        let grid = self.modeller.model.grid;
-        for e in self.modeller.model.iter().filter(|e| e.linear_kind() == Some(kind)) {
-            let Shape::Linear(l) = e.shape_in_project(&grid) else { continue };
-            let Some(flat) = (l.end - l.start).truncate().try_normalize() else { continue };
-            if [l.start, l.end].into_iter().any(|end| end.distance(run.start) < 1e-3 || end.distance(run.end) < 1e-3) {
-                run.roll = upright_roll(flat, run.end.z > run.start.z);
-                return;
-            }
+        if let Some(flat) = level_run_at(&self.modeller.model, kind, run, None) {
+            run.roll = upright_roll(flat, run.end.z > run.start.z);
         }
     }
 
@@ -1777,6 +1787,16 @@ pub(crate) fn run_profile(series: Option<&bim_library::service::ServiceType>, ki
 /// A run of `kind` and `profile` between two points, turned `roll` about its axis: what a riser
 /// between two runs and a branch to a connector are, for any kind that has them
 /// (`LinearKind::has_risers`).
+/// The way (in plan) a level run of `kind` goes that has an end where upright run `run` starts or
+/// ends; `but` is not looked at (the run itself, when it is in the model).
+pub(crate) fn level_run_at(model: &bim_core::Model, kind: bim_core::LinearKind, run: &LinearDef, but: Option<ElementId>) -> Option<DVec2> {
+    model.iter().filter(|e| e.linear_kind() == Some(kind) && Some(e.id) != but).find_map(|e| {
+        let Shape::Linear(l) = e.shape_in_project(&model.grid) else { return None };
+        let flat = (l.end - l.start).truncate().try_normalize()?;
+        [l.start, l.end].into_iter().any(|end| end.distance(run.start) < 1e-3 || end.distance(run.end) < 1e-3).then_some(flat)
+    })
+}
+
 /// The roll of an upright run of a service that meets a level one running along `flat` (in plan):
 /// across that run lies the upright one's own x, by its roll (see `linear_axes`). `up`: its axis
 /// points up.

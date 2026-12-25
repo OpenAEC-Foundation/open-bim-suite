@@ -9926,6 +9926,16 @@ pub mod modeller_lib {
         // one step to take back
         let _ = app.update(Message::Undo);
         assert_eq!(app.modeller.model.iter().filter(|e| e.linear_kind().is_some()).count(), 1);
+        // given by their coordinates, the upright one first: the same
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        let made = app.place_service_runs(&serde_json::json!({ "runs": [{ "start": [0, 8, 2.6], "end": [0, 8, 4.1] }, { "start": [0, 0, 2.6], "end": [0, 8, 2.6] }] })).unwrap();
+        assert_eq!(made["created"].as_array().map(Vec::len), Some(2), "{made}");
+        let grid = app.modeller.model.grid;
+        let runs: Vec<LinearDef> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) { Shape::Linear(l) => Some(l), _ => None }).collect();
+        let (across, _) = bim_core::element::linear_axes(&runs[0]).unwrap();
+        let (lying, _) = bim_core::element::linear_axes(&runs[1]).unwrap();
+        assert!(across.x.cross(lying.x).length() < 1e-9, "{:?} {:?}", across.x, lying.x);
     }
 
     #[test]
