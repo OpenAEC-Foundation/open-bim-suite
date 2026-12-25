@@ -343,9 +343,10 @@ impl Model {
     }
 
     /// Takes out `id`, of which what it stood on is gone. A fitting of three runs or more stays
-    /// with those that are left: a cross that loses a branch is a tee.
-    fn loosen(&mut self, id: ElementId) -> Option<Element> {
-        if let Some(rest) = self.without_branch(id) {
+    /// with those that are left: a cross that loses a branch is a tee. When all are there still,
+    /// those of `moved` go.
+    fn loosen(&mut self, id: ElementId, moved: &[ElementId]) -> Option<Element> {
+        if let Some(rest) = self.without_branch(id, moved) {
             self.put(rest);
             return None;
         }
@@ -435,7 +436,7 @@ impl Model {
         gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
         let joined: std::collections::BTreeSet<ElementId> = gone.iter().flat_map(|id| self.connections_of(*id).map(|e| e.id)).filter(|id| !gone.contains(id)).collect();
         let mut removed: Vec<Element> = gone.iter().filter_map(|id| self.take_out(*id)).collect();
-        removed.extend(joined.into_iter().filter_map(|id| self.loosen(id)));
+        removed.extend(joined.into_iter().filter_map(|id| self.loosen(id, &[])));
         removed.sort_by_key(|e| e.id);
         self.ungroup_removed(&removed);
         removed
@@ -518,7 +519,7 @@ impl Model {
             .into_iter()
             .chain(self.connections_of(id).map(|e| e.id).filter(|j| *j != id))
             .collect();
-        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.loosen(j))).collect();
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.loosen(j, &[]))).collect();
         self.ungroup_removed(&removed);
         removed
     }
@@ -716,7 +717,7 @@ impl Model {
                 _ => None,
             })
             .collect();
-        let broken: Vec<ElementId> = broken.into_iter().filter(|id| self.loosen(*id).is_some()).collect();
+        let broken: Vec<ElementId> = broken.into_iter().filter(|id| self.loosen(*id, changed.unwrap_or_default()).is_some()).collect();
         // New automatic joins require a changed linear member. Broken connections were
         // still checked above, including those between systems.
         if changed.is_some_and(|ids| !ids.iter().any(|id| self.member(*id).is_ok())) {

@@ -211,8 +211,9 @@ impl Model {
     }
 
     /// Fitting `id` of three runs or more without the branch that is gone, or that no longer
-    /// comes to it; none when it is no such fitting, or nothing of it is left.
-    pub(super) fn without_branch(&self, id: ElementId) -> Option<Element> {
+    /// comes to it; none when it is no such fitting, or nothing of it is left. Those of `moved` go
+    /// first: a branch that slid along the run is no longer at the place of the others.
+    pub(super) fn without_branch(&self, id: ElementId, moved: &[ElementId]) -> Option<Element> {
         let element = self.get(id)?;
         let Shape::Connection(c) = &element.shape else { return None };
         if c.others.is_empty() || !c.kind.is_fitting() {
@@ -225,7 +226,8 @@ impl Model {
         };
         let left: Vec<ElementId> = c.members().filter(|m| self.elements.contains_key(m)).collect();
         let gone = left.len() < 1 + 1 + c.others.len();
-        let rest = made(&left).filter(|_| gone).or_else(|| {
+        let stayed: Vec<ElementId> = left.iter().copied().filter(|m| !moved.contains(m)).collect();
+        let rest = made(&left).filter(|_| gone).or_else(|| made(&stayed).filter(|_| stayed.len() < left.len())).or_else(|| {
             (1..left.len()).find_map(|k| {
                 let mut fewer = left.clone();
                 fewer.remove(k);
