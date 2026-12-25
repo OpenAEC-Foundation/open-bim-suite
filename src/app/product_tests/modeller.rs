@@ -10170,8 +10170,12 @@ pub mod modeller_lib {
         let areas: Vec<f64> = app.library.service_type(&ty).unwrap().sizes.iter().map(|s| std::f64::consts::PI * (s.width / 2.0 - s.wall).powi(2)).collect();
         // (a circle is drawn as a polygon a little smaller)
         let smallest = |limit: f64| areas.iter().copied().filter(|a| 600.0 / 3600.0 / a <= limit * 0.99).fold(f64::INFINITY, f64::min);
-        let was = state(&app);
+        // it starts in a size that is neither of the two asked for after
         app.select_modelled(duct);
+        let _ = app.update(Message::ElementField(ElementField::SpeedLimit, "1".into()));
+        let _ = app.update(Message::SizeRuns);
+        let was = state(&app);
+        assert!(was.1 <= 1.0, "{was:?}");
         for (typed, limit) in [("4", 4.0), ("2.5", 2.5)] {
             let _ = app.update(Message::ElementField(ElementField::SpeedLimit, typed.into()));
             let _ = app.update(Message::SizeRuns);
