@@ -404,6 +404,7 @@ pub impl App {
         };
         if changed {
             self.modeller.systems = model.service_systems();
+            self.modeller.flows = model.flows();
             self.modeller.model.follow_systems(&self.modeller.systems);
         }
     }
@@ -460,6 +461,122 @@ pub impl App {
         self.selection_changed();
     }
 
+    /// The terminals selected, where nothing else is: they say how much flows.
+    fn selected_terminals(&self) -> Vec<ElementId> {
+        let ids = self.selected_modelled();
+        let terminal = |id: &ElementId| matches!(self.modeller.model.get(*id).map(|e| &e.shape), Some(Shape::Point(p)) if p.opening.is_none() && p.role.takes_flow());
+        if ids.iter().all(terminal) { ids } else { Vec::new() }
+    }
+
+    /// The field of how much the terminals selected take or give; open where they differ. It is
+    /// given to all of them on Enter, as one step to take back.
+    fn flow_row(&self, p: Palette, l: Language) -> Option<iced::Element<'static, Message>> {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let ids = self.selected_terminals();
+        let first = *ids.first()?;
+        let flow = |id: &ElementId| self.modeller.model.get(*id).and_then(|e| e.flow);
+        let typed = self.modeller.typing.as_ref().filter(|(id, f, _)| *id == first && *f == ElementField::Flow).map(|(_, _, typed)| typed.clone());
+        let own = flow(&first).filter(|own| ids.iter().all(|id| flow(id) == Some(*own)));
+        let shown = typed.unwrap_or_else(|| own.map_or(String::new(), |v| v.to_string()));
+        Some(crate::element_props::field_row(p, l.text("Volumestroom (m³/h)", "Flow (m³/h)"), shown, ElementField::Flow))
+    }
+
+    /// Gives the terminals selected the flow typed; nothing typed takes it away.
+    fn give_flow(&mut self, typed: &str) {
+        let flow = crate::element_props::number(typed).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1e6);
+        if flow.is_none() && !typed.trim().is_empty() {
+            return;
+        }
+        let ids = self.selected_terminals();
+        let changed: Vec<Element> = ids.iter().filter_map(|id| self.modeller.model.get(*id)).filter(|e| e.flow != flow).map(|e| Element { flow, ..e.clone() }).collect();
+        if changed.is_empty() {
+            return;
+        }
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_modelled_all(&ids);
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
+    /// The run of `role` under the cursor and the point of its axis there: in a plan one of the
+    /// storey worked on, in 3D the first the cursor's ray meets.
+    fn run_under(&self, role: bim_core::LinearRole, x: f32, y: f32, width: f32, height: f32) -> Option<(ElementId, glam::DVec3)> {
+        use glam::{DVec3, Vec3};
+        let plan = self.shown_view().is_some_and(|view| self.document.plan(view).is_some());
+        let (z, storey, _) = self.work_plane();
+        let (from, way) = if plan {
+            (self.plane_point(x, y, width, height, z)? + DVec3::Z * (storey + 1.0), -DVec3::Z)
+        } else {
+            let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+            let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+            let near = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+            (near, (inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3() - near).try_normalize()?)
+        };
+        let model = &self.modeller.model;
+        let mut found: Option<(f64, ElementId, DVec3)> = None;
+        for e in model.iter().filter(|e| matches!(&e.shape, Shape::Linear(l) if l.role == role)) {
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { continue };
+            if plan && !(z - 0.15..=z + storey).contains(&l.start.z.min(l.end.z)) {
+                continue;
+            }
+            let Ok(profile) = l.profile.profile() else { continue };
+            let reach = profile.outer().iter().map(|q| q.length()).fold(0.0, f64::max);
+            // where the ray and the axis are nearest each other
+            let (axis, off) = (l.end - l.start, from - l.start);
+            let long = axis.length();
+            let (b, c) = (way.dot(axis), axis.length_squared());
+            let across = c - b * b;
+            if across < 1e-9 {
+                continue;
+            }
+            let along = ((axis.dot(off) - b * way.dot(off)) / across).clamp(0.0, 1.0);
+            // (on whole centimetres along the run, as a free click is)
+            let along = ((along * long * 100.0).round() / 100.0 / long).min(1.0);
+            let on = l.start + axis * along;
+            let far = (on - from).dot(way);
+            if far > 0.0 && (from + way * far).distance(on) <= reach && found.as_ref().is_none_or(|(d, ..)| far < *d) && self.shown_modelled(e.id).is_some() {
+                found = Some((far, e.id, on));
+            }
+        }
+        found.map(|(_, id, at)| (id, at))
+    }
+
+    /// A click of the Appliance tool with a part of a run (a damper, a valve, a pump) on such a
+    /// run: the part is put in it, turned along it, and the run goes on past it. Whether the click
+    /// was on one.
+    fn place_in_run(&mut self, tool: ModelTool, name: &'static str, x: f32, y: f32, width: f32, height: f32) -> bool {
+        let s = self.modeller.placement.of(tool);
+        let Some(role) = s.appliance.in_line().filter(|_| tool == ModelTool::Appliance) else { return false };
+        let Some((run, at)) = self.run_under(role, x, y, width, height) else { return false };
+        let at = self.modeller.exact.take().unwrap_or(at);
+        let model = &self.modeller.model;
+        let numbered = |name: &str, class: &str| format!("{name} {}", model.iter().filter(|e| e.class() == class).count() + 1);
+        let part = numbered(self.placed_name(tool, name), s.appliance.class());
+        let goes_on = model.get(run).map_or(String::new(), |e| {
+            let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
+            numbered(base, e.class())
+        });
+        let size = glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z));
+        self.modeller.refusal = None;
+        match self.modeller.model.put_in_run(run, at, s.appliance, size, &part, &goes_on) {
+            Ok((part, beyond)) => {
+                if let Some(mut e) = self.modeller.model.get(part).cloned() {
+                    e.phase.made = self.phase_drawn_in();
+                    // (a type with connectors of its own may have them elsewhere than in the run)
+                    e.object_type = s.kind.filter(|id| self.library.object_type(id).is_some_and(|t| t.connectors.is_empty()));
+                    self.modeller.model.insert(e);
+                }
+                self.joins_follow(&[run, beyond]);
+                self.show_modelled();
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+        true
+    }
+
     /// The rows of an element of the building services: the connectors of an appliance, each
     /// connected or open, and the network it is part of with a button that selects it.
     fn service_rows<'a>(&self, e: &Element, mut rows: Column<'a, Message>, p: Palette, l: Language) -> Column<'a, Message> {
@@ -476,6 +593,13 @@ pub impl App {
                 None => l.text("open", "open").to_string(),
             };
             rows = rows.push(prop_row(p, format!("{} {}", l.text("Aansluiting", "Connector"), what.to_lowercase()), state));
+        }
+        rows = rows.push(self.flow_row(p, l));
+        if let Some(flow) = self.modeller.flows.get(&e.id) {
+            rows = rows.push(prop_row(p, l.text("Volumestroom", "Flow").to_string(), format!("{} m³/h", (flow.hourly * 100.0).round() / 100.0)));
+            if let Some(speed) = flow.speed {
+                rows = rows.push(prop_row(p, l.text("Snelheid", "Speed").to_string(), format!("{speed:.2} m/s")));
+            }
         }
         if let (true, Shape::Linear(run)) = (e.linear_kind().is_some_and(bim_core::LinearKind::is_service), e.shape_in_project(&model.grid)) {
             let label = l.text("Systeem", "System");

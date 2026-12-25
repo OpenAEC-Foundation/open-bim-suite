@@ -677,6 +677,9 @@ pub impl App {
     fn finish_element_field(&mut self) {
         if let Some((id, field, typed)) = self.modeller.typing.take() {
             let several = if field == ElementField::Grade { self.selected_graded() } else { Vec::new() };
+            if field == ElementField::Flow {
+                return self.give_flow(&typed);
+            }
             if several.first() == Some(&id) {
                 return self.give_grade(&several, &typed);
             }
@@ -729,6 +732,13 @@ pub impl App {
         if let (ElementField::Grade, Some(first)) = (field, self.selected_graded().first().copied()) {
             self.modeller.refusal = None;
             self.modeller.typing = Some((first, field, typed));
+            return;
+        }
+        if field == ElementField::Flow {
+            if let Some(first) = self.selected_terminals().first().copied() {
+                self.modeller.refusal = None;
+                self.modeller.typing = Some((first, field, typed));
+            }
             return;
         }
         let Some(e) = self.defined().cloned() else { return };
@@ -1407,7 +1417,7 @@ pub impl App {
 
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
     /// cut, and a join of members takes no cut). One with an edge finish is for a join of two
-    /// planar elements, and only for that: it keeps the gap the join has.
+    /// planar elements, and only for that: it keeps the gap the join has unless it says one.
     fn set_join_recipe_impl(&mut self, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
@@ -1415,7 +1425,7 @@ pub impl App {
         if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || planars != line.finish.is_some() {
             return;
         }
-        let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line } } else { c.line };
+        let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, gap: line.gap.or(c.line.gap), ..c.line } } else { c.line };
         // a cap stays on the end it is on, which its type does not say; no other join becomes one
         let kind = match (kind, c.kind) {
             (ConnectionKind::Cap(cap), ConnectionKind::Cap(on)) => ConnectionKind::Cap(bim_core::join::Cap { at_end: on.at_end, ..cap }),
@@ -1910,6 +1920,7 @@ pub impl App {
             if self.selected_modelled().len() > 1 {
                 let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
                 rows.extend(self.grades_row(p, l));
+                rows.extend(self.flow_row(p, l));
                 rows.extend(self.pile_switches(&self.selected_modelled(), l));
                 rows.extend(self.mark_sheets_row(p, l));
                 return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());

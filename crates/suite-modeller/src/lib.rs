@@ -998,6 +998,9 @@ pub impl App {
         if tool.on_face() {
             return self.place_cast_in(x, y, width, height);
         }
+        if self.place_in_run(tool, name, x, y, width, height) {
+            return;
+        }
         if self.section_click(tool, name, x, y, width, height) {
             return;
         }
@@ -1955,6 +1958,7 @@ fn service_colour(service: bim_core::Service) -> [f32; 3] {
         S::Waste => [0.52, 0.42, 0.32],
         S::RainWater => [0.28, 0.62, 0.58],
         S::Gas => [0.92, 0.82, 0.24],
+        S::FireWater => [0.80, 0.16, 0.14],
         S::Power => [0.88, 0.72, 0.28],
         S::Data => [0.58, 0.46, 0.80],
     }
@@ -1982,7 +1986,7 @@ fn class_colour(class: &str) -> [f32; 3] {
         "IfcSpaceHeater" | "IfcSanitaryTerminal" => [0.94, 0.94, 0.95],
         // steel cast into concrete
         "IfcDiscreteAccessory" => [0.52, 0.55, 0.60],
-        "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" | "IfcElectricDistributionBoard" => [0.72, 0.74, 0.78],
+        "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" | "IfcFlowMeter" | "IfcFireSuppressionTerminal" | "IfcDamper" | "IfcDuctSilencer" | "IfcElectricDistributionBoard" => [0.72, 0.74, 0.78],
         "IfcAirTerminal" | "IfcOutlet" | "IfcLightFixture" => [0.90, 0.90, 0.86],
         _ => [0.90, 0.60, 0.30],
     }
@@ -2597,6 +2601,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bo
         put("Service", service.name().into());
         put("System type", service.ifc_system().into());
     }
+    if let Some(flow) = e.flow { put("Flow", format!("{flow} m³/h")); }
     put(crate::export::ifcx::DEFINITION, definitions(model, e));
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }

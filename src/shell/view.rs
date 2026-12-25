@@ -445,7 +445,7 @@ impl Studio {
             RibbonPage::Mep => vec![
                 (l.text("Selecteren", "Select"), vec![large("model.select")]),
                 (l.text("Ventilatie", "HVAC"), vec![large("mep.duct"), large("mep.round-duct"), smalls(&["mep.supply","mep.return","mep.exhaust"])]),
-                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe"), smalls(&["mep.cold","mep.hot","mep.gas"]), smalls(&["mep.waste","mep.rain"])]),
+                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe"), smalls(&["mep.cold","mep.hot","mep.gas"]), smalls(&["mep.waste","mep.rain","mep.fire-water"])]),
                 (l.text("Verwarming","Heating"), vec![smalls(&["mep.heat","mep.heat-return"])]),
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),

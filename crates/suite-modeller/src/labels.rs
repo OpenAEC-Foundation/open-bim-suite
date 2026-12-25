@@ -256,7 +256,7 @@ pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) ->
     });
     // the text style of the standard names the letter height in millimetres on paper ("2.5")
     let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
-    LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, frame: label.frame, leader: label.leader, place: label.place }
+    LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, text_type: None, face: Default::default(), frame: label.frame, leader: label.leader, place: label.place }
 }
 
 /// Where a label's element stands and which way it runs: the middle of its points, and the
@@ -284,6 +284,17 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Where a label of type `ty` of `shape` stands (see [`Seen::place`]): one for the swing of a
+    /// door in a floor plan at the middle of that.
+    fn stand(&self, shape: &Shape, ty: &LabelType) -> Option<(DVec2, Option<DVec2>)> {
+        if let (Plane::Plan, Place::Swing, Shape::Point(p)) = (self.plane, ty.place, shape) {
+            if p.opening == Some(bim_core::OpeningKind::Door) {
+                return Some((p.at.truncate() + DVec2::from_angle(p.rotation).perp() * (door_width(p) / 2.0), None));
+            }
+        }
+        self.place(shape)
+    }
+
     /// Where the label of `shape` stands and which way that runs: in a floor plan as [`place_of`];
     /// in a section the middle of what it shows of it, and along a bar its upper or left edge.
     fn place(&self, shape: &Shape) -> Option<(DVec2, Option<DVec2>)> {
@@ -349,6 +360,11 @@ fn frame_corners(frame: Frame, half_w: f64, half_h: f64) -> Vec<DVec2> {
             [(tip, 0.0), (half_w, half_h), (-half_w, half_h), (-tip, 0.0), (-half_w, -half_h), (half_w, -half_h)].map(|(x, y)| DVec2::new(x, y)).to_vec()
         }
     }
+}
+
+/// How wide a door is between its jambs: what its leaf spans.
+fn door_width(p: &bim_core::PointDef) -> f64 {
+    (p.size.x - 2.0 * bim_core::element::FRAME_WIDTH).max(0.0)
 }
 
 /// Half the width and half the height of a label that says `said` in letters of `size`, and how
@@ -420,7 +436,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
         (Place::Along, Some(a)) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
         (Place::Along | Place::Above, _) => (place + DVec2::new(0.0, scale * (GAP + size * 2.0)), 0.0),
         (Place::Below, _) => (place - DVec2::new(0.0, scale * (GAP + size * 1.7)), 0.0),
-        (Place::Centre, _) => (place + DVec2::new(0.0, level), 0.0),
+        (Place::Centre | Place::Swing, _) => (place + DVec2::new(0.0, level), 0.0),
         (Place::Left, _) => (place + aside(-1.0), 0.0),
         (Place::Right, _) => (place + aside(1.0), 0.0),
     };
@@ -428,7 +444,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     if let Some(a) = label.angle {
         angle = a;
     }
-    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None, rule: None };
+    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: ty.face.clone(), level: false, ty: None, rule: None };
     let mut lines = Vec::new();
     let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
     // round the middle of its lines
@@ -540,7 +556,7 @@ pub impl App {
     fn place_label_impl(&mut self, view: &str, element: ElementId, ty: &str, centre: [f64; 2], angle: f64) -> bool {
         let said = self.label_says_impl(element, ty);
         let (Some(e), Some(look), Some(scale)) = (self.modeller.model.get(element), self.document.label_type(ty), self.document.view_scale(view)) else { return false };
-        let anchor = self.labels_seen(view).and_then(|seen| seen.place(&e.shape_in_project(&self.modeller.model.grid)));
+        let anchor = self.labels_seen(view).and_then(|seen| seen.stand(&e.shape_in_project(&self.modeller.model.grid), &look));
         if said.is_empty() || anchor.is_none() || !self.document.add_label(view, element.0, ty) {
             return false;
         }
@@ -907,8 +923,7 @@ pub impl App {
             // a door is drawn open: clear of its leaf and its swing too
             if let Shape::Point(p) = &shape {
                 if p.opening == Some(bim_core::OpeningKind::Door) {
-                    let width = (p.size.x - 2.0 * bim_core::element::FRAME_WIDTH).max(0.0);
-                    let swing = crate::spaces::door_swing(p.at.truncate(), DVec2::from_angle(p.rotation), width, p.size.y, p.mirrored);
+                    let swing = crate::spaces::door_swing(p.at.truncate(), DVec2::from_angle(p.rotation), door_width(p), p.size.y, p.mirrored);
                     lines.extend(swing.into_iter().map(|[a, b]| (DVec2::from(a), DVec2::from(b))));
                 }
             }
@@ -921,7 +936,7 @@ pub impl App {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
             let element = self.modeller.model.get(ElementId(label.element));
             let text = element.map(|e| ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks)));
-            let anchor = element.and_then(|e| seen.place(&e.shape_in_project(&grid)));
+            let anchor = element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty));
             let mut bare = label.clone();
             bare.nudge = [0.0, 0.0];
             let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
@@ -1062,7 +1077,7 @@ pub impl App {
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
                     label.last.clone_from(t);
                 }
-                let anchor = element.and_then(|e| seen.place(&e.shape_in_project(&grid)));
+                let anchor = element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty));
                 label.stands = Stands(anchor.map(|(at, _)| at.to_array()));
                 let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
                 if note.is_some() {
@@ -1128,7 +1143,7 @@ mod tests {
     use crate::document::NOTE_HEIGHT;
 
     fn ty(frame: bool, leader: bool, along: bool) -> LabelType {
-        LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT,
+        LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, text_type: None, face: Default::default(),
             frame: if frame { Frame::Rectangle } else { Frame::None }, leader, place: if along { Place::Along } else { Place::Above } }
     }
 

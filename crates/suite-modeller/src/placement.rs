@@ -294,6 +294,11 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::AirTerminal => l.text("Rooster", "Air terminal"),
         R::Sanitary => l.text("Sanitair", "Sanitary fixture"),
         R::Valve => l.text("Afsluiter", "Valve"),
+        R::Meter => l.text("Meter", "Meter"),
+        R::Sprinkler => l.text("Sprinkler", "Sprinkler"),
+        R::Damper => l.text("Regelklep", "Damper"),
+        R::FireDamper => l.text("Brandklep", "Fire damper"),
+        R::Silencer => l.text("Geluiddemper", "Silencer"),
         R::Tank => l.text("Vat", "Tank"),
         R::Outlet => l.text("Wandcontactdoos", "Socket outlet"),
         R::Light => l.text("Armatuur", "Light fixture"),
@@ -329,7 +334,7 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
         R::Light => Some(G::Luminaire),
         R::Board => Some(G::ElectricalEquipment),
         // (no group of their own: by the class the type says)
-        R::Pump | R::Fan | R::Tank => None,
+        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer => None,
     };
     of == Some(t.group) || t.ifc().0 == role.class()
 }

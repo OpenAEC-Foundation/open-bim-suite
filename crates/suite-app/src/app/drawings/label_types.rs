@@ -41,6 +41,8 @@ pub enum LabelTypeChange {
     Frame(Frame),
     Place(Place),
     Leader(bool),
+    /// The text type its letters are of; none: letters of a height of its own.
+    TextType(Option<String>),
 }
 
 /// What a field is called.
@@ -76,7 +78,11 @@ pub fn retyped(ty: &LabelType, what: LabelTypeText, typed: &str) -> Option<Label
         LabelTypeText::Separator => out.separator = typed.to_string(),
         LabelTypeText::Prefix => out.prefix = typed.to_string(),
         LabelTypeText::Suffix => out.suffix = typed.to_string(),
-        LabelTypeText::Size => out.size = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|mm| (0.5..=50.0).contains(mm))? / 1000.0,
+        LabelTypeText::Size => {
+            out.size = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|mm| (0.5..=50.0).contains(mm))? / 1000.0;
+            // (a height of its own: no longer that of a text type)
+            (out.text_type, out.face) = (None, Default::default());
+        }
     }
     Some(out)
 }
@@ -153,6 +159,13 @@ impl App {
                 ty.place = place;
                 self.document.set_label_type(ty);
             }
+            C::TextType(of) => {
+                if of.is_none() {
+                    ty.face = Default::default();
+                }
+                ty.text_type = of;
+                self.document.set_label_type(ty);
+            }
             C::Leader(on) => {
                 ty.leader = on;
                 self.document.set_label_type(ty);
@@ -221,6 +234,15 @@ impl App {
             .push(typed(l.text("Ervoor", "Before"), LabelTypeText::Prefix))
             .push(typed(l.text("Erachter", "After"), LabelTypeText::Suffix))
             .push(typed(l.text("Letterhoogte (mm)", "Text height (mm)"), LabelTypeText::Size));
+        {
+            // the text types of the document, whose height and typeface it can take over
+            let own = Choice { key: String::new(), label: l.text("Eigen letterhoogte", "Height of its own").to_string() };
+            let all: Vec<Choice> = std::iter::once(own).chain(self.document.text_types().iter().map(|t| Choice { key: t.name.clone(), label: t.name.clone() })).collect();
+            let now = all.iter().find(|c| c.key == ty.text_type.as_deref().unwrap_or_default()).cloned();
+            let (label, give) = (l.text("Tekststijl", "Text style"), send.clone());
+            let pick = pick_list(all, now, move |c: Choice| give(C::TextType(Some(c.key).filter(|k| !k.is_empty())))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, pick.into()));
+        }
         let frames = [
             (Frame::None, l.text("Geen kader", "No frame")), (Frame::Rectangle, l.text("Rechthoek", "Rectangle")), (Frame::Rounded, l.text("Afgeronde rechthoek", "Rounded rectangle")),
             (Frame::Circle, l.text("Cirkel", "Circle")), (Frame::Hexagon, l.text("Zeshoek", "Hexagon")),
@@ -228,6 +250,7 @@ impl App {
         let places = [
             (Place::Centre, l.text("In het midden", "At the centre")), (Place::Along, l.text("Langs het element", "Along the element")), (Place::Above, l.text("Boven", "Above")),
             (Place::Below, l.text("Onder", "Below")), (Place::Left, l.text("Links", "Left")), (Place::Right, l.text("Rechts", "Right")),
+            (Place::Swing, l.text("In de draaicirkel van een deur", "In the swing of a door")),
         ];
         let listed = |all: Vec<&'static str>| -> Vec<Choice> { all.into_iter().enumerate().map(|(k, label)| Choice { key: k.to_string(), label: label.to_string() }).collect() };
         let place_in = |c: &Choice| c.key.parse::<usize>().unwrap_or(0);

@@ -608,13 +608,20 @@ impl Document {
                 n.ty = Some(to.trim().to_string());
             }
         }
+        for ty in self.label_types.iter_mut().filter(|t| t.text_type.as_deref() == Some(from)) {
+            ty.text_type = Some(to.trim().to_string());
+        }
         true
     }
 
     /// Removes a text type: the texts that held it keep their values, as an own type.
     pub fn remove_text_type(&mut self, name: &str) -> bool {
+        let size = self.annotation_types.text.get(name).map(|t| t.size);
         if !self.annotation_types.text.remove(name) {
             return false;
+        }
+        for ty in self.label_types.iter_mut().filter(|t| t.text_type.as_deref() == Some(name)) {
+            (ty.text_type, ty.face, ty.size) = (None, Default::default(), size.unwrap_or(ty.size));
         }
         for n in self.plans.iter_mut().flat_map(|p| p.notes.iter_mut()).chain(self.sections.iter_mut().flat_map(|s| s.notes.iter_mut())) {
             if n.ty.as_deref() == Some(name) {

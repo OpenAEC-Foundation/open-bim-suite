@@ -10067,6 +10067,71 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_fire_damper_is_put_in_the_duct_under_the_cursor_and_the_flow_goes_through_it() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        use bim_core::{ElementId, PointRole, Service};
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        app.place_message(PlaceMessage::Service(Some(Service::SupplyAir)));
+        app.place_service_runs(&serde_json::json!({"runs":[
+            {"start":[0,0,2.7],"end":[8,0,2.7],"width":0.5},
+            {"start":[4,0,2.7],"end":[4,3,2.7],"width":0.2},
+            {"start":[8,0,2.7],"end":[8,3,2.7],"width":0.2}
+        ]})).unwrap();
+        let of = |app: &App, class: &str| -> Vec<ElementId> { app.modeller.model.iter().filter(|e| e.class() == class).map(|e| e.id).collect() };
+        let at = |app: &mut App, x: f64, y: f64, z: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
+        };
+        let main = of(&app, "IfcDuctSegment")[0];
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::FireDamper));
+        at(&mut app, 2.0, 0.0, 2.7);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 1), "{:?}", app.modeller.refusal);
+        let damper = app.modeller.model.get(of(&app, "IfcDamper")[0]).unwrap().clone();
+        let Shape::Point(p) = damper.shape_in_project(&app.modeller.model.grid) else { panic!("a point") };
+        assert!((p.at.x - 2.0).abs() < 0.02 && p.at.y.abs() < 1e-6 && (p.at.z + p.size.z / 2.0 - 2.7).abs() < 1e-6 && p.size.y >= 0.5, "{p:?}");
+        assert_eq!((damper.name.as_str(), damper.service), ("Fire damper 1", Some(Service::SupplyAir)));
+        assert!(app.modeller.model.connectors(damper.id).iter().all(|(_, run)| run.is_some()), "a duct ends on either side");
+        // one step takes it out and makes the duct whole again
+        let _ = app.update(Message::Undo);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (3, 0));
+        let _ = app.update(Message::Redo);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 1));
+        // too near the end: refused, nothing is placed; beside the ducts it stands by itself
+        app.set_model_tool(None);
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Damper));
+        at(&mut app, 0.05, 0.0, 2.7);
+        assert_eq!((app.modeller.refusal, of(&app, "IfcDamper").len()), (Some(bim_core::Refusal::TooShortForFitting), 1));
+        at(&mut app, 2.0, 5.0, 0.0);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 2));
+        // two terminals at the ends of the branches, given their flow together
+        app.place_message(PlaceMessage::Appliance(PointRole::AirTerminal));
+        app.place_service_points(&serde_json::json!({"size":[0.3,0.3,0.1],"points":[{"at":[4,3,2.6]},{"at":[8,3,2.6]}]})).unwrap();
+        app.set_model_tool(None);
+        let terminals = of(&app, "IfcAirTerminal");
+        app.select_modelled_all(&terminals);
+        let _ = app.update(Message::ElementField(ElementField::Flow, "150".into()));
+        assert!(app.modeller.flows.is_empty(), "not before Enter");
+        let _ = app.update(Message::ElementFieldDone);
+        let hourly = |app: &App, id| app.modeller.flows.get(&id).map(|f| f.hourly);
+        assert_eq!(hourly(&app, main), Some(300.0), "{:?}", app.modeller.flows);
+        assert_eq!(app.modeller.flows.values().filter(|f| f.hourly == 150.0).count(), 2);
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.flows.is_empty());
+        let _ = app.update(Message::Redo);
+        // a text that is no figure changes nothing, an empty one takes the flow away
+        app.select_modelled_all(&terminals);
+        for (typed, left) in [("much", Some(300.0)), ("", None)] {
+            let _ = app.update(Message::ElementField(ElementField::Flow, typed.into()));
+            let _ = app.update(Message::ElementFieldDone);
+            assert_eq!(hourly(&app, main), left, "{typed}");
+        }
+    }
+
+    #[test]
     fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         use bim_core::PointRole;
@@ -14312,7 +14377,7 @@ pub mod labels {
     }
 
     fn height_type() -> LabelType {
-        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, frame: bim_library::annotate::Frame::Rectangle, leader: true, place: bim_library::annotate::Place::Above }
+        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, text_type: None, face: Default::default(), frame: bim_library::annotate::Frame::Rectangle, leader: true, place: bim_library::annotate::Place::Above }
     }
 
     #[test]
@@ -14335,6 +14400,41 @@ pub mod labels {
         // the wall made higher: the text says so
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::Height, "3.4".into());
         assert_eq!(said(&app, &plan)[0].0, format!("[{name} h=3.40 m]"));
+    }
+
+    #[test]
+    fn a_door_is_labelled_in_its_swing_and_a_label_has_the_letters_of_a_text_type() {
+        use crate::app::label_types::LabelTypeChange as C;
+        use bim_library::annotate::Place;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let door = |rotation: f64| bim_core::Shape::Point(bim_core::PointDef { at: DVec3::new(2.0, 0.0, 0.0), rotation, size: DVec3::new(0.93, 0.04, 2.315), opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() });
+        let id = app.add_element("Door", None, door(0.0)).unwrap();
+        app.document.set_label_type(LabelType { place: Place::Centre, leader: false, frame: bim_library::annotate::Frame::None, ..height_type() });
+        assert!(app.label_element(&plan, id, "Height"));
+        let middle = said(&app, &plan)[0].1;
+        // on the side its leaf opens to, half its width from the wall
+        let edit = |app: &mut App, change: C| drop(app.update(Message::EditLabelType("Height".into(), change)));
+        edit(&mut app, C::Place(Place::Swing));
+        let swung = said(&app, &plan)[0].1;
+        assert!((swung[0] - middle[0]).abs() < 1e-9 && (0.38..0.47).contains(&(swung[1] - middle[1])), "{middle:?} {swung:?}");
+        // turned round it opens to the other side, and the label goes along
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        e = e.reshaped(&app.modeller.model.grid, door(std::f64::consts::PI));
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert!((said(&app, &plan)[0].1[1] - middle[1] + (swung[1] - middle[1])).abs() < 1e-9);
+        // the letters of a text type, that follow when it changes
+        let head = |size: f64, family: &str| crate::document::TextType { name: "Head".into(), size, face: crate::typeface::Face { family: family.into(), ..Default::default() }, align: crate::document::Align::Center };
+        app.document.set_text_type(head(0.005, "Arial"));
+        edit(&mut app, C::TextType(Some("Head".into())));
+        let letters = |app: &App| { let n = &app.document.view_tags(&plan)[0]; (n.size, n.face.family.to_string()) };
+        assert_eq!(letters(&app), (0.005, "Arial".into()));
+        app.document.set_text_type(head(0.007, "Georgia"));
+        app.tag_plans();
+        assert_eq!(letters(&app), (0.007, "Georgia".into()));
+        // a height typed is its own again
+        edit(&mut app, C::Typed(crate::app::label_types::LabelTypeText::Size, "3".into()));
+        assert_eq!(letters(&app), (0.003, String::new()));
     }
 
     #[test]

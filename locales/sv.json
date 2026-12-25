@@ -3902,6 +3902,25 @@
     "Distance between points (mm)": "Avstånd mellan punkter (mm)",
     "Thin out points": "Gallra punkter",
     "Last step: points thinned out. Ctrl+Z takes it back.": "Senaste steget: punkter gallrade. Ctrl+Z ångrar det.",
-    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lämnar en av de valda punkterna, eller av hela molnet, i varje bit av rummet. Avståndet står i den högra panelen. Ctrl+Z ångrar; filen lämnas orörd."
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lämnar en av de valda punkterna, eller av hela molnet, i varje bit av rummet. Avståndet står i den högra panelen. Ctrl+Z ångrar; filen lämnas orörd.",
+    "Bevel (mm)": "Fas (mm)",
+    "Damper": "Spjäll",
+    "Dampers": "Spjäll",
+    "Fire damper": "Brandspjäll",
+    "Flow": "Flöde",
+    "Flow (m³/h)": "Flöde (m³/h)",
+    "Gap (mm)": "Spalt (mm)",
+    "Meter": "Mätare",
+    "Meters": "Mätare",
+    "Silencer": "Ljuddämpare",
+    "Silencers": "Ljuddämpare",
+    "Speed": "Hastighet",
+    "Sprinkler": "Sprinkler",
+    "Sprinklers": "Sprinkler",
+    "Fire water": "Släckvatten",
+    "In the swing of a door": "I en dörrs slagyta",
+    "in the swing of a door": "i en dörrs slagyta",
+    "Height of its own": "Egen höjd",
+    "Text style": "Textstil"
   }
 }

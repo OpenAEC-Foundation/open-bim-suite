@@ -52,18 +52,26 @@ impl Of {
 pub struct Scheme {
     pub of: Of,
     pub by: String,
+    /// The colours picked by hand, by value; every other value has the next of the usual ones.
+    pub colours: BTreeMap<String, [u8; 3]>,
 }
 
 /// Where a view keeps its scheme among its presentation values.
 const KEY: &str = "colourScheme";
 
 impl Scheme {
+    /// A scheme in the usual colours.
+    pub fn new(of: Of, by: &str) -> Scheme {
+        Scheme { of, by: by.to_string(), colours: BTreeMap::new() }
+    }
+
     /// The scheme a view's presentation values say.
     pub fn read(presentation: &Value) -> Option<Scheme> {
         let v = presentation.get(KEY)?;
         let by = v.get("by")?.as_str()?.trim();
         let of = if v.get("of").and_then(Value::as_str) == Some("areas") { Of::Areas } else { Of::Rooms };
-        (!by.is_empty()).then(|| Scheme { of, by: by.to_string() })
+        let colours = v.get("colours").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
+        (!by.is_empty()).then(|| Scheme { of, by: by.to_string(), colours })
     }
 
     /// Sets a view's scheme among its presentation values, or takes it away.
@@ -75,7 +83,12 @@ impl Scheme {
             *presentation = json!({});
         }
         match scheme {
-            Some(s) => presentation[KEY] = json!({"of": s.of.key(), "by": s.by}),
+            Some(s) => {
+                presentation[KEY] = json!({"of": s.of.key(), "by": s.by});
+                if !s.colours.is_empty() {
+                    presentation[KEY]["colours"] = json!(s.colours);
+                }
+            }
             None => {
                 presentation.as_object_mut().map(|o| o.remove(KEY));
             }
@@ -196,7 +209,7 @@ pub fn colour(model: &Model, scheme: &Scheme, z: f32) -> Coloured {
     let mut values: Vec<String> = value_of_id.values().cloned().collect();
     values.sort_by_key(|v| (v.is_empty(), v.to_lowercase()));
     values.dedup();
-    let color_of = |value: &str| PALETTE[values.iter().position(|v| v == value).unwrap_or(0) % PALETTE.len()];
+    let color_of = |value: &str| scheme.colours.get(value).copied().unwrap_or(PALETTE[values.iter().position(|v| v == value).unwrap_or(0) % PALETTE.len()]);
     let mut rows: Vec<Row> = values.iter().map(|v| Row { value: v.clone(), color: color_of(v), area: 0.0, count: 0 }).collect();
     let mut fills = Vec::new();
     for face in faces {
@@ -265,7 +278,7 @@ mod tests {
     }
 
     fn by(key: &str) -> Scheme {
-        Scheme { of: Of::Rooms, by: key.into() }
+        Scheme::new(Of::Rooms, key)
     }
 
     #[test]
@@ -301,7 +314,7 @@ mod tests {
         let zones = layer("Spaces: Zones", "IfcSpatialZone", &[(7, [0.0, 0.0, 0.0], [6.0, 5.0, 2.6], "Gross")]);
         let rooms = layer("Spaces: Level 0", "IfcSpace", &[(1, [0.0, 0.0, 0.0], [4.0, 3.0, 2.6], "Kitchen")]);
         let model = Model::new(PathBuf::from("areas.ifc"), "IFC", vec![rooms, zones]);
-        let areas = colour(&model, &Scheme { of: Of::Areas, by: "Name".into() }, 1.2);
+        let areas = colour(&model, &Scheme::new(Of::Areas, "Name"), 1.2);
         assert_eq!(areas.rows.len(), 1);
         assert!((areas.rows[0].area - 30.0).abs() < 1e-3);
         assert_eq!(colour(&model, &by("Name"), 1.2).rows[0].value, "Kitchen");
@@ -358,8 +371,14 @@ mod tests {
     #[test]
     fn a_scheme_is_kept_among_the_presentation_values() {
         let mut presentation = Value::Null;
-        Scheme::write(Some(&Scheme { of: Of::Areas, by: "Name".into() }), &mut presentation);
-        assert_eq!(Scheme::read(&presentation), Some(Scheme { of: Of::Areas, by: "Name".into() }));
+        let areas = Scheme::new(Of::Areas, "Name");
+        Scheme::write(Some(&areas), &mut presentation);
+        assert_eq!(Scheme::read(&presentation), Some(areas.clone()));
+        assert!(presentation[KEY].get("colours").is_none());
+        // with the colours picked by hand
+        let own = Scheme { colours: BTreeMap::from([("Hall".to_string(), [255, 0, 128])]), ..areas };
+        Scheme::write(Some(&own), &mut presentation);
+        assert_eq!(Scheme::read(&presentation), Some(own));
         presentation["mark"] = "A".into();
         Scheme::write(None, &mut presentation);
         assert_eq!(Scheme::read(&presentation), None);

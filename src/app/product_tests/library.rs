@@ -406,6 +406,12 @@ pub mod connections {
         // a type for members is not given to walls
         let _ = app.update(Message::JoinType("steel.butt".into()));
         assert_eq!(now(&app).kind, ConnectionKind::Mitre);
+        // one that says how far the walls are kept apart gives the join that, and is its type then
+        use bim_library::connection::{Between, ConnectionType, EdgeFinish as Finish, Family, Recipe};
+        app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02) })).unwrap();
+        let _ = app.update(Message::JoinType("project.prefab".into()));
+        assert_eq!((now(&app).finish(), now(&app).line.gap), (EdgeFinish::Square, Some(0.02)));
+        assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("project.prefab"));
         // its properties have the picker, and what was used last is a button in it
         let _ = app.update(Message::JoinType("planar.lap".into()));
         assert_eq!(now(&app).finish(), EdgeFinish::Lap);

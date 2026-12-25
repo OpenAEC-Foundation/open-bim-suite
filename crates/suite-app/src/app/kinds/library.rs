@@ -956,8 +956,11 @@ pub enum Field {
     Thickness,
     /// An end plate's margin past the profile; a fin plate's edge distance.
     Margin,
-    /// A fin plate's gap to the face.
+    /// A fin plate's gap to the face; how far apart a line join keeps its elements (empty: it
+    /// says nothing of it).
     Gap,
+    /// How far from the joint a line join's bevel cuts the mitre off (empty: as the kernel does).
+    Bevel,
     Bolt,
     Hole,
     Rows,

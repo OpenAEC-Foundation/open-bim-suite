@@ -29,6 +29,9 @@ use crate::app::prop_row;
 use iced::Length;
 use super::*;
 
+/// For how many values of a colour scheme the right pane has a field for their colour.
+const SCHEME_COLOURS: usize = 60;
+
 #[easy_ext::ext(ComposedExt)]
 pub impl App {
     /// The explorer pane: its tabs, then the tab shown.
@@ -479,6 +482,17 @@ pub impl App {
                 let now = places.iter().find(|c| c.key == now).cloned();
                 let picked = openaec_ui::design::a11y::menu::pick_list(places, now, |c: Choice| Message::ViewField(ViewField::ColourLegend, c.key)).label(l.text("Legenda", "Legend")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Legenda", "Legend"), picked.into()));
+                // the colour of each value, to type another (nothing: the usual one)
+                let at: Arc<str> = Arc::from(path.as_str());
+                for of in self.scheme_rows.get(&path).into_iter().flatten().take(SCHEME_COLOURS) {
+                    let shown = self.scheme_colour_text(&path, of);
+                    let name = if of.value.is_empty() { "-" } else { &of.value };
+                    let (at, value) = (at.clone(), of.value.clone());
+                    let input = iced::widget::text_input("#rrggbb", &shown).on_input(move |typed| Message::SchemeColour(at.clone(), value.clone(), typed)).size(12).padding([2, 6]);
+                    let swatch = container(iced::widget::Space::new().width(14).height(14)).style(move |_| container::Style { background: Some(iced::Color::from_rgb8(of.color[0], of.color[1], of.color[2]).into()), ..Default::default() });
+                    let field = iced::widget::row![swatch, crate::app::common::view_props::said_field(input, name, &shown)].spacing(6).align_y(iced::Center).width(Length::FillPortion(3));
+                    rows = rows.push(pick_row(p, name, field.into()));
+                }
             }
             rows = self.drawing_set_rows(rows, &path, false, p, l);
         } else if let Some(s) = self.document.section(&path).filter(|s| s.is_isometric()) {

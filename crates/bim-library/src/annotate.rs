@@ -117,7 +117,7 @@ impl Frame {
 }
 
 impl Place {
-    pub const ALL: [Place; 6] = [Place::Centre, Place::Along, Place::Above, Place::Below, Place::Left, Place::Right];
+    pub const ALL: [Place; 7] = [Place::Centre, Place::Along, Place::Above, Place::Below, Place::Left, Place::Right, Place::Swing];
 }
 
 /// What is drawn round a label.
@@ -145,6 +145,8 @@ pub enum Place {
     Below,
     Left,
     Right,
+    /// In the swing of a door, on the side it opens to; of anything else at its middle.
+    Swing,
 }
 
 /// A label type.

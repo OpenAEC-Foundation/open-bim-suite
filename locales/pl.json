@@ -3902,6 +3902,25 @@
     "Distance between points (mm)": "Odległość między punktami (mm)",
     "Thin out points": "Przerzedź punkty",
     "Last step: points thinned out. Ctrl+Z takes it back.": "Ostatni krok: punkty przerzedzone. Ctrl+Z cofa go.",
-    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Zostawia jeden z wybranych punktów lub z całej chmury w każdym kawałku przestrzeni. Odległość jest w prawym panelu. Ctrl+Z cofa; plik pozostaje bez zmian."
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Zostawia jeden z wybranych punktów lub z całej chmury w każdym kawałku przestrzeni. Odległość jest w prawym panelu. Ctrl+Z cofa; plik pozostaje bez zmian.",
+    "Bevel (mm)": "Faza (mm)",
+    "Damper": "Przepustnica",
+    "Dampers": "Przepustnice",
+    "Fire damper": "Klapa przeciwpożarowa",
+    "Flow": "Przepływ",
+    "Flow (m³/h)": "Przepływ (m³/h)",
+    "Gap (mm)": "Szczelina (mm)",
+    "Meter": "Licznik",
+    "Meters": "Liczniki",
+    "Silencer": "Tłumik",
+    "Silencers": "Tłumiki",
+    "Speed": "Prędkość",
+    "Sprinkler": "Tryskacz",
+    "Sprinklers": "Tryskacze",
+    "Fire water": "Woda gaśnicza",
+    "In the swing of a door": "W polu otwarcia drzwi",
+    "in the swing of a door": "w polu otwarcia drzwi",
+    "Height of its own": "Własna wysokość",
+    "Text style": "Styl tekstu"
   }
 }

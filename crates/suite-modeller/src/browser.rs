@@ -63,6 +63,10 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcAirTerminal" => l.text("Roosters", "Air terminals"),
         "IfcSanitaryTerminal" => l.text("Sanitair", "Sanitary fittings"),
         "IfcValve" => l.text("Afsluiters", "Valves"),
+        "IfcFlowMeter" => l.text("Meters", "Meters"),
+        "IfcFireSuppressionTerminal" => l.text("Sprinklers", "Sprinklers"),
+        "IfcDamper" => l.text("Kleppen", "Dampers"),
+        "IfcDuctSilencer" => l.text("Geluiddempers", "Silencers"),
         "IfcTank" => l.text("Vaten", "Tanks"),
         "IfcOutlet" => l.text("Wandcontactdozen", "Outlets"),
         "IfcLightFixture" => l.text("Verlichting", "Light fixtures"),
@@ -75,7 +79,7 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
 pub(super) const CLASSES: &[&str] = &[
     "IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcRamp", "IfcColumn", "IfcBeam", "IfcMember", "IfcPile", "IfcPlate", "IfcCurtainWall", "IfcReinforcingBar",
     "IfcDiscreteAccessory", "IfcDuctSegment", "IfcDuctFitting", "IfcPipeSegment", "IfcPipeFitting", "IfcCableCarrierSegment", "IfcCableCarrierFitting", "IfcSpaceHeater", "IfcBoiler", "IfcPump", "IfcFan", "IfcUnitaryEquipment",
-    "IfcAirTerminal", "IfcSanitaryTerminal", "IfcValve", "IfcTank", "IfcOutlet", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSpatialZone", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements",
+    "IfcAirTerminal", "IfcSanitaryTerminal", "IfcValve", "IfcFlowMeter", "IfcFireSuppressionTerminal", "IfcDamper", "IfcDuctSilencer", "IfcTank", "IfcOutlet", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSpatialZone", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements",
 ];
 
 #[easy_ext::ext(BrowserExt)]

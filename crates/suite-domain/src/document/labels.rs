@@ -94,6 +94,10 @@ pub struct LabelType {
     pub suffix: String,
     /// The height of its letters on paper (metres).
     pub size: f64,
+    /// The text type its letters are of, by name: its height and its typeface are that one's.
+    pub text_type: Option<String>,
+    /// The typeface of its letters, from its text type; the app's own without one.
+    pub face: crate::typeface::Face,
     pub frame: Frame,
     pub leader: bool,
     pub place: Place,
@@ -117,7 +121,7 @@ impl LabelType {
     /// The label types a document has before it is given others.
     pub fn defaults() -> Vec<LabelType> {
         let t = |name: &str, fields: &[LabelField], along: bool, frame: bool| LabelType {
-            name: name.into(), fields: fields.to_vec(), separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT,
+            name: name.into(), fields: fields.to_vec(), separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, text_type: None, face: Default::default(),
             frame: if frame { Frame::Rectangle } else { Frame::None }, leader: false, place: if along { Place::Along } else { Place::Above },
         };
         vec![
@@ -131,8 +135,12 @@ impl LabelType {
 
     pub(super) fn to_ifcx(&self) -> Value {
         // (whether it has a frame and stands along its element is what older versions read)
-        json!({"name": self.name, "fields": self.fields.iter().map(LabelField::key).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
-            "size": self.size, "frame": self.frame != Frame::None, "shape": self.frame, "leader": self.leader, "along": self.place == Place::Along, "place": self.place})
+        let mut v = json!({"name": self.name, "fields": self.fields.iter().map(LabelField::key).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
+            "size": self.size, "frame": self.frame != Frame::None, "shape": self.frame, "leader": self.leader, "along": self.place == Place::Along, "place": self.place});
+        if let Some(name) = &self.text_type {
+            v["textType"] = json!(name);
+        }
+        v
     }
 
     pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
@@ -146,6 +154,8 @@ impl LabelType {
             prefix: text("prefix"),
             suffix: text("suffix"),
             size: v.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT),
+            text_type: v.get("textType").and_then(Value::as_str).map(str::to_string),
+            face: Default::default(),
             frame: v.get("shape").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("frame") { Frame::Rectangle } else { Frame::None }),
             leader: flag("leader"),
             place: v.get("place").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("along") { Place::Along } else { Place::Above }),
@@ -309,6 +319,11 @@ impl Document {
     pub fn label_types(&self) -> Vec<LabelType> {
         let mut all = self.label_types.clone();
         all.extend(LabelType::defaults().into_iter().filter(|d| !self.label_types.iter().any(|t| t.name == d.name)));
+        for ty in &mut all {
+            if let Some(of) = ty.text_type.as_ref().and_then(|name| self.text_types().iter().find(|t| t.name == *name)) {
+                (ty.size, ty.face) = (of.size, of.face.clone());
+            }
+        }
         all
     }
 
@@ -493,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_label_type_says_its_fields_between_a_prefix_and_a_suffix_and_leaves_out_what_is_missing() {
-        let ty = LabelType { name: "T".into(), fields: vec![LabelField::Profile, LabelField::Grade, LabelField::Mark], separator: " / ".into(), prefix: "<".into(), suffix: ">".into(), size: NOTE_HEIGHT, frame: Frame::None, leader: false, place: Place::Along };
+        let ty = LabelType { name: "T".into(), fields: vec![LabelField::Profile, LabelField::Grade, LabelField::Mark], separator: " / ".into(), prefix: "<".into(), suffix: ">".into(), size: NOTE_HEIGHT, text_type: None, face: Default::default(), frame: Frame::None, leader: false, place: Place::Along };
         let said = ty.text(|f| match f {
             LabelField::Profile => Some("HEA 200".into()),
             LabelField::Grade => Some("S235".into()),
@@ -562,7 +577,7 @@ mod tests {
             l.tip = Some([0.2, 0.1]);
             l.last = "HEA 200 S235".into();
         }
-        doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, frame: Frame::Hexagon, leader: true, place: Place::Left });
+        doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, text_type: None, face: Default::default(), frame: Frame::Hexagon, leader: true, place: Place::Left });
         let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
         let mut back = Document::default();
         back.add_level("Level 1", 0.0).expect("a level");
@@ -570,5 +585,29 @@ mod tests {
         assert_eq!(back.view_labels(&plan), doc.view_labels(&plan));
         assert_eq!(back.label_type("Mark"), doc.label_type("Mark"), "the document's type wins over the default");
         assert_eq!(back.label_type("Profile"), LabelType::defaults().into_iter().find(|t| t.name == "Profile"));
+    }
+
+    #[test]
+    fn a_label_type_has_the_letters_of_its_text_type_and_goes_with_its_name() {
+        use crate::typeface::Face;
+        let mut doc = Document::default();
+        let head = |mm: f64| TextType { name: "Head".into(), size: mm / 1000.0, face: Face { family: "Arial".into(), bold: true, ..Default::default() }, align: Align::Center };
+        doc.set_text_type(head(5.0));
+        let mark = doc.label_type("Mark").unwrap();
+        doc.set_label_type(LabelType { text_type: Some("Head".into()), ..mark });
+        let letters = |doc: &Document| doc.label_type("Mark").map(|t| (t.size, t.face.family.to_string(), t.face.bold)).unwrap();
+        assert_eq!(letters(&doc), (0.005, "Arial".into(), true));
+        // it changes with it, also under another name, and that is in the file
+        doc.set_text_type(head(7.0));
+        assert!(doc.rename_text_type("Head", "Large"));
+        assert_eq!((letters(&doc).0, doc.label_type("Mark").unwrap().text_type.as_deref()), (0.007, Some("Large")));
+        let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        let mut back = Document::default();
+        back.adopt_ifcx(&nodes);
+        assert_eq!(letters(&back), letters(&doc));
+        // without the text type it keeps its height, in the usual letters
+        assert!(doc.remove_text_type("Large"));
+        let left = doc.label_type("Mark").unwrap();
+        assert_eq!((left.size, left.text_type, left.face), (0.007, None, Face::default()));
     }
 }

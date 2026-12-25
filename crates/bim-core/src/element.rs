@@ -89,6 +89,14 @@ pub enum PointRole {
     AirTerminal,
     Sanitary,
     Valve,
+    /// A meter in a pipe.
+    Meter,
+    /// A head of a sprinkler installation.
+    Sprinkler,
+    /// A damper in a duct, one that closes in a fire, and one that takes the noise.
+    Damper,
+    FireDamper,
+    Silencer,
     Tank,
     Outlet,
     Light,
@@ -101,7 +109,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 12] = [
+    pub const APPLIANCES: [PointRole; 17] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -110,6 +118,11 @@ impl PointRole {
         PointRole::AirTerminal,
         PointRole::Sanitary,
         PointRole::Valve,
+        PointRole::Meter,
+        PointRole::Sprinkler,
+        PointRole::Damper,
+        PointRole::FireDamper,
+        PointRole::Silencer,
         PointRole::Tank,
         PointRole::Outlet,
         PointRole::Light,
@@ -132,6 +145,10 @@ impl PointRole {
             PointRole::AirTerminal => "IfcAirTerminal",
             PointRole::Sanitary => "IfcSanitaryTerminal",
             PointRole::Valve => "IfcValve",
+            PointRole::Meter => "IfcFlowMeter",
+            PointRole::Sprinkler => "IfcFireSuppressionTerminal",
+            PointRole::Damper | PointRole::FireDamper => "IfcDamper",
+            PointRole::Silencer => "IfcDuctSilencer",
             PointRole::Tank => "IfcTank",
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
@@ -152,6 +169,11 @@ impl PointRole {
             PointRole::AirTerminal => (DVec3::new(0.3, 0.3, 0.1), 2.5),
             PointRole::Sanitary => (DVec3::new(0.4, 0.7, 0.4), 0.0),
             PointRole::Valve => (DVec3::new(0.1, 0.1, 0.15), 1.0),
+            PointRole::Meter => (DVec3::new(0.15, 0.1, 0.12), 1.0),
+            PointRole::Sprinkler => (DVec3::new(0.06, 0.06, 0.06), 2.6),
+            PointRole::Damper => (DVec3::new(0.2, 0.25, 0.25), 2.5),
+            PointRole::FireDamper => (DVec3::new(0.3, 0.3, 0.3), 2.5),
+            PointRole::Silencer => (DVec3::new(0.9, 0.35, 0.35), 2.5),
             PointRole::Tank => (DVec3::new(0.6, 0.6, 1.5), 0.0),
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
@@ -497,12 +519,14 @@ pub enum Service {
     Waste,
     RainWater,
     Gas,
+    /// The water of a sprinkler installation or a fire hose.
+    FireWater,
     Power,
     Data,
 }
 
 impl Service {
-    pub const ALL: [Service; 12] = [
+    pub const ALL: [Service; 13] = [
         Service::SupplyAir,
         Service::ReturnAir,
         Service::ExhaustAir,
@@ -513,6 +537,7 @@ impl Service {
         Service::Waste,
         Service::RainWater,
         Service::Gas,
+        Service::FireWater,
         Service::Power,
         Service::Data,
     ];
@@ -530,6 +555,7 @@ impl Service {
             Service::Waste => "waste",
             Service::RainWater => "rain_water",
             Service::Gas => "gas",
+            Service::FireWater => "fire_water",
             Service::Power => "power",
             Service::Data => "data",
         }
@@ -561,6 +587,7 @@ impl Service {
             Service::Waste => "Waste water",
             Service::RainWater => "Rain water",
             Service::Gas => "Gas",
+            Service::FireWater => "Fire water",
             Service::Power => "Power",
             Service::Data => "Data",
         }
@@ -577,6 +604,7 @@ impl Service {
             Service::Waste => "WASTEWATER",
             Service::RainWater => "RAINWATER",
             Service::Gas => "GAS",
+            Service::FireWater => "FIREPROTECTION",
             Service::Power => "ELECTRICAL",
             Service::Data => "DATA",
         }
@@ -1886,6 +1914,10 @@ pub struct Element {
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_type: Option<String>,
+    /// How much a terminal of an installation takes or gives (cubic metres an hour), when it is
+    /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<f64>,
     /// The object type of the library (by its id) a door, a window, an object or a stair is of,
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2024,7 +2056,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
@@ -2365,8 +2397,9 @@ impl PointRole {
                 ([0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingReturn)),
                 ([0.0, 0.0, 1.0], UP, Duct, Some(Service::ExhaustAir)),
             ],
-            PointRole::Pump | PointRole::Valve => &[([-0.5, 0.0, 0.5], LEFT, Pipe, None), ([0.5, 0.0, 0.5], RIGHT, Pipe, None)],
-            PointRole::Fan => &[([-0.5, 0.0, 0.5], LEFT, Duct, None), ([0.5, 0.0, 0.5], RIGHT, Duct, None)],
+            PointRole::Sprinkler => &[([0.0, 0.0, 1.0], UP, Pipe, Some(Service::FireWater))],
+            PointRole::Pump | PointRole::Valve | PointRole::Meter => &[([-0.5, 0.0, 0.5], LEFT, Pipe, None), ([0.5, 0.0, 0.5], RIGHT, Pipe, None)],
+            PointRole::Fan | PointRole::Damper | PointRole::FireDamper | PointRole::Silencer => &[([-0.5, 0.0, 0.5], LEFT, Duct, None), ([0.5, 0.0, 0.5], RIGHT, Duct, None)],
             PointRole::AirHandlingUnit => &[
                 ([-0.5, -0.25, 0.5], LEFT, Duct, Some(Service::ReturnAir)),
                 ([-0.5, 0.25, 0.5], LEFT, Duct, Some(Service::ExhaustAir)),

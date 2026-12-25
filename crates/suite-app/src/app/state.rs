@@ -246,6 +246,11 @@ pub struct App {
     pub sheet_pan: [f64; 2],
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
+    /// What the colour scheme of each floor plan last coloured, a row to a value.
+    pub scheme_rows: std::collections::HashMap<String, Vec<crate::drawing::colour_fill::Row>>,
+    /// The colour being typed for a value of a plan's scheme: the plan, the value and what is
+    /// typed so far, while that is no colour.
+    pub scheme_typing: Option<(String, String, String)>,
     /// The drawings laid on the levels.
     pub underlays: Vec<crate::underlay::Underlay>,
     /// The layers whose elements were given colours of their own (`color_elements`): the model,
@@ -666,6 +671,8 @@ impl Default for App {
             sheet_zoom: 1.0,
             sheet_pan: [0.; 2],
             cuts: Default::default(),
+            scheme_rows: Default::default(),
+            scheme_typing: None,
             underlays: Vec::new(),
             painted: Vec::new(),
             overlay_lines: Arc::new(Vec::new()),

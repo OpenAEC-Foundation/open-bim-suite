@@ -28,6 +28,7 @@ impl App {
         }
         let legends = self.colour_legends(path);
         let Some(scheme) = Scheme::read(&plan.presentation) else {
+            self.scheme_rows.remove(path);
             let filled = !plan.scheme_fills.is_empty() || !plan.scheme_notes.is_empty();
             for view in legends.iter().map(String::as_str).chain(filled.then_some(path)) {
                 self.document.set_scheme_result(view, Vec::new(), Vec::new());
@@ -42,6 +43,7 @@ impl App {
             _ => true,
         };
         let mut result = colour_fill::colour(&model, &scheme, cut as f32);
+        self.scheme_rows.insert(path.to_string(), result.rows.clone());
         // right of what the drawing shows, from its top
         let mut hi = self.cuts.get(path).and_then(|c| c.extent).map(|(_, hi)| hi.map(f64::from));
         for p in result.fills.iter().flat_map(|f| f.loops.iter().flatten()) {
@@ -133,9 +135,37 @@ impl App {
     /// empty takes the scheme away.
     pub(crate) fn set_view_colour_by(&mut self, path: &str, by: &str) {
         let of = self.document.colour_scheme(path).map_or(Of::Rooms, |s| s.of);
-        let scheme = (!by.trim().is_empty()).then(|| Scheme { of, by: by.trim().to_string() });
+        let scheme = (!by.trim().is_empty()).then(|| Scheme::new(of, by.trim()));
+        self.scheme_typing = None;
         if self.document.set_colour_scheme(path, scheme) {
             self.refresh_colour_scheme(path);
+        }
+    }
+
+    /// What is typed as the colour of `value` in the scheme of plan `path`: used as soon as it is
+    /// a colour; nothing typed gives the usual one back. Until then the field keeps it.
+    pub fn type_scheme_colour(&mut self, path: &str, value: &str, typed: String) {
+        let Some(mut scheme) = self.document.colour_scheme(path) else { return };
+        let colour = crate::drawing::signs::edit::colour_typed(&typed);
+        if colour.is_none() && !typed.trim().is_empty() {
+            self.scheme_typing = Some((path.to_string(), value.to_string(), typed));
+            return;
+        }
+        self.scheme_typing = None;
+        match colour {
+            Some(colour) => scheme.colours.insert(value.to_string(), colour),
+            None => scheme.colours.remove(value),
+        };
+        if self.document.set_colour_scheme(path, Some(scheme)) {
+            self.refresh_colour_scheme(path);
+        }
+    }
+
+    /// What the field for the colour of `value` shows: what is being typed in it, else the colour in use.
+    pub fn scheme_colour_text(&self, path: &str, row: &colour_fill::Row) -> String {
+        match &self.scheme_typing {
+            Some((of, value, typed)) if of == path && *value == row.value => typed.clone(),
+            _ => format!("#{:02x}{:02x}{:02x}", row.color[0], row.color[1], row.color[2]),
         }
     }
 

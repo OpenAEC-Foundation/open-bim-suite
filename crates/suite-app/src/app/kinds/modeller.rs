@@ -94,6 +94,8 @@ pub struct Modeller {
     /// The systems of the building services as they are now (see `Model::service_systems`):
     /// found again when something of them changed.
     pub systems: Vec<(bim_core::Service, Vec<ElementId>)>,
+    /// What the runs of them carry (see `Model::flows`), found again along with them.
+    pub flows: std::collections::BTreeMap<ElementId, bim_core::flow::Flow>,
     /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
     pub beside: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
@@ -1124,6 +1126,8 @@ pub enum FactChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
     Name,
+    /// How much a terminal of an installation takes or gives (m³/h); empty: not given.
+    Flow,
     AxisLength,
     PileMark,
     /// A pile's type (the key of a pile type), and the cone resistance profile (a sounding's
@@ -1927,6 +1931,7 @@ pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
         S::Waste => l.text("Vuilwater", "Waste water"),
         S::RainWater => l.text("Hemelwater", "Rain water"),
         S::Gas => l.text("Gas", "Gas"),
+        S::FireWater => l.text("Bluswater", "Fire water"),
         S::Power => l.text("Elektra", "Power"),
         S::Data => l.text("Data", "Data"),
     }

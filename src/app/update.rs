@@ -686,6 +686,7 @@ pub impl App {
             Message::SideTab(tab) => self.side_tab = tab,
             Message::LayersQuery(q) => self.layers_query = q,
             Message::ViewField(field, typed) => self.type_view_field(field, typed),
+            Message::SchemeColour(path, value, typed) => self.type_scheme_colour(&path, &value, typed),
             Message::PileLegendField(path, field, value) => {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }

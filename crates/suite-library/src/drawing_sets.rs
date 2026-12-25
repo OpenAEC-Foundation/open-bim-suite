@@ -105,6 +105,7 @@ fn place_name(place: Place, l: Language) -> &'static str {
         Place::Below => l.text("onder", "below"),
         Place::Left => l.text("links", "left"),
         Place::Right => l.text("rechts", "right"),
+        Place::Swing => l.text("in de draaicirkel van een deur", "in the swing of a door"),
     }
 }
 

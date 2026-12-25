@@ -97,7 +97,7 @@ impl Circuit {
 impl PointRole {
     /// Whether it can be fed by a circuit: any appliance but a board itself.
     pub fn takes_power(self) -> bool {
-        !matches!(self, PointRole::Object | PointRole::CastIn | PointRole::Board | PointRole::Radiator | PointRole::Tank)
+        !matches!(self, PointRole::Object | PointRole::CastIn | PointRole::Board | PointRole::Radiator | PointRole::Tank | PointRole::Sprinkler | PointRole::Silencer)
     }
 }
 

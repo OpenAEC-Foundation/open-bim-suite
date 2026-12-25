@@ -110,6 +110,8 @@ pub enum Message {
     LayersQuery(String),
     /// Typed in a field of the right pane's View section.
     ViewField(ViewField, String),
+    /// The colour typed for a value of the colour scheme of a floor plan (its path).
+    SchemeColour(Arc<str>, String, String),
     PileLegendField(Arc<str>, crate::document::PileLegendField, String),
     /// Enter in a field of the View section: it shows the value in use again.
     ViewFieldDone,

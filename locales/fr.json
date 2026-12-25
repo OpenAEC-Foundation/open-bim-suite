@@ -3902,6 +3902,25 @@
     "Distance between points (mm)": "Distance entre les points (mm)",
     "Thin out points": "Éclaircir les points",
     "Last step: points thinned out. Ctrl+Z takes it back.": "Dernière étape : points éclaircis. Ctrl+Z l'annule.",
-    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Laisse un seul des points choisis, ou de tout le nuage, dans chaque portion d'espace. La distance se trouve dans le volet de droite. Ctrl+Z l'annule ; le fichier reste intact."
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Laisse un seul des points choisis, ou de tout le nuage, dans chaque portion d'espace. La distance se trouve dans le volet de droite. Ctrl+Z l'annule ; le fichier reste intact.",
+    "Bevel (mm)": "Chanfrein (mm)",
+    "Damper": "Clapet de réglage",
+    "Dampers": "Clapets",
+    "Fire damper": "Clapet coupe-feu",
+    "Flow": "Débit",
+    "Flow (m³/h)": "Débit (m³/h)",
+    "Gap (mm)": "Jeu (mm)",
+    "Meter": "Compteur",
+    "Meters": "Compteurs",
+    "Silencer": "Silencieux",
+    "Silencers": "Silencieux",
+    "Speed": "Vitesse",
+    "Sprinkler": "Sprinkleur",
+    "Sprinklers": "Sprinkleurs",
+    "Fire water": "Eau d'extinction",
+    "In the swing of a door": "Dans le débattement d'une porte",
+    "in the swing of a door": "dans le débattement d'une porte",
+    "Height of its own": "Hauteur propre",
+    "Text style": "Style de texte"
   }
 }

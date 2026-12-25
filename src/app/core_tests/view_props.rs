@@ -183,6 +183,39 @@ pub mod tests {
     }
 
     #[test]
+    fn a_value_of_a_colour_scheme_takes_the_colour_typed_and_gives_it_back() {
+        let mut app = App::default();
+        app.set_model(model_with_spaces());
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan: Arc<str> = Arc::from(app.document.plans()[0].path.as_str());
+        app.cut_view(&plan);
+        type_in(&mut app, ViewField::ColourScheme, "Name");
+        let filled = |app: &App, colour: [u8; 3]| app.document.view_fills(&plan).filter(|f| f.color == colour).count();
+        let kitchen = app.scheme_rows[&*plan].iter().find(|r| r.value == "Kitchen").expect("a row").clone();
+        let (usual, own) = (kitchen.color, [1, 2, 200]);
+        assert_eq!(filled(&app, usual), kitchen.count + 1, "its rooms and its swatch");
+        assert!(shows(&app, "Kitchen"));
+        // while it is no colour yet the field keeps it, and nothing changes
+        let typed = |app: &mut App, text: &str| drop(app.update(Message::SchemeColour(plan.clone(), "Kitchen".into(), text.into())));
+        typed(&mut app, "#0102c");
+        assert_eq!((app.scheme_colour_text(&plan, &kitchen).as_str(), filled(&app, usual)), ("#0102c", kitchen.count + 1));
+        typed(&mut app, "#0102c8");
+        assert_eq!((filled(&app, usual), filled(&app, own)), (0, kitchen.count + 1));
+        let row = app.scheme_rows[&*plan].iter().find(|r| r.value == "Kitchen").unwrap().clone();
+        assert_eq!(app.scheme_colour_text(&plan, &row), "#0102c8");
+        // it is kept in the file, and is one step to take back
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains("Kitchen"));
+        let _ = app.update(Message::Undo);
+        assert_eq!((filled(&app, usual), filled(&app, own)), (kitchen.count + 1, 0));
+        let _ = app.update(Message::Redo);
+        assert_eq!(filled(&app, own), kitchen.count + 1);
+        // nothing typed: the usual colour
+        typed(&mut app, "");
+        assert_eq!(filled(&app, usual), kitchen.count + 1);
+    }
+
+    #[test]
     fn the_legend_of_a_colour_scheme_is_a_view_of_its_own_that_goes_on_the_sheet_and_follows_the_plan() {
         let mut app = App::default();
         app.set_model(model_with_spaces());

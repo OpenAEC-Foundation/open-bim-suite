@@ -3902,6 +3902,25 @@
     "Distance between points (mm)": "Noktalar arası mesafe (mm)",
     "Thin out points": "Noktaları seyrelt",
     "Last step: points thinned out. Ctrl+Z takes it back.": "Son adım: noktalar seyreltildi. Ctrl+Z geri alır.",
-    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Her uzay parçasında seçili noktalardan ya da tüm buluttan birini bırakır. Mesafe sağ paneldedir. Ctrl+Z geri alır; dosya olduğu gibi kalır."
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Her uzay parçasında seçili noktalardan ya da tüm buluttan birini bırakır. Mesafe sağ paneldedir. Ctrl+Z geri alır; dosya olduğu gibi kalır.",
+    "Bevel (mm)": "Pah (mm)",
+    "Damper": "Damper",
+    "Dampers": "Damperler",
+    "Fire damper": "Yangın damperi",
+    "Flow": "Debi",
+    "Flow (m³/h)": "Debi (m³/h)",
+    "Gap (mm)": "Boşluk (mm)",
+    "Meter": "Sayaç",
+    "Meters": "Sayaçlar",
+    "Silencer": "Susturucu",
+    "Silencers": "Susturucular",
+    "Speed": "Hız",
+    "Sprinkler": "Sprinkler",
+    "Sprinklers": "Sprinklerler",
+    "Fire water": "Yangın suyu",
+    "In the swing of a door": "Kapının açılma alanında",
+    "in the swing of a door": "kapının açılma alanında",
+    "Height of its own": "Kendi yüksekliği",
+    "Text style": "Metin stili"
   }
 }

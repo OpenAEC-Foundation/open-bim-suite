@@ -757,7 +757,7 @@ impl Studio {
                 ("mep.supply",SupplyAir), ("mep.return",ReturnAir), ("mep.exhaust",ExhaustAir),
                 ("mep.heat",HeatingSupply), ("mep.heat-return",HeatingReturn), ("mep.gas",Gas),
                 ("mep.cold",ColdWater), ("mep.hot",HotWater), ("mep.waste",Waste),
-                ("mep.rain",RainWater), ("mep.power",Power), ("mep.data",Data),
+                ("mep.rain",RainWater), ("mep.fire-water",FireWater), ("mep.power",Power), ("mep.data",Data),
             ] {
                 let on=app.modeller.tool.is_some_and(|(t,_)|t.service()==Some(service.role()) &&
                     app.modeller.placement.of(t).service==Some(service));

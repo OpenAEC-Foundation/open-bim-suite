@@ -3902,6 +3902,25 @@
     "Distance between points (mm)": "Abstand zwischen Punkten (mm)",
     "Thin out points": "Punkte ausdünnen",
     "Last step: points thinned out. Ctrl+Z takes it back.": "Letzter Schritt: Punkte ausgedünnt. Strg+Z macht ihn rückgängig.",
-    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lässt von den gewählten Punkten oder von der ganzen Wolke in jedem Stück Raum einen übrig. Der Abstand steht im rechten Bereich. Strg+Z macht es rückgängig; die Datei bleibt unverändert."
+    "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.": "Lässt von den gewählten Punkten oder von der ganzen Wolke in jedem Stück Raum einen übrig. Der Abstand steht im rechten Bereich. Strg+Z macht es rückgängig; die Datei bleibt unverändert.",
+    "Bevel (mm)": "Fase (mm)",
+    "Damper": "Regelklappe",
+    "Dampers": "Klappen",
+    "Fire damper": "Brandschutzklappe",
+    "Flow": "Volumenstrom",
+    "Flow (m³/h)": "Volumenstrom (m³/h)",
+    "Gap (mm)": "Fuge (mm)",
+    "Meter": "Zähler",
+    "Meters": "Zähler",
+    "Silencer": "Schalldämpfer",
+    "Silencers": "Schalldämpfer",
+    "Speed": "Geschwindigkeit",
+    "Sprinkler": "Sprinkler",
+    "Sprinklers": "Sprinkler",
+    "Fire water": "Löschwasser",
+    "In the swing of a door": "Im Schwenkbereich einer Tür",
+    "in the swing of a door": "im Schwenkbereich einer Tür",
+    "Height of its own": "Eigene Höhe",
+    "Text style": "Textstil"
   }
 }
