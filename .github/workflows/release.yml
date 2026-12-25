@@ -9,7 +9,9 @@
 #
 # Linux is built for x86_64 and arm64 (the SuperCloud's servers are ARM), each tested without a
 # GPU. The SuperCloud builds its own image (OpenAEC Linux) from the AppImage, so no Docker image
-# of the viewer is built here (OpenAEC-Blueprint#61).
+# of the viewer is built here (OpenAEC-Blueprint#61). The suite without a window is one, for both
+# processors: ghcr.io/openaec-foundation/open-bim-headless, with the number of the release as its tag
+# (packaging/container).
 #
 # The release is also copied to OpenAEC-Foundation/open-3d-viewer-studio, the repository that holds
 # only the viewer's releases and a README. That needs the secret VIEWER_STUDIO_RELEASE_TOKEN: a
@@ -173,7 +175,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig1-dev rpm file
       - name: Build the viewer and the MCP server
         run: |
-          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
+          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless --bin suite-cli
           cargo build --release --locked -p bim-platform
       - uses: actions/download-artifact@v4
         with:
@@ -203,7 +205,7 @@ jobs:
           # the suite without a window (docs/headless.md), a download of its own
           dir="$stage/open-bim-headless_${NUMBER}_linux-${ARCH}"
           mkdir -p "$dir"
-          cp target/release/open-bim-headless "${vertex[@]}" LICENSE docs/headless.md "$dir/"
+          cp target/release/open-bim-headless target/release/suite-cli "${vertex[@]}" LICENSE docs/headless.md docs/api.md "$dir/"
           tar -C "$stage" -czf "$out/open-bim-headless_${NUMBER}_linux-${ARCH}.tar.gz" "open-bim-headless_${NUMBER}_linux-${ARCH}"
           # the BIM platform in the browser, a download of its own
           dir="$stage/open-bim-platform_${NUMBER}_linux-${ARCH}"
@@ -288,6 +290,14 @@ jobs:
         run: |
           tar -xzf dist/open-bim-headless_*.tar.gz
           packaging/linux/headless-api-test.sh open-bim-headless_*/open-bim-headless
+          packaging/linux/suite-cli-test.sh open-bim-headless_*/suite-cli
+      - name: The image of the service, as a service runs it
+        run: |
+          arch=$(dpkg --print-architecture)
+          mkdir -p image/$arch
+          tar -xzf dist/open-bim-headless_*.tar.gz -C image/$arch --strip-components 1
+          docker build --build-arg TARGETARCH=$arch -f packaging/container/Dockerfile -t open-bim-headless:test image
+          packaging/container/test.sh open-bim-headless:test
       # the memory at rest goes to `publish` in this job's artifact (a matrix job has one output)
       - name: Start the extracted AppImage and take screenshots
         run: |
@@ -320,10 +330,10 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless
+          cargo build --release --locked --bin open-3d-viewer --bin open-3d-viewer-mcp --bin open-bim-headless --bin suite-cli
           mkdir -p sign
           cargo build --release --locked -p bim-platform
-          cp target/release/open-bim-platform.exe target/release/open-bim-headless.exe target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
+          cp target/release/open-bim-platform.exe target/release/open-bim-headless.exe target/release/suite-cli.exe target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
       - name: Sign the programs
         continue-on-error: true
         uses: azure/trusted-signing-action@v0.5.0
@@ -410,6 +420,7 @@ jobs:
             "open-3d-viewer.exe" = "sign\open-3d-viewer.exe"
             "open-3d-viewer-mcp.exe" = "sign\open-3d-viewer-mcp.exe"
             "open-bim-headless.exe" = "sign\open-bim-headless.exe"
+            "suite-cli.exe" = "sign\suite-cli.exe"
             "open-bim-platform.exe" = "sign\open-bim-platform.exe"
             "vertex.dll" = "sign\vertex.dll"
             (Split-Path $setup -Leaf) = $setup
@@ -443,7 +454,7 @@ jobs:
           # the suite without a window (docs/headless.md), a download of its own
           $headless = "$env:RUNNER_TEMP\open-bim-headless_$($env:NUMBER)_windows-x64"
           New-Item -ItemType Directory -Force $headless | Out-Null
-          Copy-Item sign\open-bim-headless.exe, sign\vertex.dll, LICENSE, docs\headless.md $headless
+          Copy-Item sign\open-bim-headless.exe, sign\suite-cli.exe, sign\vertex.dll, LICENSE, docs\headless.md, docs\api.md $headless
           Compress-Archive -Path $headless -DestinationPath "dist\open-bim-headless_$($env:NUMBER)_windows-x64.zip"
           # the BIM platform in the browser, without the suite around it (docs/platform.md)
           $platform = "$env:RUNNER_TEMP\open-bim-platform_$($env:NUMBER)_windows-x64"
@@ -731,3 +742,41 @@ jobs:
           gh release create "$TAG" --repo "$COPY_TO" --target main --title "Open BIM Suite ${NUMBER}" --notes-file copy-notes.md "${pre[@]}" assets/* || {
             echo "::warning::the release $TAG was not copied to $COPY_TO"; exit 1
           }
+
+  # The suite without a window as an image, from the packages just published (docs/api.md).
+  image:
+    name: Image of the service
+    needs: [check, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/openaec-foundation/open-bim-headless:${{ needs.check.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{linux-x64,linux-arm64}"
+          path: assets
+          merge-multiple: true
+      - name: Build for both processors and push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in x64:amd64 arm64:arm64; do
+            mkdir -p "image/${pair#*:}"
+            tar -xzf assets/open-bim-headless_*_linux-"${pair%:*}".tar.gz -C "image/${pair#*:}" --strip-components 1
+          done
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 -f packaging/container/Dockerfile \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="${IMAGE##*:}" \
+            --label org.opencontainers.image.licenses=LGPL-3.0-or-later \
+            -t "$IMAGE" --push image
+          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

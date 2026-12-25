@@ -44,6 +44,15 @@ pub struct JoinSight {
     pub seen: std::collections::HashMap<[u32; 3], bool>,
 }
 
+/// Match type while it is on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Matching {
+    /// The type it gives: the sort of element that takes it, and its id.
+    pub from: Option<(String, String)>,
+    /// What was picked last could not say a type, or not take this one.
+    pub missed: bool,
+}
+
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
@@ -82,6 +91,15 @@ pub struct Modeller {
     pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
     /// What was shown of the model the last time: a change makes only what it touches again.
     pub kept: Kept,
+    /// The systems of the building services as they are now (see `Model::service_systems`):
+    /// found again when something of them changed.
+    pub systems: Vec<(bim_core::Service, Vec<ElementId>)>,
+    /// What the runs of them carry (see `Model::flows`), found again along with them.
+    pub flows: std::collections::BTreeMap<ElementId, bim_core::flow::Flow>,
+    /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
+    pub beside: Option<f64>,
+    /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
+    pub speed_limit: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
@@ -90,6 +108,23 @@ pub struct Modeller {
     pub ceiling_room: bool,
     /// Split is on: a click on a wall, a beam or a column cuts it in two there.
     pub split: bool,
+    /// Match type is on: the type it gives, once an element that has it was picked.
+    pub matching: Option<Matching>,
+    /// A door, a window or an opening that goes to the wall clicked next.
+    pub rehosting: Option<bim_core::ElementId>,
+    /// The slab the clicks place drains in, and the fall being typed.
+    pub draining: Option<bim_core::ElementId>,
+    pub fall_typed: Option<String>,
+    /// The roof the clicks place dormers on, how large they are, and the size being typed.
+    pub dormer_on: Option<bim_core::ElementId>,
+    pub dormer_size: crate::app::kinds::modeller::dormers::DormerSize,
+    pub dormer_typed: Option<(crate::app::kinds::modeller::dormers::DormerField, String)>,
+    /// How a pit is dug (the height of the ground, the room to work, how far a side goes out per
+    /// metre up), and the one of them being typed.
+    pub dig: crate::app::kinds::modeller::excavation::DigSizes,
+    pub dig_typed: Option<(crate::app::kinds::modeller::excavation::DigField, String)>,
+    /// What a mass is made into.
+    pub massing: crate::app::kinds::modeller::massing::MassOptions,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -120,8 +155,10 @@ pub struct Modeller {
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
     pub join_word: &'static str,
-    /// The words fittings made automatically are named with: a bend, a tee, a transition.
-    pub fitting_words: [&'static str; 3],
+    /// What a fitting with branches on more than one side is called.
+    pub cross_word: &'static str,
+    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap.
+    pub fitting_words: [&'static str; bim_library::meeting::Meeting::FITTINGS.len()],
     /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
     pub top_word: &'static str,
     /// What the pile schedule and its columns are called, in the interface language (see
@@ -134,6 +171,8 @@ pub struct Modeller {
     pub bar_schedule: String,
     /// The name the bolt schedule has now; empty while there is none.
     pub bolt_schedule: String,
+    /// The name the pile cap schedule has now; empty while there is none.
+    pub cap_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
     pub plank_words: [&'static str; 8],
     pub plank_schedule: String,
@@ -148,13 +187,17 @@ pub struct Modeller {
     /// The kind of snap that took the cursor's point where it is, for its mark; and what that
     /// kind is called, in the interface language.
     pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
-    pub snap_words: [&'static str; 11],
+    pub snap_words: [&'static str; 12],
     /// The series of grid lines being typed beside the picked one (see `grids`); `None`: closed.
     pub grid_series: Option<String>,
     /// New grid lines are locked as they are made (see `grids`); off to begin with.
     pub lock_new_grids: bool,
     /// The length being typed for the picked grid lines, in metres; `None`: showing theirs.
     pub grid_length: Option<String>,
+    /// How far out it bows as it is typed for the picked grid lines; `None`: showing theirs.
+    pub grid_rise: Option<String>,
+    /// The Grid tool draws a curved line: a third point gives its arc.
+    pub grid_curved: bool,
     /// The name being typed for the picked grid line; `None`: showing its own.
     pub grid_name: Option<String>,
     /// The tool on the grid of curtain walls that is on (see `curtain`).
@@ -212,7 +255,17 @@ pub struct Modeller {
     /// what the tool starts with.
     pub sign_drafts: std::collections::BTreeMap<crate::signs::place::SignKind, serde_json::Value>,
     /// What is being typed for the look of a view: which view, which field.
+    /// What is being typed of a circuit.
+    pub circuit_typed: Option<(crate::app::kinds::modeller::circuits::CircuitField, String)>,
+    /// The names of the project's phases as they are being typed.
+    pub phases_typed: Option<String>,
     pub look_typed: Option<(String, crate::drawing::view_look::Field, String)>,
+    /// Whether the right pane shows what can be changed of a label type, and what is being typed
+    /// there: the name of the type, in which field.
+    pub label_type_open: bool,
+    pub label_type_typed: Option<(String, crate::app::drawings::label_types::LabelTypeText, String)>,
+    /// The class whose look in the view shown is set in the right pane.
+    pub look_class: Option<String>,
     /// What is being typed for a size of the picked dimension's type.
     pub dimension_typed: Option<(crate::app::drawings::view_looks::DimensionSize, String)>,
     /// What is being typed for the place of a view on a sheet: across or up.
@@ -249,6 +302,8 @@ pub struct Modeller {
     pub aim: Option<crate::app::kinds::modeller::openings::Aim>,
     /// The recess a click would make, while the cursor is over a floor or a wall.
     pub recess: Option<Box<bim_core::Element>>,
+    /// The damper, valve or pump a click would put in the run under the cursor.
+    pub in_run: Option<bim_core::PointDef>,
     /// The type and sizes each tool places with, typed in the strip over the view.
     pub placement: crate::app::kinds::modeller::placement::Placement,
     /// The Modeller product is shown: there a selected wall of an opened file has grips, and a
@@ -303,6 +358,7 @@ impl Modeller {
             in_modeller: self.in_modeller,
             netherlands: self.netherlands,
             join_word: self.join_word,
+            cross_word: self.cross_word,
             fitting_words: self.fitting_words,
             top_word: self.top_word,
             pile_words: self.pile_words,
@@ -607,6 +663,9 @@ pub struct Kept {
     pub library: Option<bim_library::Library>,
     /// What each element shows, a piece per layer it is drawn on (the first has its properties).
     pub shown: std::collections::HashMap<ElementId, Option<Arc<Vec<Shown>>>>,
+    /// The properties of those of which something was said anew since they were made (a mark, a
+    /// load), in the place of the ones they were made with.
+    pub said: std::collections::HashMap<ElementId, String>,
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,
@@ -689,6 +748,8 @@ pub struct Shown {
     pub parts: Vec<(u32, u32, u32)>,
     /// The first vertex and the vertex count of each reinforcing bar.
     pub bars: Vec<(u32, u32)>,
+    /// The first index and the index count of the bars that lie wholly in its own concrete.
+    pub inside: Vec<(u32, u32)>,
     /// The first vertex and the vertex count of what a floor plan draws by a symbol: a door's
     /// leaf, a window's pane.
     pub symbol: Option<(u32, u32)>,
@@ -701,11 +762,15 @@ pub struct Shown {
     /// The rows of its bars in the bar schedule.
     pub rows: Vec<bim_core::reinforcement::BarRow>,
     pub props: String,
+    /// The volume of the whole element (m³), told by its first piece: of a wall and a slab only
+    /// (see `bim_core::model::Volumed`).
+    pub volume: f64,
 }
 
 /// A plank of a precast floor: its middle on the plan, its length, width and thickness in whole
-/// millimetres, and whether it spans along the project's y axis.
-pub type PlankBox = (glam::DVec2, [i64; 3], bool);
+/// millimetres, and the way it spans, as a text along it is turned (radians, read from the foot or
+/// from the right of the sheet).
+pub type PlankBox = (glam::DVec2, [i64; 3], f64);
 
 pub const SERVICE_HEIGHT: f64 = 2.6;
 
@@ -1047,10 +1112,28 @@ pub enum LevelDatum {
     Nap,
 }
 
+/// What becomes of the properties the user gives an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactChange {
+    /// One more, to be named.
+    Add,
+    /// When it is built: its start and its finish.
+    Planning,
+    /// What it costs.
+    Costs,
+    Remove(usize),
+    /// The project asks this property of every element of the kind, or no more.
+    Ask(String, bool),
+}
+
 /// A value of a modelled element typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
     Name,
+    /// How fast it may flow in a run that is sized by its flow (m/s).
+    SpeedLimit,
+    /// How much a terminal of an installation takes or gives (m³/h); empty: not given.
+    Flow,
     AxisLength,
     PileMark,
     /// A pile's type (the key of a pile type), and the cone resistance profile (a sounding's
@@ -1067,6 +1150,8 @@ pub enum ElementField {
     ZoneCone,
     /// A member's strength class (S235, C30/37), as text; empty: not given.
     Grade,
+    /// A load on a floor (kN/m²).
+    Load(bim_core::FloorLoad),
     /// A wall's, curtain wall's or object's height.
     Height,
     /// A wall's or slab's thickness, a curtain wall's panel thickness.
@@ -1116,15 +1201,32 @@ pub enum ElementField {
     /// A joint between two prefab units of a timber frame that the user asked for: how far from
     /// the frame's start it lies.
     Break(usize),
+    /// A property the user gave the element, by its place among them: its name, and what it says.
+    FactName(usize),
+    FactValue(usize),
+    /// What the elements selected say of a property the project asks of their kind, by its place
+    /// among those.
+    Asked(usize),
+    /// The name of the system of building services the element is part of, and its colour as six
+    /// hexadecimal digits; empty: those of its service.
+    SystemName,
+    SystemColour,
+    /// How far beside a run the next one is drawn, centre to centre (millimetres; negative: to
+    /// its right).
+    Beside,
     /// A grid line of a curtain wall's own grid: an upright one's distance from its start, a
     /// level one's height above its base.
     GridAlong(usize),
     GridUp(usize),
     /// How many steps a stair has.
     Risers,
+    /// How many treads turn round the inner corner at each turn of a stair (0: a landing).
+    Winders,
     /// Bend centre radius as a profile factor, or the branch / transition length in metres.
     BendFactor,
     FittingLength,
+    /// The rotational stiffness of a connection (kNm/rad); empty when it is not known.
+    Stiffness,
     /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
     /// how many bolts in each row.
     PlateThickness,
@@ -1186,6 +1288,8 @@ pub enum ElementField {
     Eave,
     /// A pipe's fall, as the n of 1:n (0: level): how far it runs for every metre it drops.
     Fall,
+    /// The level of the inside bottom of a pipe or a duct at its start.
+    Invert,
 }
 
 /// A door's and a window's size and sill when added (metres).
@@ -1303,6 +1407,8 @@ pub enum Snap {
     Intersection,
     /// The foot of the perpendicular from the last point to a line.
     Perpendicular,
+    /// Where a line from the last point just touches something round (a pile, a round column).
+    Tangent,
     /// Whole centimetres.
     Round,
     /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
@@ -1311,7 +1417,7 @@ pub enum Snap {
 }
 
 impl Snap {
-    pub const ALL: [Snap; 11] = [Snap::End, Snap::Middle, Snap::Center, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+    pub const ALL: [Snap; 12] = [Snap::End, Snap::Middle, Snap::Center, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Tangent, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
 
     /// Which of two snaps within reach of the cursor at about the same distance wins: the lower
     /// number. The ends go before the middles, those before centres, crossings, perpendiculars
@@ -1323,6 +1429,7 @@ impl Snap {
             Snap::Center => 3,
             Snap::Intersection => 4,
             Snap::Perpendicular => 5,
+            Snap::Tangent => 6,
             Snap::Line => 8,
             Snap::Grid => 10,
             Snap::Ortho | Snap::Polar | Snap::Square | Snap::Round => 20,
@@ -1340,6 +1447,7 @@ impl Snap {
             Snap::Ortho => l.text("Ortho", "Ortho"),
             Snap::Intersection => l.text("Snijpunt", "Intersection"),
             Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
+            Snap::Tangent => l.text("Raaklijn", "Tangent"),
             Snap::Polar => l.text("Polair", "Polar"),
             Snap::Round => l.text("Hele cm", "Whole cm"),
             Snap::Square => l.text("Alleen haaks", "Square only"),
@@ -1357,6 +1465,7 @@ impl Snap {
             Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
             Snap::Intersection => l.text("Snap op het kruispunt van twee lijnen", "Snap to where two lines cross"),
             Snap::Perpendicular => l.text("Snap op het haakse punt van het vorige punt op een lijn", "Snap to the foot of the perpendicular from the last point to a line"),
+            Snap::Tangent => l.text("Snap waar een lijn vanaf het vorige punt een ronde paal of kolom raakt", "Snap to where a line from the last point touches a round pile or column"),
             Snap::Polar => l.text("Volg een richting om de 45 graden", "Track directions at 45 degree intervals"),
             Snap::Round => l.text("Rond af op hele centimeters", "Round to whole centimetres"),
             Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
@@ -1365,7 +1474,8 @@ impl Snap {
 }
 
 /// Which snaps are on. All of them, until switched off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Snaps {
     pub end: bool,
     pub middle: bool,
@@ -1374,6 +1484,7 @@ pub struct Snaps {
     pub line: bool,
     pub intersection: bool,
     pub perpendicular: bool,
+    pub tangent: bool,
     pub ortho: bool,
     pub polar: bool,
     pub round: bool,
@@ -1383,7 +1494,7 @@ pub struct Snaps {
 
 impl Default for Snaps {
     fn default() -> Self {
-        Self { end: true, middle: true, center: true, grid: true, line: true, intersection: true, perpendicular: true, ortho: true, round: true, square: false, polar: false }
+        Self { end: true, middle: true, center: true, grid: true, line: true, intersection: true, perpendicular: true, tangent: true, ortho: true, round: true, square: false, polar: false }
     }
 }
 
@@ -1413,6 +1524,7 @@ impl Snaps {
             Snap::Line => &mut self.line,
             Snap::Intersection => &mut self.intersection,
             Snap::Perpendicular => &mut self.perpendicular,
+            Snap::Tangent => &mut self.tangent,
             Snap::Ortho => &mut self.ortho,
             Snap::Polar => &mut self.polar,
             Snap::Round => &mut self.round,
@@ -1443,7 +1555,8 @@ pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
 
 /// The angle a drawn line is held to: steps of `step` degrees, counted from the x axis or from
 /// the last segment drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AngleSettings {
     /// The step, in degrees: 90, 45, 30, 15 or a value typed (above 0, up to 180).
     pub step: f64,
@@ -1633,6 +1746,8 @@ use std::collections::HashMap;
 pub enum PlaceMessage {
     /// The type picked (`None`: generic).
     Kind(Option<String>),
+    /// The size picked of the service type in use, by its nominal name ("DN 25", "300x200").
+    Size(String),
     /// The material picked for a wall, a floor or a roof (`None`: of no material): its type is
     /// the one of that material alone, as thick as the strip says.
     Material(Option<String>),
@@ -1640,6 +1755,8 @@ pub enum PlaceMessage {
     /// Enter: the fields show the values in use.
     Done,
     Location(LocationLine),
+    /// What of a run lies at the height typed.
+    LevelOn(LevelOn),
     /// A column's or beam's strength class (`None`: not given).
     Grade(Option<String>),
     /// The kind the linear tool places, picked in the right pane (a duct with its section): the
@@ -1659,6 +1776,10 @@ pub enum PlaceMessage {
     Round(bool),
     /// The Stair tool gives its stairs a railing, or none.
     Railing(bool),
+    /// The Stair tool draws a spiral stair round the first click, or a straight one; and it has
+    /// winders where its line turns, or a landing.
+    Spiral(bool),
+    Winders(bool),
     Chain(bool),
     /// The Wall tool draws a rectangle, or single walls.
     Rectangle(bool),
@@ -1673,15 +1794,19 @@ pub struct Placement {
     /// The Wall tool draws a rectangle of four walls with two clicks.
     pub rectangle: bool,
     pub typing: Option<(PlaceField, String)>,
-    /// The wall placed last while chaining: the next one on a face meets it where their axes cross.
+    /// The wall or the run of a service placed last while chaining: the next one on a face or on
+    /// its side meets it where their axes cross.
     pub last_wall: Option<ElementId>,
+    /// How far the runs of the chain lie over the height of the strip (metres): what an eccentric
+    /// reducer took them up or down, so that the next run goes on where the last one is.
+    pub flush: f64,
     /// What the Frame button starts: the Door or the Window tool, whichever was used last.
     pub frame: ModelTool,
 }
 
 impl Default for Placement {
     fn default() -> Self {
-        Self { studio: None, settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
+        Self { studio: None, settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, flush: 0.0, frame: ModelTool::Window }
     }
 }
 
@@ -1767,6 +1892,57 @@ impl LocationLine {
     }
 }
 
+/// What of a run of a building service lies at the height typed for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LevelOn {
+    #[default]
+    Centre,
+    Top,
+    Bottom,
+}
+
+impl LevelOn {
+    pub const ALL: [LevelOn; 3] = [LevelOn::Centre, LevelOn::Top, LevelOn::Bottom];
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            LevelOn::Centre => l.text("Hart", "Centre"),
+            LevelOn::Top => l.text("Bovenkant", "Top"),
+            LevelOn::Bottom => l.text("Onderkant", "Bottom"),
+        }
+    }
+
+    /// How far it lies above the axis of a run of `profile`.
+    pub fn above_axis(self, profile: &bim_core::ProfileDef) -> f64 {
+        let up = match self {
+            LevelOn::Centre => return 0.0,
+            LevelOn::Top => glam::DVec2::Y,
+            LevelOn::Bottom => glam::DVec2::NEG_Y,
+        };
+        profile.profile().map_or(0.0, |p| up.y * p.support(up))
+    }
+}
+
+/// The name of a service in the interface language.
+pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
+    use bim_core::Service as S;
+    match service {
+        S::SupplyAir => l.text("Toevoerlucht", "Supply air"),
+        S::ReturnAir => l.text("Retourlucht", "Return air"),
+        S::ExhaustAir => l.text("Afvoerlucht", "Exhaust air"),
+        S::HeatingSupply => l.text("Verwarming aanvoer", "Heating supply"),
+        S::HeatingReturn => l.text("Verwarming retour", "Heating return"),
+        S::ColdWater => l.text("Koud water", "Cold water"),
+        S::HotWater => l.text("Warm water", "Hot water"),
+        S::Waste => l.text("Vuilwater", "Waste water"),
+        S::RainWater => l.text("Hemelwater", "Rain water"),
+        S::Gas => l.text("Gas", "Gas"),
+        S::FireWater => l.text("Bluswater", "Fire water"),
+        S::Power => l.text("Elektra", "Power"),
+        S::Data => l.text("Data", "Data"),
+    }
+}
+
 /// A kind of appliance in the strip, named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Appliance(pub bim_core::PointRole, pub &'static str);
@@ -1808,6 +1984,8 @@ pub struct Settings {
     /// A window's sill.
     pub sill: f64,
     pub location: LocationLine,
+    /// What of a run lies at `height`.
+    pub level_on: LevelOn,
     /// A column's or beam's strength class (see [`GRADES`]); `None`: not given.
     pub grade: Option<String>,
     /// What the Slab tool makes: a floor, a roof or a ceiling.
@@ -1822,7 +2000,12 @@ pub struct Settings {
     pub neck: bim_core::Neck,
     /// The Stair tool gives its stairs a railing.
     pub railing: bool,
-    /// The Door tool hangs its doors the other way: hinged at the end of their width.
+    /// The Stair tool draws a spiral stair.
+    pub spiral: bool,
+    /// How many treads turn at each corner of a stair (0: a landing).
+    pub winders: usize,
+    /// The Door tool hangs its doors the other way: hinged at the end of their width. The Stair
+    /// tool turns its spiral stairs to the right.
     pub mirrored: bool,
 }
 
@@ -1834,10 +2017,11 @@ impl Settings {
         Settings { round, width, depth, kind: None, ..self }
     }
 
-    /// These settings for appliance `role`: its usual size and height above the level.
+    /// These settings for appliance `role`: its usual size and height above the level, of no
+    /// type (the type was one of the kind before).
     pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
         let (size, above) = role.usual();
-        Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
+        Settings { kind: None, width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
     }
 
     /// These settings for cast-in item `kind`: its usual size, and a height above the level for
@@ -1849,7 +2033,7 @@ impl Settings {
 
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, level_on: LevelOn::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, cast_in: bim_core::CastInKind::Coupler, neck: bim_core::Neck::default(), railing: true, spiral: false, winders: 0, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;
@@ -1893,6 +2077,8 @@ pub mod tops {
 /// What the properties' rows of a top send.
 #[derive(Debug, Clone)]
 pub enum TopMessage {
+    /// The level the element stands on (its path).
+    Base(String),
     /// The level the top reaches (its path), or none: a height of its own.
     Level(Option<String>),
     /// The offset above that level, as typed.
@@ -2255,6 +2441,8 @@ pub enum ModelKey {
     CreateSimilar,
     /// SA: every element of the types of what is selected, in the whole project.
     SelectInstances,
+    /// The type of one element given to others.
+    MatchType,
     /// G: grabs the picked points in edit mode, else moves the selection.
     Grab,
     Move,
@@ -2284,6 +2472,8 @@ pub enum ModelKey {
     Offset,
     /// TW: the two walls or beams selected joined with a mitre.
     JoinMitre,
+    /// JT: the selected connection gets the type of the library last given to one like it.
+    JoinLast,
     /// GP and UG: the selected elements made one group, and a group taken apart.
     Group,
     Ungroup,
@@ -2797,6 +2987,154 @@ pub enum VoidMessage {
     WideLeft(bool),
     /// The opening selected follows its door or window no more.
     LetGo,
+    /// The opening selected in a floor is a shaft through every floor over and under it, or goes
+    /// through one floor again.
+    Shaft(bool),
+}
+}
+
+pub mod circuits {
+use bim_core::ElementId;
+
+/// A field of the circuits that is being typed in; one of a circuit by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitField {
+    Watts,
+    Name(u16),
+    Amps(u16),
+    /// What lies in a cable tray.
+    Cables,
+}
+
+#[derive(Debug, Clone)]
+pub enum CircuitMessage {
+    Typed(CircuitField, String),
+    /// Takes over what was typed.
+    Apply,
+    /// The board that feeds the appliances selected, on its first circuit; none: nothing does.
+    Board(Option<ElementId>),
+    /// The circuit of that board.
+    Number(u16),
+    /// A circuit more on the board selected; one less.
+    Add,
+    Remove(u16),
+    ThreePhase(u16, bool),
+    /// Selects what is on a circuit of the board selected.
+    Select(u16),
+    /// Makes the schedule of the circuits of the board selected.
+    Schedule,
+}
+}
+
+pub mod dormers {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DormerField {
+    Width,
+    Height,
+}
+
+/// How wide a dormer is outside, and how high its front (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DormerSize(pub f64, pub f64);
+
+impl Default for DormerSize {
+    fn default() -> Self {
+        Self(3.0, 1.75)
+    }
+}
+
+/// The dormers on a sloping roof.
+#[derive(Debug, Clone)]
+pub enum DormerMessage {
+    /// The clicks that follow place dormers, or do so no more.
+    Place,
+    Typed(DormerField, String),
+    Apply,
+}
+}
+
+pub mod excavation {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigField {
+    Ground,
+    Room,
+    Batter,
+}
+
+/// The height of the ground, the room to work and the batter (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DigSizes(pub f64, pub f64, pub f64);
+
+impl Default for DigSizes {
+    fn default() -> Self {
+        Self(0.0, 0.5, 1.0)
+    }
+}
+
+/// How the pit of a floor below the ground is dug.
+#[derive(Debug, Clone)]
+pub enum DigMessage {
+    Typed(DigField, String),
+    Apply,
+}
+}
+
+pub mod massing {
+/// What is made of a mass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MassPart {
+    Floors,
+    Walls,
+    Roofs,
+    /// The body itself stays.
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MassOptions {
+    pub floors: bool,
+    pub walls: bool,
+    pub roofs: bool,
+    pub keep: bool,
+}
+
+impl Default for MassOptions {
+    fn default() -> Self {
+        Self { floors: true, walls: true, roofs: true, keep: false }
+    }
+}
+
+impl MassOptions {
+    pub fn set(&mut self, part: MassPart, on: bool) {
+        *match part {
+            MassPart::Floors => &mut self.floors,
+            MassPart::Walls => &mut self.walls,
+            MassPart::Roofs => &mut self.roofs,
+            MassPart::Keep => &mut self.keep,
+        } = on;
+    }
+}
+
+/// The building made of a free body.
+#[derive(Debug, Clone, Copy)]
+pub enum MassMessage {
+    Part(MassPart, bool),
+    Make,
+}
+}
+
+pub mod falls {
+/// The drains a slab falls to.
+#[derive(Debug, Clone)]
+pub enum FallMessage {
+    /// The clicks that follow place drains, or do so no more.
+    Place,
+    Remove(usize),
+    /// The fall being typed (percent), and taking it over.
+    Typed(String),
+    Apply,
+    /// The underside falls along.
+    Even(bool),
 }
 }
 

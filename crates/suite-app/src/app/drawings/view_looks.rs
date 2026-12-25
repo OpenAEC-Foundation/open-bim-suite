@@ -6,7 +6,7 @@
 use crate::app::common::view_props::{pick_row, Choice};
 use crate::app::{App, Message};
 use crate::document::DimensionStyle;
-use crate::drawing::view_look::{self, Field};
+use crate::drawing::view_look::{self, ClassLook, ClassPart, Field};
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
 use iced::widget::{row, text, text_input, Column, Row};
@@ -14,6 +14,44 @@ use iced::{Center, Element, Length};
 use openaec_ui::design::a11y::action::button;
 use openaec_ui::Language;
 use std::sync::Arc;
+
+/// Where the rows of [`App::look_rows`] lie in the pane at the right, whose list scrolls under
+/// [`PANE`].
+pub const LOOKS: iced::widget::Id = iced::widget::Id::new("view-looks");
+pub const PANE: iced::widget::Id = iced::widget::Id::new("properties");
+
+/// Scrolls the pane at the right to the rows of [`App::look_rows`]; nothing when it has none.
+#[derive(Default)]
+pub struct ToLooks {
+    pane: Option<f32>,
+    rows: Option<f32>,
+}
+
+impl<T: 'static> iced::advanced::widget::Operation<T> for ToLooks {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&LOOKS) {
+            self.rows = Some(bounds.y);
+        }
+    }
+
+    fn scrollable(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle, _: iced::Rectangle, _: iced::Vector, _: &mut dyn iced::advanced::widget::operation::Scrollable) {
+        if id == Some(&PANE) {
+            self.pane = Some(bounds.y);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
+        use iced::advanced::widget::operation::{scrollable, Outcome};
+        match (self.pane, self.rows) {
+            (Some(pane), Some(rows)) => Outcome::Chain(Box::new(scrollable::scroll_to(PANE, scrollable::AbsoluteOffset { x: None, y: Some((rows - pane).max(0.0)) }))),
+            _ => Outcome::None,
+        }
+    }
+}
 
 /// A size of a type of dimension, in millimetres on paper, or something of it that is on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +130,23 @@ fn switch(p: Palette, label: String, on: bool, message: impl Fn(String) -> Messa
     button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message(next)).into()
 }
 
+/// A list of how much a cut shows of an element, with what is said now; the first: `as_is`.
+fn detail_row(p: Palette, l: Language, as_is: &'static str, now: &str, message: impl Fn(String) -> Message + 'static) -> Element<'static, Message> {
+    let all = [
+        ("", as_is),
+        ("outline", l.text("Omtrek (LOD 200)", "Outline (LOD 200)")),
+        ("coarse", l.text("Eén arcering", "One hatch")),
+        ("layers", l.text("Lagen (LOD 350)", "Layers (LOD 350)")),
+    ]
+    .map(|(key, label)| Choice { key: key.into(), label: label.to_string() })
+    .to_vec();
+    // (all of it is drawn as its layers are)
+    let now = all.iter().find(|c| c.key == if now == "full" { "layers" } else { now }).cloned();
+    let label = l.text("Detailniveau", "Level of detail");
+    let pick = openaec_ui::design::a11y::menu::pick_list(all, now, move |c: Choice| message(c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+    pick_row(p, label, pick.into())
+}
+
 /// A label with a field to type in.
 fn typed_row(p: Palette, label: &str, shown: &str, message: impl Fn(String) -> Message + 'static) -> Element<'static, Message> {
     row![
@@ -159,6 +214,10 @@ impl App {
             .push(typed(l.text("Aanzichtlijn (mm)", "Line beyond (mm)"), Field::Beyond))
             .push(typed(l.text("Streepjes aanzicht (mm)", "Dashes beyond (mm)"), Field::BeyondDashes))
             .push(typed(l.text("Vulling doorsnede (kleur)", "Fill of the cut (colour)"), Field::Solid));
+        if !isometric {
+            let of = key.clone();
+            rows = rows.push(detail_row(p, l, l.text("Zoals de tekensjabloon", "As the drawing template"), &self.look_shown(path, &Field::Detail), move |t| Message::ViewLook(of.clone(), Field::Detail, t)));
+        }
         let mut flags = vec![
             flag(l.text("Arcering", "Hatch").to_string(), Field::Hatched),
             flag(l.text("Eén geheel", "One piece").to_string(), Field::OnePiece),
@@ -167,6 +226,10 @@ impl App {
             flags.push(flag(l.text("Vlakken in toon", "Shaded faces").to_string(), Field::Shade));
         } else {
             flags.push(flag(l.text("Stramienen en niveaus", "Grid lines and levels").to_string(), Field::Grids));
+            flags.push(flag(l.text("Maten", "Dimensions").to_string(), Field::Dimensions));
+            if !is_plan {
+                flags.push(flag(l.text("Peilen", "Levels").to_string(), Field::Levels));
+            }
         }
         if is_plan {
             flags.push(flag(l.text("Doorsnedelijnen", "Section lines").to_string(), Field::SectionMarks));
@@ -193,8 +256,13 @@ impl App {
                 .push(typed(l.text("Kleur stramien", "Grid colour"), Field::GridColour))
                 .push(typed(l.text("Kleur niveaus", "Level colour"), Field::LevelColour));
         }
+        rows = rows.push(self.class_look_rows(path, p, l));
         rows = rows.push(heading(l.text("Onderschrift op een blad", "Caption on a sheet")));
-        rows = rows.push(wrap(vec![flag(l.text("Eigen onderschrift", "Own caption").to_string(), Field::Caption)]));
+        let framed = {
+            let key = key.clone();
+            switch(p, l.text("Kader om uitsnede", "Frame round the crop").to_string(), self.document.view_has_sheet_frame(path), move |next| Message::ViewLook(key.clone(), Field::Frame, next))
+        };
+        rows = rows.push(wrap(vec![flag(l.text("Eigen onderschrift", "Own caption").to_string(), Field::Caption), framed]));
         if self.look_shown(path, &Field::Caption) == "on" {
             rows = rows
                 .push(typed(l.text("Tekst (leeg: de naam)", "Text (empty: the name)"), Field::CaptionText))
@@ -206,6 +274,48 @@ impl App {
                     flag(l.text("Cursief", "Italic").to_string(), Field::CaptionItalic),
                     flag(l.text("Vet", "Bold").to_string(), Field::CaptionBold),
                 ]));
+        }
+        iced::widget::container(rows).id(LOOKS).into()
+    }
+
+    /// The classes of the elements there are, in the order of the alphabet.
+    fn look_classes(&self) -> Vec<String> {
+        let layers = self.model.iter().flat_map(|m| &m.layers).filter(|layer| !layer.points && !layer.elements.is_empty());
+        let all: std::collections::BTreeSet<&str> = layers.map(|layer| crate::app::drawings::templates::class_of(&layer.name)).collect();
+        all.into_iter().map(str::to_string).collect()
+    }
+
+    /// How view `path` draws the elements of one class, over its template: the class to pick, and
+    /// its pens, colour, hatch and halftone. A class that has a look of its own has a dot.
+    fn class_look_rows(&self, path: &str, p: Palette, l: Language) -> Element<'static, Message> {
+        let key: Arc<str> = Arc::from(path);
+        let own = ClassLook::all(self.document.view_presentation(path));
+        let mut classes = self.look_classes();
+        classes.extend(own.keys().filter(|class| !classes.contains(class)).cloned().collect::<Vec<_>>());
+        let mut rows = Column::new().spacing(5).push(text(l.text("Opmaak per soort element", "Look per kind of element")).size(11).color(p.text_muted));
+        let mut choices = vec![Choice { key: String::new(), label: l.text("Kies een soort", "Pick a kind").to_string() }];
+        choices.extend(classes.into_iter().map(|class| Choice { label: if own.contains_key(&class) { format!("{class} •") } else { class.clone() }, key: class }));
+        let picked = self.modeller.look_class.clone().filter(|class| choices.iter().any(|c| c.key == *class));
+        let now = choices.iter().find(|c| c.key == picked.as_deref().unwrap_or("")).cloned();
+        let label = l.text("Soort", "Kind");
+        let pick = openaec_ui::design::a11y::menu::pick_list(choices, now, |c: Choice| Message::ViewLookClass(c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+        rows = rows.push(pick_row(p, label, pick.into()));
+        let Some(class) = picked else { return rows.into() };
+        for (label, part) in [(l.text("Snijlijn (mm)", "Cut line (mm)"), ClassPart::Cut), (l.text("Aanzichtlijn (mm)", "Line beyond (mm)"), ClassPart::Beyond), (l.text("Kleur", "Colour"), ClassPart::Colour)] {
+            let field = Field::Class(class.clone(), part);
+            let (key, shown) = (key.clone(), self.look_shown(path, &field));
+            rows = rows.push(typed_row(p, label, &shown, move |t| Message::ViewLook(key.clone(), field.clone(), t)));
+        }
+        let (of, field) = (key.clone(), Field::Class(class.clone(), ClassPart::Detail));
+        rows = rows.push(detail_row(p, l, l.text("Zoals de weergave", "As the view"), &self.look_shown(path, &field), move |t| Message::ViewLook(of.clone(), field.clone(), t)));
+        for (label, part) in [(l.text("Arcering", "Hatch"), ClassPart::Hatched), (l.text("Grijs", "Faint"), ClassPart::Faint)] {
+            let field = Field::Class(class.clone(), part);
+            let said = [("", l.text("Zoals de weergave", "As the view")), ("on", l.text("Aan", "On")), ("off", l.text("Uit", "Off"))].map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).to_vec();
+            let shown = self.look_shown(path, &field);
+            let now = said.iter().find(|c| c.key == shown).cloned();
+            let key = key.clone();
+            let pick = openaec_ui::design::a11y::menu::pick_list(said, now, move |c: Choice| Message::ViewLook(key.clone(), field.clone(), c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, pick.into()));
         }
         rows.into()
     }

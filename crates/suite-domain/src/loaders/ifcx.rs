@@ -58,7 +58,12 @@ impl Loader for IfcxLoader {
             read_with_imports(source, &mut files, &mut seen, 0)?;
         }
         progress.set(Phase::Convert);
-        convert(files)
+        let mut loaded = convert(files)?;
+        // the text of the one file, to save into; several laid over each other are saved as one
+        if let [only] = sources {
+            loaded.project.source_text = crate::export::ifcx_keep::Packed::of(&only.read()?);
+        }
+        Ok(loaded)
     }
 }
 
@@ -325,7 +330,7 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
     }
     for (key, value) in &node.attributes {
         let skip = ["usd::", "points::", "pcd::", "gltf::", "customdata", "__", "bsi::ifc::presentation::"];
-        if value.is_null() || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
+        if value.is_null() || key == crate::export::ifcx::LAYER_SET || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
             continue;
         }
         if key == crate::export::ifcx::SOURCE_WALL {
@@ -358,7 +363,8 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
                 }
             }
             v => {
-                props.insert(key.to_string(), text(v).into());
+                let shown = v.as_f64().and_then(|n| bim_library::schema::shown_property(key, n));
+                props.insert(key.to_string(), shown.unwrap_or_else(|| text(v)).into());
             }
         }
     }
@@ -717,14 +723,26 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     if let Some(author) = header.and_then(|h| given(h.author.as_deref())) {
         info.push(("IFCX author".into(), author));
     }
-    let remote: usize = files.iter().flat_map(|r| &r.file.imports).filter(|i| i.uri.contains("://")).count();
+    // the release of the shared schema a file was written by; what it says is known, not read
+    let imports = || files.iter().flat_map(|r| &r.file.imports);
+    let mut releases: std::collections::BTreeSet<&str> = imports().filter_map(|i| bim_library::schema::release_of(&i.uri)).collect();
+    if releases.is_empty() {
+        // some tools say it in the header alone
+        releases.extend(files.iter().filter_map(|r| r.file.header.as_ref()?.additional.get("openaecSchema")?.as_str()).map(|v| v.trim().trim_start_matches('v')).filter(|v| !v.is_empty()));
+    }
+    if !releases.is_empty() {
+        info.push(("IFCX schema".into(), releases.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    let remote: usize = imports().filter(|i| i.uri.contains("://") && bim_library::schema::release_of(&i.uri).is_none()).count();
     if remote > 0 {
         info.push(("IFCX imports not read (web)".into(), remote.to_string()));
     }
     if let Some(height) = scene.site_elevation {
         info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
-    if layers.is_empty() && definitions.is_empty() {
+    // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
+    let drawn = files.iter().flat_map(|r| &r.file.data).any(|node| node.attributes.keys().any(|k| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)));
+    if layers.is_empty() && definitions.is_empty() && scene.levels.is_empty() && !drawn {
         return Err("IFCX: no meshes found".into());
     }
     let level_paths = scene.level_paths;
@@ -735,7 +753,7 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     let mut drawings: Vec<(String, Value)> = Vec::new();
     for node in files.iter().flat_map(|r| &r.file.data) {
         let own: serde_json::Map<String, Value> =
-            node.attributes.iter().filter(|(k, _)| k.starts_with("o3v::")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            node.attributes.iter().filter(|(k, _)| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
         if own.is_empty() {
             continue;
         }
@@ -774,6 +792,10 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     // and the numberings kept with it
     if let Some(rules) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::NUMBERINGS)) {
         definitions.push(serde_json::json!({ crate::export::ifcx::NUMBERINGS: (**rules).clone() }));
+    }
+    // and what is said of its systems of building services
+    if let Some(systems) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::SYSTEMS)) {
+        definitions.push(serde_json::json!({ crate::export::ifcx::SYSTEMS: (**systems).clone() }));
     }
     // its design options and variants, and whether the files composed are those of a variant or
     // of a design option of such a project (by path, so the same file each time)
@@ -944,6 +966,22 @@ mod tests {
     }
 
     #[test]
+    fn the_release_of_the_schema_is_read_from_the_imports_or_else_from_the_header() {
+        let said = |header: Option<&str>, import: Option<Value>| {
+            let mut file: Value = serde_json::from_str(BASE).unwrap();
+            if let Some(v) = header {
+                file["header"]["openaecSchema"] = v.into();
+            }
+            file["imports"] = import.into_iter().collect();
+            let model = crate::loaders::load_with(&bytes("house.ifcx", &file.to_string()), &Progress::default()).unwrap();
+            model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| v.clone())
+        };
+        assert_eq!(said(None, None), None);
+        assert_eq!(said(Some("v2026.52.0"), None).as_deref(), Some("2026.52.0"));
+        assert_eq!(said(Some("v2026.52.0"), Some(bim_library::schema::import())).as_deref(), Some(bim_library::schema::RELEASE), "what it imports counts");
+    }
+
+    #[test]
     fn later_files_layer_over_earlier_ones() {
         let model = crate::loaders::load_stack(&[bytes("base.ifcx", BASE), bytes("overlay.ifcx", OVERLAY)], &Progress::default()).expect("IFCX stack");
         let names: Vec<&str> = model.layers.iter().map(|l| l.name.as_str()).collect();
@@ -963,6 +1001,7 @@ mod tests {
         let mut document = bim_docs::Document::new("0b5c1c0e-7a52-4f6e-9a55-3a1d6a0c9f01", "drawings/A-101.pdf");
         document.title = "Ground floor plan".into();
         document.link(bim_docs::ElementLink { key: "w1".into(), path: "w1".into(), name: "Wall".into(), model: "base.ifcx".into() });
+        assert_eq!(bim_docs::register::SCHEMA, bim_library::schema::import()["uri"], "one release for the whole suite");
         let entry = serde_json::to_string(&document.to_ifcx("test", "2026-11-17T09:00:00Z")).unwrap();
         let alone = crate::loaders::load_stack(&[bytes("base.ifcx", BASE)], &Progress::default()).expect("the model");
         let model = crate::loaders::load_stack(&[bytes("base.ifcx", BASE), bytes("entry.ifcx", &entry)], &Progress::default()).expect("the model with the entry over it");
@@ -1040,6 +1079,24 @@ mod tests {
       "usd::usdgeom::mesh": {"points": [[0,0,0],[4,0,0],[4,4,0]], "faceVertexIndices": [0,1,2]}}}
   ]
 }"#;
+
+    #[test]
+    fn a_project_with_only_levels_and_drawings_opens_again_with_them() {
+        let mut document = crate::document::Document::default();
+        document.add_level("Ground floor", 0.0).unwrap();
+        document.add_level("First floor", 3.0).unwrap();
+        let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
+        document.add_note(&plan, [1.0, 2.0], "Kitchen");
+        let empty = crate::loaders::Model::new("begun.ifcx".into(), "IFCX", Vec::new());
+        let text = String::from_utf8(crate::export::to_bytes(&empty, &document, "begun.ifcx").unwrap()).unwrap();
+        let model = crate::loaders::load_with(&bytes("begun.ifcx", &text), &Progress::default()).expect("it opens");
+        let again = crate::document::Document::from_model(&model);
+        assert_eq!(again.levels().iter().map(|l| (l.name.as_str(), l.elevation)).collect::<Vec<_>>(), [("Ground floor", 0.0), ("First floor", 3.0)]);
+        assert_eq!(again.view_notes(&again.plans()[0].path.clone()).unwrap()[0].text, "Kitchen");
+        // a file that is cut off is refused, and does not open as an empty project
+        let error = crate::loaders::load_with(&bytes("half.ifcx", &text[..text.len() / 2]), &Progress::default()).unwrap_err();
+        assert!(error.contains("half.ifcx") || error.contains("IFCX"), "{error}");
+    }
 
     #[test]
     fn reads_building_storeys_as_levels() {

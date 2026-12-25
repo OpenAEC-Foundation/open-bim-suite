@@ -43,12 +43,44 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcMember" => l.text("Staven", "Members"),
         "IfcCurtainWall" => l.text("Vliesgevels", "Curtain walls"),
         "IfcBuildingElementProxy" => l.text("Objecten", "Objects"),
+        "IfcRamp" => l.text("Hellingbanen", "Ramps"),
+        "IfcPile" => l.text("Palen", "Piles"),
+        "IfcPlate" => l.text("Platen", "Plates"),
+        "IfcReinforcingBar" => l.text("Wapening", "Reinforcement"),
+        "IfcDiscreteAccessory" => l.text("Instortvoorzieningen", "Cast-in items"),
+        "IfcSpatialZone" => l.text("Zones", "Zones"),
+        "IfcDuctSegment" => l.text("Kanalen", "Ducts"),
+        "IfcDuctFitting" => l.text("Kanaalhulpstukken", "Duct fittings"),
+        "IfcPipeSegment" => l.text("Leidingen", "Pipes"),
+        "IfcPipeFitting" => l.text("Leidinghulpstukken", "Pipe fittings"),
+        "IfcCableCarrierSegment" => l.text("Kabelgoten", "Cable trays"),
+        "IfcCableCarrierFitting" => l.text("Kabelgoothulpstukken", "Cable tray fittings"),
+        "IfcSpaceHeater" => l.text("Radiatoren", "Radiators"),
+        "IfcBoiler" => l.text("Ketels", "Boilers"),
+        "IfcPump" => l.text("Pompen", "Pumps"),
+        "IfcFan" => l.text("Ventilatoren", "Fans"),
+        "IfcUnitaryEquipment" => l.text("Luchtbehandelingskasten", "Air handling units"),
+        "IfcAirTerminal" => l.text("Roosters", "Air terminals"),
+        "IfcSanitaryTerminal" => l.text("Sanitair", "Sanitary fittings"),
+        "IfcValve" => l.text("Afsluiters", "Valves"),
+        "IfcFlowMeter" => l.text("Meters", "Meters"),
+        "IfcFireSuppressionTerminal" => l.text("Sprinklers", "Sprinklers"),
+        "IfcDamper" => l.text("Kleppen", "Dampers"),
+        "IfcDuctSilencer" => l.text("Geluiddempers", "Silencers"),
+        "IfcTank" => l.text("Vaten", "Tanks"),
+        "IfcOutlet" => l.text("Wandcontactdozen", "Outlets"),
+        "IfcLightFixture" => l.text("Verlichting", "Light fixtures"),
+        "IfcElectricDistributionBoard" => l.text("Groepenkasten", "Distribution boards"),
         _ => l.text("Verbindingen", "Connections"),
     }
 }
 
 /// The order of the kinds in the list.
-pub(super) const CLASSES: [&str; 15] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: &[&str] = &[
+    "IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcRamp", "IfcColumn", "IfcBeam", "IfcMember", "IfcPile", "IfcPlate", "IfcCurtainWall", "IfcReinforcingBar",
+    "IfcDiscreteAccessory", "IfcDuctSegment", "IfcDuctFitting", "IfcPipeSegment", "IfcPipeFitting", "IfcCableCarrierSegment", "IfcCableCarrierFitting", "IfcSpaceHeater", "IfcBoiler", "IfcPump", "IfcFan", "IfcUnitaryEquipment",
+    "IfcAirTerminal", "IfcSanitaryTerminal", "IfcValve", "IfcFlowMeter", "IfcFireSuppressionTerminal", "IfcDamper", "IfcDuctSilencer", "IfcTank", "IfcOutlet", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSpatialZone", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements",
+];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {
@@ -61,7 +93,7 @@ pub impl App {
     /// either class count as one kind.
     fn component_counts(&self) -> Vec<(&'static str, usize)> {
         let mut counts: Vec<(&'static str, usize)> = Vec::new();
-        for class in CLASSES {
+        for &class in CLASSES {
             let n = self.modeller.model.iter().filter(|e| e.class() == class).count();
             if n == 0 {
                 continue;
@@ -147,6 +179,12 @@ pub impl App {
                     continue;
                 }
                 plans.sort_by(|a, b| elevation(&b.level).total_cmp(&elevation(&a.level)));
+                // the parts of a view under it
+                let parts: Vec<_> = plans.extract_if(.., |p| document.main_view(&p.path).is_some_and(|main| document.plan(main).is_some_and(|m| m.kind == kind))).collect();
+                for part in parts.into_iter().rev() {
+                    let at = plans.iter().position(|p| document.main_view(&part.path) == Some(p.path.as_str())).map_or(plans.len(), |k| k + 1);
+                    plans.insert(at, part);
+                }
                 body = body.push(self.view_group_header(p, kind.key(), match kind {
                     PlanKind::Floor => l.text("Plattegronden", "Floor plans"),
                     PlanKind::Structural => l.text("Constructieve plattegronden", "Structural plans"),
@@ -158,7 +196,8 @@ pub impl App {
                     body = body.push(none(l.text("Nog geen plattegrond", "No floor plan yet")));
                 }
                 for plan in plans {
-                    body = body.push(item(plan.name.clone(), String::new(), shown == Some(plan.path.as_str()), open(&plan.path)));
+                    let name = if document.main_view(&plan.path).is_some() { format!("   {}", plan.name) } else { plan.name.clone() };
+                    body = body.push(item(name, String::new(), shown == Some(plan.path.as_str()), open(&plan.path)));
                 }
             }
             if !document.views_3d().is_empty() {

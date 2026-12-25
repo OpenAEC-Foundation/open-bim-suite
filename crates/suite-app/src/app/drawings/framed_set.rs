@@ -174,7 +174,7 @@ impl App {
 
     /// Turns the bars in the concrete off in a view of the whole building.
     fn without_bars(&mut self, view: &str) {
-        let bars = self.model.iter().flat_map(|m| &m.layers).filter(|l| l.name.ends_with("IfcReinforcingBar")).map(|l| (l.name.clone(), false)).collect();
+        let bars = self.model.iter().flat_map(|m| &m.layers).filter(|l| crate::app::layers::holds_bars(&l.name)).map(|l| (l.name.clone(), false)).collect();
         self.document.set_view_layers(view, bars);
     }
 

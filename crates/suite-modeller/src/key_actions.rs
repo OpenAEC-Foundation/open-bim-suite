@@ -34,6 +34,7 @@ pub impl ModelKey {
             ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
             ModelKey::CreateSimilar => l.text("Vergelijkbaar maken", "Create Similar"),
             ModelKey::SelectInstances => l.text("Alle exemplaren selecteren", "Select all instances"),
+            ModelKey::MatchType => l.text("Type overnemen", "Match type"),
             ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
             ModelKey::Move => TransformKind::Move.label(l),
             ModelKey::Copy => TransformKind::Copy.label(l),
@@ -54,6 +55,7 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::JoinLast => l.text("Verbinden met het laatst gebruikte type", "Join with the type last used"),
             ModelKey::Group => l.text("Groeperen", "Group"),
             ModelKey::Ungroup => l.text("Groep opheffen", "Ungroup"),
             ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
@@ -107,7 +109,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Group => "model.group",
         ModelKey::Ungroup => "model.ungroup",
         ModelKey::SelectInstances => "selection.instances",
-        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
+        ModelKey::MatchType => "model.match-type",
+        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre | ModelKey::JoinLast => return None,
     })
 }
 
@@ -238,6 +241,7 @@ pub impl App {
             }
             ModelKey::CreateSimilar => self.create_similar(l),
             ModelKey::SelectInstances => self.select_instances(),
+            ModelKey::MatchType => self.toggle_match_type(),
             ModelKey::DrawLine | ModelKey::DrawPolyline | ModelKey::DrawRectangle | ModelKey::DrawCircle | ModelKey::DrawArc | ModelKey::DrawEllipse => {
                 use crate::app::drawings::marks::DrawKind;
                 let kind = match key {
@@ -312,6 +316,7 @@ pub impl App {
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),
+            ModelKey::JoinLast => self.join_as_last(l),
             ModelKey::Group => {
                 crate::groups::GroupsExt::group_selected(self);
             }
@@ -334,5 +339,30 @@ pub impl App {
             return;
         };
         self.put_join(l.text("Verbinding", "Connection"), made);
+    }
+
+    /// JT: the connection selected, or the one of the two elements selected (made where they have
+    /// none), gets the type last given to one of its sort: a fitting that of a fitting, a join of
+    /// two walls that of walls.
+    fn join_as_last(&mut self, l: Language) {
+        use bim_library::connection::Between;
+        self.modeller.refusal = None;
+        let picked = self.selected_bodies_in_order();
+        if let [a, b] = picked[..] {
+            let between = |c: &bim_core::ConnectionDef| c.kind != bim_core::ConnectionKind::Cut && c.joins(a) && c.joins(b);
+            let there = self.modeller.model.iter().find(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if between(c))).map(|e| e.id);
+            match there {
+                Some(id) => self.select_modelled(id),
+                None => self.put_join(l.text("Verbinding", "Connection"), bim_core::ConnectionDef::new(bim_core::ConnectionKind::Butt, a, b)),
+            }
+        }
+        let Some(bim_core::Shape::Connection(now)) = self.defined().map(|e| e.shape.clone()) else { return };
+        let planar = now.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+        let fits = |id: &&String| {
+            self.library.connection_type(id).is_some_and(|t| t.between == if planar { Between::Planars } else { Between::Members } && t.recipe.is_fitting() == now.kind.is_fitting())
+        };
+        if let Some(last) = self.connection_view.recent.iter().find(fits).cloned() {
+            let _ = self.update(Message::JoinType(last));
+        }
     }
 }

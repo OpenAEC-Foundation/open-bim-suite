@@ -40,6 +40,9 @@ const PAST: f64 = 0.004;
 
 /// How far past a hammerhead the plugs in its core stand.
 const PLUG: f64 = 0.045;
+/// How far askew to a side (the cosine of the angle, some 8°) a core may run for a hammerhead
+/// along that side to open it.
+const ASKEW: f64 = 0.99;
 /// How far past a slot the plug in its core stands: there the bar bends down into the core.
 const SLOT_PLUG: f64 = 0.21;
 /// The core ends without a slot over the support are opened this far, and filled up to a plug.
@@ -542,15 +545,22 @@ impl Make<'_> {
         // across the seam from the middle of the gap towards block k
         let side = |k: usize| if k == 0 { -1.0 } else { 1.0 };
         let mid = seam.gap / 2.0;
-        // the core the head opens in each, and how long the neck is to it
-        let cores = [0, 1].map(|k| {
-            let away = |c: &Core| (c.at - seam.point(0.0, mid)).dot(seam.n) * side(k);
-            let along = blocks[k].cores.iter().filter(|c| c.along.dot(seam.t).abs() > 0.999 && away(c) > mid + head / 2.0 + 0.03);
-            along.map(|c| (away(c), c.size)).min_by(|a, b| (a.0 - mid - long - head / 2.0).abs().total_cmp(&(b.0 - mid - long - head / 2.0).abs()))
-        });
-        let necks = cores.map(|c| c.map_or(long, |(away, _)| away - mid - head / 2.0));
-        let fits = |k: usize| behind(k, &seam) > necks[k] + head + 0.02 && deep <= 0.8 * blocks[k].height() + 1e-9;
-        if !fits(slab) || both && !fits(1 - slab) || neck <= 0.0 || head <= 0.0 || wide < neck || deep < 2.0 * (cover + d) + 0.02 || deep > 0.8 * blocks[slab].height() {
+        // the core the head opens in each at `place` (it may run a little askew to the seam): how
+        // far it is there, and where. One the side cuts into is no core to open: what is cast in it
+        // would stand out of the slab
+        let opened = |place: f64| {
+            [0, 1].map(|k| {
+                let from = seam.point(place, mid);
+                let near = blocks[k].cores.iter().filter(|c| c.along.dot(seam.t).abs() > ASKEW).map(|c| {
+                    let there = c.at + c.along * ((from - c.at).dot(seam.t) / c.along.dot(seam.t));
+                    ((there - from).dot(seam.n) * side(k), Core { at: there, along: c.along * c.along.dot(seam.t).signum(), size: c.size })
+                });
+                let off = |away: f64| (away - mid - long - head / 2.0).abs();
+                let least = |c: &Core| (head / 2.0 + 0.03).max(c.size.x / 2.0 + c.along.dot(seam.n).abs() * (wide / 2.0 + PLUG) + 0.005);
+                near.filter(|(away, c)| *away > mid + least(c)).min_by(|a, b| off(a.0).total_cmp(&off(b.0)))
+            })
+        };
+        if neck <= 0.0 || head <= 0.0 || wide < neck || deep < 2.0 * (cover + d) + 0.02 || deep > 0.8 * blocks[slab].height() {
             return Err(Refusal::BoltsDoNotFit);
         }
         if both && (a.top - b.top).abs() > 0.03 {
@@ -561,6 +571,13 @@ impl Make<'_> {
             return Err(Refusal::BoltsDoNotFit);
         }
         for place in self.places(self.j.count(P::Number), seam.length, wide / 2.0)? {
+            let cores = opened(place);
+            // how long the neck is to the head
+            let necks = cores.map(|c| c.map_or(long, |(away, _)| away - mid - head / 2.0));
+            let fits = |k: usize| behind(k, &seam) > necks[k] + head + 0.02 && deep <= 0.8 * blocks[k].height() + 1e-9;
+            if !fits(slab) || both && !fits(1 - slab) {
+                return Err(Refusal::BoltsDoNotFit);
+            }
             let at = |along: f64, off: f64, k: usize| seam.point(place + along, mid + side(k) * off);
             // the T in slab k, from `from` before the seam's middle to the back of its head
             let tee = |k: usize, from: f64| {
@@ -595,11 +612,12 @@ impl Make<'_> {
             };
             let mut fill = Self::flat(round(fill), top - deep, top)?;
             for (k, core) in cores.iter().enumerate().filter(|(k, _)| both || *k == slab) {
-                let Some((away, size)) = *core else { continue };
+                let Some((_, core)) = *core else { continue };
                 let (from, to) = ((place - wide / 2.0 - PLUG).max(0.005), (place + wide / 2.0 + PLUG).min(seam.length - 0.005));
                 let middle = (blocks[k].bottom + blocks[k].top) / 2.0;
-                let axes = Axes::new(seam.point(from, mid + side(k) * away).extend(middle), seam.t.perp().extend(0.0), seam.t.extend(0.0))?;
-                let run = Solid::extrude(&Profile::new(core_ring(DVec2::ZERO, size.x, size.y), Vec::new())?, &axes, to - from)?;
+                let start = core.at + core.along * (from - place);
+                let axes = Axes::new(start.extend(middle), core.along.perp().extend(0.0), core.along.extend(0.0))?;
+                let run = Solid::extrude(&Profile::new(core_ring(DVec2::ZERO, core.size.x, core.size.y), Vec::new())?, &axes, to - from)?;
                 fill = self.with_core(fill, run);
             }
             self.part(PART, IN_SITU, fill);

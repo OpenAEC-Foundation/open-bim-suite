@@ -99,6 +99,7 @@ fn loaded(doc: Document, file: &str) -> Loaded {
                     hidden: false,
                     points: false,
                     lines: s.lines,
+                    inside: Vec::new(),
                     line_elements: if lines > 0 { vec![(id, 0, lines)] } else { Vec::new() },
                 });
             }
@@ -118,7 +119,7 @@ fn loaded(doc: Document, file: &str) -> Loaded {
                     hidden: false,
                     points: true,
                     lines: Vec::new(),
-                    line_elements: Vec::new(),
+                    inside: Vec::new(), line_elements: Vec::new(),
                 });
             }
         }

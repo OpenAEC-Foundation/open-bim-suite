@@ -3,8 +3,9 @@
 // under one node `o3v::drawings`), kept among the nodes of the IFCX file and hung under the
 // project.
 
-const PROJECT = "openaec::project";
-const mine = (node) => Object.keys(node.attributes ?? {}).some((key) => key.startsWith("o3v::"));
+import { PROJECT } from "./schema.js";
+
+const mine = (node) => Object.keys(node.attributes ?? {}).some((key) => key.startsWith("o3v::") && key !== PROJECT);
 const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value);
 
 /** The nodes of the 2D views and sheets of a project file, as the viewer takes them over. */

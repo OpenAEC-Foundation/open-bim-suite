@@ -10,7 +10,8 @@
 //! The drawing on a sheet and every exported drawing follow the kind as it is at that moment:
 //! change a pen of a kind in Library, or in the view's own properties, and its drawings change.
 //!
-//! A view made new takes the usual scale of its kind; given another kind, it takes that one's.
+//! A view made new takes the usual scale of its kind, and follows the drawing template the
+//! library has for new views of it, when it has one; given another kind, it takes that one's.
 //! A view placed on a sheet starts at its own scale, and is offered the scales of its kind.
 
 use crate::app::kinds::library::standards::{Setting, StandardView};
@@ -18,6 +19,11 @@ use crate::app::App;
 use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;
 use bim_library::drawing::{DrawingKind, View};
+
+/// How far a section made a structural one looks (metres).
+const FRAME: f64 = 1.5;
+/// How far a structural detail looks (metres): what is cut, and the bars and edges just behind.
+const NEAR: f64 = 0.25;
 
 impl App {
     /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
@@ -64,11 +70,7 @@ impl App {
     pub fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
         let mut rules = self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale));
         // what its drawing template says of everything
-        let pile = self.view_pile(path);
-        let pen = |of: fn(&bim_library::template::Look) -> &Option<String>| pile.iter().find_map(|t| of(&t.otherwise).as_deref()).and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32));
-        rules.cut.width = pen(|look| &look.cut).unwrap_or(rules.cut.width);
-        rules.beyond.width = pen(|look| &look.beyond).unwrap_or(rules.beyond.width);
-        rules.hatched = pile.iter().find_map(|t| t.otherwise.hatched).unwrap_or(rules.hatched);
+        self.pile_rules(&self.view_pile(path), scale, &mut rules);
         let style = &self.document.view_presentation(path)["drawingStyle"];
         let width = |key: &str, default| style[key].as_f64().filter(|mm| (0.01..=5.0).contains(mm)).unwrap_or(default);
         rules.cut.width = width("cut_mm", rules.cut.width);
@@ -84,13 +86,38 @@ impl App {
         rules
     }
 
+    /// Puts what the templates `pile` (the uppermost first) say of everything over `rules`.
+    pub(crate) fn pile_rules(&self, pile: &[&bim_library::template::ViewTemplate], scale: f64, rules: &mut Rules) {
+        let pen = |of: fn(&bim_library::template::Look) -> &Option<String>| pile.iter().find_map(|t| of(&t.otherwise).as_deref()).and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32));
+        rules.cut.width = pen(|look| &look.cut).unwrap_or(rules.cut.width);
+        rules.beyond.width = pen(|look| &look.beyond).unwrap_or(rules.beyond.width);
+        rules.hatched = pile.iter().find_map(|t| t.otherwise.hatched).unwrap_or(rules.hatched);
+    }
+
     /// The scales view `path` is offered: those of its kind, the usual one first.
     pub fn view_scales(&self, path: &str) -> Vec<u32> {
         self.view_kind(path).map_or(Vec::new(), |kind| kind.scales.clone())
     }
 
-    /// A view was just made: it takes the usual scale of its kind.
-    pub(crate) fn view_made(&mut self, path: &str) {
+    /// A view was just made: it takes the usual scale of its kind, and the template for new
+    /// views of it, whose drawing set annotates it once.
+    pub fn view_made(&mut self, path: &str) {
+        self.usual_scale(path);
+        let Some(key) = self.view_kind(path).and_then(|kind| self.library.template_for_new(&kind.key)) else { return };
+        if !self.set_view_template(path, Some(&key)) {
+            return;
+        }
+        let set = self.library.template_pile(&key).iter().find_map(|t| t.drawing_set.clone());
+        if let Some(set) = set.filter(|key| (self.document.plan(path).is_some() || self.document.section(path).is_some_and(|s| s.is_upright())) && self.library.drawing_set(key).is_some()) {
+            let mut annotation = self.document.view_annotation(path);
+            (annotation.set, annotation.mode) = (Some(set), crate::document::AnnotateMode::Once);
+            self.document.set_view_annotation(path, &annotation);
+            self.tag_plans();
+        }
+    }
+
+    /// View `path` takes the usual scale of its kind of drawing.
+    fn usual_scale(&mut self, path: &str) {
         if let Some(scale) = self.view_kind(path).and_then(|kind| kind.scales.first().copied()) {
             self.document.set_view_scale(path, f64::from(scale));
         }
@@ -104,17 +131,37 @@ impl App {
             return;
         }
         self.document.set_view_drawing(&path, Some(key.to_string()));
-        self.view_made(&path);
+        self.usual_scale(&path);
+        // a structural section shows the frame it runs through, not the whole building behind it
+        let depth = match key { "structural-section" => FRAME, "structural-detail" => NEAR, _ => f64::INFINITY };
+        if self.document.section(&path).is_some_and(|s| s.depth > depth) && self.document.set_view_depth(&path, depth) {
+            self.view_changed(&path);
+        }
+        self.tag_plans();
         // the kind's own fields, when they stand open under the view's, are those of this kind
         if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
             self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };
         }
     }
 
+    /// A detail was made out of view `of`: out of a structural section it is a structural detail,
+    /// at the scale those have and looking no further than they do.
+    pub(crate) fn detail_made(&mut self, of: &str, path: &str) {
+        if self.document.view_drawing(of) != Some("structural-section") || !self.view_kinds(path).iter().any(|kind| kind.key == "structural-detail") {
+            return;
+        }
+        self.document.set_view_drawing(path, Some("structural-detail".into()));
+        self.view_made(path);
+        self.document.set_view_depth(path, NEAR);
+    }
+
     /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).
     pub fn set_view_scale(&mut self, scale: u32) {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
+            self.tag_plans();
+            // (what a view shows of its own accord may depend on its scale)
+            self.refresh_discipline(&path);
         }
     }
 

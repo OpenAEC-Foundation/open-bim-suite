@@ -9,12 +9,18 @@
 //! - **Which part.** What the tool's choice says (see [`DimensionReference`]): the end as
 //!   clicked, on the centre line of a wall (or of a beam), on the face of a wall nearer to the
 //!   click (it follows the wall's thickness), or on the nearest grid line (it follows the line).
+//!   In a section that holds for a wall it cuts square, a slab's face is its top or its
+//!   underside, and a grid line is where it crosses the section.
 //! - **Following.** After every change of the model each such end is put where its element has
 //!   it now. An end whose element is gone stays where it was and the dimension shows red; when
 //!   the element comes back (undo), it holds on again.
 //! - **Driving.** A length typed for the picked dimension moves the element its last end holds
 //!   on to (the one picked last), along the dimension, until the dimension has that length; when
 //!   only its first end holds on to an element, that one moves. The other end stays.
+//! - **Keeping.** A dimension set to divide equally moves what lies between its ends until all
+//!   its stretches are as long as each other; a locked one keeps its stretches: what one of its
+//!   points holds on to takes the others along. A grid line, and an end that holds on to nothing,
+//!   stay where they are. Where that cannot be, the dimension shows red.
 //! - **Plans and sections.** A floor plan's dimensions are in the model's x and y. A section's or
 //!   an elevation's are in its u (along its line from its start) and v (up): an end holds on to
 //!   an element by its place there, and a length typed moves the element along u or up.
@@ -24,7 +30,7 @@ use crate::edit::edit_points;
 use crate::transform::Map;
 use crate::app::{App, Message};
 use crate::app::kinds::modeller::base::DimensionReference;
-use crate::document::Anchor;
+use crate::document::{Anchor, Keep};
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3};
@@ -50,7 +56,7 @@ pub enum Plane {
 
 impl Plane {
     /// Where model point `p` lies in the drawing.
-    fn project(self, p: DVec3) -> DVec2 {
+    pub(crate) fn project(self, p: DVec3) -> DVec2 {
         match self {
             Plane::Plan => p.truncate(),
             Plane::Section { from, along, up } => {
@@ -134,7 +140,7 @@ pub(crate) fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
 
 /// The box a shape fills in the model, as its smallest and largest corner; `None` for one a
 /// dimension in a section cannot hold on to.
-fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
+pub(crate) fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
     let spread = |points: &[DVec3], by: DVec3| {
         let lo = points.iter().fold(DVec3::splat(f64::MAX), |m, p| m.min(*p));
         let hi = points.iter().fold(DVec3::splat(f64::MIN), |m, p| m.max(*p));
@@ -158,14 +164,28 @@ fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
     }
 }
 
-/// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the
-/// box of the shape seen along the section.
-fn off_section(shape: &Shape, plane: Plane, q: DVec2) -> Option<(f64, f64)> {
+/// The point (`u`, `v`) of an upright section, held on to element `id` of `shape`: to its point at
+/// that height, else to the nearest one.
+pub(crate) fn hold_height(plane: Plane, id: u64, shape: &Shape, u: f64, v: f64) -> ([f64; 2], Option<Anchor>) {
+    let (points, _) = frame(shape, plane);
+    let nearest = (0..points.len()).min_by(|a, b| (points[*a].y - v).abs().total_cmp(&(points[*b].y - v).abs()));
+    ([u, v], nearest.map(|point| Anchor { element: id, point, offset: [u - points[point].x, v - points[point].y], lost: false, side: 0, grid: false }))
+}
+
+/// The box `shape` fills of a section, seen along it: its lower left and upper right corner.
+pub(crate) fn box_in(shape: &Shape, plane: Plane) -> Option<(DVec2, DVec2)> {
     let (lo, hi) = bounds3(shape)?;
     let corners = (0..8).map(|k| DVec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z }));
     let seen: Vec<DVec2> = corners.map(|c| plane.project(c)).collect();
     let min = seen.iter().fold(DVec2::splat(f64::MAX), |m, p| m.min(*p));
     let max = seen.iter().fold(DVec2::splat(f64::MIN), |m, p| m.max(*p));
+    Some((min, max))
+}
+
+/// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the
+/// box of the shape seen along the section.
+pub(crate) fn off_section(shape: &Shape, plane: Plane, q: DVec2) -> Option<(f64, f64)> {
+    let (min, max) = box_in(shape, plane)?;
     let off = DVec2::new((min.x - q.x).max(q.x - max.x).max(0.0), (min.y - q.y).max(q.y - max.y).max(0.0)).length();
     Some((off, (max.x - min.x) * (max.y - min.y)))
 }
@@ -219,12 +239,12 @@ pub impl App {
     /// [`hold_at`](Self::hold_at) in `plane` with `choice`.
     fn hold_in(&self, plane: Plane, choice: DimensionReference, q: [f64; 2]) -> Option<([f64; 2], Anchor)> {
         let q = DVec2::from_array(q);
-        if choice == DimensionReference::Grids && plane == Plane::Plan {
-            return self.hold_on_grid(q, GRID_REACH);
+        if choice == DimensionReference::Grids {
+            return self.hold_on_grid(plane, q, GRID_REACH);
         }
         // an end put on a grid line (the click lands on one) holds on to it, unless it lies on
         // an element as well: then that is what it measures
-        let on_grid = || (plane == Plane::Plan).then(|| self.hold_on_grid(q, ON_GRID)).flatten();
+        let on_grid = || self.hold_on_grid(plane, q, ON_GRID);
         let project = self.modeller.model.grid;
         let found = self
             .modeller
@@ -259,23 +279,62 @@ pub impl App {
             }
             at = points[point] + u * offset[0] + u.perp() * offset[1];
         }
+        if let Plane::Section { along: line, .. } = plane {
+            match &shape {
+                // a wall the section cuts square: its centre line, or the face on this side of it
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) if (*end - *start).normalize_or_zero().dot(line).abs() < 1e-3 => match choice {
+                    DimensionReference::Centre => (offset[0], at.x) = (0.0, points[point].x),
+                    DimensionReference::Faces => {
+                        let left = face_step(&shape, plane, 1).map_or(0.0, |s| s.x);
+                        side = if (left >= 0.0) == (from.x >= 0.0) { 1 } else { -1 };
+                        (offset[0], at.x) = (0.0, points[point].x + left * f64::from(side));
+                    }
+                    _ => {}
+                },
+                // a slab: its top or its underside, whichever is nearer
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if choice == DimensionReference::Faces => {
+                    let point = (0..points.len()).min_by(|a, b| (points[*a].y - q.y).abs().total_cmp(&(points[*b].y - q.y).abs()))?;
+                    return Some(([q.x, points[point].y], Anchor { element: id.0, point, offset: [q.x - points[point].x, 0.0], lost: false, side: 0, grid: false }));
+                }
+                _ => {}
+            }
+        }
         Some((at.to_array(), Anchor { element: id.0, point, offset, lost: false, side, grid: false }))
     }
 
-    /// The end on the grid line nearest to `q` within [`GRID_REACH`]: its foot there.
-    fn hold_on_grid(&self, q: DVec2, reach: f64) -> Option<([f64; 2], Anchor)> {
+    /// Where grid line `g` crosses an upright section, along the section's line; `None` when it
+    /// runs along the section, or in a level one.
+    fn grid_across(&self, plane: Plane, g: &bim_core::GridDef) -> Option<f64> {
+        let Plane::Section { from, along, up } = plane else { return None };
+        let way = (g.end - g.start).try_normalize()?;
+        let square = way.dot(along.perp());
+        (up.z.abs() > 0.5 && square.abs() > 1e-3).then(|| {
+            let start = g.start - from;
+            (start - way * (start.dot(along.perp()) / square)).dot(along)
+        })
+    }
+
+    /// The end on the grid line nearest to `q` within `reach`: its foot there. In a section the
+    /// line stands upright where it crosses it, and the end keeps its height.
+    fn hold_on_grid(&self, plane: Plane, q: DVec2, reach: f64) -> Option<([f64; 2], Anchor)> {
+        if plane != Plane::Plan {
+            let crossings = self.modeller.model.grids().iter().enumerate().filter_map(|(i, g)| Some((i, self.grid_across(plane, g)?)));
+            let (index, u) = crossings.filter(|(_, u)| (u - q.x).abs() <= reach).min_by(|a, b| (a.1 - q.x).abs().total_cmp(&(b.1 - q.x).abs()))?;
+            return Some(([u, q.y], Anchor { element: index as u64, point: 0, offset: [0.0, q.y], lost: false, side: 0, grid: true }));
+        }
         let (index, g, _) = self
             .modeller
             .model
             .grids()
             .iter()
             .enumerate()
-            .map(|(i, g)| (i, g, off_segment(q, g.start, g.end)))
+            .map(|(i, g)| (i, g, g.course().at(g.course().nearest(q)).distance(q)))
             .filter(|(_, _, off)| *off <= reach)
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        let along = (g.end - g.start).try_normalize()?;
-        let t = (q - g.start).dot(along).clamp(0.0, (g.end - g.start).length());
-        let at = g.start + along * t;
+        let course = g.course();
+        let part = course.nearest(q);
+        // (how far along it, in metres)
+        let (at, t) = (course.at(part), part * course.length());
         Some((at.to_array(), Anchor { element: index as u64, point: 0, offset: [t, 0.0], lost: false, side: 0, grid: true }))
     }
 
@@ -294,6 +353,8 @@ pub impl App {
         let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return };
         let points: Vec<_> = d.references().map(|(q, _)| if on { self.hold_reference(view, q) } else { (q, None) }).collect();
         let Some(d) = self.document.dimension_mut(view, index) else { return };
+        // (loose from the model it has nothing to move)
+        d.lock(false);
         for (i, (at, anchor)) in points.into_iter().enumerate() {
             if let Some((q, held)) = d.reference_mut(i) {
                 (*q, *held) = (at, anchor);
@@ -307,8 +368,12 @@ pub impl App {
         let [a, b] = anchor.offset;
         if anchor.grid {
             let g = self.modeller.model.grids().get(usize::try_from(anchor.element).ok()?)?;
-            let along = (g.end - g.start).try_normalize()?;
-            return Some((g.start + along * a + along.perp() * b).to_array());
+            if plane != Plane::Plan {
+                return Some([self.grid_across(plane, g)?, b]);
+            }
+            let course = g.course();
+            let part = a / course.length().max(1e-9);
+            return Some((course.at(part) + course.way(part).perp() * b).to_array());
         }
         let e = self.modeller.model.get(ElementId(anchor.element))?;
         let shape = e.shape_in_project(&self.modeller.model.grid);
@@ -425,6 +490,81 @@ pub impl App {
         }
     }
 
+    /// Dimension `index` of `view` divides equally, or is locked (`equal` false), from now on;
+    /// what it already is, it is no longer.
+    fn toggle_keep(&mut self, view: &str, index: usize, equal: bool) {
+        let Some(d) = self.document.dimension_mut(view, index) else { return };
+        match (equal, d.keep().cloned()) {
+            (true, Some(Keep::Equal)) => { d.divide_equally(false); }
+            (true, _) => { d.divide_equally(true); }
+            (false, now) => d.lock(!matches!(now, Some(Keep::Locked(_)))),
+        }
+        self.keep_dimensions();
+    }
+
+    /// Moves what the dimensions hold on to until each keeps what it is to keep. A dimension can
+    /// move what another one keeps: a few rounds settle those, and what does not settle shows red.
+    fn keep_dimensions(&mut self) {
+        const ROUNDS: usize = 4;
+        let views: Vec<String> = self.document.plans().iter().map(|p| p.path.clone()).chain(self.document.sections().iter().map(|s| s.path.clone())).collect();
+        let mut kept: Vec<(String, usize)> = Vec::new();
+        for view in views {
+            let Some((dimensions, _)) = self.document.view_marks(&view) else { continue };
+            kept.extend(dimensions.iter().enumerate().filter(|(_, d)| d.keep().is_some()).map(|(k, _)| (view.clone(), k)));
+        }
+        if kept.is_empty() {
+            return;
+        }
+        let (picked, mark, refusal) = (self.selected_modelled(), self.mark_pick, self.modeller.refusal);
+        let mut any = false;
+        for _ in 0..ROUNDS {
+            let mut moved = false;
+            for (view, k) in &kept {
+                for (element, step) in self.kept_steps(view, *k) {
+                    moved |= !self.transform_elements(&[element], &Map::Shift(step), false).is_empty();
+                }
+            }
+            any |= moved;
+            if !moved {
+                break;
+            }
+        }
+        for (view, k) in &kept {
+            if let Some(d) = self.document.dimension_mut(view, *k).filter(|d| !d.broken()) {
+                d.lock_again();
+            }
+        }
+        if any {
+            if picked.is_empty() {
+                self.sel.clear();
+                self.selection_changed();
+            } else {
+                self.select_modelled_all(&picked);
+            }
+            self.mark_pick = mark;
+            self.modeller.refusal = refusal;
+        }
+    }
+
+    /// The elements that have to move for dimension `index` of `view` to keep what it is to
+    /// keep, and how far.
+    fn kept_steps(&self, view: &str, index: usize) -> Vec<(ElementId, DVec3)> {
+        let Some(plane) = self.dimension_plane(view) else { return Vec::new() };
+        let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return Vec::new() };
+        let held: Vec<Option<ElementId>> = d.references().map(|(_, a)| a.filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element))).collect();
+        let moves = d.kept_moves(&|i| held[i].is_none());
+        // an element a point that stays holds on to stays with it
+        let stays: Vec<ElementId> = held.iter().enumerate().filter(|(i, _)| !moves.iter().any(|(m, _)| m == i)).filter_map(|(_, e)| *e).collect();
+        let axis = DVec2::from_array(d.axis());
+        let mut steps: Vec<(ElementId, DVec3)> = Vec::new();
+        for (i, by) in moves {
+            if let Some(e) = held[i].filter(|e| !stays.contains(e) && !steps.iter().any(|(o, _)| o == e)) {
+                steps.push((e, plane.lift(axis * by)));
+            }
+        }
+        steps
+    }
+
     /// Gives dimension `index` of view `view` the length `length` (metres): the element its last
     /// end holds on to moves along the dimension (else the one its first end holds on to). False
     /// when it holds on to nothing that is, or the length is not above zero.
@@ -440,11 +580,15 @@ pub impl App {
         let grow = length - d.length();
         let held = |end: usize| d.anchors[end].filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element));
         // the last end moves away from the first; the first away from the last
-        let (element, step) = match (held(1), held(0)) {
-            (Some(e), other) if other != Some(e) => (e, along * grow),
-            (None, Some(e)) => (e, -along * grow),
+        let (element, step, end) = match (held(1), held(0)) {
+            (Some(e), other) if other != Some(e) => (e, along * grow, 1),
+            (None, Some(e)) => (e, -along * grow, 0),
             _ => return false,
         };
+        // (a locked one is locked at the length typed)
+        if let Some(d) = self.document.dimension_mut(view, index) {
+            d.lock_length(end, length);
+        }
         self.modeller.refusal = None;
         self.transform_elements(&[element], &Map::Shift(plane.lift(step)), false);
         self.modeller.refusal.is_none()

@@ -9,6 +9,10 @@
 //!   code or property) shows or leaves out those.
 //! - **How**: the pens of what is cut and seen, a colour, hatched or not, or faint, each where
 //!   the template says it; the view's own line weights stand over the template's.
+//! - **How much**: a template of outlines alone draws what is cut in one tone, without a line
+//!   between what touches; one of one hatch gives an element of several materials that of its
+//!   main one; a rule says that of its own elements, and the view stands over both. Whether dimensions and levels are written is said by the uppermost
+//!   template for one kind of drawing; the view's own switches stand over it.
 //! - A template for one kind of drawing gives the view that kind and its scale when it is picked.
 //!
 //! A change of a template changes every view that follows it.
@@ -27,7 +31,7 @@ fn by_more_than_class(filter: &Filter) -> bool {
 }
 
 /// The class of what layer `name` holds: "house.ifc / IfcCurtainWall › IfcPlate" holds plates.
-fn class_of(name: &str) -> &str {
+pub(crate) fn class_of(name: &str) -> &str {
     let own = name.rsplit(" / ").next().unwrap_or(name);
     crate::app::layer_group(own).1
 }
@@ -43,11 +47,44 @@ impl App {
         self.view_template_of(path).map_or(Vec::new(), |key| self.library.template_pile(key))
     }
 
+    /// The level of detail the template of view `path` asks for; `None` where it says nothing.
+    pub fn template_detail(&self, path: &str) -> Option<bim_library::template::Detail> {
+        self.view_pile(path).iter().find_map(|t| t.otherwise.detail)
+    }
+
+    /// How much of an element view `path` shows: as it says itself, else as its template does.
+    pub fn view_detail(&self, path: &str) -> Option<bim_library::template::Detail> {
+        crate::drawing::view_look::detail(self.document.view_presentation(path)).or_else(|| self.template_detail(path))
+    }
+
+    /// Writes with view `path` whether its template has dimensions and levels.
+    fn template_writes(&mut self, path: &str) {
+        let says = self.view_pile(path).into_iter().find(|t| !t.kind.is_empty()).map(|t| (t.dimensions, t.levels));
+        let mut all = self.document.view_presentation(path).clone();
+        let key = crate::drawing::view_look::BY_TEMPLATE;
+        if says.is_none() && all[key].is_null() {
+            return;
+        }
+        if let Some(all) = all.as_object_mut() {
+            match says {
+                Some((dimensions, levels)) => drop(all.insert(key.into(), serde_json::json!({"dimensions": dimensions, "levels": levels}))),
+                None => drop(all.remove(key)),
+            }
+        }
+        self.document.set_view_presentation(path, all);
+    }
+
     /// Whether the template of view `path` shows layer `name`; `None` without a template, or
     /// when it says nothing of it.
     pub fn template_shows(&self, path: &str, name: &str) -> Option<bool> {
+        Self::pile_shows(&self.view_pile(path), name)
+    }
+
+    /// Whether the templates `pile`, the uppermost first, show layer `name`; `None` when they
+    /// say nothing of it.
+    pub(crate) fn pile_shows(pile: &[&ViewTemplate], name: &str) -> Option<bool> {
         let class = class_of(name);
-        for template in self.view_pile(path) {
+        for template in pile {
             for rule in &template.rules {
                 let filter = &rule.filter;
                 if !filter.classes.is_empty() && !filter.classes.iter().any(|c| c.eq_ignore_ascii_case(class)) {
@@ -74,15 +111,24 @@ impl App {
     /// draws by itself, and which it leaves out though their layer is on.
     pub(crate) fn template_looks(&self, path: &str, scale: f64) -> (HashMap<u64, Drawn>, Vec<u64>) {
         let pile = self.view_pile(path);
+        let Some(model) = self.model.as_ref().filter(|_| !pile.is_empty()) else { return Default::default() };
+        let own = crate::drawing::view_look::detail(self.document.view_presentation(path));
+        let as_view = self.view_detail(path).map_or_else(Default::default, Into::into);
+        self.pile_looks(&pile, model, scale, self.view_rules_at(path, scale).hatched, own, as_view)
+    }
+
+    /// [`App::template_looks`] of the elements of `model` by the templates `pile`, the uppermost
+    /// first, in a drawing at 1 : `scale` that is `hatched` or not. `own`: how much the view says
+    /// itself it shows of an element, over what a rule says; `as_view`: how much it shows.
+    pub(crate) fn pile_looks(&self, pile: &[&ViewTemplate], model: &crate::model::Model, scale: f64, hatched: bool, own: Option<bim_library::template::Detail>, as_view: crate::hatching::Whole) -> (HashMap<u64, Drawn>, Vec<u64>) {
         let (mut looks, mut out) = (HashMap::new(), Vec::new());
-        let Some(model) = self.model.as_ref().filter(|_| !pile.is_empty()) else { return (looks, out) };
         let deep = pile.iter().flat_map(|t| &t.rules).any(|rule| by_more_than_class(&rule.filter));
-        let hatched = self.view_rules_at(path, scale).hatched;
+        let own = own.is_some();
         let width = |key: &Option<String>| key.as_deref().and_then(|key| self.standard.pen(key)).map(|pen| pen.width_at(scale as u32) as f32);
         let drawn = |described: &Described| {
-            let look = layered_look(&pile, described);
+            let look = layered_look(pile, described);
             let ink = |pen: &Option<String>| Ink { color: look.colour, width: width(pen) };
-            let drawn = Drawn { halftone: look.faint, color: look.colour, no_pattern: hatched && look.hatched == Some(false), cut_line: ink(&look.cut), seen_line: ink(&look.beyond), ..Drawn::default() };
+            let drawn = Drawn { halftone: look.faint, color: look.colour, no_pattern: hatched && look.hatched == Some(false), cut_line: ink(&look.cut), seen_line: ink(&look.beyond), whole: look.detail.filter(|_| !own).map(Into::into).filter(|whole| *whole != as_view), ..Drawn::default() };
             (look.hidden, drawn)
         };
         for layer in &model.layers {
@@ -168,6 +214,7 @@ impl App {
             _ => {}
         }
         self.document.set_view_presentation(path, all);
+        self.template_writes(path);
     }
 
     /// A template was changed: the views that follow one are drawn again.
@@ -175,6 +222,7 @@ impl App {
         let views: Vec<String> = self.document.plans().iter().map(|v| v.path.clone()).chain(self.document.sections().iter().map(|v| v.path.clone())).collect();
         for path in views {
             if self.view_template_of(&path).is_some() {
+                self.template_writes(&path);
                 self.refresh_discipline(&path);
             }
         }

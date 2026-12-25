@@ -28,6 +28,7 @@ pub impl App {
         self.cuts.remove(path);
         self.cut_epoch += 1;
         self.follow_dimensions();
+        self.tag_plans();
     }
 
     /// The path of the section at place `index` among the document's.

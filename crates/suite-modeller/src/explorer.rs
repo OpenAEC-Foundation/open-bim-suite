@@ -98,7 +98,7 @@ pub impl App {
 
     /// The rows of a parent's kinds and their elements (`depth` the kinds'), for `elements`.
     fn kind_rows(&self, rows: &mut Vec<ExplorerRow>, parent: &str, depth: u8, elements: &[&Element], picked: &std::collections::HashSet<ElementId>, l: Language) {
-        for class in CLASSES.into_iter().filter(|c| listed(c)) {
+        for class in CLASSES.iter().copied().filter(|c| listed(c)) {
             let of_kind: Vec<&&Element> = elements.iter().filter(|e| e.class() == class).collect();
             if of_kind.is_empty() {
                 continue;
@@ -177,8 +177,30 @@ pub impl App {
         rows.push(branch(1, "grids", l.text("Stramienen", "Grid lines"), grids.len()));
         if open("grids") {
             let picked_grids = self.picked_modelled_grids();
-            for (i, g) in grids.iter().enumerate().take(MOST) {
+            // as they are counted: 2 before 10
+            let mut named: Vec<_> = grids.iter().enumerate().collect();
+            named.sort_by_key(|(_, g)| counted(&g.name));
+            for (i, g) in named.into_iter().take(MOST) {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { format!("{:.3} m", (g.end - g.start).length()) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
+            }
+        }
+        // the systems of the building services, and the runs that are of none
+        let systems = &self.modeller.systems;
+        let served: Vec<ElementId> = elements.iter().filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service)).map(|e| e.id).collect();
+        if !served.is_empty() {
+            rows.push(branch(1, "systems", l.text("Installatiesystemen", "Service systems"), systems.len()));
+            if open("systems") {
+                for (k, (service, members)) in systems.iter().enumerate().take(MOST) {
+                    let label = crate::services::ModellerServicesExt::system_label(self, k, l);
+                    let kind = crate::placement::service_label(*service, l);
+                    let beside = if label.starts_with(kind) { members.len().to_string() } else { format!("{kind} · {}", members.len()) };
+                    let picked = !members.is_empty() && members.iter().all(|id| picked.contains(id));
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label, beside, count: None, open: None, picked, on_click: ExplorerMessage::Select(members.clone()) });
+                }
+                let loose: Vec<ElementId> = served.into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.service.is_none())).collect();
+                if !loose.is_empty() {
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label: l.text("Zonder systeem", "Of no system").to_string(), beside: loose.len().to_string(), count: None, open: None, picked: false, on_click: ExplorerMessage::Select(loose) });
+                }
             }
         }
         // the groups and assemblies: a row each, with its mark and how many elements it has
@@ -464,5 +486,30 @@ pub impl App {
             list = list.push(row![indent, chevron, body].align_y(Center));
         }
         scrollable(container(list).padding(Padding { top: 2.0, right: 4.0, bottom: 6.0, left: 2.0 })).height(Fill).into()
+    }
+}
+
+/// What a list of names is sorted by, so that 2 comes before 10: its stretches of digits as
+/// numbers, before the letters.
+fn counted(name: &str) -> Vec<(bool, u64, String)> {
+    let mut found: Vec<(bool, u64, String)> = Vec::new();
+    for c in name.chars() {
+        match (c.to_digit(10), found.last_mut()) {
+            (Some(d), Some((false, n, _))) => *n = n.saturating_mul(10).saturating_add(u64::from(d)),
+            (Some(d), _) => found.push((false, u64::from(d), String::new())),
+            (None, Some((true, _, text))) => text.push(c),
+            (None, _) => found.push((true, 0, c.to_string())),
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod counted_tests {
+    #[test]
+    fn names_are_listed_as_they_are_counted() {
+        let mut names = vec!["10", "A", "2a", "1", "2", "B", "11"];
+        names.sort_by_key(|n| super::counted(n));
+        assert_eq!(names, ["1", "2", "2a", "10", "11", "A", "B"]);
     }
 }

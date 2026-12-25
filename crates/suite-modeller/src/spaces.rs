@@ -149,26 +149,82 @@ pub fn signed_area(ring: &[DVec2]) -> f64 {
     (0..n).map(|k| ring[k].perp_dot(ring[(k + 1) % n])).sum::<f64>() / 2.0
 }
 
+/// The size of the cells walls are found by (metres), and the most cells one may lie in.
+const CELL: f64 = 4.0;
+const MOST_CELLS: i64 = 1024;
+
+/// Boxes found by where they lie, so what is near one is found without a look at all of them.
+#[derive(Default)]
+struct Near {
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+    /// Those too large for the cells: near everything.
+    large: Vec<usize>,
+}
+
+impl Near {
+    fn cell(p: DVec2) -> (i64, i64) {
+        ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64)
+    }
+
+    /// The cells the box from `lo` to `hi` lies in; `None` when they are too many.
+    fn cells(lo: DVec2, hi: DVec2) -> Option<impl Iterator<Item = (i64, i64)>> {
+        let ((x0, y0), (x1, y1)) = (Self::cell(lo), Self::cell(hi));
+        let few = lo.is_finite() && hi.is_finite() && x1.saturating_sub(x0).saturating_add(1).saturating_mul(y1.saturating_sub(y0).saturating_add(1)) <= MOST_CELLS;
+        few.then(|| (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))))
+    }
+
+    /// Box `k`, reaching from `a` to `b` and `margin` further on every side.
+    fn put(&mut self, k: usize, a: DVec2, b: DVec2, margin: f64) {
+        match Self::cells(a.min(b) - margin, a.max(b) + margin) {
+            Some(cells) => cells.for_each(|c| self.cells.entry(c).or_default().push(k)),
+            None => self.large.push(k),
+        }
+    }
+
+    /// The first box after `after` that may lie at `p`.
+    fn next_at(&self, p: DVec2, after: Option<usize>) -> Option<usize> {
+        let first = |ids: &[usize]| ids.get(after.map_or(0, |a| ids.partition_point(|k| *k <= a))).copied();
+        let here = self.cells.get(&Self::cell(p)).and_then(|ids| first(ids));
+        here.into_iter().chain(first(&self.large)).min()
+    }
+
+    /// The boxes after `k`, of `count`, that may meet the box from `a` to `b`, in order.
+    fn after(&self, k: usize, a: DVec2, b: DVec2, margin: f64, count: usize) -> Vec<usize> {
+        let Some(cells) = Self::cells(a.min(b) - margin, a.max(b) + margin) else { return (k + 1..count).collect() };
+        let mut ids: Vec<usize> = cells.filter_map(|c| self.cells.get(&c)).flatten().chain(&self.large).copied().filter(|j| *j > k).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+}
+
 /// The regions `bounds` close in: each the corners of a region between the walls' inner faces,
 /// anticlockwise.
 pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // where each axis is cut: its own ends, where another ends on it, and where another crosses it
     let mut ends: Vec<(DVec2, DVec2)> = bounds.iter().map(|w| (w.a, w.b)).collect();
     let mut cuts: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; bounds.len()];
+    // (a wall is looked for by where it lies: ten thousand walls are not each laid beside ten
+    // thousand others)
+    let mut near = Near::default();
+    for (j, w) in bounds.iter().enumerate() {
+        near.put(j, w.a, w.b, w.reach + REACH + SAME);
+    }
     for i in 0..bounds.len() {
-        for j in 0..bounds.len() {
-            if i == j {
-                continue;
-            }
-            let (c, d) = (bounds[j].a, bounds[j].b);
-            let r = d - c;
-            let length = r.length();
-            if length < SAME {
-                continue;
-            }
-            // an end of wall i that lies on wall j, between its ends: it ends there
-            for end in 0..2 {
+        // an end of wall i that lies on wall j, between its ends: it ends there, and is looked
+        // for from there on
+        for end in 0..2 {
+            let mut last = None;
+            loop {
                 let p = if end == 0 { ends[i].0 } else { ends[i].1 };
+                let Some(j) = near.next_at(p, last) else { break };
+                last = Some(j);
+                let (c, d) = (bounds[j].a, bounds[j].b);
+                let r = d - c;
+                let length = r.length();
+                if i == j || length < SAME {
+                    continue;
+                }
                 let t = (p - c).dot(r) / (length * length);
                 let foot = c + r * t;
                 if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
@@ -182,8 +238,12 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
             }
         }
     }
+    let mut near = Near::default();
+    for (j, (a, b)) in ends.iter().enumerate() {
+        near.put(j, *a, *b, SAME);
+    }
     for i in 0..bounds.len() {
-        for j in i + 1..bounds.len() {
+        for j in near.after(i, ends[i].0, ends[i].1, SAME, bounds.len()) {
             let ((a, b), (c, d)) = (ends[i], ends[j]);
             let (r, s) = (b - a, d - c);
             let denom = r.perp_dot(s);
@@ -199,20 +259,27 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     }
     // the points, each once, and the stretches between them with their wall's half thickness
     let mut points: Vec<DVec2> = Vec::new();
-    let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= SAME * 10.0) {
-        Some(k) => k,
-        None => {
+    // (by cells twice as large as points may lie apart and be one: those beside a point's own
+    // cell hold every point it may be)
+    let mut placed: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
+    let mut node = |p: DVec2| {
+        let (x, y) = ((p.x / (SAME * 20.0)).floor() as i64, (p.y / (SAME * 20.0)).floor() as i64);
+        let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x.saturating_add(dx), y.saturating_add(dy))));
+        let there = around.filter_map(|c| placed.get(&c)).flatten().copied().filter(|k| points[*k].distance(p) <= SAME * 10.0).min();
+        there.unwrap_or_else(|| {
             points.push(p);
+            placed.entry((x, y)).or_default().push(points.len() - 1);
             points.len() - 1
-        }
+        })
     };
     let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    let mut joined: std::collections::HashSet<(usize, usize)> = Default::default();
     for (i, cut) in cuts.iter_mut().enumerate() {
         cut.sort_by(f64::total_cmp);
         let (a, b) = ends[i];
         let along: Vec<usize> = cut.iter().map(|t| node(a + (b - a) * *t)).collect();
         for pair in along.windows(2) {
-            if pair[0] != pair[1] && !edges.iter().any(|e| (e.0, e.1) == (pair[0], pair[1]) || (e.0, e.1) == (pair[1], pair[0])) {
+            if pair[0] != pair[1] && joined.insert((pair[0].min(pair[1]), pair[0].max(pair[1]))) {
                 edges.push((pair[0], pair[1], bounds[i].half));
             }
         }
@@ -226,18 +293,23 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         degree[e.1] += 1;
     }
     let mut kept = vec![true; edges.len()];
-    loop {
-        let mut gone = false;
-        for (k, e) in edges.iter().enumerate() {
-            if kept[k] && (degree[e.0] < 2 || degree[e.1] < 2) {
-                kept[k] = false;
-                degree[e.0] -= 1;
-                degree[e.1] -= 1;
-                gone = true;
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (k, e) in edges.iter().enumerate() {
+        at[e.0].push(k);
+        at[e.1].push(k);
+    }
+    // (a stretch taken away may leave the next one loose: it is followed from there)
+    let mut loose: Vec<usize> = (0..points.len()).filter(|p| degree[*p] == 1).collect();
+    while let Some(p) = loose.pop() {
+        for &k in &at[p] {
+            if std::mem::replace(&mut kept[k], false) {
+                for q in [edges[k].0, edges[k].1] {
+                    degree[q] -= 1;
+                    if q != p && degree[q] == 1 {
+                        loose.push(q);
+                    }
+                }
             }
-        }
-        if !gone {
-            break;
         }
     }
     let mut kept = kept.into_iter();
@@ -245,6 +317,10 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // each stretch walked both ways; at its head the walk turns to the next stretch clockwise, so
     // a region is walked with its inside on the left
     let halves: Vec<(usize, usize, f64)> = edges.iter().flat_map(|e| [(e.0, e.1, e.2), (e.1, e.0, e.2)]).collect();
+    let mut leaving: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (k, h) in halves.iter().enumerate() {
+        leaving[h.0].push(k);
+    }
     let angle = |h: &(usize, usize, f64)| {
         let d = points[h.1] - points[h.0];
         d.y.atan2(d.x)
@@ -253,8 +329,10 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         let (from, at, _) = halves[h];
         let back = angle(&(at, from, 0.0));
         // the outgoing stretch at the smallest turn clockwise from the way back
-        (0..halves.len())
-            .filter(|k| halves[*k].0 == at && halves[*k].1 != from)
+        leaving[at]
+            .iter()
+            .copied()
+            .filter(|k| halves[*k].1 != from)
             .min_by(|x, y| {
                 let turn = |k: usize| (back - angle(&halves[k])).rem_euclid(std::f64::consts::TAU);
                 turn(*x).total_cmp(&turn(*y))
@@ -305,13 +383,31 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
     // A region that lies around others (the cavity round the inner leaf of a house) is as wide
     // as what is left of it between them
     let around = |ring: &[DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
-    let holds = |outer: &[DVec2], other: &[DVec2]| signed_area(other) < signed_area(outer) && other.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0));
+    // each ring's box and area, and the rings by where their first corner lies: only those with
+    // theirs in the box of a ring may lie in it
+    let boxes: Vec<(DVec2, DVec2, f64)> = found.iter().map(|(ring, _)| (ring.iter().copied().fold(DVec2::INFINITY, DVec2::min) - SAME * 10.0, ring.iter().copied().fold(DVec2::NEG_INFINITY, DVec2::max) + SAME * 10.0, signed_area(ring))).collect();
+    let mut by_x: Vec<usize> = (0..found.len()).collect();
+    by_x.sort_by(|a, b| found[*a].0[0].x.total_cmp(&found[*b].0[0].x));
+    let holds = |k: usize, j: usize| {
+        let ((lo, hi, area), other) = (boxes[k], boxes[j]);
+        // (both boxes are larger by the same)
+        other.2 < area && other.0.cmpge(lo - SAME * 10.0).all() && other.1.cmple(hi + SAME * 10.0).all() && {
+            let outer = &found[k].0;
+            found[j].0.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0))
+        }
+    };
     (0..found.len())
         .filter(|&k| {
-            let (ring, inner) = &found[k];
-            let within: Vec<usize> = (0..found.len()).filter(|&j| j != k && holds(ring, &found[j].0)).collect();
+            let inner = &found[k].1;
+            let within: Vec<usize> = {
+                let (lo, hi, _) = boxes[k];
+                let from = by_x.partition_point(|j| found[*j].0[0].x < lo.x);
+                let mut within: Vec<usize> = by_x[from..].iter().copied().take_while(|j| found[*j].0[0].x <= hi.x).filter(|&j| j != k && holds(k, j)).collect();
+                within.sort_unstable();
+                within
+            };
             // those lying in another of them are counted with it
-            let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(&found[i].0, &found[j].0)));
+            let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(i, j)));
             let (mut area, mut edge) = (signed_area(inner), around(inner));
             for &j in islands {
                 area -= signed_area(&found[j].0);
@@ -467,6 +563,24 @@ pub impl App {
             })
             .collect();
         let levels: Vec<(String, f64)> = self.document.levels().iter().map(|l| (l.path.clone(), l.elevation)).collect();
+        // the schedules put together in the project, as texts: a column of figures stands right
+        self.work_out_own_schedules();
+        let own: Vec<(String, String, Vec<Vec<String>>, Vec<usize>)> = (self.document.plans().iter())
+            .filter_map(|p| {
+                let table = self.own_table_of(&p.path)?;
+                let said = |r: &crate::model::ScheduleRow| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>();
+                let figures = (0..table.columns.len()).filter(|&c| {
+                    let mut said = table.rows.iter().filter(|r| !r.total).filter_map(|r| r.cells.get(c)?.as_deref()).filter(|t| !t.is_empty()).peekable();
+                    said.peek().is_some() && said.all(|t| crate::document::own_schedule::number(t).is_some())
+                });
+                Some((p.path.clone(), table.title.clone(), std::iter::once(table.columns.clone()).chain(table.rows.iter().map(said)).collect(), figures.collect()))
+            })
+            .collect();
+        // what a view leaves out by the phase it stands in has no label on it either
+        let out: std::collections::HashMap<String, std::collections::HashSet<bim_core::ElementId>> = (self.document.plans().iter())
+            .map(|p| (p.path.clone(), self.phased_elements(&p.path).into_iter().filter(|(_, look)| *look == crate::document::phases::PhaseLook::Hidden).map(|(id, _)| id).collect::<std::collections::HashSet<_>>()))
+            .filter(|(_, ids)| !ids.is_empty())
+            .collect();
         let top_word = if self.modeller.top_word.is_empty() { "top" } else { self.modeller.top_word };
         let model = &self.modeller.model;
         let source = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown && m.visible).map(|i| i as u32);
@@ -486,11 +600,17 @@ pub impl App {
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         let bar_words = self.bar_words();
+        let plank_words = self.plank_words();
+        let zero = self.document.reference_height();
+        let standard = &self.standard;
         // what the elements are that have a table of it on their drawing
         let l = crate::app::widgets::standalone_language();
         let said: std::collections::HashMap<_, _> = self.document.plans().iter().map(|p| &p.presentation["schedule"]).filter(|s| s["of"] == "element")
             .filter_map(|s| s["element"].as_u64().map(bim_core::ElementId)).map(|id| (id, self.element_rows(id, l))).collect();
         let said = |id| said.get(&id).cloned().unwrap_or_default();
+        // the schedules that stand on a sheet as a table
+        let listed: std::collections::HashMap<String, crate::model::Schedule> = self.document.plans().iter()
+            .filter_map(|p| Some((p.path.clone(), self.schedule_shown(&p.presentation["schedule"])?.clone()))).collect();
         // the workshop's drawings of an element, made once for all the views that show one
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::widgets::standalone_language());
         let workshop: std::cell::RefCell<std::collections::HashMap<u64, Vec<crate::drawing2d::Drawing2d>>> = Default::default();
@@ -521,13 +641,41 @@ pub impl App {
         } else {
             Vec::new()
         };
+        // a structural section says its floors, columns and beams
+        let structural = |s: &crate::document::SectionView| {
+            use super::structure::section_tags::{DETAIL, KIND};
+            s.is_upright() && s.drawing.as_deref().is_some_and(|kind| [KIND, DETAIL].contains(&kind) && standard.kind(kind).is_some())
+        };
+        // the heights of the levels it shows, at the left of their lines: their names stand right
+        let heights = (zero, self.document.level_basis());
+        let levels_at: std::collections::HashMap<String, Vec<([f64; 2], String)>> = self.document.sections().iter().filter(|s| structural(s)).map(|s| {
+            let left = self.view_datums(&s.path).into_iter().filter_map(|d| Some((if d.a[0] <= d.b[0] { d.a } else { d.b }, bim_core::nap::level_label(d.level?, heights.0, heights.1)))).collect();
+            (s.path.clone(), left)
+        }).collect();
+        let elevations: Vec<f64> = self.document.levels().iter().map(|l| l.elevation).collect();
         self.document.set_section_marks(|s| {
+            if structural(s) {
+                let mut tags = super::structure::section_tags::section_tags(model, s, &elevations, |e| s.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                    s.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
+                }), |id| library.system_name(id, lang));
+                let paper = s.scale * NOTE_HEIGHT;
+                tags.extend(levels_at.get(&s.path).into_iter().flatten().map(|(at, text)| Note {
+                    at: [at[0] - 0.6 * paper, at[1] - paper / 2.0], text: text.clone(), size: NOTE_HEIGHT, align: Align::Right, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None,
+                }));
+                return crate::document::OwnMarks { tags, ..Default::default() };
+            }
             let Some(asked) = office_views::Asked::read(&s.presentation) else { return Default::default() };
             let made = office_views::annotate(&framed, &plain, ties, &office_views::Lens::section(s), s.scale, s.crop, &asked, &details, &say, &named);
-            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills }
+            crate::document::OwnMarks { tags: made.notes, symbols: made.lines, pens: made.pens, fills: made.fills, tag_targets: Vec::new() }
         });
         let rules = self.document.bar_rules();
+        // (counted for the first table that asks, once for them all)
+        let (counted, shown_before) = (std::cell::OnceCell::new(), &self.modeller.kept);
+        let bars = || counted.get_or_init(|| super::structure::tables::kept_bar_rows(model, shown_before, &rules, &bar_words)).as_slice();
         self.document.set_plan_tags(|plan| {
+            if let Some(table) = own.iter().find(|t| t.0 == plan.path) {
+                return super::structure::tables::table_drawing(plan, &table.1, &table.2, &table.3);
+            }
             let made = if let Some(asked) = office_views::Asked::read(&plan.presentation) {
                 Some(office_views::annotate(&framed, &plain, ties, &office_views::Lens::plan(height(plan)), plan.scale, plan.crop, &asked, &details, &say, &named))
             } else {
@@ -551,7 +699,7 @@ pub impl App {
                 plan.symbol_fills = made.fills;
                 return (made.notes, made.lines);
             }
-            if let Some(table) = super::structure::tables::assembly_table(model, &rules, plan, &bar_words, &said) {
+            if let Some(table) = super::structure::tables::assembly_table(model, &bars, &rules, plan, &bar_words, &said, |level| super::structure::plank_table(kept, model, library, level, &plank_words), listed.get(&plan.path), zero) {
                 return table;
             }
             if plan.presentation["schedule"]["of"] == "element" {
@@ -570,12 +718,13 @@ pub impl App {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
             }
             if super::structure::is_pile_legend(plan) {
-                return super::structure::schedule_table(model, plan, &self.house, &pile_types);
+                return super::structure::schedule_table(model, library, plan, &self.house, &pile_types);
             }
             if plan.kind.structural() {
                 let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);
+                let out = out.get(&plan.path);
                 let visible = |e: &bim_core::Element| {
-                    plan.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
+                    !out.is_some_and(|out| out.contains(&e.id)) && plan.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
                         plan.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
                     })
                 };
@@ -596,26 +745,59 @@ pub impl App {
                 let mut bindings = Vec::new();
                 // its floors by their planks, or by the way each field spans
                 let spans = plan.kind == crate::document::PlanKind::Structural && plan.presentation["floor_names"] == "span";
-                let mut tags = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
+                let sizes_only = plan.kind == crate::document::PlanKind::Structural && plan.presentation["member_names"] == "size";
+                let (mut tags, leaders) = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.pile_symbols, sizes_only.then_some(elevation + plan.cut),
                     |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 let mut span_lines = Vec::new();
-                if spans {
-                    let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
+                let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
+                if plan.kind == crate::document::PlanKind::Structural && plan.presentation["wall_names"] == "size" {
                     let before = tags.len();
-                    let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale,
+                    tags.extend(super::structure::wall_names(model, &plan.level, elevation + plan.cut, plan.scale, if lang == bim_library::Lang::Nl { "Wand" } else { "Wall" },
+                        |id| library.name(id, lang), visible, |k, id| bindings.push((before + k, format!("wall.{}", id.0)))));
+                }
+                if spans {
+                    let before = tags.len();
+                    let (notes, lines) = super::structure::floor_spans(model, library, &plan.level, plan.scale, top_word,
                         |id| library.system_name(id, lang).unwrap_or_else(|| id.to_string()), visible,
                         |k, id| bindings.push((before + k, format!("floor.{}", id.0))));
                     tags.extend(notes);
                     span_lines = lines;
                 }
-                for (k,key) in bindings {
-                    super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
+                // what is written the same said once to an area, when the plan says so (metres on
+                // paper: the name of a floor or a wall serves further round than the size of a column or a beam)
+                let mut leaders = leaders;
+                if plan.kind == crate::document::PlanKind::Structural && plan.presentation["label_repeat"] == "once" {
+                    let mut room = vec![None; tags.len()];
+                    for (k, key) in &bindings {
+                        let column = leaders.iter().any(|(at, _)| at == k);
+                        room[*k] = Some(plan.scale * if key.starts_with("floor.") || key.starts_with("wall.") { 0.25 } else if column { 0.15 } else { 0.1 });
+                    }
+                    let stays = super::structure::said_once(&tags, &room);
+                    // (each of those that stay has another place among them)
+                    let place = |k: usize| stays[..k].iter().filter(|s| **s).count();
+                    bindings.retain(|(k, _)| stays[*k]);
+                    bindings.iter_mut().for_each(|(k, _)| *k = place(*k));
+                    leaders.retain(|(k, _)| stays[*k]);
+                    leaders.iter_mut().for_each(|(k, _)| *k = place(*k));
+                    let mut each = stays.iter();
+                    tags.retain(|_| each.next() == Some(&true));
                 }
+                let mut held = vec![false; tags.len()];
+                for (k,key) in bindings {
+                    let stood = tags[k].at;
+                    super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
+                    held[k] = tags[k].at != stood;
+                }
+                if plan.kind == crate::document::PlanKind::Structural {
+                    super::structure::stand_free(&mut tags, &held, plan.scale);
+                }
+                // (from where the texts stand now that those dragged are where they were put)
+                span_lines.extend(leaders.into_iter().filter_map(|(k, to)| Some([to.to_array(), tags.get(k)?.at])));
                 super::pile_symbols::member_labels(plan,model,source,&mut tags);
                 let mut symbols = span_lines;
                 if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
-                    super::pile_symbols::draw(model, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
+                    super::pile_symbols::draw(model, library, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
                     if let Some(scene) = self.model.as_deref() {
                         plan.symbol_hits.retain_mut(|hit| {
                             let key = crate::model::ElementKey { model: source, source: hit.element };
@@ -638,7 +820,7 @@ pub impl App {
             let named = plan.layers.get("IfcSpace") != Some(&false);
             for s in spaces.iter().filter(|s| named && on(&s.level)) {
                 let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
-                let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None };
+                let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None };
                 // (dragged on this plan: the two keep together)
                 for mut said in [note(s.name.clone(), 0.0), note(format!("{:.2} m²", s.area), line)] {
                     super::pile_symbols::bind_offset(plan, &mut said, notes.len(), format!("space.{}", s.name));
@@ -662,22 +844,7 @@ pub impl App {
                     }
                     continue;
                 }
-                // a door: hinged at the jamb at the start of its width (at its end when hung the
-                // other way), its leaf open square to the wall on the left of the way its width
-                // runs (as thick as it is), and the quarter circle its end runs to the other jamb
-                let hand = if *mirrored { -1.0 } else { 1.0 };
-                let hinge = middle - *along * (hand * width / 2.0);
-                let leaf = |turn: f64| hinge + DVec2::from_angle(hand * turn).rotate(*along * hand) * width;
-                let thick = *along * (hand * size.y.clamp(0.02, 0.06));
-                let tip = leaf(std::f64::consts::FRAC_PI_2);
-                lines.push([hinge.to_array(), tip.to_array()]);
-                lines.push([tip.to_array(), (tip + thick).to_array()]);
-                lines.push([(tip + thick).to_array(), (hinge + thick).to_array()]);
-                const STEPS: usize = 12;
-                for k in 0..STEPS {
-                    let turn = |k: usize| std::f64::consts::FRAC_PI_2 * k as f64 / STEPS as f64;
-                    lines.push([leaf(turn(k)).to_array(), leaf(turn(k + 1)).to_array()]);
-                }
+                lines.extend(door_swing(middle, *along, width, size.y, *mirrored));
             }
             (notes, lines)
         });
@@ -743,6 +910,23 @@ impl<M> canvas::Program<M> for SpaceLabels {
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// What a plan draws of a door `width` wide between its jambs, its middle at `middle` and its
+/// width running `along`: hinged at the jamb at the start of its width (at its end when it is
+/// hung the other way, `mirrored`), its leaf open square to the wall on the left of the way its
+/// width runs (as thick as it is), and the quarter circle its end runs to the other jamb.
+pub(crate) fn door_swing(middle: DVec2, along: DVec2, width: f64, thickness: f64, mirrored: bool) -> Vec<[[f64; 2]; 2]> {
+    let hand = if mirrored { -1.0 } else { 1.0 };
+    let hinge = middle - along * (hand * width / 2.0);
+    let leaf = |turn: f64| hinge + DVec2::from_angle(hand * turn).rotate(along * hand) * width;
+    let thick = along * (hand * thickness.clamp(0.02, 0.06));
+    let tip = leaf(std::f64::consts::FRAC_PI_2);
+    let mut lines = vec![[hinge.to_array(), tip.to_array()], [tip.to_array(), (tip + thick).to_array()], [(tip + thick).to_array(), (hinge + thick).to_array()]];
+    const STEPS: usize = 12;
+    let turn = |k: usize| std::f64::consts::FRAC_PI_2 * k as f64 / STEPS as f64;
+    lines.extend((0..STEPS).map(|k| [leaf(turn(k)).to_array(), leaf(turn(k + 1)).to_array()]));
+    lines
 }
 
 #[cfg(test)]
@@ -812,4 +996,226 @@ mod tests {
         assert_eq!(areas(&crossed), vec![2.8 * 1.8; 4]);
     }
 
+    /// The regions as they are defined: every wall laid beside every other. What the search by
+    /// place finds must be this.
+    fn plainly(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
+        // where each axis is cut: its own ends, where another ends on it, and where another crosses it
+        let mut ends: Vec<(DVec2, DVec2)> = bounds.iter().map(|w| (w.a, w.b)).collect();
+        let mut cuts: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; bounds.len()];
+        for i in 0..bounds.len() {
+            for j in 0..bounds.len() {
+                if i == j {
+                    continue;
+                }
+                let (c, d) = (bounds[j].a, bounds[j].b);
+                let r = d - c;
+                let length = r.length();
+                if length < SAME {
+                    continue;
+                }
+                // an end of wall i that lies on wall j, between its ends: it ends there
+                for end in 0..2 {
+                    let p = if end == 0 { ends[i].0 } else { ends[i].1 };
+                    let t = (p - c).dot(r) / (length * length);
+                    let foot = c + r * t;
+                    if t * length > SAME && (1.0 - t) * length > SAME && foot.distance(p) <= bounds[j].reach + REACH {
+                        if end == 0 {
+                            ends[i].0 = foot;
+                        } else {
+                            ends[i].1 = foot;
+                        }
+                        cuts[j].push(t);
+                    }
+                }
+            }
+        }
+        for i in 0..bounds.len() {
+            for j in i + 1..bounds.len() {
+                let ((a, b), (c, d)) = (ends[i], ends[j]);
+                let (r, s) = (b - a, d - c);
+                let denom = r.perp_dot(s);
+                if denom.abs() < 1e-9 * r.length() * s.length() {
+                    continue;
+                }
+                let (t, u) = ((c - a).perp_dot(s) / denom, (c - a).perp_dot(r) / denom);
+                if t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0 {
+                    cuts[i].push(t);
+                    cuts[j].push(u);
+                }
+            }
+        }
+        // the points, each once, and the stretches between them with their wall's half thickness
+        let mut points: Vec<DVec2> = Vec::new();
+        let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= SAME * 10.0) {
+            Some(k) => k,
+            None => {
+                points.push(p);
+                points.len() - 1
+            }
+        };
+        let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+        for (i, cut) in cuts.iter_mut().enumerate() {
+            cut.sort_by(f64::total_cmp);
+            let (a, b) = ends[i];
+            let along: Vec<usize> = cut.iter().map(|t| node(a + (b - a) * *t)).collect();
+            for pair in along.windows(2) {
+                if pair[0] != pair[1] && !edges.iter().any(|e| (e.0, e.1) == (pair[0], pair[1]) || (e.0, e.1) == (pair[1], pair[0])) {
+                    edges.push((pair[0], pair[1], bounds[i].half));
+                }
+            }
+        }
+        // what ends loose closes nothing in
+        // (how many stretches meet at each point is kept, not counted again for every stretch: a
+        // storey of some hundreds of walls is searched in a moment)
+        let mut degree = vec![0usize; points.len()];
+        for e in &edges {
+            degree[e.0] += 1;
+            degree[e.1] += 1;
+        }
+        let mut kept = vec![true; edges.len()];
+        loop {
+            let mut gone = false;
+            for (k, e) in edges.iter().enumerate() {
+                if kept[k] && (degree[e.0] < 2 || degree[e.1] < 2) {
+                    kept[k] = false;
+                    degree[e.0] -= 1;
+                    degree[e.1] -= 1;
+                    gone = true;
+                }
+            }
+            if !gone {
+                break;
+            }
+        }
+        let mut kept = kept.into_iter();
+        edges.retain(|_| kept.next().unwrap_or(true));
+        // each stretch walked both ways; at its head the walk turns to the next stretch clockwise, so
+        // a region is walked with its inside on the left
+        let halves: Vec<(usize, usize, f64)> = edges.iter().flat_map(|e| [(e.0, e.1, e.2), (e.1, e.0, e.2)]).collect();
+        let angle = |h: &(usize, usize, f64)| {
+            let d = points[h.1] - points[h.0];
+            d.y.atan2(d.x)
+        };
+        let next = |h: usize| -> usize {
+            let (from, at, _) = halves[h];
+            let back = angle(&(at, from, 0.0));
+            // the outgoing stretch at the smallest turn clockwise from the way back
+            (0..halves.len())
+                .filter(|k| halves[*k].0 == at && halves[*k].1 != from)
+                .min_by(|x, y| {
+                    let turn = |k: usize| (back - angle(&halves[k])).rem_euclid(std::f64::consts::TAU);
+                    turn(*x).total_cmp(&turn(*y))
+                })
+                .unwrap_or(h ^ 1)
+        };
+        let mut walked = vec![false; halves.len()];
+        // each region found: the ring of its walls' axes and the outline between their inner faces
+        let mut found: Vec<(Vec<DVec2>, Vec<DVec2>)> = Vec::new();
+        for start in 0..halves.len() {
+            if walked[start] {
+                continue;
+            }
+            let (mut ring, mut thick, mut h) = (Vec::new(), Vec::new(), start);
+            while !walked[h] {
+                walked[h] = true;
+                ring.push(points[halves[h].0]);
+                thick.push(halves[h].2);
+                h = next(h);
+            }
+            if h != start || ring.len() < 3 || signed_area(&ring) <= SAME {
+                continue;
+            }
+            // each side half its wall's thickness in: the corners where the inner faces meet
+            let n = ring.len();
+            let side = |k: usize| {
+                let (a, b) = (ring[k], ring[(k + 1) % n]);
+                let inward = (b - a).normalize_or_zero().perp() * thick[k];
+                (a + inward, b + inward)
+            };
+            // where two sides run on in one line (a thin wall going on as a thick one) their inner
+            // faces do not cross: the outline steps from the one face to the other there
+            let inner: Vec<DVec2> = (0..n)
+                .flat_map(|k| {
+                    let ((a, b), (c, d)) = (side((k + n - 1) % n), side(k));
+                    let (r, s) = ((b - a).normalize_or_zero(), (d - c).normalize_or_zero());
+                    if r.perp_dot(s).abs() < STRAIGHT {
+                        return if b.distance(c) <= SAME { vec![c] } else { vec![b, c] };
+                    }
+                    vec![crate::grips::crossing(a, b, c, d).unwrap_or(c)]
+                })
+                .collect();
+            if signed_area(&inner) > SAME {
+                found.push((ring, inner));
+            }
+        }
+        // a cavity between two leaves or a slit between two walls is no room: what is narrow goes.
+        // A region that lies around others (the cavity round the inner leaf of a house) is as wide
+        // as what is left of it between them
+        let around = |ring: &[DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
+        let holds = |outer: &[DVec2], other: &[DVec2]| signed_area(other) < signed_area(outer) && other.iter().all(|p| inside(outer, *p) || outer.iter().any(|q| q.distance(*p) <= SAME * 10.0));
+        (0..found.len())
+            .filter(|&k| {
+                let (ring, inner) = &found[k];
+                let within: Vec<usize> = (0..found.len()).filter(|&j| j != k && holds(ring, &found[j].0)).collect();
+                // those lying in another of them are counted with it
+                let islands = within.iter().filter(|&&j| !within.iter().any(|&i| i != j && holds(&found[i].0, &found[j].0)));
+                let (mut area, mut edge) = (signed_area(inner), around(inner));
+                for &j in islands {
+                    area -= signed_area(&found[j].0);
+                    edge += around(&found[j].0);
+                }
+                2.0 * area >= NARROW * edge
+            })
+            .map(|k| found[k].1.clone())
+            .collect()
+    }
+
+    #[test]
+    fn spaces_found_by_place_are_those_found_among_all_walls() {
+        // numbers that look drawn by lot, and are the same in every run
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut lot = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut rooms = 0;
+        for round in 0..150 {
+            // on a coarse raster walls meet end to end, on each other and across; a small
+            // shift lets some just meet and others just not
+            let step = [1.0, 2.5, 0.5][round % 3];
+            let bounds: Vec<Bound> = (0..12 + round % 40).map(|_| {
+                let mut at = |far: u64| lot(far) as f64 * step + [0.0, 0.0, 0.0, 0.004, 0.09, -0.11][lot(6) as usize];
+                let a = DVec2::new(at(9), at(9));
+                let b = match round % 4 {
+                    0 => DVec2::new(at(9), at(9)),
+                    _ if at(2) > 0.5 => DVec2::new(at(9), a.y),
+                    _ => DVec2::new(a.x, at(9)),
+                };
+                let half = [0.05, 0.1, 0.15][lot(3) as usize];
+                Bound { a, b, half, reach: half + [0.0, 0.2][lot(2) as usize] }
+            }).chain((round % 5 == 0).then(|| wall((-9000.0, 3.0), (9000.0, 3.001)))).collect();
+            let found = regions(&bounds);
+            assert_eq!(found, plainly(&bounds), "round {round}");
+            rooms += found.len();
+        }
+        assert!(rooms > 300, "{rooms}");
+    }
+
+    #[test]
+    fn the_rooms_of_a_large_storey_are_all_found() {
+        // 60 by 60 rooms of 4 by 4 m, a wall for every side: 7320 walls
+        let mut walls = Vec::new();
+        for i in 0..=60 {
+            for k in 0..60 {
+                let (i, k) = (f64::from(i) * 4.0, f64::from(k) * 4.0);
+                walls.push(wall((k, i), (k + 4.0, i)));
+                walls.push(wall((i, k), (i, k + 4.0)));
+            }
+        }
+        let found = regions(&walls);
+        assert_eq!(found.len(), 3600);
+        assert!(found.iter().all(|r| (signed_area(r) - 3.8 * 3.8).abs() < 1e-9));
+    }
 }

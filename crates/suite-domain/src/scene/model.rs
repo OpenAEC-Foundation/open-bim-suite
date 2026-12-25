@@ -27,6 +27,10 @@ pub struct Layer {
     /// Pickable elements (BIM formats): element id, first index and index count in `indices`,
     /// sorted by first index.
     pub elements: Vec<(u64, u32, u32)>,
+    /// The stretches of `indices` (first and count, in order) that lie wholly within the closed
+    /// body the same element has on another layer: bars in their concrete. A view leaves them
+    /// out while that body is closed.
+    pub inside: Vec<(u32, u32)>,
     /// Element properties as flat JSON objects; moved into [`Model::props`] by [`Model::new`].
     pub props: Vec<(u64, String)>,
     /// Hidden in the file (a hidden SketchUp tag): starts switched off.
@@ -131,16 +135,35 @@ impl Layer {
 
     /// The triangles of the elements (or the whole layer) that enclose volume, for the cut fill.
     pub fn solid_indices(&self) -> Vec<u32> {
+        self.solid_bodies(true).0
+    }
+
+    /// As [`Self::solid_indices`], and where each element's lie among them with the box round
+    /// them. Without what lies within closed bodies (`Self::inside`) unless `all`: the fill of
+    /// those bodies covers it.
+    pub fn solid_bodies(&self, all: bool) -> (Vec<u32>, Vec<SolidBody>) {
         let whole = [(0u64, 0u32, self.indices.len() as u32)];
         let ranges = if self.elements.is_empty() { &whole[..] } else { &self.elements[..] };
-        let mut out = Vec::new();
+        let (mut out, mut bodies) = (Vec::new(), Vec::new());
         for &(_, first, count) in ranges {
-            let Some(tris) = self.indices.get(first as usize..(first + count) as usize) else { continue };
-            if tris.iter().all(|&i| 3 * (i as usize) + 2 < self.positions.len()) && encloses_volume(&self.positions, tris) {
-                out.extend_from_slice(tris);
+            let from = out.len();
+            // up to and between what is left out (in its order in the layer)
+            let (mut at, end) = (first, first + count);
+            let next = if all { self.inside.len() } else { self.inside.partition_point(|&(a, n)| a + n <= first) };
+            for &(a, n) in self.inside[next..].iter().take_while(|i| i.0 < end) {
+                out.extend_from_slice(self.indices.get(at as usize..a.max(at) as usize).unwrap_or_default());
+                at = at.max(a + n).min(end);
             }
+            out.extend_from_slice(self.indices.get(at as usize..end as usize).unwrap_or_default());
+            let tris = &out[from..];
+            if tris.is_empty() || !tris.iter().all(|&i| 3 * (i as usize) + 2 < self.positions.len()) || !encloses_volume(&self.positions, tris) {
+                out.truncate(from);
+                continue;
+            }
+            let (min, max) = tris.iter().map(|&i| glam::Vec3::from_slice(&self.positions[3 * i as usize..])).fold((glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            bodies.push(SolidBody { from: from as u32, to: out.len() as u32, min, max });
         }
-        out
+        (out, bodies)
     }
 
     /// The element drawn by triangle `tri`, if the layer has elements.
@@ -150,6 +173,16 @@ impl Layer {
         let (id, first, count) = self.elements[k];
         (at < first + count).then_some(id)
     }
+}
+
+/// The triangles of one element that enclose volume, among those of its layer
+/// ([`Layer::solid_bodies`]), and the box round them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolidBody {
+    pub from: u32,
+    pub to: u32,
+    pub min: glam::Vec3,
+    pub max: glam::Vec3,
 }
 
 /// Axis-aligned bounding box.
@@ -310,6 +343,8 @@ pub struct LevelBranch {
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// The text of the IFCX file it was read from, to save into (see `export::ifcx_keep`).
+    pub source_text: Option<std::sync::Arc<crate::export::ifcx_keep::Packed>>,
     /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
     pub authored_paths: HashMap<u64, String>,
     /// How the file's browser can order its views (Revit): each of its organizations, with the
@@ -371,6 +406,8 @@ pub struct ProjectData {
     /// carry: a JSON array of `[name, value]` pairs as the reader wrote it, read when the part
     /// is picked.
     pub drawn_pairs: std::collections::HashMap<u64, String>,
+    /// What an IFC file says of its elements besides their shape, by their ids in that file.
+    pub facts: Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>,
     /// Project information: (key, value). Built-in keys: `number`, `name`, `client`, `status`;
     /// other keys are the captions of the project's own parameters.
     pub info: Vec<(String, String)>,
@@ -567,6 +604,46 @@ pub struct GridLine {
     pub name: String,
     pub a: [f32; 3],
     pub b: [f32; 3],
+    /// How far the middle of a curved one lies to the left of the straight line between its ends,
+    /// in plan; 0 for a straight one.
+    pub rise: f32,
+    /// The ends (its first, its second) that show no bubble.
+    pub bare: [bool; 2],
+}
+
+impl GridLine {
+    /// The way it runs in plan.
+    pub fn course(&self) -> bim_core::Course {
+        let flat = |p: [f32; 3]| glam::DVec2::new(f64::from(p[0]), f64::from(p[1]));
+        bim_core::Course { start: flat(self.a), end: flat(self.b), rise: f64::from(self.rise) }
+    }
+
+    pub fn is_curved(&self) -> bool {
+        self.rise != 0.0 && self.course().is_curved()
+    }
+
+    /// The piece of it from part `from` to part `to` of its length; both may lie beyond its ends.
+    pub fn part(&self, from: f64, to: f64) -> GridLine {
+        let (a, b) = (glam::Vec3::from_array(self.a), glam::Vec3::from_array(self.b));
+        let mut line = GridLine { a: a.lerp(b, from as f32).to_array(), b: a.lerp(b, to as f32).to_array(), ..self.clone() };
+        if self.is_curved() {
+            let piece = self.course().part(from, to);
+            (line.a[0], line.a[1]) = (piece.start.x as f32, piece.start.y as f32);
+            (line.b[0], line.b[1]) = (piece.end.x as f32, piece.end.y as f32);
+            line.rise = piece.rise as f32;
+        }
+        line
+    }
+
+    /// The points it is drawn through: its two ends, or those of its arc.
+    pub fn points(&self) -> Vec<[f32; 3]> {
+        if !self.is_curved() {
+            return vec![self.a, self.b];
+        }
+        let points = self.course().points();
+        let last = (points.len() - 1) as f32;
+        points.iter().enumerate().map(|(k, p)| [p.x as f32, p.y as f32, self.a[2] + (self.b[2] - self.a[2]) * k as f32 / last]).collect()
+    }
 }
 
 /// A room: number, name, level and the values of the project's own room parameters.
@@ -1625,6 +1702,14 @@ pub fn split_points(mut layer: Layer, max: usize) -> Vec<Layer> {
     parts
 }
 
+/// The name of the layer that `name` is a part of: without the " (part n/m)" of a split layer.
+pub fn unsplit_layer(name: &str) -> &str {
+    match name.rfind(" (part ") {
+        Some(i) if name.ends_with(')') => &name[..i],
+        _ => name,
+    }
+}
+
 /// Splits a layer that is too big for one GPU buffer into parts named "Name (part n)".
 pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> Vec<Layer> {
     if layer.vertex_count() <= max_vertices && layer.triangle_count() <= max_triangles {
@@ -1665,7 +1750,8 @@ pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> V
     if !part.indices.is_empty() {
         parts.push(part);
     }
-    for &(id, first, count) in &layer.elements {
+    // where a stretch of the indices came to lie: its part, and its first index and count there
+    let mapped = |first: u32, count: u32, place: &mut dyn FnMut(usize, u32, u32)| {
         let mut run: Option<(usize, u32, u32)> = None;
         for t in (first / 3)..(first + count) / 3 {
             let Some((p, at)) = placed.get(t as usize).copied().flatten() else { continue };
@@ -1673,15 +1759,21 @@ pub fn split_layer(layer: Layer, max_vertices: usize, max_triangles: usize) -> V
                 Some((rp, rf, rc)) if *rp == p && *rf + *rc == at => *rc += 3,
                 _ => {
                     if let Some((rp, rf, rc)) = run.take() {
-                        parts[rp].elements.push((id, rf, rc));
+                        place(rp, rf, rc);
                     }
                     run = Some((p, at, 3));
                 }
             }
         }
         if let Some((rp, rf, rc)) = run {
-            parts[rp].elements.push((id, rf, rc));
+            place(rp, rf, rc);
         }
+    };
+    for &(id, first, count) in &layer.elements {
+        mapped(first, count, &mut |part, first, count| parts[part].elements.push((id, first, count)));
+    }
+    for &(first, count) in &layer.inside {
+        mapped(first, count, &mut |part, first, count| parts[part].inside.push((first, count)));
     }
     let n = parts.len();
     for (k, p) in parts.iter_mut().enumerate() {
@@ -2010,6 +2102,14 @@ mod tests {
         assert!(!encloses_volume(&q, &[0, 1, 2, 0, 2, 3]));
         let layer = Layer { positions: q.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], ..Layer::default() };
         assert!(layer.solid_indices().is_empty());
+        // two bodies in one element, the first within another: only the second is filled
+        let one = |at: f32| [[at, 0.0, 0.0], [at + 1.0, 0.0, 0.0], [at, 1.0, 0.0], [at, 0.0, 1.0]].concat();
+        let faces = [0u32, 2, 1, 0, 1, 3, 1, 2, 3, 0, 2, 3];
+        let two = Layer { positions: [one(0.0), one(5.0)].concat(), indices: faces.iter().copied().chain(faces.map(|i| i + 4)).collect(), elements: vec![(7, 0, 24)], inside: vec![(0, 12)], ..Layer::default() };
+        assert_eq!(two.solid_bodies(true).0.len(), 24);
+        let (indices, bodies) = two.solid_bodies(false);
+        assert_eq!(indices, faces.map(|i| i + 4));
+        assert_eq!(bodies, [SolidBody { from: 0, to: 12, min: glam::Vec3::new(5.0, 0.0, 0.0), max: glam::Vec3::new(6.0, 1.0, 1.0) }]);
     }
 
     #[test]

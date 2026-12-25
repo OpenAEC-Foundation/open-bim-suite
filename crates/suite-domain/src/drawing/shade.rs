@@ -3,7 +3,8 @@
 //! is made in software, so a drawing made without a window has it too.
 
 use crate::document::SectionView;
-use crate::drawing::cut::{keyed, Shown};
+use crate::drawing::{scene, Shown};
+use bim_projection::keyed;
 use crate::model::Model;
 use crate::raster::PlacedImage;
 use glam::{DVec3, Vec3};
@@ -50,7 +51,7 @@ pub fn image(model: &Model, shown: Shown, view: &SectionView, scale: f64) -> Opt
         let p = DVec3::from(p.map(f64::from)) - origin;
         DVec3::new(p.dot(u), p.dot(v), p.dot(f)).as_vec3()
     };
-    let triangles: Vec<[Vec3; 3]> = keyed(model, shown).map(|(_, _, t)| t.map(seen)).filter(|t| t.iter().all(|p| p.is_finite())).collect();
+    let triangles: Vec<[Vec3; 3]> = keyed(&scene(model), shown).map(|(_, _, t)| t.map(seen)).filter(|t| t.iter().all(|p| p.is_finite())).collect();
     let (lo, hi) = triangles.iter().flatten().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
     let size = (hi - lo).truncate().as_dvec2();
     if !(size.x > 1e-6 && size.y > 1e-6 && scale > 0.0) {

@@ -230,10 +230,15 @@ pub(super) struct Prefs {
     pub(super) levels_3d: bool,
     /// Which parts of the gizmo of a selection show.
     pub(super) gizmo: crate::app::kinds::modeller::gizmo::GizmoParts,
+    /// What a click of a drawing tool lands on, and the angles a drawn line is held to.
+    pub(super) snaps: crate::app::modeller::snaps::Snaps,
+    pub(super) angles: crate::app::modeller::snaps::AngleSettings,
     /// The drawings show with thin lines.
     pub(super) thin_lines: bool,
     /// The 3D view draws ambient shadows in its shaded styles.
     pub(super) ambient: bool,
+    /// The sun of the 3D view: on or off, its day and its time.
+    pub(super) sun: suite_domain::view3d::sun::Sun,
     /// A parallel view cuts the model at the eye when zoomed in.
     pub(super) front_cut: bool,
     /// What a drag with each mouse button does in the viewport.
@@ -265,8 +270,11 @@ impl Default for Prefs {
             grid_dims: true,
             levels_3d: false,
             gizmo: Default::default(),
+            snaps: Default::default(),
+            angles: Default::default(),
             thin_lines: false,
             ambient: false,
+            sun: Default::default(),
             front_cut: false,
             mouse_buttons: MouseButtons::default(),
             key_navigation: KeyNavigation::default(),

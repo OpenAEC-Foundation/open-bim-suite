@@ -70,10 +70,16 @@ pub fn props_read(typed: &[String; 7]) -> Result<(bim_library::physics::Physics,
 
 pub use crate::app::kinds::library::materials::Price;
 
-/// The price of a material as its fields show it: each part as text, empty where nothing.
+/// The price of a material as its fields show it.
 pub fn price_of(library: &Library, key: &str) -> ([String; 11], bim_library::cost::Unit, bool) {
+    price_at(library, &bim_library::ifcx::material_path(key), bim_library::cost::Unit::CubicMetre)
+}
+
+/// The price of the item at `item` as its fields show it: each part as text, empty where
+/// nothing; one without a price is to be priced per `unit`.
+pub fn price_at(library: &Library, item: &str, unit: bim_library::cost::Unit) -> ([String; 11], bim_library::cost::Unit, bool) {
     let number = |v: f64| if v == 0.0 { String::new() } else { v.to_string() };
-    match library.cost(&bim_library::ifcx::material_path(key)) {
+    match library.cost(item) {
         Some((c, origin)) => {
             let (index_name, index_value) = c.index.as_ref().map_or((String::new(), String::new()), |i| (i.name.clone(), i.value.to_string()));
             ([c.currency.clone(), number(c.material), number(c.labour), number(c.equipment), number(c.subcontractor), number(c.other), index_name, index_value, origin.source.clone(), origin.date.clone(), origin.region.clone().unwrap_or_default()], c.unit, c.verified)
@@ -81,7 +87,7 @@ pub fn price_of(library: &Library, key: &str) -> ([String; 11], bim_library::cos
         None => {
             let mut fields: [String; 11] = Default::default();
             fields[Price::Currency.at()] = "EUR".into();
-            (fields, bim_library::cost::Unit::CubicMetre, false)
+            (fields, unit, false)
         }
     }
 }
@@ -144,7 +150,7 @@ pub fn family_name(family: bim_library::Family, l: Language) -> &'static str {
 
 /// A unit of a price with its name, to pick.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UnitChoice(pub bim_library::cost::Unit, &'static str);
+pub struct UnitChoice(pub bim_library::cost::Unit, pub &'static str);
 
 impl std::fmt::Display for UnitChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -153,6 +159,8 @@ impl std::fmt::Display for UnitChoice {
 }
 
 pub use crate::app::kinds::library::materials::MaterialMessage;
+
+use crate::app::kinds::library::prices::PriceMessage;
 
 pub use crate::app::kinds::library::materials::MaterialView;
 
@@ -500,8 +508,6 @@ pub impl App {
             MaterialMessage::Face(face) => {
                 if let Some(key) = &picked {
                     changed = rehatch(&mut self.library, key, |own| own.face = face);
-                    // (a face seen is not hatched on a drawing yet)
-                    show = false;
                 }
             }
             MaterialMessage::From(typed) => {
@@ -686,36 +692,14 @@ pub impl App {
         // its price per unit, split into what it is made up of, with where it is from
         let (price, unit, verified) = view.price.clone().unwrap_or_else(|| price_of(library, &m.key));
         fields = fields.push(caption(l.text("Kosten", "Costs")));
-        let units: Vec<UnitChoice> = bim_library::cost::Unit::ALL.map(|u| UnitChoice(u, bim_library::cost::unit_name(u, lang))).to_vec();
-        let now = units.iter().find(|c| c.0 == unit).cloned();
-        let per = l.text("Prijs per", "Price per");
-        let pick = pick_list(units, now, |c: UnitChoice| MaterialMessage::PriceUnit(c.0)).text_size(12).padding([2, 6]).width(Fill);
-        fields = fields.push(labelled(p, per, a11y::named(pick, Aria::ComboBox, per)));
-        for (field, label, hint) in [
-            (Price::Currency, l.text("Valuta", "Currency"), "EUR"),
-            (Price::Material, l.text("Materiaal", "Material"), "0"),
-            (Price::Labour, l.text("Arbeid", "Labour"), "0"),
-            (Price::Equipment, l.text("Materieel", "Equipment"), "0"),
-            (Price::Subcontractor, l.text("Onderaannemer", "Subcontractor"), "0"),
-            (Price::Other, l.text("Overig", "Other"), "0"),
-            (Price::IndexName, l.text("Index", "Index"), "BDB"),
-            (Price::IndexValue, l.text("Indexstand op die dag", "Index on that day"), "100"),
-            (Price::Source, l.text("Bron van de prijs", "Source of the price"), ""),
-            (Price::Date, l.text("Prijsdatum", "Price date"), "2026-11-23"),
-            (Price::Region, l.text("Regio", "Region"), "NL"),
-        ] {
-            let input = text_input(hint, &price[field.at()]).on_input(move |typed| MaterialMessage::Priced(field, typed)).size(12).padding([2, 6]);
-            fields = fields.push(labelled(p, label, a11y::named(input, Aria::TextField, label)));
-        }
-        fields = fields.push(iced::widget::checkbox(verified).label(l.text("Gecontroleerd tegen de bron", "Checked against its source")).on_toggle(MaterialMessage::PriceVerified).size(14).text_size(12));
-        match (&view.price_refused, library.cost(&bim_library::ifcx::material_path(&m.key))) {
-            (Some(why), _) => fields = fields.push(text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word)),
-            (None, Some((cost, _))) => {
-                let remove = l.text("Prijs verwijderen", "Remove the price");
-                fields = fields.push(text(cost.label()).size(12).color(p.text)).push(button(text(remove).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(MaterialMessage::PriceRemove));
-            }
-            (None, None) => {}
-        }
+        let taken = library.cost(&bim_library::ifcx::material_path(&m.key)).map(|(cost, _)| cost.label());
+        let prices = crate::prices::price_fields(p, l, &price, unit, verified, view.price_refused.as_deref(), taken);
+        fields = fields.push(Element::from(prices).map(|message| match message {
+            PriceMessage::Typed(field, typed) => MaterialMessage::Priced(field, typed),
+            PriceMessage::Unit(unit) => MaterialMessage::PriceUnit(unit),
+            PriceMessage::Verified(on) => MaterialMessage::PriceVerified(on),
+            PriceMessage::Remove => MaterialMessage::PriceRemove,
+        }));
         // its own hatch of the catalogue: the sign of its kind of material, in its colour
         let own_hatch = l.text("Eigen arcering", "Hatch of its own");
         let by_kind = SignChoice { key: None, label: l.text("volgens soort", "by its kind").to_string() };
@@ -786,7 +770,6 @@ pub impl App {
                 let usual = l.text("Volgens het teken van het materiaal", "By the material's sign");
                 fields = fields.push(a11y::named(button(text(usual).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(MaterialMessage::Usual), Aria::Button, usual));
             }
-            fields = fields.push(text(l.text("Een aanzicht wordt nog niet gearceerd op een tekening.", "A face seen is not hatched on a drawing yet.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
         }
         // what is made of it
         let [buildups, linear, systems] = users(library, &m.key);

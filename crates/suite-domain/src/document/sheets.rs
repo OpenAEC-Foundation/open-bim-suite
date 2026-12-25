@@ -77,7 +77,7 @@ pub struct PlacedView {
 impl PlacedView {
     /// Where its title stands under its frame, whose lower left corner is at `foot`.
     pub fn title_place(&self, foot: [f64; 2]) -> [f64; 2] {
-        [foot[0] + self.title_offset[0], foot[1] - 0.009 + self.title_offset[1]]
+        [foot[0] + self.title_offset[0], foot[1] - crate::sheet_layout::TITLE_UNDER + self.title_offset[1]]
     }
 
     pub fn to_paper(&self, origin: [f64; 2], point: [f64; 2]) -> [f64; 2] {
@@ -95,6 +95,16 @@ impl Document {
         self.view_presentation(path)["sheet_caption"].as_bool().unwrap_or_else(|| {
             !matches!(self.view_drawing(path), Some("pile-plan" | "pile-schedule"))
                 && !self.view_presentation(path)["legend"].is_object()
+        })
+    }
+
+    /// Whether a sheet draws a frame round the view where it is cropped. A structural plan, a
+    /// structural section and a detail out of one have none unless they say so: their grid lines
+    /// and dimensions run on past what is cropped.
+    pub fn view_has_sheet_frame(&self, path: &str) -> bool {
+        self.view_presentation(path)["sheet_frame"].as_bool().unwrap_or_else(|| {
+            let structural = self.plan(path).is_some_and(|p| p.kind.structural()) || matches!(self.view_drawing(path), Some("structural-section" | "structural-detail"));
+            !structural && self.view_has_sheet_caption(path)
         })
     }
 
@@ -143,7 +153,7 @@ impl Document {
         let name = c["text"].as_str().or_else(|| self.view_name(&v.plan))?;
         let text = if c["scale"] == false { format!("{}{name}", c["prefix"].as_str().unwrap_or("")) } else { format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale) };
         let size = c["size"].as_f64().filter(|s| *s > 0.0).unwrap_or(0.003);
-        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face { italic: c["italic"] == true, bold: c["bold"] == true, ..crate::typeface::Face::of("Segoe UI") } }))
+        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, rule: None, align: Align::Left, face: crate::typeface::Face { italic: c["italic"] == true, bold: c["bold"] == true, ..crate::typeface::Face::of("Segoe UI") } }))
     }
 
     pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {

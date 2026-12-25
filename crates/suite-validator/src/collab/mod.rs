@@ -10,6 +10,7 @@ pub mod deviation;
 pub mod except;
 pub mod floor;
 pub mod frame;
+pub mod free;
 pub mod measure;
 pub mod rules;
 pub mod share;

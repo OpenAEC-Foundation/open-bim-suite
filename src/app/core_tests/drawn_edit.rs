@@ -90,7 +90,7 @@ pub mod tests {
         assert_eq!(bevel.len(), 1);
         assert!(close(bevel[0][0], [1.5, 0.0]) && close(bevel[0][1], [2.0, -0.5]));
         for kind in PairKind::ALL {
-            assert!(crate::b2::IDS.contains(&kind.icon()) && !kind.hint(Language::Dutch, true).is_empty() && !kind.label(Language::English).is_empty());
+            assert!(crate::b2::has(kind.icon()) && !kind.hint(Language::Dutch, true).is_empty() && !kind.label(Language::English).is_empty());
         }
     }
 

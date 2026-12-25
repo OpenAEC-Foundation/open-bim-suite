@@ -371,7 +371,7 @@ impl Look<'_> {
 
 /// The box about an element's body: its axes, and how far it reaches along each.
 #[derive(Debug, Clone, Copy)]
-struct BodyBox {
+pub struct BodyBox {
     axes: [Vec3; 3],
     lo: Vec3,
     hi: Vec3,

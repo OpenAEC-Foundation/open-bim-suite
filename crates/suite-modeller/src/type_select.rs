@@ -492,7 +492,7 @@ pub(crate) fn service_retyped(library: &Library, e: &Element, id: &str) -> Optio
         let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
         far(a).total_cmp(&far(b))
     })?;
-    let profile = crate::service_profile(e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
+    let profile = crate::run_profile(Some(series), e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
     Some(Element { shape: Shape::Linear(LinearDef { profile, ..l.clone() }), service_type: Some(id.to_string()), ..e.clone() })
 }
 
@@ -509,15 +509,20 @@ pub(crate) fn object_retyped(library: &Library, e: &Element, id: &str, sill: boo
         }
         Shape::Planar(p) => match &p.form {
             // a stair in a run is as wide as the type; one in an outline is as its outline is
-            PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, .. }, railing } => Shape::Planar(PlanarDef {
-                form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0] }, railing: *railing },
+            PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, winders, .. }, railing } => Shape::Planar(PlanarDef {
+                form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0], winders: *winders }, railing: *railing },
                 ..p.clone()
             }),
             _ => e.shape.clone(),
         },
         _ => return None,
     };
-    Some(Element { shape, object_type: Some(id.to_string()), ..e.clone() })
+    Some(Element { shape, object_type: Some(id.to_string()), type_connectors: ty.connectors.clone(), ..e.clone() })
+}
+
+/// The connectors an element of object type `id` gets from its type.
+pub(crate) fn connectors_of(library: &Library, id: Option<&str>) -> Vec<bim_library::object::TypeConnector> {
+    id.and_then(|id| library.object_type(id)).map(|ty| ty.connectors.clone()).unwrap_or_default()
 }
 
 /// The objects: doors, windows, stairs and everything else that stands, by the object types of
@@ -661,7 +666,7 @@ impl TypeProvider for Dimensions {
 }
 
 /// The provider and category of `s`.
-fn served(s: &Subject) -> Option<(&'static dyn TypeProvider, String)> {
+pub(crate) fn served(s: &Subject) -> Option<(&'static dyn TypeProvider, String)> {
     PROVIDERS.iter().find_map(|p| Some((*p, p.category(s)?)))
 }
 

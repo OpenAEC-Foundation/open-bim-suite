@@ -1,6 +1,31 @@
 use crate::ext::validator::*;
 use super::*;
 
+/// Writes the issues to `path`: a BCF archive, or by its name an IFCX file. An IFCX file that is
+/// there (that of the model) keeps all it holds but its issues; with `beside` those stay too, and
+/// only the issues given are taken in with them. Without `replace` nothing that is there is written
+/// to.
+pub fn write_issues(issues: &Issues, three: bool, path: &std::path::Path, beside: bool, replace: bool) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{}: {e}", path.display());
+    let bytes = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        let there = if path.is_file() { Some(std::fs::read_to_string(path).map_err(said)?) } else { None };
+        let mut all = match &there {
+            Some(text) if beside => Issues::read_ifcx(text)?,
+            _ => Issues::default(),
+        };
+        let issues = if all.topics.is_empty() {
+            issues
+        } else {
+            all.merge(issues.clone());
+            &all
+        };
+        issues.write_ifcx(there.as_deref(), &[bim_library::schema::import()])?.into_bytes()
+    } else {
+        issues.write_as(three)?
+    };
+    crate::export::write_file(path, replace, |out| out.write_all(&bytes)).map_err(said)
+}
+
 #[easy_ext::ext(ValidatorUpdateExt)]
 pub impl App {
     fn collab_update(&mut self, event: Event) -> Task<Message> {
@@ -114,7 +139,7 @@ pub impl App {
             }
             Event::Open(kind) => {
                 let (name, extensions): (&str, &[&str]) = match kind {
-                    File::Bcf => ("BCF", &["bcfzip", "bcf"]),
+                    File::Bcf => ("BCF, IFCX", &["bcfzip", "bcf", "ifcx"]),
                     File::Ids => ("IDS", &["ids"]),
                     File::Rules => ("Rule set", &["json"]),
                 };
@@ -122,7 +147,7 @@ pub impl App {
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter(&name, &extensions), false, move |path| Message::Collab(Event::Opened(kind, path)));
             }
             Event::Opened(_, None) => {}
-            Event::Opened(File::Bcf, Some(path)) => match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| Issues::read(&bytes)) {
+            Event::Opened(File::Bcf, Some(path)) => match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| Issues::read_any(&bytes)) {
                 Ok(issues) => {
                     self.collab_clear_markup();
                     let before = self.collab.issues.clone();
@@ -188,7 +213,7 @@ pub impl App {
             Event::SaveIssues => {
                 let at = self.collab.issues_path.clone();
                 let make = move || {
-                    let dialog = rfd::AsyncFileDialog::new().add_filter("BCF", &["bcfzip"]).set_file_name("issues.bcfzip");
+                    let dialog = rfd::AsyncFileDialog::new().add_filter("BCF", &["bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name("issues.bcfzip");
                     match at.as_ref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
                         Some((folder, name)) => dialog.set_directory(folder).set_file_name(name.to_string_lossy()),
                         None => dialog,
@@ -196,20 +221,36 @@ pub impl App {
                 };
                 return ask_file(make, true, |path| Message::Collab(Event::SaveIssuesTo(path)));
             }
-            // the issue picked, alone in a file: the project's own file stays as it was
+            Event::TickIssue(guid, on) => {
+                if on {
+                    self.collab.ticked.insert(guid);
+                } else {
+                    self.collab.ticked.remove(&guid);
+                }
+            }
+            Event::TickShown(true) => {
+                let shown: Vec<String> = self.collab.issues_listed().into_iter().map(|t| t.guid.clone()).collect();
+                self.collab.ticked.extend(shown);
+            }
+            // the hidden ones too, so that nothing goes along unseen
+            Event::TickShown(false) => self.collab.ticked.clear(),
+            Event::OrderIssues(order) => self.collab.issue_order = order,
+            Event::GroupIssues(by) => self.collab.issue_grouping = by,
+            // the issues ticked or the one picked, alone in a file: the project's own file stays as it was
             Event::SaveSelection => {
-                let name = self.collab.topic.as_ref().and_then(|g| self.collab.issues.topics.iter().find(|t| &t.guid == g)).map(|t| t.title.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>()).unwrap_or_default();
-                let name = format!("issue-{name}.bcf");
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SaveSelectionTo(path)));
+                let chosen = self.collab.issues_chosen();
+                let title = self.collab.issues.topics.iter().find(|t| chosen.first() == Some(&t.guid)).map(|t| t.title.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>()).unwrap_or_default();
+                let name = if chosen.len() > 1 { format!("issues-{}.bcf", chosen.len()) } else { format!("issue-{title}.bcf") };
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SaveSelectionTo(path)));
             }
             Event::SaveSelectionTo(Some(path)) => {
-                let picked = self.collab.topic.clone();
-                let out = self.collab.issues.only(|t| picked.as_deref() == Some(t.guid.as_str()));
+                let chosen = self.collab.issues_chosen();
+                let out = self.collab.issues.only(|t| chosen.contains(&t.guid));
                 if out.topics.is_empty() {
-                    self.collab_note(Tone::Error, l.text("Kies eerst een issue in de lijst.", "Pick an issue in the list first."));
+                    self.collab_note(Tone::Error, l.text("Vink eerst issues aan of kies er een in de lijst.", "Tick issues or pick one in the list first."));
                 } else {
-                    match out.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
-                        Ok(()) => self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display())),
+                    match write_issues(&out, self.collab.bcf3, &path, true, true) {
+                        Ok(()) => self.collab_note(Tone::Success, format!("{} {} ({} issues)", l.text("Opgeslagen:", "Saved:"), path.display(), out.topics.len())),
                         Err(e) => self.collab_note(Tone::Error, e),
                     }
                 }
@@ -221,12 +262,13 @@ pub impl App {
             Event::Send => {
                 let party: String = self.collab.party.trim().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
                 let name = format!("issues-{}{}.bcf", if party.is_empty() { String::new() } else { format!("{party}-") }, &bim_bcf::issues::now()[..10]);
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SendTo(path)));
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).add_filter("IFCX", &["ifcx"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SendTo(path)));
             }
             Event::SendTo(Some(path)) => {
-                let open_only = self.collab.send_open;
-                let out = self.collab.issues.only(|t| !open_only || !closed(&t.status));
-                match out.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                // what was ticked goes as it was ticked, closed or not
+                let (open_only, ticked) = (self.collab.send_open, self.collab.issues_ticked());
+                let out = self.collab.issues.only(|t| if ticked.is_empty() { !open_only || !closed(&t.status) } else { ticked.contains(&t.guid) });
+                match write_issues(&out, self.collab.bcf3, &path, true, true) {
                     Ok(()) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         self.collab_note(Tone::Success, format!("{} {} ({} issues)", l.text("Verstuurd als", "Sent as"), path.display(), out.topics.len()));
@@ -235,7 +277,7 @@ pub impl App {
                     Err(e) => self.collab_note(Tone::Error, e),
                 }
             }
-            Event::SaveIssuesTo(Some(path)) => match self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+            Event::SaveIssuesTo(Some(path)) => match write_issues(&self.collab.issues, self.collab.bcf3, &path, false, true) {
                 Ok(()) => {
                     self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display()));
                     self.collab.issues_path = Some(path);
@@ -264,8 +306,11 @@ pub impl App {
                 let view = guid.and_then(|g| self.collab.issues.topics.iter().find(|t| t.guid == g)).and_then(|t| t.viewpoints.first().cloned());
                 match view {
                     Some(view) => self.collab_show_viewpoint(&view),
-                    // another issue, or none: the dimensions of the one before go
-                    None => self.collab_clear_markup(),
+                    // another issue, or none: the dimensions and colours of the one before go
+                    None => {
+                        self.collab_clear_markup();
+                        self.colour_as_viewpoint(&[]);
+                    }
                 }
             }
             Event::Viewpoint(guid, k) => {
@@ -501,6 +546,7 @@ pub impl App {
                     if self.collab.server.ready() {
                         self.collab.server_removed.push(guid.clone());
                     }
+                    self.collab.ticked.remove(&guid);
                     self.collab.issues.topics.retain(|t| t.guid != guid);
                     self.collab.issues_changed = true;
                     self.collab_clear_markup();
@@ -704,6 +750,15 @@ pub impl App {
                     Err(e) => self.collab_note(Tone::Error, e.to_string()),
                 }
             }
+            Event::ClashLimit(typed) => {
+                if let Some(most) = typed.trim().parse::<usize>().ok().filter(|n| CLASH_LIMITS.contains(n)) {
+                    if let Some(rules) = self.collab.rules_mut() {
+                        rules.clash_limit = most;
+                    }
+                    self.collab.clash_limit.0 = most;
+                }
+                self.collab.clash_limit.1 = typed;
+            }
             Event::ClashOn(k, on) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     rule.on = on;
@@ -732,6 +787,11 @@ pub impl App {
             Event::ClashFrameWalls(k, typed) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     rule.frame_walls = typed;
+                }
+            }
+            Event::ClashBothSides(k, on) => {
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    rule.both_sides = on;
                 }
             }
             Event::ClashSightShare(k, typed) => {
@@ -763,6 +823,8 @@ pub impl App {
                             }
                         }
                         ClashKind::Measure if rule.measure == Measure::Count => rule.measure = Measure::Volume,
+                        // a few millimetres is no room to work in
+                        ClashKind::Free if rule.clearance_mm < 300.0 => rule.clearance_mm = 800.0,
                         _ => {}
                     }
                 }
@@ -772,7 +834,7 @@ pub impl App {
                     if mm.is_finite() && (0.0..=10_000.0).contains(&mm) {
                         match rule.kind {
                             ClashKind::Hard => rule.tolerance_mm = mm,
-                            ClashKind::Clearance | ClashKind::Above => rule.clearance_mm = mm,
+                            ClashKind::Clearance | ClashKind::Above | ClashKind::Free => rule.clearance_mm = mm,
                             ClashKind::Sight => rule.sight_m = mm,
                             ClashKind::Frame => rule.frame_reach_mm = mm,
                             ClashKind::Measure | ClashKind::Must => {}
@@ -841,6 +903,10 @@ pub impl App {
                     self.collab_note(Tone::Warning, l.text("Selecteer eerst de elementen die je wilt clashen.", "Select the elements to clash first."));
                     return Task::none();
                 }
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    self.collab_note(Tone::Error, shortage_words(short, l));
+                    return Task::none();
+                }
                 // as the first test of the rule set asks, against everything else
                 let mut ids = ids;
                 ids.sort_unstable();
@@ -863,8 +929,8 @@ pub impl App {
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &[rule], &cancel)).unwrap_or_default()));
+                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
+                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &[rule], &cancel, most, &kept)).unwrap_or_default()));
             }
             Event::AddClashRule => {
                 let name = l.text("Alle elementen onderling", "All elements with each other").to_string();
@@ -891,6 +957,10 @@ pub impl App {
                     self.collab_note(Tone::Warning, l.text("De regelset heeft geen clashtest die aan staat.", "The rule set has no clash test switched on."));
                     return Task::none();
                 }
+                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                    self.collab_note(Tone::Error, shortage_words(short, l));
+                    return Task::none();
+                }
                 let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
                 self.collab_remember();
                 self.collab.partial_run = false;
@@ -901,15 +971,16 @@ pub impl App {
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
-                let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes(&model, &models, &tests, &cancel)).unwrap_or_default()));
+                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
+                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &tests, &cancel, most, &kept)).unwrap_or_default()));
             }
             Event::Clashed(run, mut rows) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.clashing = false;
-                    if rows.len() >= MOST_CLASHES {
-                        self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger.", "clashes are kept: make the test narrower.")));
+                    let most = self.collab.most_clashes();
+                    if rows.len() >= most {
+                        self.collab_note(Tone::Warning, format!("{} {most} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger of verhoog het maximum onder de tests.", "clashes are kept: make the test narrower or raise the maximum under the tests.")));
                     }
                     self.collab_take_clashes(&mut rows);
                     self.group_rows(&mut rows, self.collab.grouping);
@@ -1080,7 +1151,6 @@ pub impl App {
                     Event::HouseLogoOff => self.collab.house.logo = None,
                     _ => {}
                 }
-                crate::export::report::set_house(self.collab.house.clone());
                 if let (Some(file), Ok(bytes)) = (house_file(), serde_json::to_vec_pretty(&self.collab.house)) {
                     let _ = file.parent().map(std::fs::create_dir_all);
                     let _ = std::fs::write(file, bytes);
@@ -1138,7 +1208,9 @@ pub impl App {
                 }
                 self.collab.running = true;
                 let (server, mut issues, removed, mut seen) = (self.collab.server.clone(), self.collab.issues.clone(), std::mem::take(&mut self.collab.server_removed), self.collab.server_seen.clone());
-                return job(move || Event::ServerSynced(Box::new(crate::collab::bcf_api::sync(&server, &mut issues, &removed, &mut seen).map(|done| (issues, done, seen)))));
+                // with issues ticked, those are the ones that go; the rest waits
+                let ticked = self.collab.issues_ticked();
+                return job(move || Event::ServerSynced(Box::new(crate::collab::bcf_api::sync(&server, &mut issues, &removed, &mut seen, &ticked).map(|done| (issues, done, seen)))));
             }
             Event::ServerSynced(done) => {
                 self.collab.running = false;
@@ -1161,7 +1233,7 @@ pub impl App {
                             self.collab.topic = None;
                         }
                         self.collab.issues_changed |= done.pulled > 0;
-                        self.collab_note(Tone::Success, format!("{}: {} {} · {} {}", l.text("BCF-server", "BCF server"), done.pulled, l.text("opgehaald", "taken over"), done.pushed, l.text("weggeschreven", "written")));
+                        self.collab_note(Tone::Success, format!("{}: {} {} · {} {}", l.text("BCF-server", "BCF server"), done.pulled, l.text("opgehaald", "taken over"), done.pushed, if self.collab.issues_ticked().is_empty() { l.text("weggeschreven", "written") } else { l.text("weggeschreven (alleen wat is aangevinkt)", "written (only what is ticked)") }));
                     }
                     Err(e) => self.collab_note(Tone::Error, format!("{}: {e}", l.text("BCF-server", "BCF server"))),
                 }
@@ -1327,6 +1399,21 @@ pub impl App {
                     }
                 }
             }
+            Event::MatrixColumnDrop(k, by) => {
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.move_matrix_column(k, by);
+                }
+            }
+            Event::MatrixColumnSize(k, width) => {
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.set_matrix_width(k, width.round());
+                }
+                // the field of the column picked says it with it
+                if self.collab.matrix_column == Some(k) {
+                    return self.collab_handle(Event::MatrixColumnPick(Some(k)));
+                }
+            }
+            Event::ModelsHeight(height) => self.collab.models_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_HEIGHT)),
             Event::MatrixColumnWidth(typed) => {
                 self.collab.matrix_column_width = typed.clone();
                 if let (Some(k), Ok(width)) = (self.collab.matrix_column, typed.trim().replace(',', ".").parse::<f32>()) {
@@ -1342,134 +1429,5 @@ pub impl App {
             }
         }
         Task::none()
-    }
-}
-
-#[cfg(test)]
-mod check_tests {
-    use super::*;
-    use crate::app::collab::tests::two_blocks;
-
-    fn project() -> App {
-        let mut app = App::default();
-        app.set_model(Arc::new(two_blocks()));
-        app.collab.refresh();
-        app
-    }
-
-    #[test]
-    fn a_late_clash_run_cannot_attach_to_a_replacement_model() {
-        let mut app = project();
-        let _ = app.collab_update(Event::Clash);
-        let run = app.collab.run;
-        assert!(app.collab.clashing);
-        app.set_model(Arc::new(two_blocks()));
-        assert_ne!(app.collab.run, run);
-        assert!(app.collab.cancel.load(Ordering::Relaxed));
-        assert!(!app.collab.running && !app.collab.clashing);
-    }
-
-    #[test]
-    fn checks_start_with_a_custom_rule_alone() {
-        let mut app = project();
-        assert_eq!(app.collab.tab, Tab::Checks);
-        for event in [Event::ModelChecks(false), Event::AddInfoRule, Event::Check] {
-            let _ = app.collab_update(event);
-        }
-        assert!(!app.collab.running && app.collab.notice.is_some());
-        let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
-        let _ = app.collab_update(Event::Check);
-        assert!(app.collab.checking && app.collab.notice.is_none());
-        let run = app.collab.run;
-        let _ = app.collab_update(Event::Check);
-        assert_eq!(app.collab.run, run);
-        let _ = app.collab_update(Event::Cancel);
-        assert!(app.collab.cancel.load(Ordering::Relaxed));
-        assert!(!app.collab.running && !app.collab.checking);
-        let _ = app.collab_update(Event::Checked(run, vec![Checked {
-            model: 0, name: "old.ifc".into(), report: Err("cancelled".into()),
-        }]));
-        assert!(app.collab.checked.is_empty());
-    }
-
-    #[test]
-    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
-        let mut app = project();
-        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
-        app.section = Some(cut);
-        app.section_on = true;
-        app.collab.clash_cut = Some(cut);
-        let _ = app.collab_update(Event::Finding(0, 2));
-        assert!(!app.section_on);
-        let full = app.anim.unwrap().1.distance;
-        let _ = app.collab_update(Event::Isolate(true));
-        assert!(app.anim.unwrap().1.distance < full);
-        let _ = app.collab_update(Event::Isolate(false));
-        assert_eq!(app.anim.unwrap().1.distance, full);
-        app.collab.clash_cut = Some(cut);
-        app.section.as_mut().unwrap().max.x += 1.;
-        app.section_on = true;
-        let _ = app.collab_update(Event::Finding(0, 1));
-        assert!(app.section_on);
-    }
-
-    #[test]
-    fn file_errors_keep_geometry_checks_but_never_give_a_quality_score() {
-        let mut app = project();
-        let _ = app.collab_update(Event::Check);
-        let run = app.collab.run;
-        let _ = app.collab_update(Event::Checked(run, vec![Checked {
-            model: 0, name: "house.ifc".into(), report: Err("Invalid entity #22".into()),
-        }]));
-        let report = app.collab.checked[0].report.as_ref().unwrap();
-        assert_eq!(report.status, ValidationStatus::NotCheckable);
-        assert_eq!(report.specifications[0].reasons, ["Invalid entity #22"]);
-        assert!(report.specifications.iter().any(|s| s.identifier.as_deref() == Some("GEO-LOOSE")));
-        assert!(quality_score(report.specifications.iter()).is_none());
-    }
-
-    #[test]
-    fn cancelling_a_pdf_drops_the_job_and_restores_the_view() {
-        let mut app = project();
-        let original = app.camera;
-        let _ = app.collab_update(Event::ExportTo(Report::Pdf, Some("cancelled.pdf".into())));
-        assert!(app.collab.report_job.is_some());
-        app.camera.distance *= 2.0;
-        let _ = app.collab_update(Event::Cancel);
-        assert!(app.collab.report_job.is_none() && !app.collab.running);
-        assert_eq!(app.camera.distance, original.distance);
-    }
-
-    #[test]
-    fn failed_files_are_reported_instead_of_skipped() {
-        let mut app = project();
-        let _ = app.collab_update(Event::ModelChecks(false));
-        let rules = app.collab.rules().unwrap().clone();
-        let mut files = vec![Checked { model: 0, name: "broken.ifc".into(), report: Err("unexpected record".into()) }];
-        app.prepare_check_results(&mut files, &rules);
-        app.collab.checked = files;
-        for kind in [Report::Csv, Report::Json, Report::Html] {
-            let text = app.collab_text_report(kind, Language::Dutch);
-            assert!(text.contains("broken.ifc") && text.contains("unexpected record"));
-        }
-    }
-
-    #[test]
-    fn results_belong_to_the_checked_models_and_rules() {
-        let mut app = project();
-        let _ = app.collab_update(Event::Check);
-        let run = app.collab.run;
-        let _ = app.collab_update(Event::Checked(run, vec![]));
-        assert!(!app.collab.checked.is_empty());
-        assert!(!app.collab.show_check_settings && !app.collab.checking);
-        let _ = app.collab_update(Event::ShowCheckSettings(true));
-        assert!(!app.collab.checked.is_empty());
-        let _ = app.collab_update(Event::Ils(true));
-        assert!(app.collab.checked.is_empty());
-        let _ = app.collab_update(Event::Check);
-        let run = app.collab.run;
-        app.set_model(Arc::new(two_blocks()));
-        let _ = app.collab_update(Event::Checked(run, vec![]));
-        assert!(!app.collab.running && app.collab.checked.is_empty());
     }
 }

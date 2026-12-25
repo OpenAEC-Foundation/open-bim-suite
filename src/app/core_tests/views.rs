@@ -156,6 +156,33 @@ pub mod tests {
         assert!(app.visible[1]);
     }
 
+    #[test]
+    fn a_3d_view_made_or_removed_is_taken_back_in_one_step() {
+        let mut app = App::default();
+        app.set_model(fitted_room());
+        app.anim = None;
+        let _ = app.update(Message::NewView3d("3D view"));
+        let path = app.document.views_3d()[0].path.clone();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Orbit { dx: 40.0, dy: 10.0 }));
+        let turned = camera_3d(&app.camera);
+        // made: it goes, with its tab; put again it stands as it was turned
+        let _ = app.update(Message::Undo);
+        assert!(app.document.views_3d().is_empty());
+        assert_eq!(app.doc_tabs(), [DocTab::Model]);
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.view_3d(&path).map(|v| v.camera), Some(turned));
+        // removed from between two others: it comes back in its place
+        let _ = app.update(Message::NewView3d("3D view"));
+        let _ = app.update(Message::NewView3d("3D view"));
+        let all: Vec<_> = app.document.views_3d().to_vec();
+        let _ = app.update(Message::RemoveView3d(Arc::from(all[1].path.as_str())));
+        assert_eq!(app.document.views_3d().len(), 2);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.views_3d().iter().map(|v| (&v.path, &v.name)).collect::<Vec<_>>(), all.iter().map(|v| (&v.path, &v.name)).collect::<Vec<_>>());
+        let _ = app.update(Message::Redo);
+        assert!(app.document.view_3d(&all[1].path).is_none());
+    }
+
     /// A press on a view in the list takes it (to drag onto a sheet); let go on it, it opens.
     #[test]
     fn a_view_in_the_list_is_taken_by_a_press_and_opens_with_a_click() {

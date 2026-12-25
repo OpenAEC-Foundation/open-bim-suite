@@ -123,6 +123,7 @@ fn normal_slab(
                     ..Default::default()
                 },
                 regions: vec![],
+                falls: None,
             };
             let slab = slab(poly, top, depth, role);
             surface.parts(&slab).ok()?;
@@ -269,6 +270,7 @@ pub fn recover(triangles: &[[DVec3; 3]], role: SlabRole) -> Option<(PlanarDef, S
     let mut surface = Surface {
         base: grade(&base, origin),
         regions: vec![],
+        falls: None,
     };
     for piece in pieces {
         let local = |ring: &Vec<[f64; 2]>| {

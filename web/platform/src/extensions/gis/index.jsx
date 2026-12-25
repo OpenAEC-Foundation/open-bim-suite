@@ -9,7 +9,7 @@ import React, { useState } from "react";
 function Gis({ project, run, ready }) {
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(null);
-  const place = project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.georeference;
+  const place = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.georeference;
   const ask = async (what, command) => {
     setBusy(what);
     setNote(null);

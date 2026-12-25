@@ -36,7 +36,7 @@ use iced::widget::{button, container, text, text_input, Row};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 
-pub use crate::app::kinds::modeller::placement::LocationLine;
+pub use crate::app::kinds::modeller::placement::{LevelOn, LocationLine};
 
 pub use crate::app::kinds::modeller::placement::Settings;
 
@@ -132,7 +132,14 @@ pub impl App {
                     },
                     PlanarForm::Stair { height, risers, ref shape, railing, .. } => {
                         let width = if let bim_core::StairShape::Run { width, .. } = shape { *width } else { of(ModelTool::Stair).width };
-                        (ModelTool::Stair, Settings { width, height: Some(height), sill: risers as f64, railing, ..of(ModelTool::Stair) })
+                        let (mut s, turned) = (of(ModelTool::Stair), if let bim_core::StairShape::Spiral { turn, width, .. } = shape { Some((*turn, *width)) } else { None });
+                        s.spiral = turned.is_some();
+                        if let Some((turn, width)) = turned {
+                            (s.mirrored, s.width) = (turn < 0.0, width);
+                        } else if let bim_core::StairShape::Run { winders, .. } = shape {
+                            (s.winders, s.width) = (*winders, width);
+                        }
+                        (ModelTool::Stair, Settings { height: Some(height), sill: risers as f64, railing, ..s })
                     }
                 }
             }
@@ -254,7 +261,12 @@ impl std::fmt::Display for Soort {
 
 /// A service in the strip (`None`: not given), named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Served(Option<bim_core::Service>, &'static str);
+pub(crate) struct Served(pub(crate) Option<bim_core::Service>, &'static str);
+
+/// The services a run of `role` can be of (every one when none is given), none first.
+pub(crate) fn served(role: Option<bim_core::LinearRole>, l: Language) -> Vec<Served> {
+    std::iter::once(Served(None, "-")).chain(bim_core::Service::ALL.into_iter().filter(|v| role.is_none_or(|role| v.role() == role)).map(|v| Served(Some(v), service_label(v, l)))).collect()
+}
 
 impl std::fmt::Display for Served {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -262,7 +274,7 @@ impl std::fmt::Display for Served {
     }
 }
 
-pub use crate::app::kinds::modeller::placement::{Appliance, CastInChoice};
+pub use crate::app::kinds::modeller::placement::{service_label, Appliance, CastInChoice};
 
 /// The name of a kind of cast-in item in the interface language.
 pub fn cast_in_label(kind: bim_core::CastInKind, l: Language) -> &'static str {
@@ -282,31 +294,51 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::AirTerminal => l.text("Rooster", "Air terminal"),
         R::Sanitary => l.text("Sanitair", "Sanitary fixture"),
         R::Valve => l.text("Afsluiter", "Valve"),
+        R::Meter => l.text("Meter", "Meter"),
+        R::Sprinkler => l.text("Sprinkler", "Sprinkler"),
+        R::Damper => l.text("Regelklep", "Damper"),
+        R::FireDamper => l.text("Brandklep", "Fire damper"),
+        R::Silencer => l.text("Geluiddemper", "Silencer"),
         R::Tank => l.text("Vat", "Tank"),
         R::Outlet => l.text("Wandcontactdoos", "Socket outlet"),
         R::Light => l.text("Armatuur", "Light fixture"),
+        R::Board => l.text("Groepenkast", "Distribution board"),
         R::CastIn => l.text("Instortvoorziening", "Cast-in item"),
     }
 }
 
-/// The name of a service in the interface language.
-pub fn service_label(service: bim_core::Service, l: Language) -> &'static str {
-    use bim_core::Service as S;
-    match service {
-        S::SupplyAir => l.text("Toevoerlucht", "Supply air"),
-        S::ReturnAir => l.text("Retourlucht", "Return air"),
-        S::ExhaustAir => l.text("Afvoerlucht", "Exhaust air"),
-        S::HeatingSupply => l.text("Verwarming aanvoer", "Heating supply"),
-        S::HeatingReturn => l.text("Verwarming retour", "Heating return"),
-        S::ColdWater => l.text("Koud water", "Cold water"),
-        S::HotWater => l.text("Warm water", "Hot water"),
-        S::Waste => l.text("Vuilwater", "Waste water"),
-        S::RainWater => l.text("Hemelwater", "Rain water"),
-        S::Gas => l.text("Gas", "Gas"),
-        S::Power => l.text("Elektra", "Power"),
-        S::Data => l.text("Data", "Data"),
-    }
+/// The sizes the service type `tool` places is made in, by their nominal names and in the order
+/// of the library, and the one its settings `s` have; none without such a type.
+fn sizes_of(library: &bim_library::Library, tool: ModelTool, s: &Settings) -> Option<(Vec<String>, Option<String>)> {
+    let kind = tool.linear_kind().filter(|k| k.is_service())?;
+    let series = library.service_type(s.kind.as_deref()?)?;
+    let same = |size: &&bim_library::service::Size| (size.width - s.width).abs() < 1e-6 && (kind.is_round(s.round) || (size.height - s.depth).abs() < 1e-6);
+    Some((series.sizes.iter().map(|size| size.nominal.clone()).collect(), series.sizes.iter().find(same).map(|size| size.nominal.clone())))
 }
+
+/// Whether what is placed as `role` can be of object type `t`: one of that kind of thing, and an
+/// object without a kind of anything but what has a tool of its own.
+pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::ObjectType) -> bool {
+    use bim_core::PointRole as R;
+    use bim_library::object::ObjectGroup as G;
+    let of = match role {
+        R::Object => return !matches!(t.group, G::Door | G::Window | G::Stair),
+        R::CastIn => return false,
+        R::Radiator => Some(G::HeatEmitter),
+        R::Boiler => Some(G::HeatSource),
+        R::AirHandlingUnit => Some(G::VentilationUnit),
+        R::AirTerminal => Some(G::AirTerminal),
+        R::Sanitary => Some(G::Sanitary),
+        R::Valve => Some(G::WaterFitting),
+        R::Outlet => Some(G::Outlet),
+        R::Light => Some(G::Luminaire),
+        R::Board => Some(G::ElectricalEquipment),
+        // (no group of their own: by the class the type says)
+        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer => None,
+    };
+    of == Some(t.group) || t.ifc().0 == role.class()
+}
+
 
 /// A location line in the strip, named in the interface language.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -318,6 +350,19 @@ impl std::fmt::Display for Located {
     }
 }
 
+
+/// What of a run lies at the height typed, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Levelled(LevelOn, &'static str);
+
+impl std::fmt::Display for Levelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// How many winders a turn of a stair gets when it is to have them.
+const WINDERS: usize = 3;
 
 /// The fields `tool` shows, with their labels.
 pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'static str)> {
@@ -336,7 +381,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
                 let mut rows = if kind.is_round(round) { vec![(F::Width, l.text("Diameter", "Diameter"))] } else { vec![width, (F::Depth, l.text("Hoogte", "Height"))] };
-                rows.extend([(F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))]);
+                rows.extend([(F::Height, l.text("Hoogte boven niveau", "Height above level")), (F::Offset, l.text("Stijging", "Rise"))]);
                 rows.extend(kind.takes_fall().then(|| (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))));
                 rows
             }
@@ -509,6 +554,12 @@ pub impl App {
                         s.depth = size.height;
                     }
                 }
+                // an object is as large as its type and hangs where the type says
+                if let Some(t) = kind.as_deref().and_then(|id| self.library.object_type(id)).filter(|_| matches!(tool, ModelTool::Point | ModelTool::Appliance)) {
+                    [s.width, s.depth] = [t.size[0], t.size[1]];
+                    s.height = Some(t.size[2]);
+                    s.offset = t.base;
+                }
                 s.kind = kind;
                 // a type of one layer: the thickness shown is its own, and typed over it another
                 if let Some((_, thickness)) = one_layer_of(&self.library, tool, &s) {
@@ -518,6 +569,12 @@ pub impl App {
                 if let Some(t) = roof_system(&self.library, &s).filter(|_| tool == ModelTool::Slab) {
                     s.sill = t.pitch.unwrap_or(0.0);
                 }
+            }
+            PlaceMessage::Size(nominal) => {
+                let Some(size) = s.kind.as_deref().and_then(|id| self.library.service_type(id)).and_then(|series| series.size(&nominal)) else { return };
+                (s.width, s.depth) = (size.width, size.height);
+                // what was typed gives way to the size
+                placement.typing = None;
             }
             PlaceMessage::Material(material) => {
                 s.kind = material.and_then(|key| {
@@ -529,6 +586,7 @@ pub impl App {
                 });
             }
             PlaceMessage::Location(location) => s.location = location,
+            PlaceMessage::LevelOn(level_on) => s.level_on = level_on,
             PlaceMessage::Grade(grade) => s.grade = grade,
             PlaceMessage::Linear(kind, round) => return self.linear_tool(kind, round, false),
             PlaceMessage::Service(service) => s.service = service,
@@ -536,6 +594,8 @@ pub impl App {
             // its usual size, but the height in a wall stays as typed
             PlaceMessage::CastIn(kind) => s = Settings { offset: s.offset, ..s.of_cast_in(kind) },
             PlaceMessage::Railing(on) => s.railing = on,
+            PlaceMessage::Spiral(on) => s.spiral = on,
+            PlaceMessage::Winders(on) => s.winders = if on { WINDERS } else { 0 },
             PlaceMessage::Mirrored(on) => s.mirrored = on,
             PlaceMessage::Round(on) => s.round = on,
             PlaceMessage::Role(role) => {
@@ -575,6 +635,10 @@ pub impl App {
                 if let Some(typed_in) = with_typed(tool, &s, field, &typed) {
                     s = typed_in;
                     if matches!(field, PlaceField::Width | PlaceField::Depth) && s.kind.as_deref().and_then(|id| self.library.service_type(id)).is_some_and(|series| !series.sizes.iter().any(|v| (v.width-s.width).abs() < 1e-6 && (tool.linear_kind().is_some_and(|k| k.is_round(s.round)) || (v.height-s.depth).abs() < 1e-6))) {
+                        s.kind = None;
+                    }
+                    // an object of another size is not of the type
+                    if matches!(field, PlaceField::Width | PlaceField::Depth | PlaceField::Height) && s.kind.as_deref().and_then(|id| self.library.object_type(id)).is_some_and(|t| t.size != [s.width, s.depth, s.height.unwrap_or(t.size[2])]) {
                         s.kind = None;
                     }
                 }
@@ -730,20 +794,97 @@ pub impl App {
         }
     }
 
-    /// The axis of the beam the Beam tool places on the line from `a` to `b` (scene coordinates):
-    /// moved so the side picked lies on the line. Its width is its profile's, turned as placed.
-    fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    /// How far from the line from `a` to `b` (scene coordinates) the axis of an element of `kind`
+    /// lies, so that the side picked lies on the line. Its width is its profile's, turned as
+    /// placed.
+    fn side_shift(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> DVec3 {
         let d = (b - a).truncate();
         if s.location == LocationLine::Centre || d.length() <= 0.0 {
-            return (a, b);
+            return DVec3::ZERO;
         }
-        let Shape::Linear(beam) = crate::tool_shape(ModelTool::Linear(bim_core::LinearKind::Beam), a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
-        let width = beam.profile.profile().map_or(s.width, |p| {
+        let Shape::Linear(l) = crate::tool_shape(ModelTool::Linear(kind), a, b, 0.0, 0.0, s, &self.library) else { return DVec3::ZERO };
+        let width = l.profile.profile().map_or(s.width, |p| {
             let (lo, hi) = p.outer().iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
             hi - lo
         });
-        let left = d.normalize().perp().extend(0.0) * s.location.shift(width);
+        d.normalize().perp().extend(0.0) * s.location.shift(width)
+    }
+
+    /// The axis of the beam (or another element of `kind`) its tool places on the line from `a`
+    /// to `b` (scene coordinates): moved so the side picked lies on the line.
+    fn beam_axis(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+        let left = self.side_shift(kind, a, b, s);
         (a + left, b + left)
+    }
+
+    /// The axis of the run its tool places on the line from `a` to `b` (scene coordinates): moved
+    /// so the side picked lies on the line. A run that starts or ends on another run or on a
+    /// connector is not moved, as it would miss it. One chained to the run before starts where
+    /// the two axes cross; where they do not (it goes straight on in another size, or comes from
+    /// a riser) it goes on from that one's end.
+    fn run_axis(&self, kind: bim_core::LinearKind, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+        let last = self.chained_run();
+        if s.location == LocationLine::Centre && last.is_none_or(|(_, end, _)| end.distance(a.truncate()) < 1e-6) {
+            return (a, b);
+        }
+        let Some(way) = (b - a).truncate().try_normalize() else {
+            // a riser stands on the end of the run before it
+            return last.map_or((a, b), |(_, end, _)| (end.extend(a.z), end.extend(b.z)));
+        };
+        let onto = self.meets_run(kind, b);
+        let left = if onto || (last.is_none() && self.meets_run(kind, a)) { DVec3::ZERO } else { self.side_shift(kind, a, b, s) };
+        let (from, to) = (a + left, b + left);
+        let Some((start, end, open)) = last else { return (from, to) };
+        // (not where only a long way on two lines that run nearly the same way would cross)
+        let near = 4.0 * left.length().max(end.distance(a.truncate())) + 1e-6;
+        let corner = crate::grips::crossing(start, end, from.truncate(), to.truncate())
+            .filter(|x| open && x.distance(end) <= near && (*x - start).dot(end - start) > 0.0 && (to.truncate() - *x).dot(way) > 0.0);
+        match corner {
+            Some(x) => (x.extend(from.z), to),
+            None if onto => (end.extend(from.z), to),
+            None => (end.extend(from.z), to + (way.perp() * (end - from.truncate()).dot(way.perp())).extend(0.0)),
+        }
+    }
+
+    /// The axis (in plan) of the run placed last while chaining, if there is one, and whether
+    /// nothing is joined to its end.
+    fn chained_run(&self) -> Option<(DVec2, DVec2, bool)> {
+        let id = self.modeller.placement.last_wall.filter(|_| !self.modeller.points.is_empty())?;
+        let model = &self.modeller.model;
+        match model.get(id).filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::is_service))?.shape_in_project(&model.grid) {
+            Shape::Linear(l) => Some((l.start.truncate(), l.end.truncate(), model.open_service_ends(id).iter().any(|p| p.distance(l.end) < 1e-6))),
+            _ => None,
+        }
+    }
+
+    /// Whether `p` lies, seen from above, on a run of `kind` or on an open connector a run of it
+    /// lands on. The run placed last while chaining does not count.
+    fn meets_run(&self, kind: bim_core::LinearKind, p: DVec3) -> bool {
+        use crate::services::ModellerServicesExt;
+        let flat = |q: DVec3| q.truncate().extend(0.0);
+        let (model, last) = (&self.modeller.model, self.modeller.placement.last_wall);
+        let on_run = model.iter().filter(|e| e.linear_kind() == Some(kind) && Some(e.id) != last).any(|e| match e.shape_in_project(&model.grid) {
+            Shape::Linear(l) => bim_core::join::to_segment(flat(p), flat(l.start), flat(l.end)) < 1e-3,
+            _ => false,
+        });
+        on_run || self.open_connectors(ModelTool::Linear(kind)).iter().any(|c| flat(c.at).distance(flat(p)) < 1e-3)
+    }
+
+    /// `run`, whose top or bottom is what its height was typed for, at the height of the run it
+    /// goes on from when that one's top or bottom is at the same height: the two are of another
+    /// size, and what joins them lies on one axis.
+    fn on_axis_before(&self, kind: bim_core::LinearKind, run: bim_core::LinearDef, s: &Settings) -> bim_core::LinearDef {
+        if s.level_on == LevelOn::Centre {
+            return run;
+        }
+        let model = &self.modeller.model;
+        let level = run.start.z + s.level_on.above_axis(&run.profile);
+        let before = model.iter().filter(|e| e.linear_kind() == Some(kind)).find_map(|e| {
+            let Shape::Linear(l) = e.shape_in_project(&model.grid) else { return None };
+            [l.start, l.end].into_iter().find(|p| p.truncate().distance(run.start.truncate()) < 1e-3 && (p.z + s.level_on.above_axis(&l.profile) - level).abs() < 1e-6)
+        });
+        let up = DVec3::Z * before.map_or(0.0, |p| p.z - run.start.z);
+        bim_core::LinearDef { start: run.start + up, end: run.end + up, ..run }
     }
 
     /// The axis of the wall the Wall tool places on the line from `a` to `b` (scene coordinates):
@@ -813,6 +954,10 @@ pub impl App {
             let services = std::iter::once(("-".to_string(), "-".to_string())).chain(bim_core::Service::ALL.into_iter().filter(fits).map(|v| (v.name().to_string(), service_label(v, l).to_string()))).collect();
             lists.push(("service", services, s.service.map_or("-", |v| v.name()).to_string()));
         }
+        if let Some((sizes, picked)) = sizes_of(&self.library, tool, &s) {
+            let sizes = sizes.into_iter().map(|size| (size.clone(), size)).collect();
+            lists.push(("size", sizes, picked.unwrap_or_else(|| "-".to_string())));
+        }
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // the material of a wall, a floor or a roof of one layer
             let lang = crate::app::kinds::library::explorer_tab::lang(l);
@@ -833,6 +978,11 @@ pub impl App {
             return false;
         }
         let message = match list {
+            "size" => self
+                .tool_settings()
+                .and_then(|(tool, s)| sizes_of(&self.library, tool, &s))
+                .and_then(|(sizes, _)| sizes.into_iter().find(|size| is(size, size)))
+                .map(PlaceMessage::Size),
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.on_face()) => bim_core::CastInKind::ALL.into_iter().chain(bim_core::CastInKind::RECESSES).find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
@@ -881,6 +1031,11 @@ pub impl App {
             let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Material(c.id))).text_size(12).padding([2, 6]).width(150);
             bar = bar.push(pair(label(l.text("Materiaal", "Material")), pick));
         }
+        // the sizes the type of a run is made in; another size typed below is of no type
+        if let Some((sizes, picked)) = sizes_of(&self.library, tool, &s) {
+            let pick = pick_list(sizes, picked, |size: String| Message::Place(PlaceMessage::Size(size))).text_size(12).padding([2, 6]).width(150);
+            bar = bar.push(pair(label(l.text("Maat", "Size")), pick));
+        }
         let typing = self.modeller.placement.typing.clone();
         let linked = matches!(self.modeller.placement.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
         let mut listed = fields(tool, s.round, l);
@@ -901,9 +1056,11 @@ pub impl App {
         }
         for (field, name) in listed {
             // a typed element's thickness is its type's
-            let members = tool.linear_kind().is_some_and(bim_core::LinearKind::is_member);
+            let members = tool.linear_kind().is_some_and(|k| k.is_member() || k == bim_core::LinearKind::Pile);
             let fixed = field == PlaceField::Width && s.kind.is_some() && (matches!(tool, ModelTool::Wall | ModelTool::Slab) || members) && one_layer.is_none();
             let fixed = fixed || (field == PlaceField::Depth && s.kind.is_some() && members);
+            // the size of an object is its type's
+            let fixed = fixed || (s.kind.is_some() && matches!(tool, ModelTool::Point | ModelTool::Appliance) && matches!(field, PlaceField::Width | PlaceField::Depth | PlaceField::Height));
             // a stair's steps not typed are counted from its height: the field is empty and says so
             let counted = tool == ModelTool::Stair && field == PlaceField::Sill && s.sill < 2.0;
             let value = match &typing {
@@ -959,16 +1116,22 @@ pub impl App {
         if tool.service().is_some() || tool == ModelTool::Appliance {
             // the service the run is of: it is coloured by it and joins only runs of its own
             let role = tool.service();
-            let options: Vec<Served> = std::iter::once(Served(None, "-")).chain(bim_core::Service::ALL.into_iter().filter(|v| role.is_none_or(|role| v.role() == role)).map(|v| Served(Some(v), service_label(v, l)))).collect();
+            let options = served(role, l);
             let picked = options.iter().find(|o| o.0 == s.service).copied();
             let pick = pick_list(options, picked, |o: Served| Message::Place(PlaceMessage::Service(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Systeem", "System")), pick));
         }
-        if tool == ModelTool::Wall || tool.linear_kind().is_some_and(|k| reference(k) == Reference::Top) {
+        if tool == ModelTool::Wall || tool.linear_kind().is_some_and(|k| !reference(k).plumb()) {
             let options: Vec<Located> = LocationLine::ALL.iter().map(|&k| Located(k, k.label(tool, l))).collect();
             let picked = options.iter().find(|o| o.0 == s.location).copied();
             let name = if tool == ModelTool::Wall { l.text("Locatielijn", "Location line") } else { l.text("Uitlijning", "Alignment") };
             bar = bar.push(label(name)).push(pick_list(options, picked, |o: Located| Message::Place(PlaceMessage::Location(o.0))).text_size(12).padding([2, 6]).width(120));
+        }
+        if tool.linear_kind().is_some_and(|k| reference(k) == Reference::Centre) {
+            let options: Vec<Levelled> = LevelOn::ALL.iter().map(|&k| Levelled(k, k.label(l))).collect();
+            let picked = options.iter().find(|o| o.0 == s.level_on).copied();
+            let pick = pick_list(options, picked, |o: Levelled| Message::Place(PlaceMessage::LevelOn(o.0))).text_size(12).padding([2, 6]).width(100);
+            bar = bar.push(pair(label(l.text("Hoogte van", "Height of")), pick));
         }
         if tool == ModelTool::Stair && !linked {
             // its sketch: an outline and the line it climbs along, or that line alone with landings
@@ -976,7 +1139,14 @@ pub impl App {
             let sketch = button(text(l.text("Schets", "Sketch")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::StairSketch);
             let railed = s.railing;
             let railing = button(text(l.text("Leuning", "Railing")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(railed, st)).on_press(Message::Place(PlaceMessage::Railing(!railed)));
-            bar = bar.push(sketch).push(railing);
+            let toggle = |name: &'static str, on: bool, message: PlaceMessage| button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(message));
+            bar = bar.push(sketch).push(railing).push(toggle(l.text("Spiltrap", "Spiral"), s.spiral, PlaceMessage::Spiral(!s.spiral)));
+            // which way it turns, or what a drawn stair has where it turns
+            bar = if s.spiral {
+                bar.push(toggle(l.text("Rechtsom", "Clockwise"), s.mirrored, PlaceMessage::Mirrored(!s.mirrored)))
+            } else {
+                bar.push(toggle(l.text("Verdreven treden", "Winders"), s.winders > 0, PlaceMessage::Winders(s.winders == 0)))
+            };
         }
         if tool == ModelTool::Void {
             let round = s.round;
@@ -1069,11 +1239,16 @@ pub impl App {
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = kind.carrier().unwrap_or(Carrier::Duct);
-                let section = if kind.is_round(self.modeller.placement.of(tool).round) { Section::Round } else { Section::Rectangular };
-                choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
+                // (a flat oval has a width and a height, as a rectangular one)
+                let round = kind.is_round(self.modeller.placement.of(tool).round);
+                choices.extend(self.library.service_types_of(carrier).filter(|series| (series.section == Section::Round) == round)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
+            ModelTool::Point | ModelTool::Appliance => {
+                let role = if tool == ModelTool::Appliance { self.modeller.placement.of(tool).appliance } else { bim_core::PointRole::Object };
+                choices.extend(self.library.object_types.iter().filter(|t| takes_object(role, t)).map(|t| Choice { id: Some(t.id.clone()), name: t.name(lang).to_string() }));
+            }
+            ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
     }

@@ -31,10 +31,10 @@ const LISTED: usize = 500;
 const COMMANDS: [(&str, &[&str]); 9] = [
     ("model.level", &["levels"]),
     ("model.grid", &["x", "y", "lines", "past"]),
-    ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "to_level"]),
+    ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "spiral", "winders", "to_level"]),
     ("model.copy", &["elements", "by", "times", "levels"]),
     ("model.move", &["elements", "by"]),
-    ("model.change", &["elements", "type", "width", "depth", "height", "to_level", "grade", "name"]),
+    ("model.change", &["elements", "type", "width", "depth", "height", "to_level", "grade", "name", "finish"]),
     ("model.delete", &["elements"]),
     ("model.list", &["kind", "level", "elements", "offset", "limit"]),
     ("model.types", &["kind", "search", "limit"]),
@@ -227,8 +227,9 @@ pub struct Run {
 #[easy_ext::ext(ModelCommandsExt)]
 pub impl App {
     /// Carries out `commands` (`[{id, params, as}, ...]`) in order, in one step to take back: all
-    /// of them, or none when one is refused. Answers with what each made.
-    fn run_model_commands(&mut self, commands: &Value) -> Result<Value, String> {
+    /// of them, or none when one is refused. Answers with what each made. With `dry` it answers
+    /// what they would make and leaves everything as it is.
+    fn run_model_commands(&mut self, commands: &Value, dry: bool) -> Result<Value, String> {
         let list = commands.as_array().filter(|l| !l.is_empty()).ok_or("commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]")?;
         if !self.annotates || !self.modeller.in_modeller || self.modeller.shown.is_none() {
             return Err("Open a project in the Modeller first".into());
@@ -266,6 +267,16 @@ pub impl App {
             let joins: Vec<ElementId> = self.modeller.model.iter().filter(|e| e.id.0 > last).map(|e| e.id).collect();
             if !joins.is_empty() {
                 out["joins"] = said(&joins);
+            }
+            if dry {
+                self.modeller.model = before.0;
+                self.library = before.1;
+                if self.document.levels() != before.2.as_slice() {
+                    self.document.set_levels(before.2);
+                }
+                self.modeller.refusal = None;
+                out["dry"] = json!(true);
+                return Ok(out);
             }
             self.modeller.refusal = None;
             self.show_modelled();
@@ -421,7 +432,7 @@ pub impl App {
         let mut names = Vec::new();
         for (name, start, end) in wanted {
             let name = name.unwrap_or_else(|| self.modeller.model.next_grid_name(start, end));
-            let index = self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start, end, z_offsets: [0.0; 2], locked: false }).map_err(|r| r.to_string())?;
+            let index = self.modeller.model.insert_grid(bim_core::GridDef { name: name.clone(), start, end, z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).map_err(|r| r.to_string())?;
             self.lock_if_asked(index);
             names.push(name);
         }
@@ -455,6 +466,7 @@ pub impl App {
                 let own = library.linear_types.iter().map(|t| (t.id.clone(), [Lang::Nl, Lang::En].iter().filter_map(|l| library.linear_name(&t.id, *l)).collect()));
                 steel.chain(own).collect()
             }
+            ModelTool::Linear(kind) => kind.carrier().into_iter().flat_map(|c| library.service_types_of(c)).map(|t| (t.id.clone(), vec![t.name(Lang::Nl).to_string(), t.name(Lang::En).to_string()])).collect(),
             _ => Vec::new(),
         }
     }
@@ -484,6 +496,18 @@ pub impl App {
             if let Some(o) = self.library.object_type(&id) {
                 (s.width, s.height) = (o.size[0], Some(o.size[2]));
             }
+            // a run of a service: the size of the series nearest to the one asked for
+            if let Some(series) = self.library.service_type(&id) {
+                s.round = series.section == bim_library::service::Section::Round;
+                let (w, d) = (width.unwrap_or(s.width), depth.or(width.filter(|_| s.round)).unwrap_or(s.depth));
+                let far = |size: &bim_library::service::Size| (size.width - w).abs() + (size.height - d).abs();
+                if let Some(size) = series.sizes.iter().min_by(|a, b| far(a).total_cmp(&far(b))) {
+                    (s.width, s.depth) = (size.width, size.height);
+                    if (width.is_some() || depth.is_some()) && far(size) > 1e-6 {
+                        return Err(format!("type: {id} is not made in this size; the nearest is {}, of: {}", size.nominal, series.sizes.iter().map(|size| size.nominal.as_str()).collect::<Vec<_>>().join(", ")));
+                    }
+                }
+            }
             s.kind = Some(id);
         }
         s.width = width.unwrap_or(s.width);
@@ -495,6 +519,12 @@ pub impl App {
         s.sill = number(p, "sill")?.unwrap_or(s.sill);
         s.mirrored = flag(p, "mirrored")?;
         s.railing = p.get("railing").is_none_or(|r| r.as_bool() != Some(false));
+        s.spiral = flag(p, "spiral")?;
+        s.winders = match number(p, "winders")? {
+            None => 0,
+            Some(n) if (0.0..=12.0).contains(&n) && n.fract() == 0.0 => n as usize,
+            Some(_) => return Err("winders: a whole number from 0 to 12".into()),
+        };
         s.location = match word(p, "location")? {
             None | Some("centre" | "center") => LocationLine::Centre,
             Some("exterior" | "right") => LocationLine::Exterior,
@@ -567,7 +597,7 @@ pub impl App {
                     let (mut a, mut b) = (from.truncate().extend(z), to.truncate().extend(z));
                     match tool {
                         ModelTool::Wall => (a, b) = self.wall_axis(a, b, &s),
-                        ModelTool::Linear(kind) if reference(kind) == Reference::Top => (a, b) = self.beam_axis(a, b, &s),
+                        ModelTool::Linear(kind) if reference(kind) == Reference::Top => (a, b) = self.beam_axis(kind, a, b, &s),
                         _ => {}
                     }
                     let mut shape = crate::tool_shape(tool, a, b, z, storey, &s, &self.library);
@@ -599,6 +629,7 @@ pub impl App {
             e.service = s.service.or_else(|| tool.service().and_then(|_| self.tool_service(tool)));
             match tool {
                 ModelTool::Door | ModelTool::Window => e.object_type = s.kind.clone(),
+                ModelTool::Linear(kind) if kind.is_service() => e.service_type = s.kind.clone(),
                 ModelTool::Void => e.void = Some(VoidForm { draft: s.depth, left: s.mirrored, ..Default::default() }),
                 ModelTool::Linear(LinearKind::Pile) => { e.kind_data.pile_mut(); }
                 ModelTool::Linear(kind) if kind.takes_grade() => e.grade = s.grade.clone(),
@@ -727,13 +758,17 @@ pub impl App {
             let pairs: Vec<(ElementId, ElementId)> = sources.iter().map(|e| e.id).zip(of.iter().copied()).collect();
             let now = |id: ElementId| pairs.iter().find(|(was, _)| *was == id).map(|(_, new)| *new);
             for (e, id) in sources.iter().zip(of) {
-                if e.cast_in.is_none() && e.under.is_none() && e.void.is_none_or(|v| v.around.is_none()) {
+                if e.cast_in.is_none() && e.under.is_none() && e.on.is_none() && e.ties.is_empty() && e.electric.as_ref().is_none_or(|x| x.on.is_none()) && e.void.is_none_or(|v| v.around.is_none()) {
                     continue;
                 }
                 let Some(mut copy) = self.modeller.model.get(*id).cloned() else { continue };
                 if let Some(c) = &mut copy.cast_in { c.host = now(c.host).unwrap_or(c.host); }
                 if let Some(v) = &mut copy.void { v.around = v.around.and_then(now); }
+                // (a copy follows a copy, not what its original follows)
+                copy.ties = copy.ties.into_iter().filter_map(|t| Some(bim_core::ties::Tie { to: now(t.to)?, ..t })).collect();
                 copy.under = copy.under.map(|u| now(u).unwrap_or(u));
+                copy.on = copy.on.map(|u| now(u).unwrap_or(u));
+                if let Some((board, _)) = copy.electric.as_mut().and_then(|x| x.on.as_mut()) { *board = now(*board).unwrap_or(*board); }
                 self.modeller.model.replace(copy).map_err(|r| r.to_string())?;
             }
             if !self.modeller.model.groups().is_empty() {
@@ -780,13 +815,23 @@ pub impl App {
         let sized = width.is_some() || depth.is_some() || p.contains_key("type");
         let to_level = word(p, "to_level")?.map(|l| self.command_level_path(l)).transpose()?;
         let to_z = to_level.as_deref().and_then(|l| self.document.level(l)).map(|l| l.elevation);
+        let finish = self.command_finish(p)?;
         // what the tool makes with these settings gives the section or the layers
         let mut changed = Vec::with_capacity(ids.len());
         for id in &ids {
             let Some(e) = self.modeller.model.get(*id).cloned() else { continue };
             let wrong = |what: &str| format!("element {}: {what}", id.0);
             let mut shape = e.shape_in_project(&grid);
-            if sized {
+            let mut service_type = e.service_type.clone();
+            let run_type = word(p, "type")?.filter(|_| e.linear_kind().is_some_and(|k| k.is_service()));
+            if let (Some(asked), None, None) = (run_type, width, depth) {
+                // a run of a service takes the size of the type nearest to its own
+                let tool = ModelTool::Linear(e.linear_kind().unwrap_or(LinearKind::Duct));
+                let id = pick_type(asked, &self.types_of(tool, SlabRole::Floor)).map_err(|w| wrong(&w))?;
+                let made = crate::type_select::service_retyped(&self.library, &e, &id).ok_or_else(|| wrong("it cannot be of that type"))?;
+                if let (Shape::Linear(l), Shape::Linear(m)) = (&mut shape, made.shape) { l.profile = m.profile; }
+                service_type = made.service_type;
+            } else if sized {
                 let (tool, role) = match &shape {
                     Shape::Planar(d) => match &d.form {
                         PlanarForm::Wall { .. } => (ModelTool::Wall, SlabRole::Floor),
@@ -800,8 +845,11 @@ pub impl App {
                 // (its name and grade are no part of its section)
                 let asked: Params = p.iter().filter(|(k, _)| matches!(k.as_str(), "type" | "width" | "depth")).map(|(k, v)| (k.clone(), v.clone())).collect();
                 let mut s = self.command_settings(&asked, tool, role).map_err(|w| wrong(&w))?;
+                if run_type.is_some() { service_type = s.kind.clone(); }
                 if let Shape::Linear(l) = &shape {
-                    s.round = matches!(l.profile, bim_core::ProfileDef::Circle { .. });
+                    if run_type.is_none() {
+                        s.round = matches!(l.profile, bim_core::ProfileDef::Circle { .. } | bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { .. }, .. });
+                    }
                     if let bim_core::ProfileDef::Rectangle { width: w, height: h } = l.profile {
                         (s.width, s.depth) = (width.unwrap_or(w), depth.unwrap_or(h));
                     }
@@ -844,16 +892,41 @@ pub impl App {
             }
             let mut new = e.reshaped(&grid, shape);
             new.top = top;
+            new.service_type = service_type;
             if p.contains_key("type") && matches!(new.shape, Shape::Point(_)) {
                 let tool = if e.class() == "IfcDoor" { ModelTool::Door } else { ModelTool::Window };
                 new.object_type = word(p, "type")?.map(|t| pick_type(t, &self.types_of(tool, SlabRole::Floor))).transpose()?;
             }
             if let Some(grade) = word(p, "grade")? { new.grade = Some(grade.to_string()); }
             if let Some(name) = word(p, "name")? { new.name = name.to_string(); }
+            for (side, material) in &finish {
+                if !bim_core::paint::Side::of(&new).contains(side) {
+                    return Err(wrong("it has no such side: a wall has outside and inside, a slab top, bottom and edge"));
+                }
+                new.paint.retain(|p| p.side != *side);
+                new.paint.extend(material.clone().map(|material| bim_core::paint::Paint { side: *side, material }));
+            }
             changed.push(new);
         }
         self.modeller.model.edit_connected(changed, &[]).map_err(|r| r.to_string())?;
         Ok(ids)
+    }
+
+    /// The finishes `finish` asks: a material by its key or its name per side, null to leave the
+    /// side bare.
+    fn command_finish(&self, p: &Params) -> Answer<Vec<(bim_core::paint::Side, Option<String>)>> {
+        let Some(asked) = p.get("finish") else { return Ok(Vec::new()) };
+        let asked = asked.as_object().ok_or("finish: {\"outside\": \"<material>\"}")?;
+        asked
+            .iter()
+            .map(|(side, material)| {
+                let side = serde_json::from_value(json!(side)).map_err(|_| format!("finish: {side} is no side; outside, inside, top, bottom, edge"))?;
+                let Some(name) = material.as_str() else { return Ok((side, None)) };
+                let same = |m: &&bim_library::Material| m.key == name || [bim_library::Lang::Nl, bim_library::Lang::En].iter().any(|l| m.name(*l).eq_ignore_ascii_case(name));
+                let material = self.library.materials.iter().find(same).ok_or_else(|| format!("finish: the library has no material {name}"))?;
+                Ok((side, Some(material.key.clone())))
+            })
+            .collect()
     }
 
     /// The levels, the grid lines and the number of elements per class; with `kind`, `level` or

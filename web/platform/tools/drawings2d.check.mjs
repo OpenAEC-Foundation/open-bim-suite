@@ -1,7 +1,7 @@
 // The check of the 2D views in the project file: node tools/drawings2d.check.mjs
 import { readDrawingNodes, sameNodes, withDrawingNodes } from "../src/drawings2d.js";
 const same = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`); };
-const file = { data: [{ path: "/p", attributes: { "openaec::project": {} }, children: { Model: "/m" } }, { path: "/issues/1", attributes: { "openaec::issue": {} } }] };
+const file = { data: [{ path: "/p", attributes: { "o3v::project": {} }, children: { Model: "/m" } }, { path: "/issues/1", attributes: { "openaec::issue": {} } }] };
 const nodes = [{ path: "a", attributes: { "o3v::view::plan": { name: "Ground", dimensions: [[[0, 0], [2, 0]]] } } }, { path: "r", children: { "plan 1": "a" }, attributes: { "o3v::drawings": { version: 1 } } }];
 const kept = withDrawingNodes(file, nodes);
 same(readDrawingNodes(kept), nodes, "read back");

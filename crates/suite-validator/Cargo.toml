@@ -29,6 +29,7 @@ openaec-ui = { path = "../../vendor/openaec-ui" }
 glam = { version = "0.30", features = ["bytemuck"] }
 # The BIM Validator: issues (BCF) and information checks (IDS, model checks, ILS), in this workspace
 bim-bcf = { path = "../bim-bcf" }
+bim-library = { path = "../bim-library" }
 bim-validator-core = { path = "../bim-validator-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

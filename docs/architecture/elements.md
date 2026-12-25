@@ -190,7 +190,8 @@ A modelled element is a node with its `bsi::ifc::class`, its mesh and these attr
 | `openaec::obs::modelElement` | The suite's own definitions: the element's and those of the connections it is the primary member of. The suite rebuilds the element from this alone. |
 | `openaec::wallDefinition` | A straight wall's axis (`start`, `end`, in the plan), `base`, `height` and `thickness`, in metres (`unit`), in the project's frame (`frame`). |
 | `openaec::materialLayerSetUsage` | How a wall or slab with a build-up uses its layer set: `layerSet` (the path of its node), `reference` (`axis` for a wall, `top` for a slab), `direction` (`right-to-left` along the axis, exterior on the right; `downward`), `offset` and `thickness`. |
-| `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`, `thickness`, `cavity`). Elements of the same build-up and layers share one node. |
+| `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`: the path of the material's node, `thicknessM`, `cavity`). Elements of the same build-up and layers share one node. |
+| `openaec::materialLayerSet` | On an element: the path of the node of its layer set. |
 
 `openaec::element` is the name `openaec::obs::modelElement` replaces. It is still read (the new
 name wins where a layer holds both, so a file of an earlier version and a layer over it compose),
@@ -198,10 +199,17 @@ and never written. IFCX Explorer uses the same name for a description of an elem
 is not a modelled element is ignored by the suite and the node is drawn from its mesh. The file's
 `schemas` stays empty: the suite writes no schema entries for these attributes.
 
+The names and forms are those of the shared schema (github.com/OpenAEC-Foundation/ifcx-schema). Every
+file names its release in `imports`, before `data`; the release is set in `bim_library::schema`,
+`bim_docs::register` and `web/platform/src/schema.js`, which a test keeps the same. A class has its
+`uri`, a length or volume is a number in metres or cubic metres, and an empty field is left out.
+Files with the names and forms of before are still read: `openaec::project`, `openaec::profile`,
+`openaec::links` of a library, and a length as text with its unit.
+
 Other attributes the suite writes, kept under their names until the owner names them:
 `openaec::derived`, `openaec::grid`, `openaec::rooms`, `openaec::options`, `openaec::option`,
 `openaec::variant`, the library's (`openaec::material`, `openaec::buildup`,
-`openaec::lineartype`, `openaec::profile`, `openaec::systemtype`, `openaec::classification`,
+`openaec::lineartype`, `o3v::profile`, `openaec::systemtype`, `openaec::classification`,
 `openaec::drawingset`, `openaec::viewtemplate`, `openaec::detail`), the drawing standard's
 (`openaec::drawing::*`), `openaec::housestyle`, the document register's `openaec::document::*`
 and the drawings' `o3v::*`. `openaec::buildup` is a reusable layer set as `openaec::materialLayers`

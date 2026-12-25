@@ -298,6 +298,9 @@ pub struct Standard {
     pub kinds: Vec<DrawingKind>,
 }
 
+/// The kinds of drawing the Dutch standard got after projects were saved with it.
+const SINCE: [&str; 1] = ["structural-section"];
+
 impl Standard {
     /// The Dutch standard the suite starts with (see the module).
     pub fn netherlands() -> Self {
@@ -392,9 +395,10 @@ impl Standard {
                 kind("elevation", Names::new("aanzicht", "elevation", "Ansicht", "élévation"), "aanzicht", Architecture, View::Elevation, &[50, 100], "", Template),
                 kind("section", Names::new("doorsnede", "section", "Schnitt", "coupe"), "doorsnede", Architecture, View::Section, &[50, 100], "", Template),
                 kind("detail", Names::new("detail", "detail", "Detail", "détail"), "detail", Architecture, View::Section, &[5, 10], "", Template),
-                kind("structural-plan", Names::new("constructieve plattegrond", "structural plan", "Tragwerksplan", "plan de structure"), "PLG", Structure, View::Plan, &[50], "01", Template),
+                kind("structural-plan", Names::new("constructieve plattegrond", "structural plan", "Tragwerksplan", "plan de structure"), "PLG", Structure, View::Plan, &[50, 100], "01", Template),
                 kind("pile-plan", Names::new("palenplan", "pile plan", "Pfahlplan", "plan des pieux"), "PLG", Structure, View::Plan, &[100], "01", Template),
                 kind("structural-detail", Names::new("constructief detail", "structural detail", "Tragwerksdetail", "détail de structure"), "details", Structure, View::Section, &[10], "", Template),
+                kind("structural-section", Names::new("constructieve doorsnede", "structural section", "Tragwerksschnitt", "coupe de structure"), "doorsnede", Structure, View::Section, &[50, 100], "", Practice),
                 kind("legend", Names::new("renvooi", "legend", "Legende", "légende"), "renvooi", Structure, View::Plan, &[50, 100], "", Template),
                 kind("model", Names::new("3D-aanzicht", "3D view", "3D-Ansicht", "vue 3D"), "3D", General, View::Model, &[100], "", Template),
                 kind("site-plan", Names::new("situatie", "site plan", "Lageplan", "plan de situation"), "situatie", General, View::Plan, &[500, 1000, 200], "", Practice),
@@ -407,6 +411,24 @@ impl Standard {
                 kind("drainage-plan", Names::new("rioleringsplattegrond", "drainage plan", "Entwässerungsplan", "plan d'assainissement"), "riolering", Services, View::Plan, &[100, 50], "", Practice),
             ],
         }
+    }
+
+    /// A standard a project's file holds, with what the Dutch standard got since that file was
+    /// written: the kinds of drawing it lacks of [`SINCE`], and the scale 1:100 of a structural
+    /// plan that still has 1:50 alone. A change the standard would not hold together with is left.
+    pub fn brought_up(self) -> Self {
+        if self.key != "nl" {
+            return self;
+        }
+        let nl = Self::netherlands();
+        let mut up = self.clone();
+        for kind in SINCE.iter().filter(|key| self.kind(key).is_none()).filter_map(|key| nl.kind(key)) {
+            up.kinds.push(kind.clone());
+        }
+        if let Some(plan) = up.kinds.iter_mut().find(|k| k.key == "structural-plan" && k.scales == [50]) {
+            plan.scales.push(100);
+        }
+        if up.check().is_ok() { up } else { self }
     }
 
     pub fn kind(&self, key: &str) -> Option<&DrawingKind> {
@@ -563,7 +585,7 @@ pub fn nodes(standard: &Standard) -> Vec<Value> {
 pub fn file(standards: &[Standard], id: &str, author: &str, timestamp: &str) -> Value {
     json!({
         "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
-        "imports": [],
+        "imports": [crate::schema::import()],
         "schemas": {},
         "data": standards.iter().flat_map(nodes).collect::<Vec<_>>(),
     })
@@ -913,6 +935,26 @@ mod tests {
         with.line_patterns.extend(read);
         assert_eq!(with.check(), Ok(()));
         assert!(from_lin(acad, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_standard_of_an_older_project_gets_the_kinds_made_since() {
+        let nl = Standard::netherlands();
+        let mut old = nl.clone();
+        old.kinds.retain(|k| k.key != "structural-section");
+        old.kinds.iter_mut().find(|k| k.key == "structural-plan").unwrap().scales = vec![50];
+        old.first_sheet = 700;
+        let up = old.clone().brought_up();
+        assert_eq!((up.kinds.len(), up.first_sheet), (nl.kinds.len(), 700), "its own settings stay");
+        assert!(up.kind("structural-section").is_some());
+        assert_eq!(up.kind("structural-plan").unwrap().scales, [50, 100]);
+        assert_eq!(up.clone().brought_up(), up);
+        // one of one's own is left, and so is one the kind would not hold together with
+        old.key = "own".into();
+        assert_eq!(old.clone().brought_up(), old);
+        old.key = "nl".into();
+        old.pens.clear();
+        assert_eq!(old.clone().brought_up(), old);
     }
 
     #[test]

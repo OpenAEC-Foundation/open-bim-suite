@@ -275,6 +275,10 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
             }
             PlanarForm::Stair { base, shape, .. } => {
                 shape.points_mut().for_each(|q| *q = map.plan(*q));
+                // mirrored, a spiral stair turns the other way
+                if let (bim_core::StairShape::Spiral { turn, .. }, true) = (&mut *shape, map.flips()) {
+                    *turn = -*turn;
+                }
                 *base += map.lift();
             }
         },
@@ -592,7 +596,14 @@ pub impl App {
     /// The point under (x, y) of a move in an upright drawing, which has no unique intersection
     /// with the horizontal work plane: it moves in the drawing's own horizontal and vertical axes.
     fn upright_point(&self, x: f32, y: f32, width: f32, height: f32) -> Option<DVec3> {
-        self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Rotate))?;
+        let t = self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Rotate))?;
+        // a turn in 3D about x or y: in the plane square to that axis, through the centre
+        if let (None, Some(axis), Some(about)) = (self.shown_view(), t.upright, t.points.first()) {
+            let (from, way) = self.screen(width, height).ray(glam::Vec2::new(x, y));
+            let (from, way) = (from.as_dvec3(), way.as_dvec3());
+            let square = way.dot(axis);
+            return (square.abs() > 0.05).then(|| from + way * ((*about - from).dot(axis) / square));
+        }
         let view = self.shown_view().filter(|v| self.document.section(v).is_some())?;
         let frame = self.drawing_frame(view)?;
         let q = frame.drawing(self.screen(width, height).ray(glam::Vec2::new(x, y)))?;
@@ -917,6 +928,10 @@ pub impl App {
         let alone = done.elements.is_empty() && done.drawn.is_none();
         match map {
             Map::Shift(by) if alone && !done.grids.is_empty() => {
+                // (a curved one goes where it is put)
+                if done.grids.iter().filter_map(|&i| self.modeller.model.grids().get(i)).any(|g| g.course().is_curved()) {
+                    return *map;
+                }
                 let lines: Vec<(DVec2, DVec2)> = done.grids.iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.start, g.end)).collect();
                 Map::Shift(crate::grids::across_shift(&lines, by.truncate()).extend(by.z))
             }

@@ -848,68 +848,30 @@ fn ellipse(centre: DVec2, axis_end: DVec2, p: DVec2) -> Vec<Segment> {
     (0..ARCS).map(|k| Segment { curve: true, ..Segment::through(at(k as f64), at(k as f64 + 1.0), at(k as f64 + 0.5)) }).collect()
 }
 
-/// The point `t` (0 to 1) of the way from `p1` to `p2` of the centripetal Catmull-Rom curve
-/// through `p0`, `p1`, `p2` and `p3`: smooth, and without the loops and cusps the uniform one
-/// makes where points lie unevenly.
-fn catmull_rom(p0: DVec2, p1: DVec2, p2: DVec2, p3: DVec2, t: f64) -> DVec2 {
-    let knot = |a: DVec2, b: DVec2| a.distance(b).sqrt().max(1e-9);
-    let (t0, t1) = (0.0, knot(p0, p1));
-    let t2 = t1 + knot(p1, p2);
-    let t3 = t2 + knot(p2, p3);
-    let u = t1 + (t2 - t1) * t;
-    let mix = |a: DVec2, b: DVec2, ta: f64, tb: f64| a * ((tb - u) / (tb - ta)) + b * ((u - ta) / (tb - ta));
-    let (a1, a2, a3) = (mix(p0, p1, t0, t1), mix(p1, p2, t1, t2), mix(p2, p3, t2, t3));
-    let (b1, b2) = (mix(a1, a2, t0, t2), mix(a2, a3, t1, t3));
-    mix(b1, b2, t1, t2)
-}
-
 /// The curve through `points` as short straight lines, each point one of the ends: smooth through
 /// them, and running on to the first point again where `closed`. Two points are one line.
 pub fn spline_segments(points: &[DVec2], closed: bool) -> Vec<Segment> {
-    let mut through: Vec<DVec2> = Vec::with_capacity(points.len());
-    for p in points {
-        if through.last().is_none_or(|last| last.distance(*p) > MEET) {
-            through.push(*p);
-        }
-    }
-    let n = through.len();
-    if n < 2 {
-        return Vec::new();
-    }
-    let closed = closed && n >= 3;
-    let spans = if closed { n } else { n - 1 };
-    let at = |k: isize| -> DVec2 {
-        match (closed, k) {
-            (true, k) => through[k.rem_euclid(n as isize) as usize],
-            // an open curve runs on past its ends as straight as it came
-            (false, k) if k < 0 => through[0] * 2.0 - through[1],
-            (false, k) if k >= n as isize => through[n - 1] * 2.0 - through[n - 2],
-            (false, k) => through[k as usize],
-        }
-    };
-    let mut curve = vec![through[0]];
-    for span in 0..spans as isize {
-        let (p0, p1, p2, p3) = (at(span - 1), at(span), at(span + 1), at(span + 2));
-        // a longer span gets more chords: about one to half a metre, between 8 and 24
-        let chords = ((p1.distance(p2) / 0.5).ceil() as usize).clamp(8, 24);
-        for k in 1..chords {
-            curve.push(catmull_rom(p0, p1, p2, p3, k as f64 / chords as f64));
-        }
-        curve.push(p2);
-    }
-    // a closed curve ends exactly where it began, so the lines make a loop
-    if closed {
-        if let Some(last) = curve.last_mut() {
-            *last = through[0];
-        }
-    }
-    curve.windows(2).map(|w| Segment { curve: true, ..Segment::line(w[0], w[1]) }).collect()
+    bim_core::curve::through(points, closed).windows(2).map(|w| Segment { curve: true, ..Segment::line(w[0], w[1]) }).collect()
 }
 
 /// How far the end of a line taken over may lie from the corner it is made to end in (metres):
 /// the sides of two walls that meet end short of their corner or run past it by a wall's
 /// thickness.
 const CORNER: f64 = 1.0;
+
+/// Whether two outlines, both the same way round, lie on either side of an edge they share.
+fn beside(one: &[DVec2], other: &[DVec2]) -> bool {
+    let edges = |ring: &[DVec2]| -> Vec<(DVec2, DVec2)> { (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).collect() };
+    let others = edges(other);
+    edges(one).into_iter().any(|(a, b)| {
+        let Some(way) = (b - a).try_normalize() else { return false };
+        others.iter().any(|(c, d)| {
+            let (s, t) = ((*c - a).dot(way), (*d - a).dot(way));
+            // (the shared edge runs the other way in the one beside it)
+            way.perp_dot(*c - a).abs() <= MEET && way.perp_dot(*d - a).abs() <= MEET && t < s && s.min(a.distance(b)) - t.max(0.0) > MEET
+        })
+    })
+}
 
 /// Whether `line` runs between `a` and `b`, either way.
 fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
@@ -987,7 +949,8 @@ pub impl App {
     fn open_sketch(&mut self, element: ElementId) {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
-        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone());
+        // (the planes of a slab that falls to drains follow its outline: that alone is drawn)
+        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone()).filter(|s| s.falls.is_none());
         self.open_profile(Some(element), None, shape, surface);
     }
 
@@ -1175,7 +1138,7 @@ pub impl App {
                 _ => {}
             }
         }
-        lines.extend(self.modeller.model.grids().iter().map(|g| Segment::line(g.start, g.end)));
+        lines.extend(self.modeller.model.grids().iter().map(|g| Segment { a: g.start, b: g.end, bulge: -2.0 * g.rise / g.start.distance(g.end).max(1e-9), curve: false }));
         let reach = |s: &Segment| {
             let (sx, sy) = self.on_screen(s.at(s.along(at)).extend(sketch.top), width, height)?;
             Some((sx - x).hypot(sy - y)).filter(|d| *d <= REACH)
@@ -1220,10 +1183,16 @@ pub impl App {
         let mut guides = FaceGuides::default();
         const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
         if snaps.grid {
-            for (a, b) in self.shown_grid_segments() {
-                let r = b - a;
-                let across = along.perp_dot(r);
-                if across.abs() > 1e-6 * r.length() {
+            for course in self.shown_grid_courses() {
+                let points = course.points();
+                for w in points.windows(2) {
+                    let (a, r) = (w[0], w[1] - w[0]);
+                    let across = along.perp_dot(r);
+                    // (a straight one runs on past its ends, a curved one only as far as it goes)
+                    let on = |s: f64| !course.is_curved() || (0.0..=1.0).contains(&s);
+                    if across.abs() <= 1e-6 * r.length() || !on((a - origin).perp_dot(along) / across) {
+                        continue;
+                    }
                     guides.plumb.push(((a - origin).perp_dot(r) / across, ALL));
                 }
             }
@@ -1988,6 +1957,7 @@ pub impl App {
                             }
                         }
                     }
+                    self.mitre_roof(&made);
                     self.leave_sketch();
                     if let Some(first) = made.first() {
                         self.select_modelled(*first);
@@ -2249,7 +2219,10 @@ pub impl App {
         let Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: lies, .. }, .. }) = &mut shape else { return };
         *lies = match drawn {
             Some(outline) => outline,
-            None => bim_core::StairShape::Run { path, width: self.modeller.placement.of(super::ModelTool::Stair).width },
+            None => {
+                let s = self.modeller.placement.of(super::ModelTool::Stair);
+                bim_core::StairShape::Run { path, width: s.width, winders: s.winders }
+            }
         };
         let name = self.placed_name(super::ModelTool::Stair, name);
         match self.add_element(name, level, shape) {
@@ -2418,6 +2391,33 @@ pub impl App {
             .push(self.sketch_slope_row(p, l))
             .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
         Some(container(bar.wrap()).padding([0, 2]).into())
+    }
+
+    /// Joins the planes `made` of one roof along the ridges and hips they share: each pair by a
+    /// mitre, so that none runs through another. A pair the kernel cannot join stays as it is.
+    fn mitre_roof(&mut self, made: &[ElementId]) {
+        let grid = self.modeller.model.grid;
+        let ring = |id: &ElementId| match self.modeller.model.get(*id)?.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => Some((*id, outline)),
+            _ => None,
+        };
+        let planes: Vec<(ElementId, Vec<DVec2>)> = made.iter().filter_map(ring).collect();
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let mut joined = false;
+        for (k, (a, ring)) in planes.iter().enumerate() {
+            for (b, other) in &planes[k + 1..] {
+                if !beside(ring, other) {
+                    continue;
+                }
+                let n = self.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Connection(_))).count() + 1;
+                let level = self.modeller.model.get(*a).and_then(|e| e.level.clone());
+                let mitre = bim_core::ConnectionDef::new(bim_core::ConnectionKind::Mitre, *a, *b);
+                joined |= self.modeller.model.add(bim_core::Element::in_project(&grid, format!("{word} {n}"), level, Shape::Connection(mitre))).is_ok();
+            }
+        }
+        if joined {
+            self.show_modelled();
+        }
     }
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.

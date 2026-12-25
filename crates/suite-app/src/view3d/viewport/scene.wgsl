@@ -17,6 +17,8 @@ struct Uniforms {
     // zero), and the middle of its fill square + half size
     plane_a: vec4<f32>,
     plane_b: vec4<f32>,
+    // xyz: towards the sun, w: on (1); without it the light comes from a fixed side
+    sun: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -43,7 +45,9 @@ struct VertexIn {
 
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // where the triangle covers the pixel, never past its edge: a face the cut does not reach
+    // would show a line of pixels there
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) @interpolate(flat) flags: u32,
@@ -157,7 +161,7 @@ fn shade(in: VertexOut) -> vec3<f32> {
     if (in.look.x > 0.5) {
         base = unpacked(in.look.x);
     }
-    let key = normalize(vec3<f32>(0.45, -0.35, 0.82));
+    let key = select(normalize(vec3<f32>(0.45, -0.35, 0.82)), u.sun.xyz, u.sun.w > 0.5);
     let fill = normalize(vec3<f32>(-0.6, 0.5, 0.35));
     let sky = 0.5 + 0.5 * n.z;
     let light = 0.28 + 0.12 * sky
@@ -307,7 +311,8 @@ fn fs_point(in: VertexOut) -> @location(0) vec4<f32> {
 
 struct FaceOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world: vec3<f32>,
+    // (as in VertexOut: a body beside the face of the cut would count once there)
+    @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) @interpolate(flat) face: u32,
 };
 
@@ -321,6 +326,21 @@ fn vs_full(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
 @fragment
 fn fs_none() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0);
+}
+
+// The box round a chunk (an instance: its lowest and its highest corner), to ask whether any pixel
+// of it would show.
+@vertex
+fn vs_box(@location(0) low: vec3<f32>, @location(1) high: vec3<f32>, @builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    // two triangles a side; of a corner bit 0 is x, bit 1 y and bit 2 z
+    var corners = array<u32, 36>(
+        0u, 3u, 1u, 0u, 2u, 3u, 4u, 7u, 6u, 4u, 5u, 7u,
+        0u, 1u, 5u, 0u, 5u, 4u, 2u, 6u, 7u, 2u, 7u, 3u,
+        0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u,
+    );
+    let c = corners[vi];
+    let at = select(low, high, vec3<bool>((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u));
+    return u.view_proj * (u.model * vec4<f32>(at, 1.0));
 }
 
 @vertex

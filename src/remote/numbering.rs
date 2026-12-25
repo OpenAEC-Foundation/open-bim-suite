@@ -55,7 +55,16 @@ pub fn numbering(app: &mut App, a: &Value) -> Answer {
             let rule = rule_of(app, a)?;
             let ids: Option<HashSet<u64>> = a.get("elements").and_then(Value::as_array).map(|l| l.iter().filter_map(super::id_of).collect());
             let in_sight = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
-            let all = app.numbering_items(None, in_sight);
+            let mut all = app.numbering_items(None, in_sight);
+            if rule.equal {
+                let own: HashMap<u64, bim_core::ElementId> = app.modeller.model.iter().filter_map(|e| Some((app.shown_id(e.id)?, e.id))).collect();
+                let taken = || all.iter().filter(|i| rule.takes(i)).map(|i| i.id);
+                let asked = taken().filter(|id| ids.as_ref().is_none_or(|ids| ids.contains(id)));
+                let alike = app.modeller.model.alike(asked.filter_map(|id| own.get(&id).copied()), taken().filter_map(|id| own.get(&id).copied()));
+                for item in all.iter_mut() {
+                    item.likeness = own.get(&item.id).and_then(|id| alike.get(id)).cloned().unwrap_or_default();
+                }
+            }
             let items: Vec<Item> = all.iter().filter(|i| ids.as_ref().is_none_or(|ids| ids.contains(&i.id))).cloned().collect();
             if action == "apply" {
                 // only what is modelled here is written; its marks are one step to take back

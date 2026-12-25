@@ -239,6 +239,37 @@ fn closing_a_tab_shows_its_neighbour_and_the_last_leaves_an_empty_project() {
 }
 
 #[test]
+fn a_project_closed_lets_go_of_its_model_however_often_it_is_opened() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let mut gone: Vec<std::sync::Weak<crate::model::Model>> = Vec::new();
+    // the only project first, then one beside another
+    for beside in [false, false, false, true, true, true] {
+        if beside && studio.tabs.len() == 1 {
+            studio.app.set_model(triangle("stays.rvt"));
+        }
+        if beside {
+            let _ = studio.update(Msg::App(Message::Open(PathBuf::from("house.rvt"))));
+        }
+        let model = crate::app::revit_house();
+        gone.push(std::sync::Arc::downgrade(&model));
+        let _ = studio.update(Msg::Project(studio.project, Message::Loaded(Ok(model))));
+        assert_eq!(studio.tabs.len(), 1 + usize::from(beside));
+        // what is worked out of it and kept: a plan with its cut, a selection and its data
+        let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+        let _ = studio.update(Msg::App(Message::NewPlan(level)));
+        studio.app.click(Some(crate::selection::Pickable::Element(7)), false);
+        assert!(!studio.app.sel.is_empty());
+        drop(iced_test::simulator(studio.view()));
+        let at = studio.tabs.iter().position(|t| *t == studio.project).unwrap();
+        studio.close_project_now(at);
+        drop(iced_test::simulator(studio.view()));
+        let held: Vec<usize> = gone.iter().map(std::sync::Weak::strong_count).collect();
+        assert!(held.iter().all(|n| *n == 0), "what a closed project held is still there: {held:?}");
+    }
+}
+
+#[test]
 fn desktop_only_file_opens_a_dialog_with_the_download_link() {
     let mut studio = Studio::new(App::default());
     let _ = studio.update(Msg::App(Message::Loaded(Err(crate::loaders::desktop_only_message("Vertex BD", false)))));
@@ -257,10 +288,14 @@ fn desktop_only_file_opens_a_dialog_with_the_download_link() {
 }
 
 fn accessibility(studio: &Studio) -> Collect {
+    accessibility_at(studio, 1600.0)
+}
+
+fn accessibility_at(studio: &Studio, width: f32) -> Collect {
     let mut element = studio.view();
     let mut tree = Tree::new(&element);
     let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(fonts::BODY, iced::Pixels(12.0)));
-    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(1600.0, 900.0));
+    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 900.0));
     let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
     let mut collect = Collect::default();
     element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
@@ -595,6 +630,17 @@ fn every_setting_has_a_name_in_every_language() {
 }
 
 #[test]
+fn the_ifc_structure_button_closes_what_it_opened() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    let _ = studio.update(studio.command("view.ifc").message);
+    assert!(studio.app.ifc.shown);
+    let _ = studio.update(studio.command("view.ifc").message);
+    assert!(!studio.app.ifc.shown && !studio.app.ifc.open);
+}
+
+#[test]
 fn no_two_commands_share_a_shortcut() {
     let studio = Studio::new(App::default());
     assert_eq!(cm::conflicts(&studio.default_commands()), Vec::<(&str, &str)>::new());
@@ -650,6 +696,18 @@ fn closing_with_work_not_saved_asks_first_and_saving_it_lets_it_close() {
     studio.app.modeller_insert_grid_for_test();
     studio.app.saved_to_for_test(std::path::Path::new("export.ifc"));
     assert_eq!(studio.unsaved_projects().len(), 1);
+}
+
+#[test]
+fn the_file_page_says_by_which_release_of_the_schema_a_recent_file_is_written() {
+    let mut studio = Studio::new(App::default());
+    let path = std::path::PathBuf::from("house.ifcx");
+    studio.prefs.recent = vec![path.clone(), "house.ifc".into()];
+    let _ = studio.update(Msg::Backstage(true));
+    let _ = studio.update(Msg::RecentSchemas(vec![(path, "2026.51.0".into())]));
+    let said: Vec<String> = accessibility(&studio).nodes.into_iter().map(|found| found.node).filter(|n| n.name.starts_with("house.")).filter_map(|n| n.description).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].ends_with("2026.51.0") && !said[1].contains("2026"), "{said:?}");
 }
 
 #[test]
@@ -811,6 +869,31 @@ fn a_key_another_function_has_is_asked_about_before_it_moves() {
 }
 
 #[test]
+fn a_key_set_gives_every_function_its_keys_and_no_key_to_two() {
+    use super::keymap::{KeySet, ShortcutsMsg};
+    let mut studio = modeller();
+    let keys = |studio: &Studio, id: &str| {
+        let entries = studio.key_entries();
+        studio.keymap.of(entries.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id}"))).iter().map(|k| k.label()).collect::<Vec<_>>()
+    };
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Pairs)));
+    assert_eq!([keys(&studio, "model.split"), keys(&studio, "model.wall"), keys(&studio, "object.hide"), keys(&studio, "view.hidden")], [vec!["SL", "SP"], vec!["WA"], vec!["HH"], vec!["HL"]]);
+    assert_eq!(keys(&studio, "model.slab"), ["SB", "FL"], "it gave SL away");
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Single)));
+    assert_eq!([keys(&studio, "model.rotate"), keys(&studio, "model.scale"), keys(&studio, "model.copy"), keys(&studio, "camera.top")], [vec!["R"], vec!["S"], vec!["Shift+D", "CO"], vec!["7"]]);
+    assert!(keys(&studio, "object.hide") == ["H"] && keys(&studio, "model.select").iter().all(|k| k != "S"));
+    // no key goes to two functions, and what is written to a file comes back the same
+    for set in KeySet::ALL {
+        let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(set)));
+        let entries = studio.key_entries();
+        let (back, told) = Keymap::import(&studio.keymap.export(&entries), &entries, Language::English).unwrap();
+        assert_eq!((told.double, told.unread, back == studio.keymap), (0, 0, true), "{set:?}");
+    }
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Mixed)));
+    assert!(!studio.keymap.is_changed("model.split"), "mixed is as they come");
+}
+
+#[test]
 fn a_set_of_keys_goes_to_a_file_and_comes_back_on_another_computer() {
     let mut studio = modeller();
     let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.wall", false)));
@@ -888,10 +971,32 @@ fn the_tools_of_an_extension_are_listed_under_it_and_switch_off() {
 }
 
 #[test]
+fn the_user_chooses_whether_an_ai_agent_may_use_the_app_and_where() {
+    use crate::remote::choice::{Choice, WhenClosed};
+    use agents::AgentsMsg;
+    let dir = std::env::temp_dir().join(format!("o3v-agents-page-{}", std::process::id()));
+    let mut studio = Studio::new(App::default());
+    studio.prefs_path = Some(dir.join("prefs.json"));
+    studio.dialog = Some(Dialog::Settings);
+    let _ = studio.update(Msg::SettingsPage(SettingsPage::Agents));
+    assert!(studio.agents.agents.allow, "until the user says otherwise");
+    let _ = studio.update(Msg::Agents(AgentsMsg::WhenClosed(WhenClosed::Headless)));
+    let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, Some(dir.clone()))));
+    let _ = studio.update(Msg::Agents(AgentsMsg::Allow(false)));
+    // it is kept at once, for the next command of an agent
+    let kept = Choice::of(&dir).agents;
+    assert_eq!((kept.allow, kept.when_app_closed, kept.read_folder.as_str(), kept.write_folder), (false, WhenClosed::Headless, "", dir.to_string_lossy().into_owned()));
+    // every folder again
+    let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, None)));
+    assert_eq!(Choice::of(&dir).agents.write_folder, "");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn every_control_has_a_name_in_every_view() {
     let mut studio = Studio::new(App::default());
     studio.update = Some(Available { app: studio.edition.app_id().into(), current: VERSION.into(), latest: "2099.1.0".into(), page_url: None, installer: None });
-    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
+    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::Settings), SettingsPage::Agents), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
         studio.backstage = backstage;
         studio.dialog = dialog;
         studio.settings_page = page;
@@ -1038,14 +1143,10 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
     assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
     assert!(on_ribbon.contains(&"studio.quick-frame") && on_ribbon.contains(&"studio.quick-stair"));
-    if cfg!(windows) {
-        assert!(matches!(studio.command("model.frame").message, Msg::DesignStudio("frame")));
-        assert!(matches!(studio.command("model.stair").message, Msg::DesignStudio("stair")));
-        // no linked editor beside the test: the button starts the tool of the app itself
-        let _ = studio.update(Msg::DesignStudio("stair"));
-        assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(crate::app::modeller::ModelTool::Stair));
-        let _ = studio.update(Msg::App(Message::ModelTool(None)));
-    }
+    // with no linked editors beside the program, as in a test, the buttons take the Modeller's own
+    // tools: never a message that something is missing
+    assert!(matches!(studio.command("model.frame").message, Msg::App(Message::ModelTool(Some(_)))));
+    assert!(matches!(studio.command("model.stair").message, Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
     assert!(matches!(studio.command("studio.quick-stair").message,
         Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
     // Quick place starts the last opening tool and a second press stops it.
@@ -1469,6 +1570,28 @@ fn leaving_the_modeller_ends_its_tool_in_every_project() {
 }
 
 #[test]
+fn the_sun_of_the_3d_view_is_kept_with_its_day_and_time() {
+    use suite_domain::view3d::sun::Sun;
+    let dir = std::env::temp_dir().join(format!("o3v-sun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut studio = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert!(studio.app.sun_towards().is_none(), "off to start with");
+    for message in [Message::ToggleSun, Message::SunDay(355), Message::SunTime(12 * 60 + 30)] {
+        let _ = studio.update(Msg::App(message));
+    }
+    // (the preferences are written with the message after the change)
+    let _ = studio.update(Msg::App(Message::Escape));
+    let kept = Sun { on: true, day: 355, minutes: 750 };
+    let again = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!((studio.prefs.sun, again.app.sun), (kept, kept));
+    // low in the south at noon in winter, over the Netherlands where no model says where it lies
+    let to = again.app.sun_towards().unwrap();
+    assert!(to.y < -0.9 && (0.2..0.3).contains(&to.z), "{to}");
+    assert_eq!(suite_app::app::common::sun::said(kept, Language::Dutch), ("21 december".to_string(), "12:30".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_product_chosen_last_shows_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("o3v-products-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1668,6 +1791,47 @@ fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
 }
 
 #[test]
+fn vv_and_vg_show_what_the_view_shows_with_nothing_picked() {
+    for second in ['v', 'g'] {
+        let mut studio = modeller();
+        studio.app.add_demo_building();
+        let id = studio.app.modeller.model.iter().next().unwrap().id;
+        studio.app.select_modelled(id);
+        studio.prefs.right = false;
+        letter(&mut studio, 'v');
+        letter(&mut studio, second);
+        assert!(studio.prefs.right && studio.app.selected_modelled().is_empty(), "V{second}");
+        let _ = studio.view();
+    }
+}
+
+#[test]
+fn f4_frees_the_next_click_of_snaps_and_the_snaps_and_angles_are_kept() {
+    use crate::app::modeller::snaps::Snap;
+    use iced::keyboard::{key::Named as NamedKey, Key, Modifiers};
+    let mut studio = modeller();
+    let press = |studio: &mut Studio, key: NamedKey| {
+        let _ = studio.update(Msg::KeyDown(KeyPress { key: Key::Named(key), modifiers: Modifiers::empty() }));
+    };
+    press(&mut studio, NamedKey::F4);
+    assert!(studio.app.modeller.snaps_off_once);
+    press(&mut studio, NamedKey::F4);
+    assert!(!studio.app.modeller.snaps_off_once);
+    // a snap switched off and a step of 30 degrees are in the preferences
+    let _ = studio.update(Msg::App(Message::SnapToggle(Snap::Middle)));
+    let _ = studio.update(Msg::App(Message::AngleStep(30.0)));
+    // what changed is written with the message after it
+    let _ = studio.update(Msg::App(Message::WalkStop));
+    assert!(!studio.prefs.snaps.is(Snap::Middle) && studio.prefs.snaps.is(Snap::End));
+    assert_eq!(studio.prefs.angles.step, 30.0);
+    // F3 puts them all off for now: what is kept stays
+    press(&mut studio, NamedKey::F3);
+    assert!(!studio.app.modeller.snaps.is(Snap::End) && studio.prefs.snaps.is(Snap::End));
+    let kept: Prefs = serde_json::from_str(&serde_json::to_string(&studio.prefs).unwrap()).unwrap();
+    assert_eq!((kept.snaps, kept.angles), (studio.prefs.snaps, studio.prefs.angles));
+}
+
+#[test]
 fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
     use iced::keyboard::{Key, Modifiers};
     let mut app = App::default();
@@ -1815,6 +1979,67 @@ fn every_defined_command_is_reachable() {
     assert!(unreachable.is_empty(), "commands on no ribbon group, shortcut or control: {unreachable:?}");
 }
 
+/// Every button, menu row and shortcut is run by its name too (`app.button`), as a click does.
+#[test]
+fn every_button_is_run_by_its_name() {
+    use serde_json::{json, Value};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let ask = |studio: &mut Studio, args: Value| {
+        let (call, answer) = crate::remote::RemoteCall::new("ui_button", args);
+        let _ = studio.update(Msg::App(Message::Remote(call)));
+        answer.try_recv().expect("an answer at once")
+    };
+    let names = ask(&mut studio, json!({})).unwrap();
+    assert_eq!(names["names"].as_array().unwrap().len(), studio.commands().len());
+    // the best first, and at most as many as asked for
+    let found = ask(&mut studio, json!({ "search": "view.wireframe", "max": 1 })).unwrap();
+    assert_eq!((found["buttons"][0]["id"].as_str(), found["buttons"][0]["on"].as_bool()), (Some("view.wireframe"), Some(false)));
+    let pressed = ask(&mut studio, json!({ "id": "view.wireframe" })).unwrap();
+    assert_eq!((pressed["pressed"]["on"].as_bool(), studio.app.mode), (Some(true), RenderMode::Wireframe));
+    // what the window would not do is refused with the reason
+    assert!(ask(&mut studio, json!({ "id": "view.nothing" })).unwrap_err().contains("no button"));
+    let grey = studio.commands().into_iter().find(|c| !c.enabled).unwrap();
+    assert!(ask(&mut studio, json!({ "id": grey.id })).unwrap_err().contains("cannot be used now"));
+    // without a window nobody can choose a file
+    studio.app.remote.enabled = false;
+    assert!(ask(&mut studio, json!({ "id": "file.open" })).unwrap_err().contains("file_path"));
+}
+
+/// A field below the end of its pane takes Enter as one that shows does: what was typed into it by
+/// a remote command would else never be taken.
+#[test]
+fn a_key_reaches_a_field_below_the_end_of_its_pane() {
+    use bim_core::{element::PointDef, Element, PointRole, Shape};
+    use glam::DVec3;
+    use serde_json::json;
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let shape = Shape::Point(PointDef { at: DVec3::new(0.0, 0.0, 2.0), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::AirTerminal });
+    let model = &mut studio.app.modeller.model;
+    let id = model.add(Element::in_project(&model.grid.clone(), "Terminal", None, shape)).unwrap();
+    studio.app.show_modelled();
+    studio.app.select_modelled(id);
+    // (the size of the window, which is asked for when it is not known)
+    let _ = studio.update(Msg::Sized(iced::Size::new(1280.0, 800.0)));
+    studio.sized = true;
+    let mut ask = |cmd: &str, args: serde_json::Value| {
+        let (call, answer) = crate::remote::RemoteCall::new(cmd, args);
+        let _ = studio.update(Msg::App(Message::Remote(call)));
+        answer.try_recv().expect("an answer at once").unwrap()
+    };
+    let shown = ask("ui_controls", json!({}));
+    let field = shown["controls"].as_array().unwrap().iter().find(|c| c["name"].as_str().is_some_and(|n| n.ends_with("(m³/h)"))).expect("the field of the flow").clone();
+    assert!(field["bounds"][1].as_f64() > shown["size"][1].as_f64(), "it lies below the window: {field}");
+    ask("ui_type", json!({ "name": field["name"], "text": "600" }));
+    let done = ask("ui_key", json!({ "name": field["name"], "key": "Enter" }));
+    assert_eq!(done["answered"], json!(true), "{done}");
+    assert_eq!(studio.app.modeller.model.get(id).unwrap().flow, Some(600.0));
+}
+
 /// The kinds of a clash rule are one pick list that fits the right pane, not a row of seven
 /// buttons that runs out of width.
 #[test]
@@ -1900,6 +2125,11 @@ fn what_the_app_says_about_a_file_and_its_tab_is_in_the_language_of_the_window()
     let said = studio.status_text();
     assert!(said.starts_with("box.obj geladen in "), "{said}");
     assert!(said.ends_with(" s") && said.contains(','), "a decimal comma: {said}");
+    // two models together: so in the title, on the status bar and on the tab
+    let one = |name: &str| std::sync::Arc::new(crate::model::Model::new(PathBuf::from(name), "OBJ", Vec::new()));
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::combine(&[one("a.obj"), one("b.obj")])));
+    assert!(studio.title().starts_with("2 modellen · "), "{}", studio.title());
+    assert!(studio.status_text().starts_with("2 modellen geladen in "), "{}", studio.status_text());
     assert_eq!(Studio::shown_model_name("3 models", Language::Dutch), "3 modellen");
     assert_eq!(Studio::shown_model_name("3 models", Language::English), "3 models");
     assert_eq!(Studio::shown_model_name("huis.ifc", Language::Dutch), "huis.ifc");
@@ -2386,7 +2616,7 @@ fn tab_routes_openings_and_stairs_to_their_own_editor() {
     let shape = Shape::Planar(PlanarDef {
         form: PlanarForm::Stair {
             base: 0., height: 3., risers: 16, railing: false,
-            shape: StairShape::Run { path: vec![glam::DVec2::ZERO, glam::DVec2::X * 4.], width: 1. },
+            shape: StairShape::Run { path: vec![glam::DVec2::ZERO, glam::DVec2::X * 4.], width: 1., winders: 0 },
         },
         thickness: 0.15, openings: vec![], build_up: None,
     });
@@ -2489,6 +2719,27 @@ fn the_numbering_is_a_window_of_its_own() {
     use crate::app::kinds::modeller::{explorer::ExplorerMessage, numbering::NumberingMessage};
     let _ = studio.update(Msg::App(Message::Explorer(ExplorerMessage::Numbering(NumberingMessage::Close))));
     assert!(studio.dialog.is_none());
+}
+
+/// In a window of the usual width the snaps of the Modeller have a line of their own: beside them
+/// there was no room left for the message, the number selected and the version.
+#[test]
+fn the_status_bar_keeps_room_for_its_message_beside_the_snaps() {
+    use openaec_ui::design::{a11y::Role, shell::STATUSBAR};
+    let mut studio = modeller();
+    for (width, lines) in [(1280.0, 2.0), (1600.0, 2.0), (2200.0, 1.0)] {
+        studio.width = width;
+        assert_eq!(studio.status_height(width), lines * STATUSBAR, "{width}");
+        let found = accessibility_at(&studio, width);
+        let bar = found.nodes.iter().find(|f| f.node.role == Role::Status).expect("status bar");
+        assert!(bar.bounds.width > 600.0, "{width}: {:?}", bar.bounds);
+        let snap = found.nodes.iter().find(|f| f.node.role == Role::CheckBox && f.node.name == "Ortho").expect("Ortho");
+        assert_eq!(snap.bounds.y > bar.bounds.y + bar.bounds.height, lines == 2.0, "{width}");
+        assert!(snap.bounds.y + snap.bounds.height <= 900.0, "{width}: {:?}", snap.bounds);
+    }
+    // the other tools have no snaps, and one line
+    studio.set_product(Product::Viewer);
+    assert_eq!(studio.status_height(1280.0), STATUSBAR);
 }
 
 /// Groups that do not fit fold up into one button: that has the group's name too, for a screen
@@ -2635,5 +2886,60 @@ fn the_window_can_be_worked_by_what_it_shows() {
         let typed = window_command(&mut studio, "ui_type", json!({ "name": name, "text": word }));
         assert_eq!(typed["messages"].as_array().map(Vec::len), Some(1), "{typed}");
         assert_eq!(studio.app.libraries.query, word);
+    }
+}
+
+/// Visibility and look, with the pane open and nothing picked: it scrolls to what the view shows.
+#[test]
+fn the_look_of_a_view_is_brought_into_sight_in_the_pane() {
+    use crate::app::drawings::view_looks::{ToLooks, PANE};
+    use iced_test::core::widget::operation::{Operation, Outcome, Scrollable};
+    use iced_test::runtime::{user_interface::Cache, UserInterface};
+    #[derive(Default)]
+    struct By(f32);
+    impl Operation for By {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(&mut self, id: Option<&iced::widget::Id>, _: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn Scrollable) {
+            if id == Some(&PANE) {
+                self.0 = by.y;
+            }
+        }
+    }
+    let mut studio = modeller();
+    let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    let _ = studio.update(Msg::ViewLooks);
+    let mut renderer = crate::ui_control::renderer();
+    let mut ui = UserInterface::build(studio.view(), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+    let mut next: Option<Box<dyn Operation>> = Some(Box::new(ToLooks::default()));
+    while let Some(mut step) = next.take() {
+        ui.operate(&renderer, step.as_mut());
+        next = match step.finish() {
+            Outcome::Chain(then) => Some(then),
+            _ => None,
+        };
+    }
+    let mut by = By::default();
+    ui.operate(&renderer, &mut by);
+    assert!(by.0 > 50.0, "scrolled {}", by.0);
+}
+
+#[test]
+fn the_title_bar_is_black_in_every_theme_and_what_stands_on_it_is_read() {
+    let light = |c: iced::Color| {
+        let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    };
+    for theme in ThemeId::ALL {
+        let look = Look::from(theme);
+        let bar = Studio::on_black(look);
+        assert_eq!(bar.color.frame, iced::Color::BLACK);
+        assert_eq!((bar.text_size, bar.high_contrast()), (look.text_size, look.high_contrast()));
+        // on black the contrast is (light + 0.05) / 0.05; text asks 4.5 at the least
+        for text in [bar.color.text, bar.color.text_secondary, bar.color.accent_text] {
+            assert!((light(text) + 0.05) / 0.05 >= 4.5, "{theme:?}: {text:?}");
+        }
     }
 }

@@ -488,6 +488,15 @@ impl Library {
         self.view_template(key).or_else(|| STARTER.get_or_init(template::starter).iter().find(|t| t.key == key))
     }
 
+    /// The template a new view of drawing kind `kind` follows from the start: one of its own
+    /// first, else one every library starts with; none: it follows none.
+    pub fn template_for_new(&self, kind: &str) -> Option<String> {
+        let fits = |t: &&ViewTemplate| t.for_new && t.kind == kind;
+        let own = self.view_templates.iter().find(fits).map(|t| t.key.clone());
+        // (one it has made its own copy of says itself whether it is still for new views)
+        own.or_else(|| template::starter().iter().filter(|t| self.view_template(&t.key).is_none()).find(fits).map(|t| t.key.clone()))
+    }
+
     /// Template `key` and those it builds on, the uppermost first; empty when it is not known.
     pub fn template_pile(&self, key: &str) -> Vec<&ViewTemplate> {
         let mut pile: Vec<&ViewTemplate> = Vec::new();
@@ -627,9 +636,12 @@ impl Library {
     /// role, material and profile ([`Library::matching_linear`]), system types by what they make
     /// ([`Library::matching_system`]). Nothing this library has is
     /// changed. A type whose id is taken gets a new one; one that does not check is left out.
+    /// The aspects of an item (its costs and what else is known of it) come with it.
     /// Returns how many materials and types were added.
     pub fn merge(&mut self, other: &Library) -> usize {
         let mut added = 0;
+        // where an item of `other` stands here: under its own path, unless it is another's there
+        let mut at: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
         for t in &other.view_templates {
             if self.add_view_template(t.clone()).is_ok() {
                 added += 1;
@@ -650,32 +662,47 @@ impl Library {
             }
         }
         for b in &other.buildups {
-            if self.matching_named(b).is_some() {
+            let path = crate::ifcx::buildup_path;
+            if let Some(same) = self.matching_named(b) {
+                at.insert(path(&b.id), Some(path(&same.id)));
                 continue;
             }
             let mut fresh = b.clone();
             fresh.id = free_id(&b.id, |id| self.buildup(id).is_some());
-            if self.add_buildup(fresh).is_ok() {
+            let new = path(&fresh.id);
+            let taken = self.add_buildup(fresh).is_ok();
+            at.insert(path(&b.id), taken.then_some(new));
+            if taken {
                 added += 1;
             }
         }
         for t in &other.linear_types {
-            if self.matching_linear(t).is_some() {
+            let path = crate::ifcx::linear_type_path;
+            if let Some(same) = self.matching_linear(t) {
+                at.insert(path(&t.id), Some(path(&same.id)));
                 continue;
             }
             let mut fresh = t.clone();
             fresh.id = free_id(&t.id, |id| self.linear_type(id).is_some());
-            if self.add_linear_type(fresh).is_ok() {
+            let new = path(&fresh.id);
+            let taken = self.add_linear_type(fresh).is_ok();
+            at.insert(path(&t.id), taken.then_some(new));
+            if taken {
                 added += 1;
             }
         }
         for t in &other.system_types {
-            if self.matching_system(t).is_some() {
+            let path = crate::ifcx::system_type_path;
+            if let Some(same) = self.matching_system(t) {
+                at.insert(path(&t.id), Some(path(&same.id)));
                 continue;
             }
             let mut fresh = t.clone();
             fresh.id = free_id(&t.id, |id| self.system_type(id).is_some());
-            if self.add_system_type(fresh).is_ok() {
+            let new = path(&fresh.id);
+            let taken = self.add_system_type(fresh).is_ok();
+            at.insert(path(&t.id), taken.then_some(new));
+            if taken {
                 added += 1;
             }
         }
@@ -708,10 +735,12 @@ impl Library {
             }
         }
         // an aspect comes with the item it is of, where this library has none of its kind (not
-        // counted; one of a type that got another id in the merge stays behind)
+        // counted); one of a type that got another id here goes with it, and never to the type
+        // that had its id already
         for a in &other.aspects {
-            if self.aspect(&a.item, a.kind).is_none() {
-                let _ = self.set_aspect(a.clone());
+            let Some(item) = at.get(&a.item).cloned().unwrap_or_else(|| Some(a.item.clone())) else { continue };
+            if self.aspect(&item, a.kind).is_none() {
+                let _ = self.set_aspect(crate::aspect::Aspect { item, ..a.clone() });
             }
         }
         added

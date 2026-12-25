@@ -47,6 +47,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ci", ModelKey::DrawCircle),
     ("cs", ModelKey::CreateSimilar),
     ("sa", ModelKey::SelectInstances),
+    ("ma", ModelKey::MatchType),
     ("de", ModelKey::Delete),
     ("mv", ModelKey::Move),
     ("co", ModelKey::Copy),
@@ -71,6 +72,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    ("jt", ModelKey::JoinLast),
     ("gp", ModelKey::Group),
     ("ug", ModelKey::Ungroup),
     // the reference modeller's other letters for what is here already: ZF and ZE fit the
@@ -100,6 +102,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ll", "project.level"),
     ("sh", "project.sheet"),
     ("tl", "view.thin-lines"),
+    ("vv", "view.looks"),
+    ("vg", "view.looks"),
+    ("pn", "grid.lock"),
 ];
 
 /// The commands that run at once although their letter starts a pair: alone they do no harm before

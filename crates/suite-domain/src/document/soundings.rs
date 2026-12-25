@@ -71,7 +71,7 @@ impl PlanView {
                     align: Align::Left,
                     face: Default::default(),
                     level: false,
-                    ty: None,
+                    ty: None, rule: None,
                 });
             }
         }

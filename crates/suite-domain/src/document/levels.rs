@@ -173,6 +173,10 @@ impl Document {
 
     /// A floor plan goes with its level, and a placed view with its floor plan.
     pub(super) fn drop_orphan_plans(&mut self) {
+        let gone: Vec<String> = self.plans.iter().filter(|p| self.level(&p.level).is_none()).map(|p| p.path.clone()).collect();
+        for path in &gone {
+            self.set_aside(path);
+        }
         let levels = &self.levels;
         self.plans.retain(|p| levels.iter().any(|l| l.path == p.level));
         let (plans, sections) = (&self.plans, &self.sections);

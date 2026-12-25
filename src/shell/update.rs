@@ -115,6 +115,16 @@ impl Studio {
                     (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) = kept;
                     self.save_prefs();
                 }
+                if self.app.sun != self.prefs.sun {
+                    self.prefs.sun = self.app.sun;
+                    self.save_prefs();
+                }
+                // the snaps and the angles; all snaps off (F3) is for now, not for the next time
+                let snaps = self.app.modeller.snaps_saved.unwrap_or(self.app.modeller.snaps);
+                if (snaps, self.app.modeller.angles) != (self.prefs.snaps, self.prefs.angles) {
+                    (self.prefs.snaps, self.prefs.angles) = (snaps, self.app.modeller.angles);
+                    self.save_prefs();
+                }
                 // and which parts of the gizmo show
                 if self.app.gizmo_parts != self.prefs.gizmo {
                     self.prefs.gizmo = self.app.gizmo_parts;
@@ -140,7 +150,8 @@ impl Studio {
                 }
                 // joins made automatically are named in the interface language
                 self.app.modeller.join_word = self.l().text("Verbinding", "Connection");
-                self.app.modeller.fitting_words = [self.l().text("Bocht", "Bend"), self.l().text("T-stuk", "Tee"), self.l().text("Verloop", "Transition")];
+                self.app.modeller.fitting_words = [self.l().text("Bocht", "Bend"), self.l().text("T-stuk", "Tee"), self.l().text("Verloop", "Transition"), self.l().text("Eindkap", "Cap")];
+                self.app.modeller.cross_word = self.l().text("Kruisstuk", "Cross");
                 self.app.modeller.space_word = self.l().text("Ruimte", "Space");
                 self.app.modeller.top_word = self.l().text("b.k.", "top");
                 self.app.modeller.pile_words = [
@@ -293,7 +304,22 @@ impl Studio {
                     self.app.collab.tab = crate::app::kinds::validator::state::Tab::Issues;
                 }
             }
-            Msg::Backstage(open) => self.backstage = open,
+            Msg::Backstage(open) => {
+                self.backstage = open;
+                // (beside the interface: a file may lie on a slow drive)
+                #[cfg(not(target_arch = "wasm32"))]
+                if open && !self.prefs.recent.is_empty() {
+                    let (files, (tx, rx)) = (self.prefs.recent.clone(), iced::futures::channel::oneshot::channel());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(files.into_iter().filter_map(|file| bim_library::schema::release_of_file(&file).map(|release| (file, release))).collect());
+                    });
+                    return Task::perform(async move { rx.await.unwrap_or_default() }, Msg::RecentSchemas);
+                }
+            }
+            Msg::RecentSchemas(found) => {
+                let word = self.l().text("IFCX-schema", "IFCX schema");
+                self.recent_schemas = found.into_iter().map(|(file, release)| (file, format!("{word} {release}"))).collect();
+            }
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),
             Msg::Dialog(dialog) => {
                 let opening = dialog.is_some() && self.dialog.is_none();
@@ -319,7 +345,13 @@ impl Studio {
                 }
                 return read;
             }
-            Msg::SettingsPage(page) => self.settings_page = page,
+            Msg::SettingsPage(page) => {
+                self.settings_page = page;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.read_agents();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Agents(message) => return self.agents_message(message),
             Msg::Shortcuts(message) => return self.shortcuts_message(message),
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
@@ -435,6 +467,18 @@ impl Studio {
             Msg::ToggleLeft => {
                 self.prefs.left = !self.prefs.left;
                 self.save_prefs();
+            }
+            // the pane at the right with nothing picked: what the view itself shows and how
+            Msg::ViewLooks => {
+                if self.compact() {
+                    self.compact_panel = Some(Side::Right);
+                } else if !self.prefs.right {
+                    self.prefs.right = true;
+                    self.save_prefs();
+                }
+                let dropped = self.update(Msg::App(Message::DropSelection));
+                let show = iced::advanced::widget::operate(crate::app::drawings::view_looks::ToLooks::default());
+                return Task::batch([dropped, show]);
             }
             Msg::ToggleRight => {
                 self.prefs.right = !self.prefs.right;
@@ -632,6 +676,12 @@ impl Studio {
                             if !press.modifiers.shift() || "*+()<".contains(c) {
                                 return self.update(Msg::App(Message::ToolDigit(c)));
                             }
+                        }
+                    }
+                    // X, Y and Z are the axis something is turned about
+                    if let Key::Character(c) = &press.key {
+                        if !press.modifiers.shift() && ["x", "y", "z"].contains(&c.to_ascii_lowercase().as_str()) && self.app.turns_in_3d() {
+                            return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
                         }
                     }
                     // X and Y hold the line being drawn to an axis, as in the grab
@@ -987,7 +1037,7 @@ impl Studio {
 
     pub fn title(&self) -> String {
         let title = match &self.app.model {
-            Some(m) => format!("{} · {} {SHOWN_VERSION}", m.file_name(), self.edition.name()),
+            Some(m) => format!("{} · {} {SHOWN_VERSION}", Self::shown_model_name(&m.file_name(), self.l()), self.edition.name()),
             None => format!("{} {SHOWN_VERSION}", self.edition.name()),
         };
         match self.dev.as_ref().and_then(|d| d.label.as_deref()) {
@@ -1002,7 +1052,10 @@ impl Studio {
             Status::Ready => l.text("Gereed", "Ready").into(),
             Status::Loading { file, since, .. } => format!("{} {file}… {:.0} s", l.text("Laden", "Loading"), since.elapsed().as_secs_f32()),
             Status::Saving { file, since } => format!("{} {file}… {:.0} s", l.text("Opslaan", "Saving"), since.elapsed().as_secs_f32()),
-            Status::Loaded(s) => s.clone(),
+            Status::Loaded(s) => match self.app.model.as_ref().map(|m| m.file_name()).filter(|name| s.starts_with(name.as_str())) {
+                Some(name) => s.replacen(&name, Self::shown_model_name(&name, l), 1),
+                None => s.clone(),
+            },
             // a variant's own file is looked at: said in the chosen language
             Status::Error(e) if *e == bim_core::options::OptionsRefusal::ViewOnly.reason() => format!("{}: {}", l.text("Fout", "Error"), suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, l)),
             Status::Error(e) => match crate::loaders::desktop_only_error(e) {

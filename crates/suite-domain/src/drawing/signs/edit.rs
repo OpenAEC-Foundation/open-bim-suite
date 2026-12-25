@@ -19,18 +19,25 @@ pub enum Field {
     /// How long its line is, in millimetres of paper.
     Length,
     Colour,
+    /// The hatch of the catalogue an area is drawn with, by its key.
+    Hatch,
     /// The view it is of, by its path.
     View,
     /// How many nets lie one way (0) and the other (1).
     Layers(usize),
     /// How far apart the bars of a row are, in millimetres of the model.
     Step,
+    /// What repeats along a line, by its key, and how deep that is, in millimetres of the model.
+    Motif,
+    Depth,
     /// How long the point of a leader's arrow is and how wide, in millimetres of paper.
     Head,
     HeadWidth,
     /// Where its name stands beside it: to the right and up, in millimetres of paper.
     NameRight,
     NameUp,
+    /// How a text is turned, in degrees anticlockwise.
+    Turn,
     /// Something that is on or off.
     Switch(Switch),
 }
@@ -48,6 +55,10 @@ pub enum Switch {
     Diagonal,
     /// The mark of a section that looks the other way.
     Flipped,
+    /// A circle measured across, not from its centre.
+    Diameter,
+    /// What repeats along a line lies to its right.
+    OtherSide,
 }
 
 /// The places of a sign on the drawing, in a fixed order; with the one it stands on where `own`.
@@ -217,7 +228,12 @@ pub fn fields(sign: &Value) -> Vec<Field> {
         Some("line") => vec![Width, Dashes, Colour],
         Some("dots") if placing => vec![Step, Size, Colour, Switch(self::Switch::Hollow)],
         Some("dots") => vec![Size, Colour, Switch(self::Switch::Hollow)],
-        Some("area") => vec![Colour],
+        Some("area") => vec![Hatch, Colour],
+        Some("repeat") => vec![Motif, Depth, Step, Width, Colour, Switch(self::Switch::OtherSide)],
+        Some("cloud") => vec![Text(0), Length, Width, Colour],
+        Some("angle" | "arc-length" | "slope") => vec![Text(0), Size, Colour],
+        Some("radius") => vec![Text(0), Size, Colour, Switch(self::Switch::Diameter)],
+        Some("coordinate") => vec![Size, Colour],
         _ => Vec::new(),
     }
 }
@@ -227,9 +243,12 @@ fn default_of(sign: &Value, field: Field) -> f64 {
         (Field::Size, Some("dots")) => 0.3,
         (Field::Size, _) => LARGE,
         (Field::Length, Some("section")) => 15.6,
+        (Field::Length, Some("cloud")) => 5.0,
         (Field::Length, _) => 20.0,
         (Field::Head, _) => 1.8,
         (Field::HeadWidth, _) => number(&sign["head"], 1.8) * 0.18,
+        (Field::Depth, _) => repeat::motif(sign).1,
+        (Field::Step, Some("repeat")) => repeat::motif(sign).2,
         (Field::Step, _) => 0.0,
         _ => 0.18,
     }
@@ -244,18 +263,24 @@ fn key(field: Field) -> &'static str {
         Field::Dashes => "dashes",
         Field::Length => "length",
         Field::Colour => "color",
+        Field::Hatch => "hatch",
         Field::View => "view",
         Field::Layers(_) => "layers",
         Field::Step => "step",
+        Field::Motif => "motif",
+        Field::Depth => "depth",
         Field::Head => "head",
         Field::HeadWidth => "head_half",
         Field::NameRight | Field::NameUp => "label",
+        Field::Turn => "angle",
         Field::Switch(Switch::Bold) => "bold",
         Field::Switch(Switch::Italic) => "italic",
         Field::Switch(Switch::Frame) => "frame",
         Field::Switch(Switch::Hollow) => "hollow",
         Field::Switch(Switch::Diagonal) => "diagonal",
         Field::Switch(Switch::Flipped) => "looks",
+        Field::Switch(Switch::Diameter) => "diameter",
+        Field::Switch(Switch::OtherSide) => "other_side",
     }
 }
 
@@ -265,13 +290,15 @@ pub fn typed(sign: &Value, field: Field) -> String {
     match field {
         Field::Text(k) if sign["kind"] == "leader" => v.as_str().and_then(|t| t.lines().nth(k)).unwrap_or_default().to_string(),
         Field::Text(k) => v[k].as_str().or(v.as_str()).unwrap_or_default().to_string(),
-        Field::Name | Field::View => v.as_str().unwrap_or_default().to_string(),
+        Field::Motif => repeat::motif(sign).0.to_string(),
+        Field::Name | Field::View | Field::Hatch => v.as_str().unwrap_or_default().to_string(),
         Field::Layers(k) => v[k].as_u64().unwrap_or(1).to_string(),
         Field::HeadWidth => ((number(v, default_of(sign, field)) * 2000.0).round() / 1000.0).to_string(),
         Field::NameRight | Field::NameUp => number(&v[usize::from(field == Field::NameUp)], 0.0).to_string(),
         Field::Switch(Switch::Flipped) => String::new(),
         Field::Switch(_) => if v == true { "on" } else { "" }.to_string(),
-        Field::Width | Field::Size | Field::Length | Field::Step | Field::Head => number(v, default_of(sign, field)).to_string(),
+        Field::Width | Field::Size | Field::Length | Field::Step | Field::Depth | Field::Head => number(v, default_of(sign, field)).to_string(),
+        Field::Turn => number(v, 0.0).to_string(),
         Field::Dashes => points_of_paper(v).iter().map(f64::to_string).collect::<Vec<_>>().join(" "),
         Field::Colour => {
             let [r, g, b] = colour(v).unwrap_or(BLACK);
@@ -318,11 +345,31 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
         // (empty: it says the name of its view, or its height, by itself)
         Field::Text(_) | Field::Name | Field::View if text.trim().is_empty() => Value::Null,
         Field::View => text.into(),
+        Field::Hatch if text.is_empty() => Value::Null,
+        // (it brings the colour behind its lines)
+        Field::Hatch => {
+            let hatch = bim_library::hatch::hatch(text)?;
+            let mut out = sign.clone();
+            out["hatch"] = text.into();
+            out["color"] = serde_json::json!(hatch.fill.unwrap_or([255; 3]));
+            return Some(out);
+        }
         Field::Layers(k) => {
             let mut both = [0, 1].map(|k| sign["layers"][k].as_u64().unwrap_or(1));
             *both.get_mut(k)? = text.trim().parse().ok().filter(|n| (1..=4).contains(n))?;
             serde_json::json!(both)
         }
+        // (another motif has its own sizes)
+        Field::Motif => {
+            let (motif, ..) = repeat::MOTIFS.into_iter().find(|m| m.0 == text)?;
+            let mut out = sign.clone();
+            out["motif"] = motif.into();
+            out.as_object_mut()?.retain(|k, _| k != "depth" && k != "step");
+            return Some(out);
+        }
+        Field::Depth | Field::Step if sign["kind"] == "repeat" && text.trim().is_empty() => Value::Null,
+        Field::Depth => any(text).filter(|v| (1.0..=10_000.0).contains(v))?.into(),
+        Field::Step if sign["kind"] == "repeat" => any(text).filter(|v| (1.0..=10_000.0).contains(v))?.into(),
         // (none: a text without an arrow, bars where they are clicked)
         Field::Head | Field::Step if text.trim().is_empty() => 0.0.into(),
         Field::Head | Field::Step => any(text).filter(|v| (0.0..=10_000.0).contains(v))?.into(),
@@ -341,6 +388,7 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
         Field::Switch(_) => (text == "on").into(),
         Field::Text(_) | Field::Name => text.into(),
         Field::Width | Field::Size | Field::Length => size(text)?.into(),
+        Field::Turn => any(text)?.into(),
         Field::Dashes if text.trim().is_empty() => Value::Null,
         Field::Dashes => text.split_whitespace().map(size).collect::<Option<Vec<f64>>>()?.into(),
         Field::Colour => serde_json::json!(colour_typed(text)?),
@@ -432,6 +480,22 @@ mod tests {
         let dashed = retyped(&line, Field::Dashes, "8 4").unwrap();
         assert_eq!((typed(&dashed, Field::Dashes).as_str(), dashed["dashes"].as_array().unwrap().len()), ("8 4", 2));
         assert!(retyped(&dashed, Field::Dashes, " ").unwrap()["dashes"].is_null());
+    }
+
+    #[test]
+    fn an_area_is_drawn_with_a_hatch_of_the_catalogue_within_its_outline() {
+        let doc = Document::default();
+        let area = json!({"kind": "area", "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]], "color": [10, 20, 30]});
+        let lines = |sign: &Value, scale: f64| one(&doc, sign, scale).into_iter().filter_map(|op| if let Op::Line(a, b, ..) = op { Some([a, b]) } else { None }).collect::<Vec<_>>();
+        assert!(lines(&area, 50.0).is_empty());
+        let with_lines = bim_library::hatch::catalogue().iter().find(|h| !h.rows().0.is_empty()).expect("a hatch of lines");
+        let hatched = retyped(&area, Field::Hatch, &with_lines.key).unwrap();
+        assert_eq!((typed(&hatched, Field::Hatch), &hatched["color"]), (with_lines.key.clone(), &json!(with_lines.fill.unwrap_or([255; 3]))));
+        let drawn = lines(&hatched, 50.0);
+        assert!(!drawn.is_empty() && drawn.iter().flatten().all(|p| (-1e-3..=4.001).contains(&p[0]) && (-1e-3..=2.001).contains(&p[1])));
+        // on a small drawing its rows do not run into each other
+        assert!(lines(&hatched, 1000.0).len() < drawn.len());
+        assert!(retyped(&hatched, Field::Hatch, "").unwrap().get("hatch").is_none() && retyped(&area, Field::Hatch, "none such").is_none());
     }
 
     #[test]

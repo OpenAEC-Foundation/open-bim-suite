@@ -16,7 +16,7 @@ use crate::element_props::{DOOR, WINDOW};
 use crate::ModelTool;
 use crate::app::App;
 use bim_core::element::{Opening, PlanarForm};
-use bim_core::{FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
+use bim_core::{ElementId, FaceHit, OpeningKind, PlanarDef, PointDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
@@ -45,9 +45,15 @@ pub impl App {
     /// Where `tool` (a door or a window) would go with a click at (x, y) in a viewport of
     /// width × height: on the nearest wall the cursor's ray meets. `None` when it meets none.
     fn opening_at(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<Aim> {
+        // (a drain goes in a slab, a dormer on a roof)
+        if self.modeller.draining.is_some() || self.modeller.dormer_on.is_some() {
+            return None;
+        }
         // the size and sill typed in the strip
         let s = self.modeller.placement.of(tool);
         let (w, h, sill) = (s.width, s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
+        // one that goes to another wall keeps its own
+        let (w, h, sill) = self.modeller.rehosting.and_then(|id| self.own_opening(id)).unwrap_or((w, h, sill));
         let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
@@ -82,6 +88,62 @@ pub impl App {
         best.map(|(_, aim)| aim)
     }
 
+    /// The door, window or opening in a wall that is selected, alone.
+    fn walled_opening(&self) -> Option<(ElementId, ModelTool)> {
+        let e = self.defined().filter(|e| e.void_form().is_none_or(|f| !f.lying))?;
+        let Shape::Point(PointDef { opening: Some(kind), .. }) = &e.shape else { return None };
+        Some((e.id, [ModelTool::Door, ModelTool::Window, ModelTool::Void].into_iter().find(|t| opening_kind(*t) == *kind)?))
+    }
+
+    /// The width, the height and the sill of opening `id`: above the wall it stands in, else
+    /// above the level worked on.
+    fn own_opening(&self, id: ElementId) -> Option<(f64, f64, f64)> {
+        let model = &self.modeller.model;
+        let Shape::Point(p) = model.get(id)?.shape_in_project(&model.grid) else { return None };
+        let walls = model.iter().filter(|e| !matches!(e.shape, Shape::Point(_)));
+        let stands = walls.flat_map(|w| model.hosted_openings(w)).find(|(e, _)| *e == id).map(|(_, o)| o.sill);
+        Some((p.size.x, p.size.z, stands.unwrap_or_else(|| (p.at.z - self.work_plane().0).max(0.0))))
+    }
+
+    /// The opening selected goes to the wall clicked next, with its size, its type and its sill.
+    fn pick_wall(&mut self) {
+        let Some((id, tool)) = self.walled_opening() else { return };
+        self.set_model_tool(None);
+        self.set_model_tool(Some((tool, "Door")));
+        self.modeller.rehosting = self.modeller.tool.map(|_| id);
+    }
+
+    /// The click of [`OpeningsExt::pick_wall`]: opening `id` stands in the wall at `aim`.
+    fn rehost(&mut self, id: ElementId, aim: Option<Aim>) {
+        // beside every wall: it waits for another click
+        let Some(aim) = aim else {
+            self.modeller.refusal = Some(bim_core::Refusal::NotTouching);
+            return;
+        };
+        let grid = self.modeller.model.grid;
+        let level = self.modeller.model.get(aim.wall).and_then(|w| w.level.clone());
+        let Some(mut e) = self.modeller.model.get(id).cloned() else { return };
+        let Shape::Point(now) = e.shape_in_project(&grid) else { return };
+        let o = aim.opening;
+        let foot = (aim.start + aim.along * (o.along + o.width / 2.0)).extend(aim.base + o.sill);
+        if let Shape::Point(p) = &mut e.shape {
+            p.at += foot - now.at;
+            p.rotation = aim.along.y.atan2(aim.along.x);
+            if p.opening == Some(OpeningKind::Void) {
+                p.size.y = aim.thickness;
+            }
+        }
+        e.level = level.or(e.level);
+        self.set_model_tool(None);
+        match self.modeller.model.edit_connected(vec![e], &[]) {
+            Ok(_) => {
+                self.show_modelled();
+                self.select_modelled(id);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
     /// The level slab a click of the Opening tool lands on, when no wall lies in front of it.
     fn floor_hit(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<FaceHit> {
         if tool != ModelTool::Void {
@@ -99,6 +161,16 @@ pub impl App {
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
     fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
+        if let Some(id) = self.modeller.dormer_on {
+            return crate::dormers::DormersExt::place_dormer(self, id, x, y, width, height);
+        }
+        if let Some(id) = self.modeller.draining {
+            return crate::falls::FallsExt::place_drain(self, id, x, y, width, height);
+        }
+        if let Some(id) = self.modeller.rehosting {
+            let aim = self.opening_at(tool, x, y, width, height);
+            return self.rehost(id, aim);
+        }
         let kind = opening_kind(tool);
         // an opening clicked on a floor goes down through it
         if let Some(hit) = self.floor_hit(tool, x, y, width, height) {

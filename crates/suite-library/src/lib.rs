@@ -43,6 +43,8 @@ pub mod buildups;
 pub use buildups::BuildupsExt;
 pub mod codes;
 pub use codes::CodesExt;
+pub mod compare;
+pub use compare::CompareExt;
 pub mod connections;
 pub use connections::ConnectionsExt;
 pub mod drawing_sets;
@@ -51,6 +53,8 @@ pub mod house;
 pub use house::HouseExt;
 pub mod materials;
 pub use materials::MaterialsExt;
+pub mod prices;
+pub use prices::PricesExt;
 pub mod objects;
 pub use objects::ObjectsExt;
 pub mod online;
@@ -220,6 +224,28 @@ pub(crate) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -
 
 #[easy_ext::ext(LibraryExt)]
 pub impl App {
+    /// Takes what nothing in the project uses out of its library: not an element, a file's member
+    /// that got a type here, a design option or a drawing. One step to take back; the status bar
+    /// says how many went.
+    fn purge_library(&mut self) {
+        use bim_library::purge::texts;
+        let mut used: std::collections::HashSet<String> = self.modeller.member_types.values().cloned().collect();
+        for e in self.modeller.model.iter() {
+            used.extend(texts(e));
+        }
+        used.extend(texts(&self.modeller.options));
+        used.extend(texts(&self.document.ifcx_drawing_nodes()));
+        let gone = self.library.purge(used);
+        if gone > 0 {
+            self.edit_none();
+        }
+        let l = crate::app::generated_language();
+        self.status = crate::app::Status::Loaded(match gone {
+            0 => l.text("Er zijn geen ongebruikte typen of materialen", "There are no unused types or materials").to_string(),
+            n => l.text("{n} ongebruikte typen en materialen verwijderd", "{n} unused types and materials removed").replace("{n}", &n.to_string()),
+        });
+    }
+
     fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
         match message {
             LibrariesMessage::Source(source) => {
@@ -243,6 +269,8 @@ pub impl App {
             }
             LibrariesMessage::Page(page) => self.libraries.page = page,
             LibrariesMessage::Apart(apart) => self.libraries.apart = apart,
+            LibrariesMessage::Beside(other) => self.libraries.beside = other,
+            LibrariesMessage::Purge => self.purge_library(),
             LibrariesMessage::Copy(text) => return iced::clipboard::write(text),
             LibrariesMessage::Look(item) => {
                 let place = |shelf: Shelf| match shelf {
@@ -267,7 +295,7 @@ pub impl App {
                 };
                 if let Some(((source, country), category)) = found {
                     self.edit_none();
-                    self.libraries = LibrariesView { source, country, query: String::new(), category: None, looked: None, page: self.libraries.page, apart: self.libraries.apart };
+                    self.libraries = LibrariesView { source, country, query: String::new(), category: None, looked: None, page: self.libraries.page, apart: self.libraries.apart, beside: None };
                     self.set_category(category);
                     self.libraries.looked = Some(item);
                 }
@@ -336,6 +364,7 @@ pub impl App {
         (material.props, material.props_refused) = (None, None);
         (material.price, material.price_refused) = (None, None);
         (material.maker, material.maker_refused) = (None, None);
+        self.price_view = Default::default();
         material.picked = material.picked.take().filter(|key| library.material(key).is_some());
         let buildup = &mut self.buildup_view;
         (buildup.draft, buildup.refused) = (None, None);
@@ -403,14 +432,24 @@ pub impl App {
         }
     }
 
-    /// The drawing standard the hatches of the source shown follow, and its name.
-    fn shown_hatches(&self) -> (DrawingStandard, &'static str) {
+    /// The drawing standard the hatches of the source shown follow, and its name: of the project
+    /// the hatch standard chosen for it, which its drawings hatch by.
+    fn shown_hatches(&self, lang: bim_library::Lang) -> (DrawingStandard, &str) {
         match self.libraries.source {
             Source::Country => (self.libraries.country.standard(), self.libraries.country.standard_name()),
-            // a project's hatches follow the Dutch standard, until a project can choose
-            Source::Project => (DrawingStandard::Nen47, Country::Netherlands.standard_name()),
+            // (what the chosen one has no hatch for is drawn with the Dutch one of its kind)
+            Source::Project => (DrawingStandard::Nen47, self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
             _ => (DrawingStandard::Iso128, "ISO 128"),
         }
+    }
+
+    /// The hatch of a kind of material as the project's drawings show it: that of the material
+    /// which stands for the kind, under the hatch standard chosen. None where that standard gives
+    /// it none, and for another source.
+    fn chosen_hatch(&self, kind: HatchKind) -> Option<&'static Hatch> {
+        let key = crate::materials::hatch_material(kind);
+        let material = self.library.material(key).or_else(|| general().material(key))?;
+        self.library.hatch_standard().filter(|_| self.libraries.source == Source::Project)?.of(material).cut_hatch()
     }
 
     /// How many things the source shown has of `category`.
@@ -669,7 +708,8 @@ pub impl App {
         // a pane taller than the window scrolls: a column that is given less room than it needs
         // squeezes what comes last together at the bottom
         fn scrolled(pane: Element<'_, Message>) -> Element<'_, Message> {
-            scrollable(pane).height(Fill).into()
+            // (room on the right for the bar, which lies over what it scrolls)
+            scrollable(container(pane).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Fill)).height(Fill).into()
         }
         if self.category().of_standard() && view.query.trim().chars().count() < 2 {
             return scrolled(self.standard_pane(p, l));
@@ -706,10 +746,10 @@ pub impl App {
         }
         if view.source == Source::Project {
             return match () {
-                _ if self.material_view.picked.is_some() => scrolled(self.material_pane(p, l)),
-                _ if self.profile_view.picked.is_some() => scrolled(self.profile_pane(p, l)),
-                _ if self.buildup_view.picked.is_some() => scrolled(self.buildup_pane(p, l)),
-                _ if self.system_view.picked.is_some() => self.system_pane(p, l),
+                _ if self.material_view.picked.is_some() => scrolled(self.with_more(p, l, self.material_pane(p, l))),
+                _ if self.profile_view.picked.is_some() => scrolled(self.with_more(p, l, self.profile_pane(p, l))),
+                _ if self.buildup_view.picked.is_some() => scrolled(self.with_more(p, l, self.buildup_pane(p, l))),
+                _ if self.system_view.picked.is_some() => scrolled(self.with_more(p, l, self.system_editor(p, l))),
                 _ if self.code_view.picked.is_some() => scrolled(self.code_pane(p, l)),
                 _ => hint(l.text("Klik een tegel om hem te bewerken. De laatste tegel maakt een nieuwe.", "Click a tile to edit it. The last tile makes a new one.")),
             };
@@ -898,13 +938,16 @@ pub impl App {
                 })
                 .collect(),
             (Category::Hatches, _, _) => {
-                let (standard, standard_name) = self.shown_hatches();
+                let (standard, standard_name) = self.shown_hatches(lang);
                 HatchKind::ALL
                     .into_iter()
                     .map(|kind| {
                         let name = general().material(crate::materials::hatch_material(kind)).map_or(String::new(), |m| m.name(lang).to_string());
-                        let look = container(hatch_look(kind.pattern(standard), p, 64.0)).width(Fill).align_x(Center);
-                        tile(p, look.into(), name, standard_name.to_string(), false, None)
+                        let look = match self.chosen_hatch(kind) {
+                            Some(hatch) => tile_hatch_look(hatch, p, LOOK, HatchLook::SCALE),
+                            None => container(hatch_look(kind.pattern(standard), p, 64.0)).width(Fill).align_x(Center).into(),
+                        };
+                        tile(p, look, name, standard_name.to_string(), false, None)
                     })
                     .collect()
             }
@@ -1115,7 +1158,7 @@ pub impl App {
         };
         let mut about = format!("{place} · {}", self.category_count(category));
         if category == Category::Hatches {
-            about = format!("{about} · {}", self.shown_hatches().1);
+            about = format!("{about} · {}", self.shown_hatches(crate::explorer_tab::lang(l)).1);
         }
         let tab = |label: &'static str, page: Page| -> Element<'_, Message> {
             let on = view.page == page;

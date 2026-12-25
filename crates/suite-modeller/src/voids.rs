@@ -58,6 +58,12 @@ fn with_field(e: &Element, field: ElementField, v: f64, floor: f64, grid: &bim_c
     let Shape::Point(mut p) = e.shape_in_project(grid) else { return None };
     let thick = form.through(p.size);
     match field {
+        // the foot of a shaft goes up or down, its top stays
+        ElementField::VoidSill if form.shaft => {
+            let top = p.at.z + p.size.z;
+            p.at.z = floor + v;
+            p.size.z = Some(top - p.at.z).filter(|h| *h > 0.0)?;
+        }
         ElementField::VoidSill => p.at.z = floor + v,
         ElementField::VoidX => p.at.x = v,
         ElementField::VoidY => p.at.y = v,
@@ -165,6 +171,7 @@ pub impl App {
             }
             VoidMessage::WideLeft(left) => self.change_void(|form| form.left = left),
             VoidMessage::LetGo => self.change_void(|form| form.around = None),
+            VoidMessage::Shaft(on) => self.make_shaft(on),
         }
     }
 
@@ -175,6 +182,30 @@ pub impl App {
         change(&mut form);
         e.void = Some(form);
         self.change_element(e);
+    }
+
+    /// Lets the opening selected in a floor go through every floor over and under it, from the
+    /// lowest to the highest, or through the one floor at its foot again.
+    fn make_shaft(&mut self, on: bool) {
+        let grid = self.modeller.model.grid;
+        let Some(e) = self.defined().cloned() else { return };
+        let (Some(form), Shape::Point(mut p)) = (e.void_form().filter(|f| f.lying && f.shaft != on), e.shape_in_project(&grid)) else { return };
+        if on {
+            let Some((low, high)) = self.modeller.model.shaft_span(&e) else { return };
+            (p.at.z, p.size.z) = (low, high - low);
+        } else {
+            // the lowest floor it goes through keeps it
+            let lowest = self.modeller.model.iter().filter(|s| self.modeller.model.lies_in(s, &e)).filter_map(|s| match s.shape_in_project(&grid) {
+                Shape::Planar(d) => match d.form { PlanarForm::Slab { top, .. } => Some((top - d.total_thickness(), top)), _ => None },
+                _ => None,
+            });
+            if let Some((low, high)) = lowest.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                (p.at.z, p.size.z) = (low, high - low);
+            }
+        }
+        let mut changed = e.reshaped(&grid, Shape::Point(p));
+        changed.void = Some(VoidForm { shaft: on, ..form });
+        self.change_element(changed);
     }
 
     /// Makes an opening with `form` for each door and window of `frames` that has none, which
@@ -190,7 +221,7 @@ pub impl App {
             let number = next.iter().filter(|e| e.void_form().is_some()).count() + 1;
             // (its place and its size are those of the frame: see `Model::fit_voids`)
             let mut void = Element::in_project(&next.grid, format!("{name} {number}"), frame.level.clone(), Shape::Point(PointDef { opening: Some(OpeningKind::Void), mirrored: false, ..p }));
-            void.void = Some(VoidForm { around: Some(*id), lying: false, round: false, ..form });
+            void.void = Some(VoidForm { around: Some(*id), lying: false, round: false, shaft: false, ..form });
             made.push(next.add(void)?);
         }
         if made.is_empty() { return Err(Refusal::Missing) }
@@ -310,8 +341,19 @@ pub impl App {
             rows = rows.push(if frame.is_some() { crate::element_props::given_row(p, label, self.element_field_text(e, f)) } else { field(label, f) });
         }
         if let Shape::Point(point) = &e.shape {
-            let through = if form.lying { l.text("Lengte door de vloer (m)", "Length through the floor (m)") } else { l.text("Lengte door de wand (m)", "Length through the wall (m)") };
+            let through = if form.shaft { l.text("Lengte van de schacht (m)", "Length of the shaft (m)") } else if form.lying { l.text("Lengte door de vloer (m)", "Length through the floor (m)") } else { l.text("Lengte door de wand (m)", "Length through the wall (m)") };
             rows = rows.push(crate::element_props::given_row(p, through, format!("{:.4}", form.through(point.size))));
+        }
+        if form.lying && frame.is_none() {
+            let on = form.shaft;
+            rows = rows.push(button(text(l.text("Schacht door alle vloeren", "Shaft through all floors")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Void(VoidMessage::Shaft(!on))));
+            if on {
+                let floors = self.modeller.model.iter().filter(|s| self.modeller.model.lies_in(s, e)).count();
+                rows = rows
+                    .push(field(l.text("Onderkant vanaf het niveau (m)", "Foot from the level (m)"), F::VoidSill))
+                    .push(field(l.text("Hoogte (m)", "Height (m)"), F::Height))
+                    .push(prop_row(p, l.text("Gaat door vloeren", "Goes through floors").into(), floors.to_string()));
+            }
         }
         rows = rows
             .push(field(l.text("Lossing (mm)", "Draft (mm)"), F::VoidDraft))

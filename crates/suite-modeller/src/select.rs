@@ -27,6 +27,7 @@ pub impl App {
         self.dimension_tool = false;
         self.note_tool = false;
         self.section_tool = false;
+        self.draw_tool = None;
     }
 
     /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
@@ -39,10 +40,12 @@ pub impl App {
                 || app.modeller.transform.is_some()
                 || app.modeller.offset.is_some()
                 || app.modeller.pair_edit.is_some()
+                || app.modeller.matching.is_some()
                 // the tools that mark a plan or a section: a level mark, a dimension, a text, a section
                 || app.note_tool
                 || app.dimension_tool
                 || app.section_tool
+                || app.draw_tool.is_some()
         };
         if !self.modeller.in_modeller || !runs(self) {
             return false;
@@ -72,6 +75,7 @@ pub impl App {
             && !self.dimension_tool
             && !self.note_tool
             && !self.section_tool
+            && self.draw_tool.is_none()
             && !self.plane_picking
     }
 

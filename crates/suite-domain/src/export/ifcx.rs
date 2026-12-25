@@ -5,15 +5,16 @@
 //! the document. Coordinates are the model's (metres, Z up); an element under a storey is
 //! placed relative to it, as the storey's transform moves its children.
 //!
-//! Saving authors a new Suite project header (including its version, author and time).
-//! It does not preserve the original source envelope. In contrast, saving the parsed
-//! source document with `ifcx_core::parser` retains absent or explicitly empty metadata.
+//! What is written here is a file of its own, with a new header (its version, author and time).
+//! A project that was opened from an IFCX file is saved into that file by [`super::ifcx_keep`],
+//! which keeps what others wrote in it.
 
 use super::Writer;
 use crate::document::{uuid, Document};
 use crate::model::Model;
 use crate::scene::members;
 use crate::units::{UnitKey, UnitKeySet};
+use bim_library::schema::{class_value, property_value, without_nulls};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -66,11 +67,14 @@ pub const MATERIAL_LAYERS: &str = "openaec::materialLayers";
 /// The attribute of a wall's or slab's node that says how it uses a layer set: which one, from
 /// what reference, in which direction and how far offset from it.
 pub const LAYER_SET_USAGE: &str = "openaec::materialLayerSetUsage";
+/// The attribute of a wall's or slab's node that names its layer set, as the shared schema has it.
+pub const LAYER_SET: &str = "openaec::materialLayerSet";
 
 /// The attributes an element's definitions give besides [`MODEL_ELEMENT`] (its [`WALL_DEFINITION`]
 /// and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
-/// (path, node), for the file named `file_name`.
-fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, Value)>, Option<(String, Value)>) {
+/// (path, node, the keys of its materials), for the file named `file_name`.
+#[allow(clippy::type_complexity)]
+fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, Value)>, Option<(String, Value, Vec<String>)>) {
     use bim_core::element::PlanarForm;
     let mut attributes = Vec::new();
     let Some(element) = definition.as_array().and_then(|all| all.first()).and_then(|e| serde_json::from_value::<bim_core::Element>(e.clone()).ok()) else { return (attributes, None) };
@@ -81,13 +85,14 @@ fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, 
         attributes.push((WALL_DEFINITION, json!({"kind": "straight", "unit": "m", "frame": "project", "axis": {"start": plan(*start), "end": plan(*end)}, "base": base, "height": height, "thickness": p.total_thickness()})));
     }
     let Some(build_up) = p.build_up.as_ref().filter(|_| wall || matches!(p.form, PlanarForm::Slab { .. })) else { return (attributes, None) };
-    let layers: Vec<Value> = build_up.layers.iter().map(|l| json!({"material": l.material, "thickness": l.thickness, "cavity": l.cavity})).collect();
+    let layers: Vec<Value> = build_up.layers.iter().map(|l| json!({"material": bim_library::ifcx::material_path(&l.material), "thicknessM": l.thickness, "cavity": l.cavity})).collect();
     // one node per distinct set: the same build-up with other layers is another set
     let path = uuid(&format!("{file_name}/materialLayers/{}/{}", build_up.id, Value::Array(layers.clone())));
     let (reference, direction) = if wall { ("axis", "right-to-left") } else { ("top", "downward") };
     attributes.push((LAYER_SET_USAGE, json!({"layerSet": path, "reference": reference, "direction": direction, "offset": 0.0, "unit": "m", "thickness": build_up.thickness()})));
-    let node = json!({"path": path, "attributes": {MATERIAL_LAYERS: {"name": build_up.id, "unit": "m", "layers": layers}}});
-    (attributes, Some((path, node)))
+    attributes.push((LAYER_SET, path.clone().into()));
+    let node = json!({"path": path, "attributes": {MATERIAL_LAYERS: {"name": build_up.id, "layers": layers}}});
+    (attributes, Some((path, node, build_up.layers.iter().map(|l| l.material.clone()).collect())))
 }
 
 /// Whether an attribute holds elements this suite modelled (one, or an array of the element and
@@ -127,6 +132,9 @@ pub const GROUPS: &str = "openaec::groups";
 /// The attribute of the node that holds the numberings kept with a modelled project (see
 /// `bim_core::numbering`); the reader gives it back among the project's definitions.
 pub const NUMBERINGS: &str = "openaec::numberings";
+/// The attribute of the node that holds what the user says of the systems of the building
+/// services (see `bim_core::service_system`); the reader gives it back the same way.
+pub const SYSTEMS: &str = "openaec::systems";
 /// The attribute of the node that holds a modelled project's design options and variants (see
 /// `bim_core::options`); the reader gives it back among the project's definitions, under this key.
 pub const OPTIONS: &str = "openaec::options";
@@ -301,6 +309,20 @@ pub(super) struct MeshData {
 }
 
 impl MeshData {
+    /// What it holds, in a word: the same for two meshes only when every number of them is.
+    pub(super) fn content(&self) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let half = |salt: u8| {
+            let mut h = DefaultHasher::new();
+            salt.hash(&mut h);
+            self.points.iter().for_each(|p| p.map(f32::to_bits).hash(&mut h));
+            self.indices.hash(&mut h);
+            self.colours.hash(&mut h);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", half(1), half(2))
+    }
+
     fn value(self) -> Value {
         let points: Vec<[f64; 3]> = self.points.into_iter().map(|p| p.map(short)).collect();
         let mut mesh = json!({"points":points, "faceVertexIndices":self.indices});
@@ -346,6 +368,12 @@ impl Meshes {
         value.as_object().filter(|m| m.len() == 1)?.get(MESH_AT)?.as_u64().map(|k| k as usize)
     }
 
+    /// The mesh `value` stands for, taken out; none where it stands for no mesh.
+    pub(super) fn take(&mut self, value: &Value) -> Option<MeshData> {
+        let k = Self::of(value)?;
+        Some(std::mem::replace(self.0.get_mut(k)?, MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() }))
+    }
+
     /// Puts every mesh in its place in `value`.
     pub(super) fn fill(&mut self, value: &mut Value) {
         if let Some(k) = Self::of(value) {
@@ -385,7 +413,12 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
     }
     let mut meshes = Meshes::default();
     let graph = graph(model, document, file_name, false, &mut meshes);
-    serde_json::to_writer(&mut *out, &Written(&graph, &meshes)).map_err(io::Error::other)
+    // its header and imports before its nodes, as [`bim_library::schema::Ordered`] has them
+    for (i, part) in bim_library::schema::PARTS.into_iter().enumerate() {
+        write!(out, "{}\"{part}\":", if i == 0 { "{" } else { "," })?;
+        serde_json::to_writer(&mut *out, &Written(&graph[part], &meshes)).map_err(io::Error::other)?;
+    }
+    out.write_all(b"}")
 }
 
 /// The path of the node of element `id` of the project whose base file is named `file_name`, in
@@ -417,7 +450,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
 }
 
 /// That file with its meshes beside it.
-fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
+pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));
@@ -428,6 +461,7 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
     // files are compared or laid over each other, each element by itself)
     let mut shapes = super::ifcx_shapes::Shapes::default();
     let mut layer_sets: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    let mut layer_materials: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // children of the building (elements without a storey) and of every storey
     let mut building_children = Map::new();
     let mut storey_children: Vec<Map<String, Value>> = vec![Map::new(); levels.len()];
@@ -499,10 +533,10 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             let lifted = |points: Vec<[f32; 3]>| -> Vec<[f32; 3]> { points.into_iter().map(|p| [p[0], p[1], p[2] - lift]).collect() };
             let rgba = colour.unwrap_or([layer.color[0] as f64, layer.color[1] as f64, layer.color[2] as f64, 1.0]);
             let mut attributes = Map::new();
-            attributes.insert("bsi::ifc::class".into(), json!({"code": class}));
+            attributes.insert("bsi::ifc::class".into(), class_value(&class));
             attributes.insert("bsi::ifc::prop::Name".into(), name.clone().into());
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP) {
-                attributes.insert(format!("bsi::ifc::prop::{key}"), value.clone().into());
+                attributes.insert(format!("bsi::ifc::prop::{key}"), property_value(key, value));
             }
             if let Some(wall) = model.project.walls.get(&id) {
                 attributes.insert(SOURCE_WALL.into(), json!(wall));
@@ -512,7 +546,7 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
                 attributes.insert(members::SOURCE_TYPE.into(), json!({"key": key, "category":source.category,
                     "family":source.family, "name":source.name, "symbol":source.symbol, "material":source.material}));
                 if let Some((sweep, fitted)) = members::from_range(layer, indices, &source) {
-                    attributes.insert(members::SWEEP.into(), json!({"unit":"m","frame":"project","definition":sweep,"fitted":fitted}));
+                    attributes.insert(members::SWEEP.into(), without_nulls(json!({"unit":"m","frame":"project","definition":sweep,"fitted":fitted})));
                 }
             }
             // The view's layer switches use the original display name, independent of IFC class.
@@ -528,7 +562,10 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             if let Some(definition) = prop(DEFINITION).and_then(|d| serde_json::from_str::<Value>(d).ok()) {
                 let (extra, layer_set) = shape_attributes(&definition, file_name);
                 attributes.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
-                layer_sets.extend(layer_set);
+                if let Some((path, set, materials)) = layer_set {
+                    layer_sets.insert(path, set);
+                    layer_materials.extend(materials);
+                }
                 attributes.insert(MODEL_ELEMENT.into(), definition);
             }
             let share = !stable && attributes.contains_key(MODEL_ELEMENT);
@@ -558,10 +595,10 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
                 let rgba = colour.unwrap_or(rgba);
                 let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{path}/assembly/{}", a.number)) };
                 let mut node = json!({"path": unit, "attributes": {
-                    "bsi::ifc::class": {"code": "IfcElementAssembly"},
+                    "bsi::ifc::class": class_value("IfcElementAssembly"),
                     "bsi::ifc::prop::Name": a.mark,
                     "bsi::ifc::prop::Unit": format!("{} / {}", a.number, a.of),
-                    "bsi::ifc::prop::Length": format!("{:.3} m", a.length),
+                    "bsi::ifc::prop::Length": property_value("Length", &format!("{:.3} m", a.length)),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
                 }});
@@ -605,8 +642,13 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
     let mut sites = std::collections::BTreeMap::new();
     let default_site = document.reference_height().map(|_| (uuid(&format!("{file_name}/site")), "Site".to_string()));
     let needs_default = levels.is_empty() || !building_children.is_empty();
+    // what no branch says of (a level made here, an element without one) goes under the one
+    // building there is
+    let known = &model.project.level_branches;
+    let one: std::collections::BTreeSet<&String> = known.values().filter_map(|b| b.building.as_ref()).map(|(path, _)| path).collect();
+    let only = known.values().find(|b| b.building.is_some()).filter(|_| one.len() == 1);
     let mut by_level = |level: Option<&crate::document::Level>| {
-        let branch = level.and_then(|l| model.project.level_branches.get(&l.path));
+        let branch = level.and_then(|l| known.get(&l.path)).or(only);
         let site = branch.and_then(|b| b.site.clone()).or_else(|| default_site.clone());
         let (path,name) = branch.and_then(|b| b.building.clone()).unwrap_or_else(|| {
             let path = site.as_ref().map(|s| uuid(&format!("{}/building",s.0))).unwrap_or_else(||building.clone());
@@ -619,14 +661,14 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
     if needs_default { by_level(None); }
     for level in levels { by_level(Some(level)); }
     for (path,(name,site,children)) in buildings {
-        data.push(json!({"path":path,"children":children,"attributes":{"bsi::ifc::class":{"code":"IfcBuilding"},"bsi::ifc::prop::Name":name}}));
+        data.push(json!({"path":path,"children":children,"attributes":{"bsi::ifc::class":class_value("IfcBuilding"),"bsi::ifc::prop::Name":name}}));
         if let Some((id,caption)) = site {
             let (_,children) = sites.entry(id).or_insert_with(||(caption,Map::new()));
             add_child(children,name,path);
         } else { add_child(&mut project_children,name,path); }
     }
     for (path,(name,children)) in sites {
-        let mut attrs = json!({"bsi::ifc::class":{"code":"IfcSite"},"bsi::ifc::prop::Name":name});
+        let mut attrs = json!({"bsi::ifc::class":class_value("IfcSite"),"bsi::ifc::prop::Name":name});
         if let Some(z) = document.reference_height() { attrs[SITE_ELEVATION] = z.into(); }
         data.push(json!({"path":path,"children":children,"attributes":attrs}));
         add_child(&mut project_children,name,path);
@@ -644,7 +686,14 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             key = format!("Grid {} ({n})", grid.name);
         }
         project_children.insert(key, path.clone().into());
-        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets}}}));
+        let mut definition = json!({"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets});
+        if grid.rise != 0.0 {
+            definition["rise"] = ((f64::from(grid.rise) * 1e5).round() / 1e5).into();
+        }
+        if grid.bare != [false; 2] {
+            definition["bare"] = json!(grid.bare);
+        }
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": class_value("IfcGridAxis"), "bsi::ifc::prop::Name": grid.name, GRID: definition}}));
     }
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());
@@ -655,7 +704,12 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             data.push(json!({"path": uuid(&format!("components/{key}")), "attributes": {COMPONENTS: components.as_ref()}}));
         }
     }
-    data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": {"code": "IfcProject"}, "bsi::ifc::prop::Name": stem}}));
+    // a material a layer set names that the library does not hold: a node with its key for a name,
+    // so the set's reference leads somewhere
+    let held: std::collections::HashSet<&str> = data.iter().filter_map(|n| n["path"].as_str()).collect();
+    let bare: Vec<Value> = layer_materials.into_iter().map(|key| (bim_library::ifcx::material_path(&key), key)).filter(|(path, _)| !held.contains(path.as_str())).map(|(path, key)| json!({"path": path, "attributes": {"bsi::ifc::prop::Name": key, bim_library::ifcx::MATERIAL: {"name": key}}})).collect();
+    data.extend(bare);
+    data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": class_value("IfcProject"), "bsi::ifc::prop::Name": stem}}));
     data.extend(document.ifcx_drawing_nodes_with(&|set| hidden_paths(model, file_name, set, stable)));
 
     json!({
@@ -667,7 +721,7 @@ fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, mesh
             "author": format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION")),
             "timestamp": timestamp(),
         },
-        "imports": [],
+        "imports": [bim_library::schema::import()],
         "schemas": {},
         "data": data,
     })
@@ -1251,20 +1305,65 @@ mod tests {
             assert_eq!(definition["unit"], "m");
             assert_eq!(definition["axis"], json!({"start": [0.0, 0.0], "end": [5.0, 0.0]}));
             assert_eq!((definition["base"].as_f64(), definition["height"].as_f64()), (Some(0.0), Some(3.0)));
-            // both walls use the one layer set, which holds the layers in order
+            // both walls use the one layer set, which holds the layers in order; every material
+            // it names has a node
+            use bim_library::ifcx::material_path;
+            for key in ["brick", "air", "concrete"] {
+                assert!(file["data"].as_array().unwrap().iter().any(|n| n["path"] == material_path(key) && n["attributes"]["openaec::material"]["name"].is_string()), "{key}");
+            }
             let sets = nodes_with(&file, MATERIAL_LAYERS);
             assert_eq!(sets.len(), 1, "a layer set is shared");
             let set = &sets[0]["attributes"][MATERIAL_LAYERS];
-            assert_eq!(set["layers"], json!([{"material": "brick", "thickness": 0.1, "cavity": false}, {"material": "air", "thickness": 0.04, "cavity": true}, {"material": "concrete", "thickness": 0.1, "cavity": false}]));
+            assert_eq!(set["layers"], json!([{"material": material_path("brick"), "thicknessM": 0.1, "cavity": false}, {"material": material_path("air"), "thicknessM": 0.04, "cavity": true}, {"material": material_path("concrete"), "thicknessM": 0.1, "cavity": false}]));
             for node in &walls {
                 let usage = &node["attributes"][LAYER_SET_USAGE];
                 assert_eq!(usage["layerSet"], sets[0]["path"]);
+                assert_eq!(node["attributes"][LAYER_SET], sets[0]["path"]);
                 assert_eq!((usage["reference"].as_str(), usage["direction"].as_str()), (Some("axis"), Some("right-to-left")));
             }
             // a wall without a build-up has a definition and no layers
             let plain = saved(&modelled_model(&[wall(1, (0.0, 0.0), (5.0, 0.0), 3.0)]));
             assert_eq!(nodes_with(&plain, WALL_DEFINITION).len(), 1);
             assert!(nodes_with(&plain, MATERIAL_LAYERS).is_empty() && nodes_with(&plain, LAYER_SET_USAGE).is_empty());
+        }
+
+        #[test]
+        fn a_file_follows_the_shared_schema() {
+            let (one, two) = (layered_wall(1, "cavity"), layered_wall(2, "cavity"));
+            let model = two_walls(&one, &two);
+            let file = saved(&model);
+            for node in file["data"].as_array().unwrap() {
+                let Some(attributes) = node["attributes"].as_object() else { continue };
+                if let Some(class) = attributes.get("bsi::ifc::class") {
+                    assert!(class["uri"].as_str().is_some_and(|uri| uri.ends_with(class["code"].as_str().unwrap())), "{class}");
+                }
+                for name in ["Height", "Length", "Volume"] {
+                    assert!(attributes.get(&format!("bsi::ifc::prop::{name}")).is_none_or(Value::is_number), "{name} of {node}");
+                }
+                for (name, value) in attributes.iter().filter(|(name, _)| name.starts_with("o3v::")) {
+                    assert_eq!(value, &bim_library::schema::without_nulls(value.clone()), "{name}");
+                }
+            }
+            // written, the release of the schema stands before the nodes, and nothing else differs
+            let mut bytes = Vec::new();
+            write(&model, &Document::from_model(&model), "huis.ifcx", &mut bytes).unwrap();
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(text.find("releases/download/v").unwrap() < text.find("\"data\":").unwrap());
+            let read: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!((&read["data"], &read["imports"]), (&file["data"], &file["imports"]));
+        }
+
+        #[test]
+        fn a_height_is_a_number_in_the_file_and_shows_with_its_unit_whatever_the_file() {
+            const FILE: &str = r#"{"header":{"ifcxVersion":"ifcx_alpha"},"imports":[],"schemas":{},"data":[
+                {"path":"w","attributes":{"bsi::ifc::class":{"code":"IfcWall"},"bsi::ifc::prop::Height":HEIGHT,"usd::usdgeom::mesh":{"points":[[0,0,0],[1,0,0],[0,1,0]],"faceVertexIndices":[0,1,2]}}}]}"#;
+            // as a file has it today, and as the suite wrote it before
+            for height in ["2.8", "\"2.800 m\""] {
+                let model = open(&FILE.replace("HEIGHT", height));
+                assert!(model.props.values().any(|p| p.contains(r#""Height":"2.800 m""#)), "{height}: {:?}", model.props);
+                let again = saved(&model);
+                assert!(again["data"].as_array().unwrap().iter().any(|n| n["attributes"]["bsi::ifc::prop::Height"] == json!(2.8)));
+            }
         }
 
         #[test]

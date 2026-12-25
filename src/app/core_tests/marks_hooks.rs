@@ -77,7 +77,7 @@ pub mod tests {
         let _ = app.update(Message::StandardDimensions(plan.clone()));
         assert_eq!(lengths(&app, &plan).len(), 2, "nothing twice");
         // with grids at x = 0, 3, 8 and y = 0, 5: a chain below, the overall 1 m further out
-        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let grids = vec![grid("1", [0.0, -1.0], [0.0, 6.0]), grid("2", [3.0, -1.0], [3.0, 6.0]), grid("3", [8.0, -1.0], [8.0, 6.0]), grid("A", [-1.0, 0.0], [9.0, 0.0]), grid("B", [-1.0, 5.0], [9.0, 5.0])];
         let (mut app, plan2) = plan_shown_with(grids);
         let _ = app.update(Message::StandardDimensions(plan2.clone()));
@@ -91,6 +91,14 @@ pub mod tests {
         let made = lengths(&app, &section);
         assert!(made.contains(&3000.0), "{made:?}");
         assert!(made.contains(&3000.0) && made.iter().any(|&l| l >= 8000.0), "{made:?}");
+        // the heights are clear of the level lines, that begin 1 m before the room, and their figures
+        let heights: Vec<f64> = app.document.view_marks(&section).unwrap().0.iter().filter(|d| d.from[0] == d.to[0]).map(|d| d.from[0]).collect();
+        assert!(!heights.is_empty() && heights.iter().all(|u| *u < 0.0), "{heights:?}");
+        // at another scale they stand elsewhere: those that were there make room
+        app.document.set_view_scale(&section, 100.0);
+        let _ = app.update(Message::StandardDimensions(Arc::from(section.as_str())));
+        let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };
+        assert_eq!(sorted(lengths(&app, &section)), sorted(made), "nothing twice at another scale");
     }
 
     #[test]
@@ -471,6 +479,62 @@ pub mod tests {
     }
 
     #[test]
+    fn a_picked_text_turns_by_its_grip_and_takes_steps_of_fifteen_degrees() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddNote(plan.clone(), [4.0, 2.0], "Kitchen".into()));
+        let _ = app.update(Message::PickMark(None));
+        let grip = |app: &App| { let marks = layer(app); marks.turn_grip(&marks.screen(bounds()), None) };
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        let (_, from) = grip(&app).expect("a grip");
+        let about = on_screen(&app, [4.0, 2.0]);
+        assert!(from.x > about.x + 14.0, "past the end of the text");
+        // to nearly where the grip of an upright text is: upright, in one step
+        let upright = { let marks = layer(&app); marks.turn_grip(&marks.screen(bounds()), Some(std::f64::consts::FRAC_PI_2)).unwrap().1 };
+        let sent = drag_to(&mut app, from, upright + iced::Vector::new(1.0, 0.0)).expect("a turn");
+        assert!(matches!(sent, Message::TurnNote(_, 0, _)), "{sent:?}");
+        let _ = app.update(sent);
+        let note = |app: &App| app.document.view_notes(&plan).unwrap()[0].clone();
+        assert!((note(&app).angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9 && note(&app).at == [4.0, 2.0], "{:?}", note(&app).angle);
+        let (_, up) = grip(&app).expect("it goes along");
+        assert!(up.y < about.y - 14.0);
+        app.undo_step();
+        assert_eq!(note(&app).angle, 0.0);
+    }
+
+    #[test]
+    fn the_leader_of_a_picked_label_is_pulled_by_its_end_or_out_of_a_label_without_one() {
+        use crate::document::{LabelsSaid, Note, Stands};
+        let (mut app, plan) = plan_shown();
+        assert!(app.document.add_label(&plan, 7, "Profile"));
+        // the label stands at (4, 2), its element at (3, 1)
+        let say = |app: &mut App| app.document.add_label_tags(|_, _, labels| {
+            labels[0].stands = Stands(Some([3.0, 1.0]));
+            let note = Note { at: [4.0, 2.0], text: "HEA 200".into(), size: 0.0025, align: crate::document::Align::Center, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None };
+            LabelsSaid { notes: vec![note], lines: Vec::new(), whose: vec![(0, 0)] }
+        });
+        say(&mut app);
+        let grip = |app: &App| { let marks = layer(app); marks.leader_grip(&marks.screen(bounds())) };
+        let _ = app.update(Message::PickMark(None));
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        // without a leader: before the start of its text; pulled to a place, that is where it ends
+        let from = grip(&app).expect("a grip");
+        assert!(from.x < on_screen(&app, [4.0, 2.0]).x - 14.0);
+        let to = on_screen(&app, [2.0, 0.5]);
+        let sent = drag_to(&mut app, from, to).expect("a leader");
+        let Message::ChangeLabel(_, 0, crate::app::LabelChange::Point(at)) = sent else { panic!("{sent:?}") };
+        assert!((at[0] - 2.0).abs() < 0.02 && (at[1] - 0.5).abs() < 0.02, "{at:?}");
+        // with one: on its end, where that was pulled to from the element
+        let label = &mut app.document.view_labels_mut(&plan).unwrap()[0];
+        (label.leader, label.tip) = (Some(true), Some([-1.0, 0.5]));
+        assert!(grip(&app).unwrap().distance(on_screen(&app, [2.0, 1.5])) < 1.0);
+        // a click on it without a pull changes nothing
+        let at = grip(&app).unwrap();
+        assert!(drag_to(&mut app, at, at).is_none());
+    }
+
+    #[test]
     fn a_double_click_on_a_text_types_into_it_where_it_stands() {
         let (mut app, plan) = plan_shown();
         app.document.add_note(&plan, [2.0, 3.0], "Kitchen");
@@ -703,7 +767,7 @@ pub mod tests {
 
     #[test]
     fn a_plan_drawn_on_paper_marks_the_grid_lines_picked_and_locked() {
-        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let (mut app, _) = plan_shown_with(vec![g("A", [-1.0, 1.0], [9.0, 1.0]), g("B", [-1.0, 4.0], [9.0, 4.0])]);
         assert!(app.drawing_on_paper);
         // none to begin with

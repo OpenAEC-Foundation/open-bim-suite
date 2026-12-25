@@ -127,6 +127,20 @@ pub fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Follow
     done
 }
 
+/// Puts each of `elements` in the place of the one it is made from, as far as the kernel can make
+/// it.
+pub fn replace_elements(model: &mut Model, elements: Vec<Element>) -> Followed {
+    let mut done = Followed::default();
+    for element in elements {
+        let id = element.id;
+        match model.replace(element) {
+            Ok(()) => done.changed.push(id),
+            Err(refusal) => done.refused.push((id, refusal)),
+        }
+    }
+    done
+}
+
 /// Makes the elements of `model` made of type `of` as the type is now.
 pub fn follow(model: &mut Model, library: &Library, of: TypeRef) -> Followed {
     let links = if matches!(of, TypeRef::Linear(_)) { linear_links(library) } else { Vec::new() };
@@ -155,12 +169,22 @@ pub fn relink(model: &mut Model, before: &[LinearLink], library: &Library) -> Fo
 /// the model are made of it, how many of them are not as the type is now (with a button that
 /// makes them so), and how many the kernel refused to make so, with why.
 pub fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused: &[(ElementId, Refusal)], update: M) -> Widget<'a, M> {
+    use_lines(p, l, used, refused, update, l.text("Ze volgen een wijziging van het type.", "They follow a change of the type."))
+}
+
+/// [`use_note`] of a type whose elements keep what they are until they are asked to follow: an
+/// object or a service, that may stand otherwise than its type says on purpose.
+pub fn use_note_asked<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused: &[(ElementId, Refusal)], update: M) -> Widget<'a, M> {
+    use_lines(p, l, used, refused, update, l.text("Ze volgen een wijziging van het type met Bijwerken.", "They follow a change of the type with Update."))
+}
+
+fn use_lines<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused: &[(ElementId, Refusal)], update: M, follows: &str) -> Widget<'a, M> {
     let mut lines = Column::new().spacing(4);
     let count = used.elements.len();
     let about = if count == 0 {
         l.text("Geen element in het model is van dit type.", "No element of the model is of this type.").to_string()
     } else {
-        format!("{}: {count}. {}", l.text("Elementen van dit type in het model", "Elements of this type in the model"), l.text("Ze volgen een wijziging van het type.", "They follow a change of the type."))
+        format!("{}: {count}. {}", l.text("Elementen van dit type in het model", "Elements of this type in the model"), follows)
     };
     lines = lines.push(text(about).size(11).color(p.text_muted).wrapping(Wrapping::Word));
     if !used.stale.is_empty() {

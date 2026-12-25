@@ -56,6 +56,68 @@ fn a_building_goes_in_with_one_call_and_is_one_step_to_take_back() {
 }
 
 #[test]
+fn a_list_can_be_tried_without_changing_anything() {
+    let mut app = ready();
+    let list = json!([
+        { "id": "model.level", "params": { "levels": [{ "name": "First", "elevation": 3.0 }] } },
+        { "id": "model.add", "as": "walls", "params": { "kind": "wall", "level": "Level 0", "width": 0.37, "at": [[0, 0], [10, 0], [10, 8]] } }
+    ]);
+    let before = (app.modeller.model.clone(), app.library.clone(), app.document.levels().len());
+    let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": list, "dry": true }));
+    let _ = app.update(Message::Remote(call));
+    let tried = rx.try_recv().unwrap().unwrap();
+    assert_eq!(tried["dry"], true);
+    assert_eq!(tried["results"][1]["count"], 2);
+    assert!(app.modeller.model == before.0 && app.library == before.1 && app.document.levels().len() == before.2);
+    // done for real it makes the same
+    assert_eq!(send(&mut app, list).unwrap()["results"], tried["results"]);
+}
+
+#[test]
+fn a_wall_is_finished_by_the_name_of_a_material() {
+    let mut app = ready();
+    let name = app.library.materials[0].name(bim_library::Lang::En).to_string();
+    send(&mut app, json!([
+        { "id": "model.add", "as": "wall", "params": { "kind": "wall", "at": [[0, 0], [5, 0]] } },
+        { "id": "model.change", "params": { "elements": ["$wall"], "finish": { "outside": name } } }
+    ])).unwrap();
+    assert_eq!(app.modeller.model.iter().next().unwrap().paint.len(), 1);
+    let id = app.modeller.model.iter().next().unwrap().id.0;
+    assert!(send(&mut app, json!([{ "id": "model.change", "params": { "elements": [id], "finish": { "top": name } } }])).is_err());
+    send(&mut app, json!([{ "id": "model.change", "params": { "elements": [id], "finish": { "outside": null } } }])).unwrap();
+    assert!(app.modeller.model.iter().next().unwrap().paint.is_empty());
+}
+
+#[test]
+fn ducts_and_pipes_are_added_and_changed_by_their_type() {
+    let mut app = ready();
+    let run = |app: &App, at: usize| {
+        let e = app.modeller.model.iter().filter(|e| matches!(e.shape, bim_core::Shape::Linear(_))).nth(at).unwrap();
+        let bim_core::Shape::Linear(l) = &e.shape else { unreachable!() };
+        (e.service_type.clone().unwrap_or_default(), l.profile.name())
+    };
+    let oval = |app: &App, at: usize| matches!(&app.modeller.model.iter().nth(at).unwrap().shape, bim_core::Shape::Linear(l) if matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()));
+    send(&mut app, json!([
+        { "id": "model.add", "params": { "kind": "duct", "type": "duct.oval-galvanised", "width": 0.321, "depth": 0.125, "at": [0, 0, 5, 0] } },
+        { "id": "model.add", "params": { "kind": "duct", "type": "duct.spiral-galvanised", "width": 0.25, "at": [0, 3, 5, 3] } },
+        { "id": "model.add", "params": { "kind": "duct", "width": 0.4, "depth": 0.2, "at": [0, 6, 5, 6] } }
+    ])).unwrap();
+    assert!(oval(&app, 0));
+    assert_eq!(run(&app, 0), ("duct.oval-galvanised".to_string(), "321×125".to_string()));
+    assert_eq!(run(&app, 1), ("duct.spiral-galvanised".to_string(), "Ø250".to_string()));
+    // a size that is not made is refused with the nearest one
+    let why = send(&mut app, json!([{ "id": "model.add", "params": { "kind": "duct", "type": "duct.spiral-galvanised", "width": 0.255, "at": [0, 9, 5, 9] } }])).unwrap_err();
+    assert!(why.contains("not made in this size") && why.contains("250"), "{why}");
+    // the type of a run that is there: its own size, or the nearest of the series
+    send(&mut app, json!([
+        { "id": "model.change", "params": { "elements": [3], "type": "duct.oval-galvanised" } },
+        { "id": "model.change", "params": { "elements": [1], "type": "duct.spiral-galvanised", "width": 0.2 } }
+    ])).unwrap();
+    assert!(oval(&app, 2) && run(&app, 2).0 == "duct.oval-galvanised");
+    assert_eq!(run(&app, 0), ("duct.spiral-galvanised".to_string(), "Ø200".to_string()));
+}
+
+#[test]
 fn a_list_with_a_refused_command_changes_nothing_and_says_which() {
     let mut app = ready();
     let before = (app.modeller.model.clone(), app.document.levels().to_vec(), app.library.clone());
@@ -225,6 +287,9 @@ fn the_whole_project_is_built_once_more_and_a_picture_waits_for_it() {
     assert!(rx.try_recv().is_err() && app.crew.waiting.len() == 1);
     play(&mut app);
     assert!(app.crew.waiting.is_empty() && app.remote.pending_shots.len() == 1);
+    // a preview is a picture of the project alone
+    let (call, _rx) = crate::remote::RemoteCall::new("preview", serde_json::Value::Null);
+    assert_eq!((call.cmd.as_str(), &call.args["area"]), ("screenshot", &json!("viewport")));
     assert!(ask(&mut app, "show", json!({ "agents": 0 })).unwrap_err().contains("agents"));
     assert!(ask(&mut app, "show", json!({ "film": "x.avi" })).unwrap_err().contains(".mp4"));
     assert!(!app.crew.busy());

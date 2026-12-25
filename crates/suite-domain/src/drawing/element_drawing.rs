@@ -1043,7 +1043,7 @@ pub fn marks(d: &Drawing2d, element: &Element) -> Marks {
             reach([t.at[0] + x * cos - y * sin, t.at[1] + x * sin + y * cos]);
         }
         let align = match t.align { Align::Left => Side::Left, Align::Center => Side::Center, Align::Right => Side::Right };
-        made.notes.push(Note { at: t.at, text: t.text, size: t.height / scale, align, angle: t.angle, level: false, ty: None, face: Default::default() });
+        made.notes.push(Note { at: t.at, text: t.text, size: t.height / scale, align, angle: t.angle, level: false, ty: None, rule: None, face: Default::default() });
     }
     // a hair of room, so that a line at the edge is drawn whole
     let room = 0.001 * scale;

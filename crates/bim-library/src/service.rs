@@ -204,16 +204,22 @@ pub enum TeeStyle {
     Saddle,
     /// A branch under 45 degrees.
     Wye,
+    /// A branch that widens to one side where it leaves the run.
+    Shoe,
+    /// A branch that widens all round where it leaves the run.
+    Cone,
 }
 
 impl TeeStyle {
-    pub const ALL: [TeeStyle; 3] = [TeeStyle::Tee, TeeStyle::Saddle, TeeStyle::Wye];
+    pub const ALL: [TeeStyle; 5] = [TeeStyle::Tee, TeeStyle::Saddle, TeeStyle::Wye, TeeStyle::Shoe, TeeStyle::Cone];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
             TeeStyle::Tee => pick(lang, "T-stuk", "tee"),
             TeeStyle::Saddle => pick(lang, "zadelstuk", "saddle"),
             TeeStyle::Wye => pick(lang, "Y-stuk 45°", "wye 45°"),
+            TeeStyle::Shoe => pick(lang, "schoenstuk", "shoe tap"),
+            TeeStyle::Cone => pick(lang, "conische aftakking", "conical tap"),
         }
     }
 }
@@ -347,8 +353,8 @@ impl ServiceType {
         match self.section {
             Section::Round => ProfileShape::Chs { d: size.width, t: size.wall },
             _ if self.carrier.open() => ProfileShape::Rectangle { width: size.width, depth: size.height },
-            // (a flat oval is drawn by its outline until the kernel has that profile)
-            Section::Rectangular | Section::Oval => ProfileShape::Rhs { h: size.height, b: size.width, t: size.wall, r_out: 0.0, r_in: 0.0 },
+            Section::Oval => ProfileShape::flat_oval(size.width, size.height, size.wall),
+            Section::Rectangular => ProfileShape::Rhs { h: size.height, b: size.width, t: size.wall, r_out: 0.0, r_in: 0.0 },
         }
     }
 
@@ -518,7 +524,7 @@ pub fn cover_path(id: &str) -> String {
 pub fn node(service: &ServiceType) -> Value {
     let (class, predefined) = service.carrier.ifc();
     json!({"path": path(&service.id), "attributes": {
-        "bsi::ifc::class": {"code": class},
+        "bsi::ifc::class": crate::schema::class_value(class),
         "bsi::ifc::prop::Name": service.name(Lang::En),
         "bsi::ifc::prop::PredefinedType": predefined,
         SERVICE_TYPE: service,
@@ -529,7 +535,7 @@ pub fn node(service: &ServiceType) -> Value {
 /// The node of a cover type, named with `materials`.
 pub fn cover_node(cover: &CoverType, materials: &[Material]) -> Value {
     json!({"path": cover_path(&cover.id), "attributes": {
-        "bsi::ifc::class": {"code": "IfcCoveringType"},
+        "bsi::ifc::class": crate::schema::class_value("IfcCoveringType"),
         "bsi::ifc::prop::Name": cover.name(materials, Lang::En),
         "bsi::ifc::prop::PredefinedType": "INSULATION",
         COVER_TYPE: cover,
@@ -568,6 +574,26 @@ pub fn starter() -> Vec<ServiceType> {
             [63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0].iter().map(|&d: &f64| Size::round(&format!("{d}"), d, if d <= 315.0 { 0.5 } else if d < 1000.0 { 0.8 } else { 1.0 })).collect(),
             f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Slip),
         ),
+        // flat oval ducts: a round spiral duct of the series above pressed flat to a height of that
+        // series. Its girth stays what it was, which gives the width: h + π / 2 (d - h). No standard
+        // names these sizes, so the type names none.
+        ServiceType {
+            standard: None,
+            ..of(
+                "duct.oval-galvanised",
+                Duct,
+                Section::Oval,
+                "galvanised-steel",
+                ["Ovaal kanaal, verzinkt staal", "Flat oval duct, galvanised steel", "Ovalrohr, verzinkter Stahl", "Conduit oblong, acier galvanisé"],
+                "",
+                None,
+                [(160.0, 100.0), (200.0, 100.0), (200.0, 125.0), (250.0, 125.0), (250.0, 160.0), (315.0, 160.0), (315.0, 200.0), (400.0, 200.0), (400.0, 250.0), (500.0, 250.0), (500.0, 315.0), (630.0, 315.0), (630.0, 400.0), (800.0, 400.0)]
+                    .iter()
+                    .map(|&(d, h): &(f64, f64)| Size::box_of((h + std::f64::consts::FRAC_PI_2 * (d - h)).round(), h, if d <= 315.0 { 0.5 } else { 0.8 }))
+                    .collect(),
+                f(BendStyle::Elbow, 1.0, TeeStyle::Saddle, TransitionStyle::Concentric, Joint::Slip),
+            )
+        },
         // rectangular ducts: sides of the series of EN 1505
         of(
             "duct.rectangular-galvanised",
@@ -743,6 +769,15 @@ mod tests {
         let duct = rect.linear("400x200", Lang::Nl).expect("400x200");
         assert_eq!((duct.id.as_str(), duct.name.as_deref(), duct.code.clone()), ("duct.rectangular-galvanised.400x200", Some("Rechthoekig kanaal, verzinkt staal 400x200"), None));
         assert_eq!(duct.profile, ProfileShape::Rhs { h: 0.2, b: 0.4, t: 0.0008, r_out: 0.0, r_in: 0.0 });
+        // a flat oval has round ends: half as high as it is, and its girth is that of the round
+        // duct it is made of (a diameter of 250 mm)
+        let oval = library.service_type("duct.oval-galvanised").expect("the oval duct");
+        assert_eq!(oval.standard, None);
+        let run = oval.linear("321x125", Lang::Nl).expect("321x125");
+        let ProfileShape::Rhs { h, b, r_out, .. } = run.profile else { panic!("{:?}", run.profile) };
+        assert_eq!((h, b, r_out), (0.125, 0.321, 0.0625));
+        assert!((2.0 * (b - h) + std::f64::consts::PI * h - std::f64::consts::PI * 0.25).abs() < 0.001);
+        assert!(run.profile.is_flat_oval() && !duct.profile.is_flat_oval());
         // a tray is drawn by its outline
         let tray = library.service_type("tray.cable-tray-60").expect("the tray");
         assert_eq!(tray.linear("300x60", Lang::En).map(|t| (t.role, t.profile)), Some((LinearRole::CableTray, ProfileShape::Rectangle { width: 0.3, depth: 0.06 })));
@@ -810,7 +845,7 @@ mod tests {
         assert_eq!(read.service_type("office.pipe.steel"), Some(&own));
         assert_eq!(read.cover_type("office.cover.19").map(|c| c.name(&read.materials, Lang::Fr)), Some("Armaflex 19".to_string()));
         // by carrier, by code, and counted at their level
-        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [2, 5, 1, 1, 1]);
+        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 5, 1, 1, 1]);
         assert!(read.coded("55", false).contains(&"office.pipe.steel") && read.coded("5", true).is_empty());
         assert!(read.coded("57", false).contains(&"duct.spiral-galvanised"));
         // a library merged into another brings the types that one lacks, once

@@ -1,9 +1,12 @@
 {
+  "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Platform", "timestamp": "" },
+  "imports": [{ "uri": "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/v2026.52.1/openaec.ifcx" }],
+  "schemas": {},
   "data": [
     {
       "path": "5f0c3a52-8d1b-4c1e-9a57-2f6d0b1c9e10",
       "attributes": {
-        "openaec::project": {
+        "o3v::project": {
           "version": 1,
           "models": [
             { "path": "../models/ifc-wall-opening.ifc", "visible": true, "discipline": "Structural", "party": "Structural engineer" },
@@ -28,8 +31,5 @@
         }
       }
     }
-  ],
-  "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Platform", "timestamp": "" },
-  "imports": [],
-  "schemas": {}
+  ]
 }

@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-projection", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 
 [lib]
 name = "open_3d_viewer"
@@ -33,6 +33,12 @@ path = "src/bin/open-3d-viewer-mcp.rs"
 [[bin]]
 name = "open-bim-headless"
 path = "src/bin/open-bim-headless.rs"
+required-features = ["modeller"]
+
+# The commands of the suite on the command line (docs/headless.md)
+[[bin]]
+name = "suite-cli"
+path = "src/bin/suite-cli.rs"
 required-features = ["modeller"]
 
 # One product alone (docs/architecture/products.md); a slim build of one is an invocation of its own:
@@ -294,6 +300,10 @@ opt-level = 2
 
 # Interactive editing rebuilds solids and display meshes on each committed change.
 [profile.dev.package.bim-core]
+opt-level = 2
+
+# A plan or section of a large model is made while the user looks at it.
+[profile.dev.package.bim-projection]
 opt-level = 2
 
 # Spatial queries and rebuilding the combined scene run on the edit path.

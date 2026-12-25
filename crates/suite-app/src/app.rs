@@ -72,7 +72,7 @@ use iced::widget::text::Wrapping;
 use iced::{Background, Border, Color, Padding, Shadow};
 use openaec_ui::Language;
 use iced::widget::{
-    button, column, container, row, rule, scrollable, svg, text, Space,
+    column, container, row, rule, scrollable, svg, text, Space,
 };
 use iced::{keyboard, window, Center, Element, Fill, Font, Length, Task, Theme};
 use std::collections::HashSet;

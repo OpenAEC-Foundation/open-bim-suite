@@ -19,6 +19,7 @@ fn a_connection_kind_is_written_under_the_same_words() {
     assert_eq!(written(&ConnectionKind::Bend(Bend::of(LinearRole::Duct))), json!({"bend": {"radius": 1.0, "role": "duct"}}));
     assert_eq!(written(&ConnectionKind::Tee(Tee::of(LinearRole::Pipe))), json!({"tee": {"length": 0.1, "role": "pipe"}}));
     assert_eq!(written(&ConnectionKind::Transition(Transition::of(LinearRole::CableTray))), json!({"transition": {"length": 0.3, "role": "cable_tray"}}));
+    assert_eq!(written(&ConnectionKind::Transition(Transition::beside(LinearRole::Duct, bim_core::join::Offset::Round))), json!({"transition": {"length": 0.3, "role": "duct", "offset": "round"}}));
 }
 
 #[test]

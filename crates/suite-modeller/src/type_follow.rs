@@ -35,7 +35,7 @@ pub impl App {
             let mut used = Use::default();
             for e in self.modeller.model.iter().filter(|e| made(e)) {
                 used.elements.push(e.id);
-                if self.type_shape(e, of).is_some_and(|now| now != e.shape) {
+                if self.as_type_makes(e, of).is_some_and(|now| now != *e) {
                     used.stale.push(e.id);
                 }
             }
@@ -44,12 +44,12 @@ pub impl App {
         users(&self.modeller.model, &self.library, of)
     }
 
-    /// The shape element `e` is to have to be as type `of` (an object type or a service type)
-    /// is now; none when it is not of that type or the type gives it nothing.
-    fn type_shape(&self, e: &bim_core::Element, of: TypeRef) -> Option<bim_core::Shape> {
+    /// Element `e` as type `of` (an object type or a service type) makes it now; none when it is
+    /// not of that type or the type gives it nothing.
+    fn as_type_makes(&self, e: &bim_core::Element, of: TypeRef) -> Option<bim_core::Element> {
         match of {
-            TypeRef::Object(id) => object_retyped(&self.library, e, id, false).map(|e| e.shape),
-            TypeRef::Service(id) => service_retyped(&self.library, e, id).map(|e| e.shape),
+            TypeRef::Object(id) => object_retyped(&self.library, e, id, false),
+            TypeRef::Service(id) => service_retyped(&self.library, e, id),
             _ => None,
         }
     }
@@ -57,14 +57,14 @@ pub impl App {
     /// The elements of the modelled project made of type `of` are made as the type is now.
     fn follow_type_impl(&mut self, of: TypeRef) -> Followed {
         if let TypeRef::Object(id) | TypeRef::Service(id) = of {
-            let shapes: Vec<(bim_core::ElementId, bim_core::Shape)> = self
+            let made: Vec<bim_core::Element> = self
                 .modeller
                 .model
                 .iter()
                 .filter(|e| if matches!(of, TypeRef::Object(_)) { e.object_type.as_deref() == Some(id) } else { e.service_type.as_deref() == Some(id) })
-                .filter_map(|e| Some((e.id, self.type_shape(e, of).filter(|now| *now != e.shape)?)))
+                .filter_map(|e| self.as_type_makes(e, of).filter(|now| now != e))
                 .collect();
-            let done = replace_all(&mut self.modeller.model, shapes);
+            let done = replace_elements(&mut self.modeller.model, made);
             return self.followed(done);
         }
         let done = follow(&mut self.modeller.model, &self.library, of);

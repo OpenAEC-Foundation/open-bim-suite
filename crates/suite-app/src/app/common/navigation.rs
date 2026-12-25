@@ -155,8 +155,7 @@ impl App {
             let mut bounds = crate::model::Bounds::empty();
             for index in self.grids_picked() {
                 if let Some(line) = grids.get(index) {
-                    bounds.extend(line.a);
-                    bounds.extend(line.b);
+                    line.points().into_iter().for_each(|p| bounds.extend(p));
                 }
             }
             return bounds.is_valid().then(|| Vec3::from_array(bounds.center()));
@@ -419,8 +418,6 @@ pub struct PivotMark {
     pub fixed: bool,
 }
 
-/// How long an arm of the pivot mark is (logical pixels) when it lies across the view.
-pub(crate) const ARM: f32 = 30.0;
 /// Project a small tripod in model space. Its radius is measured in logical pixels
 /// at the anchor depth. Projecting the endpoints preserves foreshortening.
 fn tripod(matrix: glam::Mat4, at: Vec3, size: iced::Size, radius: f32) -> Option<(Point, [(Point, Color, f32); 3])> {

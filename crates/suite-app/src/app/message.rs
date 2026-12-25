@@ -1,5 +1,24 @@
 use super::*;
 
+/// What the panel of a picked label changes of it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LabelChange {
+    /// Its label type, by name.
+    Type(String),
+    /// The way it stands (radians); none: as its type has it.
+    Turn(Option<f64>),
+    /// With or without a leader; none: as its type has it.
+    Leader(Option<bool>),
+    /// With a leader that ends at this place of the view (model metres).
+    Point([f64; 2]),
+    /// Back where its type puts it.
+    Home,
+    /// A value of its element, while it is typed and when it is given.
+    Typing(crate::document::LabelField, String),
+    Value(crate::document::LabelField, String),
+    Remove,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     OpenDialog,
@@ -26,6 +45,10 @@ pub enum Message {
     /// A new revision of the picked model's file to load in its place.
     ReplaceModelDialog,
     ReplacePicked(Option<loaders::Source>),
+    /// The window has the user again: were the files of the open models written since?
+    LookAtFiles,
+    /// Reads the file of a model again, as it is now.
+    RereadModel(usize),
     /// Open or close a folder of views in the explorer (by its path).
     ToggleFolder(String),
     /// Order the views of the files in the explorer: see [`App::view_order`].
@@ -87,6 +110,8 @@ pub enum Message {
     LayersQuery(String),
     /// Typed in a field of the right pane's View section.
     ViewField(ViewField, String),
+    /// The colour typed for a value of the colour scheme of a floor plan (its path).
+    SchemeColour(Arc<str>, String, String),
     PileLegendField(Arc<str>, crate::document::PileLegendField, String),
     /// Enter in a field of the View section: it shows the value in use again.
     ViewFieldDone,
@@ -101,6 +126,8 @@ pub enum Message {
     /// The selected wall reaches up to the underside of the roof or floor above it (true), or
     /// stops being held to it.
     AttachTop(bool),
+    /// The selected wall stands on the floor or roof below it, or is let go of it.
+    AttachBase(bool),
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
     ViewDiscipline(Option<bim_library::drawing::Discipline>),
@@ -120,6 +147,8 @@ pub enum Message {
     ToggleViewGroup(&'static str),
     /// Show a tab of the explorer.
     ExplorerTab(ExplorerTab),
+    /// The tree of the elements of every open model.
+    ElementTree(crate::app::common::element_tree::TreeMessage),
     /// The Library tab.
     Library(crate::app::kinds::library::explorer_tab::LibraryMessage),
     /// Docs: the documents of the project folder.
@@ -134,6 +163,8 @@ pub enum Message {
     BuildUp(crate::app::kinds::library::buildups::BuildUpMessage),
     /// The materials of the project on the Library page: picking and editing one.
     Material(crate::app::kinds::library::materials::MaterialMessage),
+    /// The price of the type picked in the project, and the catalogue of prices.
+    Price(crate::app::kinds::library::prices::PriceMessage),
     Code(crate::app::kinds::library::codes::CodeMessage),
     Object(crate::app::kinds::library::objects::ObjectMessage),
     Connection(crate::app::kinds::library::connections::ConnectionMessage),
@@ -221,6 +252,10 @@ pub enum Message {
     LabelType(String),
     /// A click of the label tool at a point of a floor plan (model x, y).
     LabelAt(Arc<str>, [f64; 2]),
+    /// Change label `index` of a floor plan.
+    ChangeLabel(Arc<str>, usize, LabelChange),
+    /// Changes a label type (its name): every label of it follows.
+    EditLabelType(String, crate::app::drawings::label_types::LabelTypeChange),
     /// A key that walks through the model went down or up (W, A, S, D; Q and E down and up),
     /// `fast` with Shift: the camera moves every frame while one is held (`app::walk`).
     WalkKey { key: char, down: bool, fast: bool },
@@ -234,6 +269,11 @@ pub enum Message {
     CropPlan(Arc<str>, Option<([f64; 2], [f64; 2])>),
     /// Pick a placed view or a dimension on the sheet shown (`None`: nothing).
     PickOnSheet(Option<paper::SheetPick>),
+    /// Pick all of these on the sheet shown.
+    PickAllOnSheet(Vec<paper::SheetPick>),
+    /// Move all that is picked on a sheet (its path) by this much (paper metres); while it is
+    /// dragged, all of that is one step.
+    ShiftPicked(Arc<str>, [f64; 2], bool),
     /// Pressed on a view in the Views list: it can be dragged onto the sheet shown.
     GrabView(Arc<str>),
     /// Let go over a view in the Views list: it opens (a click), unless another was carried.
@@ -283,6 +323,8 @@ pub enum Message {
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.
     MoveNote(Arc<str>, usize, [f64; 2]),
+    /// A text or label of a view turned about its point: the way it stands now (radians).
+    TurnNote(Arc<str>, usize, f64),
     ShiftMark(Arc<str>, marks::MarkPick, [f64; 2]),
     /// A drawing tool on (or off): lines, rectangles and circles drawn on the view shown.
     DrawTool(Option<marks::DrawKind>),
@@ -301,6 +343,8 @@ pub enum Message {
     NewEmptyView(&'static str, bool),
     /// Typed or switched for how a view looks (its path).
     ViewLook(Arc<str>, crate::drawing::view_look::Field, String),
+    /// The class of elements whose look in a view is set; empty: none.
+    ViewLookClass(String),
     /// Typed for a size of the type of the picked dimension (millimetres on paper).
     DimensionSize(crate::app::drawings::view_looks::DimensionSize, String),
     /// Typed for how far a figure of a dimension of a view (the dimension, the figure) stands
@@ -337,6 +381,8 @@ pub enum Message {
     MoveDimensionReference(Arc<str>, usize, usize, [f64; 2]),
     /// A dimension of a view holds on to the model where its points lie, or lets go of it.
     HoldDimension(Arc<str>, usize, bool),
+    /// Dimension of a view: divide equally (true) or locked (false), or no longer when it is.
+    KeepDimension(Arc<str>, usize, bool),
     ArmDimensionReference(Option<(Arc<str>, usize)>),
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
@@ -369,6 +415,11 @@ pub enum Message {
     ToggleViewsIn3d,
     /// Ambient shadows in the 3D view on or off.
     ToggleAmbient,
+    /// The sun of the 3D view with its shadows on or off, its day of the year, and its time
+    /// (minutes from midnight).
+    ToggleSun,
+    SunDay(u16),
+    SunTime(u16),
     /// What a drag with each mouse button does in the viewport.
     MouseButtons(crate::viewport::MouseButtons),
     /// The setting of what W, A, S and D do in the 3D view.
@@ -407,7 +458,15 @@ pub enum Message {
     /// Delete was pressed (not in a text field): remove what is picked, on a sheet or a view.
     DeletePicked,
     DesignatePiles,
+    /// The selected piles are columns again.
+    ReleasePiles,
     PlacePileLegend(Arc<str>, &'static str),
+    /// Place the general notes (named so) on this sheet: what the model is made of, and own lines.
+    PlaceGeneralNotes(Arc<str>, &'static str),
+    /// Place the schedule of this name on this sheet, as a table that follows it.
+    PlaceSchedule(Arc<str>, String),
+    /// Line k of the own lines of the general notes (their view) is typed; an empty one goes.
+    GeneralNote(Arc<str>, usize, String),
     NewPileSchedule(Arc<str>, &'static str),
     /// Remove what is picked on the sheet shown.
     RemovePicked,
@@ -419,6 +478,10 @@ pub enum Message {
     SheetField(Arc<str>, bim_library::house::Field, String),
     /// The date, phase, status and names of this sheet on every sheet.
     SheetFieldsEverywhere(Arc<str>),
+    /// Type into a field of a sheet's title block, on the sheet itself: all it says is selected.
+    TypeTitle(Arc<str>, bim_library::house::Field),
+    /// Done typing there: what was typed stays, or (false) the field says again what it did.
+    TitleTyped(bool),
     ProjectAddress(String),
     SheetRevision(Arc<str>, usize, bool, String),
     /// The cut height being typed, and its use.
@@ -442,6 +505,12 @@ pub enum Message {
     NewSection([f64; 2], [f64; 2], &'static str),
     /// Switch the section tool of the sheets on or off.
     SectionTool(bool),
+    /// The two clicks of a camera: where it stands and what it looks at.
+    CameraTool(bool),
+    /// Makes a view that shows a part of the view shown, with the same marks and look.
+    NewDependentView,
+    /// Lets a dependent view go on by itself.
+    MakeIndependent(Arc<str>),
     /// Open a sheet in its document tab.
     OpenSheet(usize),
     /// A legend or drafting view opened in its tab; what a click picked in the one shown.
@@ -457,6 +526,28 @@ pub enum Message {
     /// Show a schedule's tab (`None`: the 3D view alone).
     ShowSchedule(Option<usize>),
     CloseSchedule(usize),
+    /// The second element selected stays flush with the first; the one selected no longer
+    /// follows another.
+    TieSelected,
+    Untie(bim_core::ElementId),
+    /// A side of the walls or slabs selected finished in a material, or left bare.
+    PaintSide(bim_core::paint::Side, Option<String>),
+    /// The pit of the floor selected.
+    Dig(crate::app::kinds::modeller::excavation::DigMessage),
+    /// The dormers on the sloping roof selected.
+    Dormer(crate::app::kinds::modeller::dormers::DormerMessage),
+    /// The building made of the free body selected.
+    Massing(crate::app::kinds::modeller::massing::MassMessage),
+    /// The drains the slab selected falls to.
+    Falls(crate::app::kinds::modeller::falls::FallMessage),
+    /// The door, the window or the opening selected goes to the wall clicked next.
+    PickWall,
+    /// Circuits of the electric installation: of the appliances or the board selected.
+    Circuit(crate::app::kinds::modeller::circuits::CircuitMessage),
+    /// The phases the project is built in: of the elements selected, of the view shown, or their list.
+    Phase(crate::app::common::phases::PhaseMessage),
+    /// Makes or changes a schedule put together in the project.
+    OwnSchedule(crate::app::common::own_schedules::OwnScheduleMessage),
     /// Writes the schedules to an Excel workbook, asked where.
     ExportSchedules,
     /// Writes the bending schedule as a file for the bending machine, asked where.
@@ -573,6 +664,8 @@ pub enum Message {
     LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
+    /// Joins the selected members with what they meet, as when they are drawn now.
+    JoinAgain,
     /// Join the whole steel frame: the connection that fits wherever its steel members meet and
     /// none joins them yet (see `bim_core::frame_joints`).
     ConnectFrame,
@@ -644,6 +737,13 @@ pub enum Message {
     GridNameApply,
     GridLength(String),
     GridLengthDone,
+    /// How far the picked grid lines bow out (millimetres, 0: straight); Enter sets it.
+    GridRise(String),
+    GridRiseDone,
+    /// The ends (start, end) of the picked grid lines that show no bubble.
+    GridBubbles([bool; 2]),
+    /// The Grid tool draws curved lines, through a third point, or straight ones.
+    GridCurved(bool),
     /// The name typed for the picked grid line; Enter sets it.
     GridName(String),
     GridNameDone,
@@ -655,6 +755,18 @@ pub enum Message {
     EqualGrid,
     /// Select the network of the selected run, fitting or appliance.
     SelectNetwork,
+    /// Close the open ends of the selected runs with a cap.
+    CapOpenEnds,
+    /// Makes a sleeve or an opening wherever the runs selected go through a wall or a floor.
+    SleeveRuns,
+    /// The line of runs the selected one is part of is drawn again beside itself, at the distance
+    /// typed (see `ElementField::Beside`).
+    RunBeside,
+    /// Gives the runs selected the smallest size of their type in which it flows no faster than
+    /// the speed typed.
+    SizeRuns,
+    /// Joins the two runs selected, which lie beside each other, by one fitting.
+    OffsetRuns,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
     /// The System tool (named) with the types of a group of building systems, or off when it is
@@ -668,6 +780,8 @@ pub enum Message {
     CeilingRoomTool,
     /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
     SplitTool,
+    /// Match type on or off: the type of the element picked first goes to those picked after it.
+    MatchType,
     /// Cut line `k` drawn on a view in two at this point of its drawing.
     SplitLine(Arc<str>, usize, [f64; 2]),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
@@ -678,6 +792,9 @@ pub enum Message {
     PushPull,
     /// The zone picked for the selected pile in its properties: none, or a driving zone.
     PileZone(Option<bim_core::ElementId>),
+    /// The service picked for the selected run in its properties: the runs and fittings connected
+    /// to it in the same service take it too.
+    NetworkService(Option<bim_core::Service>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.
@@ -706,6 +823,8 @@ pub enum Message {
     RepeatCommand,
     /// X or Y typed while a tool draws: the line is held to that axis (again: released).
     ToolAxis(char),
+    /// Nothing is picked any more, in the model or on a drawing.
+    DropSelection,
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
@@ -717,6 +836,8 @@ pub enum Message {
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
     ElementDrawing(Language),
+    /// Make the laying plan of the level of the floor selected, on a sheet of its own, and show it.
+    LayingSheet(Language),
     /// Makes the element's drawing on this sheet again from the model.
     RemakeDrawing(Arc<str>, Language),
     /// Something the properties of an opening, or of the door or window it is made for, send.
@@ -736,6 +857,8 @@ pub enum Message {
     ReinforceType,
     /// Hairpins that tie the selected beams to the slab over them, as loose bars.
     TieToSlab,
+    /// Gives every meeting like that of the selected connection what it is.
+    JoinAlike,
     /// Change the class of a slab without changing its identity.
 
     /// Remove an opening (its index) of the selected wall.
@@ -781,6 +904,8 @@ pub enum Message {
     /// The nets of the selected slab or wall get a cover of their own, or lie inside that of
     /// their element again.
     CoverOwn(bool),
+    /// The properties the user gave the selected element.
+    Facts(crate::app::kinds::modeller::element_props::FactChange),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),

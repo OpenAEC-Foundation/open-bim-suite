@@ -40,6 +40,7 @@ pub impl App {
             caps: self.section_fill,
             grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
             ambient: self.ambient,
+            sun: self.sun_towards(),
             point_size: self.point_size,
             cloud_depth: self.cloud_depth,
             cloud_color: self.cloud_color,
@@ -58,12 +59,16 @@ pub impl App {
         let segments = Arc::new(
             datums
                 .iter()
-                .map(|d| match d.kind {
-                    crate::annotations::DatumKind::Grid(_) if d.clipped.is_none() => {
-                        let (a, b) = crate::annotations::extended(d.line.a, d.line.b);
-                        [a, b]
+                .flat_map(|d| {
+                    let line = d.drawn();
+                    if !line.is_curved() {
+                        return vec![[line.a, line.b]];
                     }
-                    _ => [d.line.a, d.line.b],
+                    // a curve in its own dashes: each is short enough to be drawn whole
+                    let points: Vec<glam::Vec3> = line.points().into_iter().map(glam::Vec3::from_array).collect();
+                    let mut dashes = Vec::new();
+                    crate::annotations::path_strokes(&points, |a, b| dashes.push([a.to_array(), b.to_array()]));
+                    dashes
                 })
                 .collect::<Vec<_>>(),
         );
@@ -186,6 +191,11 @@ pub impl App {
             Some(hint)
         } else if let Some(hint) = self.split_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.match_hint(l) {
+            Some(match self.modeller.refusal {
+                Some(refusal) => format!("{} · {hint}", refusal_text(refusal, l)),
+                None => hint,
+            })
         } else if let Some(hint) = self.ramp_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
@@ -225,6 +235,14 @@ pub impl App {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
+                None if self.turns_in_3d() => {
+                    let axis = match t.upright.map(|a| a.x > 0.5) {
+                        Some(true) => "X",
+                        Some(false) => "Y",
+                        None => "Z",
+                    };
+                    format!("{}: {hint} · {} {axis} (X, Y, Z)", t.kind.label(l), l.text("om de as", "about the axis"))
+                }
                 None => format!("{}: {}{}{}", t.kind.label(l), hint, self.copy_grids_hint(l), self.array_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
@@ -257,7 +275,8 @@ pub impl App {
             self.measure.tool.is_some_and(|t| t != Tool::Volume) && h.screen.view_proj == view_proj && self.hover_scene_holds()
         });
         // the model's labels (Rhino's text dots) on the layers that show
-        let dots: Vec<(Vec3, String, Color)> = self
+        #[allow(unused_mut)]
+        let mut dots: Vec<(Vec3, String, Color)> = self
             .model
             .as_ref()
             .map(|m| {
@@ -269,6 +288,9 @@ pub impl App {
                     .collect()
             })
             .unwrap_or_default();
+        // the shortest distances of the clashes looked at, in the colour of their lines
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        dots.extend(self.collab_lengths().into_iter().map(|(at, words)| (at, words, Color::from_rgb8(200, 30, 200))));
         // hidden while the model is taken apart: they belong to the model as it is
         let measures = (overlay.is_none()
             && !self.explode_on

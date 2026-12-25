@@ -56,7 +56,12 @@ fn aspect_of(key: &str) -> (Aspect, String) {
     let lower = key.to_lowercase();
     let last = key.rsplit("::").next().unwrap_or(key).to_string();
     if let Some((_, name)) = key.split_once("::prop::") {
-        (Aspect::Properties, name.to_string())
+        let aspect = match name {
+            _ if name.starts_with("Planned") => Aspect::Planning,
+            _ if name.starts_with("Cost") => Aspect::Costs,
+            _ => Aspect::Properties,
+        };
+        (aspect, name.to_string())
     } else if lower.contains("material") {
         (Aspect::Material, last)
     } else if lower.contains("usdgeom") || lower.contains("mesh") || lower.contains("geometry") || lower.contains("representation") {
@@ -188,5 +193,13 @@ mod tests {
         want.sort();
         assert_eq!(next, want);
         assert_eq!(s.neighbours(at("#1")), vec![at("#2")]);
+    }
+
+    #[test]
+    fn when_an_element_is_planned_and_what_it_costs_are_aspects_of_their_own() {
+        let aspect = |name: &str| aspect_of(&format!("bsi::ifc::prop::{name}"));
+        assert_eq!(aspect("PlannedStart"), (Aspect::Planning, "PlannedStart".into()));
+        assert_eq!(aspect("Cost"), (Aspect::Costs, "Cost".into()));
+        assert_eq!(aspect("Supplier"), (Aspect::Properties, "Supplier".into()));
     }
 }

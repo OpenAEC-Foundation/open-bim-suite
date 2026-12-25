@@ -23,10 +23,23 @@ pub enum SignKind {
     /// The toothed line of a cast joint.
     Joint,
     Area,
+    /// A cloud round what was changed since the last issue.
+    Cloud,
+    /// The angle between two lines.
+    Angle,
+    /// The radius or the diameter of a circle.
+    Radius,
+    ArcLength,
+    /// Where a point is.
+    Coordinate,
+    /// An arrow down a slope.
+    Slope,
+    /// A detail that repeats along a line: brickwork, insulation, battens, the ground.
+    Repeat,
 }
 
 impl SignKind {
-    pub const ALL: [SignKind; 10] = [SignKind::Leader, SignKind::Net, SignKind::Slab, SignKind::Section, SignKind::Callout, SignKind::Level, SignKind::Bars, SignKind::Pen, SignKind::Joint, SignKind::Area];
+    pub const ALL: [SignKind; 17] = [SignKind::Leader, SignKind::Net, SignKind::Slab, SignKind::Section, SignKind::Callout, SignKind::Level, SignKind::Bars, SignKind::Pen, SignKind::Joint, SignKind::Area, SignKind::Cloud, SignKind::Angle, SignKind::Radius, SignKind::ArcLength, SignKind::Coordinate, SignKind::Slope, SignKind::Repeat];
 
     /// The sign its tool starts with.
     pub fn template(self) -> Value {
@@ -41,6 +54,13 @@ impl SignKind {
             SignKind::Pen => json!({"kind": "line", "width": 0.25}),
             SignKind::Joint => json!({"kind": "line", "width": 0.18, "teeth": true}),
             SignKind::Area => json!({"kind": "area", "color": [235, 235, 235]}),
+            SignKind::Cloud => json!({"kind": "cloud", "width": 0.35, "length": 5.0, "color": [200, 30, 30]}),
+            SignKind::Angle => json!({"kind": "angle", "size": 2.5}),
+            SignKind::Radius => json!({"kind": "radius", "size": 2.5}),
+            SignKind::ArcLength => json!({"kind": "arc-length", "size": 2.5}),
+            SignKind::Coordinate => json!({"kind": "coordinate", "size": 2.5}),
+            SignKind::Slope => json!({"kind": "slope", "size": 2.5}),
+            SignKind::Repeat => json!({"kind": "repeat", "motif": "brick"}),
         }
     }
 }
@@ -51,7 +71,9 @@ pub fn clicks(sign: &Value) -> Option<usize> {
         Some("net") if sign["diagonal"] == true => Some(3),
         Some("section" | "callout") => Some(2),
         Some("dots") if number(&sign["step"], 0.0) > 0.0 => Some(2),
-        Some("dots" | "line" | "area" | "leader") => None,
+        Some("dots" | "line" | "area" | "leader" | "cloud" | "repeat") => None,
+        Some("angle" | "arc-length") => Some(4),
+        Some("radius" | "coordinate" | "slope") => Some(2),
         _ => Some(1),
     }
 }
@@ -59,9 +81,9 @@ pub fn clicks(sign: &Value) -> Option<usize> {
 /// How many points `sign` has at least.
 pub fn least(sign: &Value) -> usize {
     match sign["kind"].as_str() {
-        Some("area") => 3,
-        Some("line" | "callout" | "section") => 2,
-        Some("net") => clicks(sign).unwrap_or(1),
+        Some("area" | "cloud") => 3,
+        Some("line" | "callout" | "section" | "repeat") => 2,
+        Some("net" | "angle" | "arc-length" | "radius" | "coordinate" | "slope") => clicks(sign).unwrap_or(1),
         _ => 1,
     }
 }
@@ -130,7 +152,7 @@ pub fn placed(sign: &Value, points: &[[f64; 2]], mm: f64, looks: Option<[f64; 2]
             };
             out["points"] = json!(all);
         }
-        "line" | "area" => out["points"] = json!(points),
+        "line" | "area" | "cloud" | "repeat" | "angle" | "arc-length" | "radius" | "coordinate" | "slope" => out["points"] = json!(points),
         _ => out["at"] = json!(last),
     }
     Some(out)
@@ -176,6 +198,14 @@ pub fn led(sign: &Value, mm: f64) -> Option<Value> {
 }
 
 impl Document {
+    /// `sign` as it is on view `path`: what says a height or a slope there knows it stands upright.
+    pub fn sign_on(&self, path: &str, mut sign: Value) -> Value {
+        if matches!(sign["kind"].as_str(), Some("coordinate" | "slope")) && self.section(path).is_some() {
+            sign["upright"] = true.into();
+        }
+        sign
+    }
+
     /// Puts `sign` on view `path`, over the others; its place among them.
     pub fn add_sign(&mut self, path: &str, sign: Value) -> Option<usize> {
         let mut all = self.view_presentation(path).clone();
@@ -186,7 +216,7 @@ impl Document {
             all["signs"] = json!([]);
         }
         let signs = all["signs"].as_array_mut()?;
-        signs.push(named(self, sign));
+        signs.push(named(self, self.sign_on(path, sign)));
         let k = signs.len() - 1;
         self.set_view_presentation(path, all).then_some(k)
     }
@@ -260,13 +290,13 @@ mod tests {
         doc.add_level("Ground", 0.0).unwrap();
         let level = doc.levels()[0].path.clone();
         let plan = doc.add_plan(&level).unwrap();
-        let points = [[0.0, 0.0], [3.0, 1.0], [2.0, 3.0]];
+        let points = [[0.0, 0.0], [3.0, 1.0], [2.0, 3.0], [1.0, 2.0]];
         for (n, kind) in SignKind::ALL.into_iter().enumerate() {
             let mut sign = kind.template();
             if matches!(kind, SignKind::Leader | SignKind::Section | SignKind::Callout) {
                 sign["text"] = "V001".into();
             }
-            let sign = placed(&sign, &points[..clicks(&sign).unwrap_or(3)], 0.05, None).unwrap();
+            let sign = placed(&sign, &points[..clicks(&sign).unwrap_or(4)], 0.05, None).unwrap();
             assert_eq!(doc.add_sign(&plan, sign), Some(n), "{kind:?}");
             assert!(!edit::one(&doc, &doc.view_signs(&plan)[n], 50.0).is_empty(), "{kind:?}");
             assert_eq!(doc.view_signs(&plan)[n]["label"].is_array(), matches!(kind, SignKind::Section | SignKind::Callout));

@@ -81,6 +81,13 @@ fn sign_name(kind: Option<&str>, leads: bool, l: Language) -> &'static str {
         Some("leader") => l.text("Tekst", "Text"),
         Some("dots") => l.text("Staven in doorsnede", "Bars cut across"),
         Some("area") => l.text("Gevuld vlak", "Filled area"),
+        Some("cloud") => l.text("Wijzigingswolk", "Revision cloud"),
+        Some("repeat") => l.text("Herhaaldetail", "Repeating detail"),
+        Some("angle") => l.text("Hoekmaat", "Angular dimension"),
+        Some("radius") => l.text("Straal of diameter", "Radius or diameter"),
+        Some("arc-length") => l.text("Booglengte", "Arc length"),
+        Some("coordinate") => l.text("Coördinaat", "Coordinate"),
+        Some("slope") => l.text("Helling", "Slope"),
         _ => l.text("Lijn", "Line"),
     }
 }
@@ -142,6 +149,12 @@ impl App {
                     self.document.set_fill(&view, k, Some(crate::document::Fill { color, ..fill }));
                 }
             }
+            MarkPick::Note(k) if field == Field::Turn => {
+                let typed = if typed.trim().is_empty() { Some(0.0) } else { typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) };
+                if let (Some(typed), Some(now)) = (typed, self.document.view_notes(&view).and_then(|n| n.get(k)).map(|n| n.angle)) {
+                    self.document.turn_note(&view, k, typed.to_radians() - now, &|q| q);
+                }
+            }
             _ => return,
         }
         self.modeller.mark_typed = Some((field, typed));
@@ -158,6 +171,7 @@ impl App {
                 (Field::Text(_), Some("net")) => l.text("Verticaal", "Vertical"),
                 (Field::Text(0), Some("slab")) => l.text("Dikte", "Thickness"),
                 (Field::Text(_), Some("slab")) => l.text("Bovenkant", "Top"),
+                (Field::Text(0), Some("cloud")) => l.text("Wijziging", "Revision"),
                 (Field::Text(0), _) => l.text("Tekst", "Text"),
                 (Field::Text(_), _) => "",
                 (Field::Name, _) => l.text("Naam", "Name"),
@@ -165,21 +179,28 @@ impl App {
                 (Field::Size, Some("dots")) => l.text("Grootte (mm)", "Size (mm)"),
                 (Field::Size, _) => l.text("Letterhoogte (mm)", "Text height (mm)"),
                 (Field::Dashes, _) => l.text("Streepjes (mm)", "Dashes (mm)"),
+                (Field::Length, Some("cloud")) => l.text("Boogje (mm)", "Bump (mm)"),
                 (Field::Length, _) => l.text("Lengte (mm)", "Length (mm)"),
                 (Field::Colour, _) => l.text("Kleur", "Colour"),
+                (Field::Hatch, _) => l.text("Arcering", "Hatch"),
                 (Field::View, _) => l.text("Van weergave", "Of view"),
                 (Field::Layers(0), _) => l.text("Lagen horizontaal", "Layers horizontal"),
                 (Field::Layers(_), _) => l.text("Lagen verticaal", "Layers vertical"),
                 (Field::Step, _) => l.text("Afstand (mm)", "Spacing (mm)"),
+                (Field::Motif, _) => l.text("Detail", "Detail"),
+                (Field::Depth, _) => l.text("Diepte (mm)", "Depth (mm)"),
                 (Field::Head, _) => l.text("Pijlpunt (mm)", "Arrow point (mm)"),
                 (Field::HeadWidth, _) => l.text("Breedte punt (mm)", "Point width (mm)"),
                 (Field::NameRight, _) => l.text("Naam opzij (mm)", "Name aside (mm)"),
                 (Field::NameUp, _) => l.text("Naam omhoog (mm)", "Name up (mm)"),
+                (Field::Turn, _) => l.text("Hoek (°)", "Angle (°)"),
                 (Field::Switch(Switch::Bold), _) => l.text("Vet", "Bold"),
                 (Field::Switch(Switch::Italic), _) => l.text("Cursief", "Italic"),
                 (Field::Switch(Switch::Frame), _) => l.text("Kader", "Box"),
                 (Field::Switch(Switch::Hollow), _) => l.text("Open", "Hollow"),
                 (Field::Switch(Switch::Diagonal), _) => l.text("Diagonaal van het veld", "Diagonal of the field"),
+                (Field::Switch(Switch::Diameter), _) => l.text("Diameter", "Diameter"),
+                (Field::Switch(Switch::OtherSide), _) => l.text("Andere kant", "Other side"),
                 (Field::Switch(Switch::Flipped), _) => l.text("Andere kijkrichting", "Flip direction"),
             };
             let now = edit::typed(sign, f);
@@ -198,10 +219,35 @@ impl App {
                     let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
                     rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
                 }
+                Field::Motif => {
+                    let all: Vec<Choice> = crate::signs::repeat::MOTIFS.iter().map(|(key, ..)| Choice { key: key.to_string(), label: match *key {
+                        "insulation" => l.text("Isolatie", "Insulation"),
+                        "batten" => l.text("Regels", "Battens"),
+                        "ground" => l.text("Maaiveld", "Ground"),
+                        _ => l.text("Metselwerk", "Brickwork"),
+                    }.to_string() }).collect();
+                    let chosen = all.iter().find(|c| c.key == now).cloned();
+                    let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
+                    rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
+                }
+                Field::Hatch => {
+                    let lang = crate::app::kinds::library::explorer_tab::lang(l);
+                    let mut all = vec![Choice { key: String::new(), label: l.text("Geen: alleen de kleur", "None: the colour alone").to_string() }];
+                    all.extend(bim_library::hatch::catalogue().iter().map(|h| Choice { key: h.key.clone(), label: format!("{} ({})", h.name(lang), h.set.name()) }));
+                    let chosen = all.iter().find(|c| c.key == now).cloned();
+                    let pick = openaec_ui::design::a11y::menu::pick_list(all, chosen, move |c: Choice| Message::TypeMark(f, c.key)).label(name).text_size(12).padding([3, 6]).width(iced::Fill);
+                    rows = rows.push(iced::widget::row![iced::widget::container(text(name).size(12).color(p.text_secondary)).width(92), pick].spacing(4).align_y(iced::Alignment::Center));
+                }
                 _ => rows = self.sign_field(rows, name, f, now, p),
             }
         }
         if switches.is_empty() { rows } else { rows.push(Row::with_children(switches).spacing(4).wrap()) }
+    }
+
+    /// How the text `k` of `view` is turned, to type.
+    pub(crate) fn note_turn_row(&self, view: &str, k: usize, p: Palette, l: Language) -> Element<'static, Message> {
+        let now = self.document.view_notes(view).and_then(|n| n.get(k)).map_or(0.0, |n| n.angle.to_degrees());
+        self.sign_field(column![], l.text("Hoek (°)", "Angle (°)"), Field::Turn, ((now * 100.0).round() / 100.0).to_string(), p).into()
     }
 
     /// A field of the pane to type in, with what is being typed in it.

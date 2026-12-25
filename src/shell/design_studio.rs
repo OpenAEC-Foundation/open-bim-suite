@@ -13,6 +13,50 @@ pub struct Return {
     reply: Option<std::sync::mpsc::Sender<Result<(), String>>>,
 }
 
+/// Whether the linked editor `editor` ("stair" or "frame") stands beside the program. Without it
+/// the button of the stair or the frame takes the Modeller's own tool.
+pub(super) fn present(editor: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // looked up once: the buttons ask it on every drawing of the ribbon
+        static FOUND: std::sync::LazyLock<[bool; 2]> = std::sync::LazyLock::new(|| {
+            let dir = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf()));
+            ["stair", "frame"].map(|editor| dir.as_deref().is_some_and(|dir| files(dir, editor)))
+        });
+        match editor {
+            "stair" => FOUND[0],
+            "frame" => FOUND[1],
+            _ => false,
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = editor;
+        false
+    }
+}
+
+/// Whether folder `dir` holds the program and the page of editor `editor`.
+#[cfg(not(target_arch = "wasm32"))]
+fn files(dir: &std::path::Path, editor: &str) -> bool {
+    dir.join("studios").join(editor).join("index.html").is_file() && dir.join(format!("open-{editor}-studio.exe")).is_file()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    #[test]
+    fn a_linked_editor_is_there_only_with_its_program_and_its_page() {
+        let dir = std::env::temp_dir().join(format!("linked-editor-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("studios/stair")).unwrap();
+        assert!(!super::files(&dir, "stair"));
+        std::fs::write(dir.join("studios/stair/index.html"), "x").unwrap();
+        assert!(!super::files(&dir, "stair"), "the page alone");
+        std::fs::write(dir.join("open-stair-studio.exe"), "x").unwrap();
+        assert!(super::files(&dir, "stair") && !super::files(&dir, "frame"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 impl Studio {
     pub(super) fn launch_design_studio(&mut self, editor: &'static str) -> Task<Msg> {
         if self.product() != Product::Modeller
@@ -21,18 +65,10 @@ impl Studio {
         {
             return Task::none();
         }
-        // without the linked editor beside the app its own tool does the work
-        #[cfg(not(target_arch = "wasm32"))]
-        if studio_program(editor).is_err() && studio_design::selection(&self.app, editor).is_none() {
-            use crate::app::modeller::ModelTool;
-            let tool = if editor == "stair" { ModelTool::Stair } else { self.app.modeller.placement.frame };
-            let label = tool.label(self.l());
-            return self.update(Msg::App(Message::ModelTool(Some((tool, label)))));
-        }
         let project = self.project;
         if self.studio_links.contains(&(project, editor)) {
             self.app.status =
-                Status::Loaded("This project already has a linked editor open.".into());
+                Status::Loaded(self.l().text("Dit project heeft deze editor al open.", "This project already has a linked editor open.").into());
             return Task::none();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -89,22 +125,23 @@ impl Studio {
             }
         };
         let mut task = Task::none();
+        let l = self.l();
         let result = (|| -> Result<(), String> {
             if self.product() != Product::Modeller || self.project != project {
-                return Err("Switch back to the original Modeller project and try again.".into());
+                return Err(l.text("Ga terug naar het project in de Modeller waar dit bij hoort en probeer het opnieuw.", "Switch back to the original Modeller project and try again.").into());
             }
             if !self.app.annotates || self.app.refuse_view_only() || self.app.model.is_none() {
-                return Err("Open the editable model first.".into());
+                return Err(l.text("Open eerst het bewerkbare model.", "Open the editable model first.").into());
             }
             if self.app.modeller.sketch.is_some() || self.app.modeller.edit.is_some() {
-                return Err("Finish the current model edit first.".into());
+                return Err(l.text("Rond eerst de bewerking af die nu open staat.", "Finish the current model edit first.").into());
             }
             let update = match data["action"].as_str() {
                 Some("update") => {
                     if original.is_none()
                         || self.app.selected_modelled().as_slice() != original.as_slice()
                     {
-                        return Err("Reselect the original element or place a new one.".into());
+                        return Err(l.text("Kies het oorspronkelijke element opnieuw, of plaats een nieuw.", "Reselect the original element or place a new one.").into());
                     }
                     true
                 }
@@ -124,15 +161,14 @@ impl Studio {
                 }
                 _ => return Err("Unknown editor action".into()),
             };
-            let l = self.l();
             studio_design::apply(&mut self.app, editor, &data, update, l)?;
             self.app.status = Status::Loaded(
                 if update {
-                    "Design updated"
+                    l.text("Ontwerp bijgewerkt", "Design updated")
                 } else if editor == "frame" {
-                    "Pick a wall or a point to place the frame"
+                    l.text("Klik een wand of een punt aan voor het kozijn", "Pick a wall or a point to place the frame")
                 } else {
-                    "Pick the foot and then the ascent direction"
+                    l.text("Klik de voet aan en daarna de looprichting", "Pick the foot and then the ascent direction")
                 }
                 .into(),
             );
@@ -149,18 +185,6 @@ impl Studio {
     }
 }
 
-/// The program of the linked editor, when it and its files stand beside the app.
-#[cfg(not(target_arch = "wasm32"))]
-fn studio_program(editor: &str) -> Result<std::path::PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("Missing application folder")?;
-    let program = dir.join(format!("open-{editor}-studio.exe"));
-    if program.is_file() && dir.join("studios").join(editor).join("index.html").is_file() {
-        return Ok(program);
-    }
-    Err(format!("Missing {editor} Studio files. Install the linked Studio build or use the basic frame or stair."))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn run(
     session: &Return,
@@ -172,9 +196,15 @@ fn run(
         process::{Command, Stdio},
     };
     let editor = session.editor;
-    let program = studio_program(editor)?;
-    let dir = program.parent().ok_or("Missing application folder")?;
-    let mut child = Command::new(&program)
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("Missing application folder")?;
+    let program = dir.join(format!("open-{editor}-studio.exe"));
+    if !files(dir, editor) {
+        return Err(format!(
+            "Missing {editor} Studio files. Install the linked Studio build or use the basic frame or stair."
+        ));
+    }
+    let mut child = Command::new(program)
         .arg(format!("--{editor}"))
         .current_dir(dir)
         .stdin(Stdio::piped())

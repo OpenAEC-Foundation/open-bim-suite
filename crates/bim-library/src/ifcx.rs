@@ -11,7 +11,7 @@
 //! - A linear type is a node of its role's type class (`IfcColumnType`, `IfcBeamType`, ...) with
 //!   its predefined type, its English name and `openaec::lineartype` (its id, role, material key,
 //!   profile and steel designation). Its profile stands beside it as IFC has it, in
-//!   `openaec::profile`: the `class` of its parametric profile definition
+//!   `o3v::profile`: the `class` of its parametric profile definition
 //!   (`IfcIShapeProfileDef`), `ProfileType`, `ProfileName` (a profile of the steel table) and the
 //!   definition's attributes by their IFC names (`OverallWidth`, `OverallDepth`, ...), lengths in
 //!   metres and a slope in radians. IFCX has no schema for profiles yet. Reading takes the
@@ -48,15 +48,27 @@ pub const MATERIAL: &str = "openaec::material";
 pub const DETAIL: &str = "openaec::detail";
 
 /// The attribute of the node that holds the ties of a project library's types to the general library.
-pub const LINKS: &str = "openaec::links";
+pub const LINKS: &str = "o3v::libraryLinks";
+/// The name [`LINKS`] replaces, which the shared schema has for the relations of a node: still
+/// read, never written.
+const LEGACY_LINKS: &str = "openaec::links";
 /// The attribute of a type node with its build-up.
 pub const BUILDUP: &str = "openaec::buildup";
 /// The attribute of a type node with its linear type.
 pub const LINEAR_TYPE: &str = "openaec::lineartype";
 /// The attribute of a linear type's node with its profile as IFC has it.
-pub const PROFILE: &str = "openaec::profile";
+pub const PROFILE: &str = "o3v::profile";
+/// The name [`PROFILE`] replaces, which IFCX Explorer has for something else: still read, never
+/// written.
+const LEGACY_PROFILE: &str = "openaec::profile";
 /// The attribute of a type node with its system type.
 pub const SYSTEM_TYPE: &str = "openaec::systemtype";
+
+/// Whether attribute `name` is one of the library's under the suite's own prefix, `o3v::`, which is
+/// that of the drawings else.
+pub fn owns(name: &str) -> bool {
+    [LINKS, PROFILE].contains(&name)
+}
 
 /// The path of the node of material `key`.
 pub fn material_path(key: &str) -> String {
@@ -89,6 +101,8 @@ pub fn material_node(material: &Material) -> Value {
             MATERIAL: material,
         }
     });
+    // the shared schema has a material by its name
+    node["attributes"][MATERIAL]["name"] = material.name(Lang::En).into();
     // its NL-SfB material code, where its kind has one ([`crate::kind`])
     if let (Some(code), Some(attributes)) = (material.material_code(), node["attributes"].as_object_mut()) {
         attributes.insert(crate::kind::MATERIAL_CODE.into(), json!({"code": code}));
@@ -172,7 +186,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
         nodes.push(json!({
             "path": buildup_path(&b.id),
             "attributes": {
-                "bsi::ifc::class": {"code": b.role.ifc_type_class()},
+                "bsi::ifc::class": crate::schema::class_value(b.role.ifc_type_class()),
                 "bsi::ifc::prop::Name": name,
                 "bsi::ifc::prop::PredefinedType": b.role.predefined_type(),
                 nlsfb::CLASS: nlsfb::class_value(&b.nlsfb(&library.materials)),
@@ -192,7 +206,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
         nodes.push(json!({
             "path": linear_type_path(&t.id),
             "attributes": {
-                "bsi::ifc::class": {"code": class},
+                "bsi::ifc::class": crate::schema::class_value(class),
                 "bsi::ifc::prop::Name": name,
                 "bsi::ifc::prop::PredefinedType": predefined,
                 nlsfb::CLASS: nlsfb::class_value(&t.nlsfb()),
@@ -212,7 +226,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
         nodes.push(json!({
             "path": system_type_path(&t.id),
             "attributes": {
-                "bsi::ifc::class": {"code": class},
+                "bsi::ifc::class": crate::schema::class_value(class),
                 "bsi::ifc::prop::Name": name,
                 "bsi::ifc::prop::PredefinedType": predefined,
                 nlsfb::CLASS: nlsfb::class_value(&t.nlsfb()),
@@ -251,7 +265,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
 pub fn file(library: &Library, id: &str, author: &str, timestamp: &str) -> Value {
     json!({
         "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
-        "imports": [],
+        "imports": [crate::schema::import()],
         "schemas": {},
         "data": nodes(library),
     })
@@ -301,7 +315,8 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
                 aspects.push(crate::aspect::Aspect::read(path, kind, value)?);
             }
         }
-        if let Some(own) = attributes.get(MATERIAL) {
+        // (a material of another program has no key: it is read by its IFC code)
+        if let Some(own) = attributes.get(MATERIAL).filter(|own| own.get("key").is_some()) {
             let material: Material = serde_json::from_value(own.clone()).map_err(|e| LibraryError::Unreadable(format!("material {path}: {e}")))?;
             library.add_material(material)?;
         } else if let Some(code) = attributes.get("bsi::ifc::material").and_then(|m| m.get("code").or(Some(m))).and_then(Value::as_str) {
@@ -340,7 +355,7 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
             // its profile as IFC has it is its profile, when the node has one; one that was
             // changed there is a profile of the steel table only when it is named as one and
             // is that one
-            if let Some((as_ifc, profile)) = attributes.get(PROFILE).and_then(|as_ifc| Some((as_ifc, profile_of(as_ifc)?))) {
+            if let Some((as_ifc, profile)) = attributes.get(PROFILE).or_else(|| attributes.get(LEGACY_PROFILE)).and_then(|as_ifc| Some((as_ifc, profile_of(as_ifc)?))) {
                 if !profile.same(&linear.profile) {
                     let table = as_ifc.get("ProfileName").and_then(Value::as_str).and_then(steel).filter(|table| table.shape.same(&profile));
                     linear.designation = table.map(|table| table.designation.clone());
@@ -425,7 +440,7 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
     }
     // an aspect on a node that is no item of the library (a material without the library's own
     // data is one) is left out
-    if let Some(links) = composed.values().find_map(|attributes| attributes.get(LINKS)) {
+    if let Some(links) = composed.values().find_map(|attributes| attributes.get(LINKS)).or_else(|| composed.values().find_map(|attributes| attributes.get(LEGACY_LINKS))) {
         library.adopt_links(links);
     }
     let items = library.item_paths();
@@ -438,6 +453,23 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nodes_fit_the_shared_schema_and_a_material_without_a_key_is_no_fault() {
+        let nodes = nodes(&Library::starter());
+        for node in &nodes {
+            let attributes = node["attributes"].as_object().unwrap();
+            if let Some(class) = attributes.get("bsi::ifc::class") {
+                assert!(class["uri"].as_str().is_some_and(|uri| uri.ends_with(class["code"].as_str().unwrap())), "{node}");
+            }
+            if let Some(material) = attributes.get(MATERIAL) {
+                assert!(material["name"].is_string(), "{node}");
+            }
+        }
+        // what another program says of a material, its name alone, is no material of the library
+        let read = read(&json!({"data": [{"path": "m", "attributes": {MATERIAL: {"name": "brick"}}}]})).expect("a file of another program");
+        assert!(read.materials.is_empty());
+    }
     use crate::buildup::{Layer, Role};
     use crate::profile::LinearRole;
 
@@ -508,6 +540,11 @@ mod tests {
             json!({ "data": data })
         };
         let read_with = |later: Value| read(&layered(later)).unwrap();
+        // a file from before the shared schema had its name for a profile is read the same
+        let mut shallow = expected.clone();
+        shallow["OverallDepth"] = json!(0.15);
+        let old: Value = serde_json::from_str(&layered(shallow.clone()).to_string().replace(PROFILE, LEGACY_PROFILE)).unwrap();
+        assert_eq!(read(&old).unwrap(), read_with(shallow));
         let mut deeper = expected.clone();
         deeper["OverallDepth"] = json!(0.25);
         let changed = read_with(deeper);

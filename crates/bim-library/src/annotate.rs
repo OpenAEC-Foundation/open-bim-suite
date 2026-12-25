@@ -48,6 +48,8 @@ pub enum LabelField {
     Length,
     Area,
     Level,
+    /// The top of steel of a steel member, against the project zero ("+3.200").
+    TopOfSteel,
     /// Its grade or strength class ("S355", "C20/25"): the element's own, else its material's.
     Grade,
     /// A property of the element, by its name.
@@ -70,6 +72,7 @@ impl LabelField {
             LabelField::Length => "length".into(),
             LabelField::Area => "area".into(),
             LabelField::Level => "level".into(),
+            LabelField::TopOfSteel => "top-of-steel".into(),
             LabelField::Grade => "grade".into(),
             LabelField::Property(key) => format!("prop:{key}"),
             LabelField::Text(text) => format!("\"{text}\""),
@@ -95,6 +98,7 @@ impl LabelField {
             "length" => LabelField::Length,
             "area" => LabelField::Area,
             "level" => LabelField::Level,
+            "top-of-steel" => LabelField::TopOfSteel,
             "grade" => LabelField::Grade,
             _ => return None,
         })
@@ -113,7 +117,7 @@ impl Frame {
 }
 
 impl Place {
-    pub const ALL: [Place; 6] = [Place::Centre, Place::Along, Place::Above, Place::Below, Place::Left, Place::Right];
+    pub const ALL: [Place; 7] = [Place::Centre, Place::Along, Place::Above, Place::Below, Place::Left, Place::Right, Place::Swing];
 }
 
 /// What is drawn round a label.
@@ -141,6 +145,8 @@ pub enum Place {
     Below,
     Left,
     Right,
+    /// In the swing of a door, on the side it opens to; of anything else at its middle.
+    Swing,
 }
 
 /// A label type.
@@ -211,6 +217,8 @@ pub enum Gives {
     Label { label: String },
     /// A dimension; `chain`: one line of dimensions end to end, else each on its own.
     Dimension { measure: Measure, chain: bool },
+    /// A level mark at its top, in a section or an elevation.
+    Level,
 }
 
 /// A rule: a filter and what its elements get.
@@ -267,9 +275,23 @@ impl Described {
 pub struct Annotation {
     pub label: Option<(String, String)>,
     pub dimensions: Vec<(String, Measure, bool)>,
+    /// The rules that give it a level mark.
+    pub levels: Vec<String>,
 }
 
 impl Filter {
+    /// The property it asks as it is typed: `LoadBearing = true`, or `FireRating` alone for any
+    /// value; empty when it asks none.
+    pub fn property_word(&self) -> String {
+        self.property.as_ref().map_or(String::new(), |(key, value)| if value.is_empty() { key.clone() } else { format!("{key} = {value}") })
+    }
+
+    /// Asks the property `typed` names, or none when nothing is typed.
+    pub fn set_property_word(&mut self, typed: &str) {
+        let (key, value) = typed.split_once('=').unwrap_or((typed, ""));
+        self.property = Some((key.trim().to_string(), value.trim().to_string())).filter(|(key, _)| !key.is_empty());
+    }
+
     /// Whether it takes `element`.
     pub fn takes(&self, element: &Described) -> bool {
         let class = self.classes.is_empty() || self.classes.iter().any(|c| c.eq_ignore_ascii_case(&element.class));
@@ -297,6 +319,7 @@ impl LabelType {
                 LabelField::Length => element.prop("Length").map(millimetres),
                 LabelField::Area => element.prop("Area").map(str::to_string),
                 LabelField::Level => element.prop("Level").map(str::to_string),
+                LabelField::TopOfSteel => element.prop("TopOfSteel").map(str::to_string),
                 LabelField::Grade => element.prop("Grade").map(str::to_string),
                 LabelField::Property(key) => element.prop(key).map(str::to_string),
                 LabelField::Text(text) => Some(text.clone()),
@@ -352,6 +375,7 @@ impl DrawingSet {
                 }
                 Gives::Label { .. } => {}
                 Gives::Dimension { measure, chain } => out.dimensions.push((rule.key.clone(), *measure, *chain)),
+                Gives::Level => out.levels.push(rule.key.clone()),
             }
         }
         out
@@ -378,6 +402,28 @@ impl DrawingSet {
         let gives = self.labels.first().map_or(Gives::Dimension { measure: Measure::Length, chain: false }, |label| Gives::Label { label: label.key.clone() });
         self.rules.push(Rule { key: key.clone(), names, filter: Filter::default(), gives, off: true });
         key
+    }
+
+    /// Adds a label type at the end that reads the name of its element; its key.
+    pub fn add_label(&mut self, names: Names) -> String {
+        let key = (1..).map(|n| format!("label-{n}")).find(|key| self.labels.iter().all(|l| l.key != *key)).unwrap_or_default();
+        let text_style = self.labels.first().map_or("2.5".to_string(), |label| label.text_style.clone());
+        self.labels.push(LabelType { key: key.clone(), names, fields: vec![LabelField::Name], separator: space(), text_style, frame: Frame::None, leader: false, place: Place::Centre });
+        key
+    }
+
+    /// Whether a rule gives label type `key`, on or off.
+    pub fn label_used(&self, key: &str) -> bool {
+        self.rules.iter().any(|rule| matches!(&rule.gives, Gives::Label { label } if label == key))
+    }
+
+    /// Takes label type `key` away, unless a rule gives it; whether it is gone.
+    pub fn remove_label(&mut self, key: &str) -> bool {
+        let before = self.labels.len();
+        if !self.label_used(key) {
+            self.labels.retain(|l| l.key != key);
+        }
+        self.labels.len() != before
     }
 
     /// Whether it holds together: keys each once, labels with fields, and rules that name a
@@ -503,8 +549,10 @@ pub fn starter() -> Vec<DrawingSet> {
             rules: vec![
                 rooms(),
                 rule("slabs", "vloeren en daken", "floors and roofs", "Decken und Dächer", "planchers et toits", filter(&["IfcSlab", "IfcRoof"], &[]), labelled("slab")),
+                rule("levels", "peilmaten", "level marks", "Höhenkoten", "cotes de niveau", filter(&["IfcSlab", "IfcRoof"], &[]), Gives::Level),
                 rule("slab-thickness", "vloerdikten", "floor thicknesses", "Deckendicken", "épaisseurs des planchers", filter(&["IfcSlab", "IfcRoof"], &[]), measured(Measure::Thickness, true)),
                 rule("storey-heights", "verdiepingshoogten", "storey heights", "Geschosshöhen", "hauteurs d'étage", filter(&["IfcWall"], &["21"]), measured(Measure::Length, true)),
+                rule("opening-heights", "hoogten van openingen", "heights of openings", "Höhen der Öffnungen", "hauteurs des ouvertures", filter(&["IfcWall"], &["21", "22"]), measured(Measure::Openings, true)),
             ],
         },
     ]
@@ -686,7 +734,7 @@ mod tests {
         assert_eq!(LabelField::list(" Name ,PROFILE, "), Some(vec![Name, Profile]));
         // a word that names no field, or nothing at all, is no list
         assert_eq!((LabelField::list("name, colour"), LabelField::list(" , "), LabelField::list("prop:"), LabelField::list("\"\"")), (None, None, None, None));
-        assert_eq!((Frame::ALL.len(), Place::ALL.len()), (5, 6));
+        assert_eq!((Frame::ALL.len(), Place::ALL.len()), (5, 7));
     }
 
     #[test]

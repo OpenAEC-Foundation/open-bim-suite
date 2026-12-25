@@ -436,7 +436,7 @@ pub impl App {
     fn adopt_standard_impl(&mut self, nodes: &Value) {
         if let Ok(mut standards) = drawing::read(&serde_json::json!({ "data": nodes })) {
             if !standards.is_empty() {
-                self.standard = standards.remove(0);
+                self.standard = standards.remove(0).brought_up();
                 self.standard_view = StandardView::default();
             }
         }

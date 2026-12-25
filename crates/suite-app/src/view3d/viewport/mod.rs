@@ -253,7 +253,8 @@ where
                 // Wheel events often have several redraws between them. Keep
                 // the moving detail level through those gaps, then request a
                 // single full-detail frame even when the pointer is stationary.
-                if state.seen.is_some_and(|seen| seen != self.camera) {
+                let turned = state.seen.is_some_and(|seen| seen != self.camera);
+                if turned {
                     state.settle_at = Some(*now + Duration::from_millis(120));
                 }
                 state.seen = Some(self.camera);
@@ -261,8 +262,14 @@ where
                     if *now >= deadline {
                         state.settle_at = None;
                     } else if state.bounds == bounds && (state.hover.is_none() || !self.hover || state.drag.is_some()) {
-                        return Some(shader::Action::request_redraw_at(deadline));
+                        // soon once more where the hand pauses: by then it is known what this
+                        // very view hides, and what came round a corner is drawn
+                        let next = if turned { (*now + Duration::from_millis(30)).min(deadline) } else { deadline };
+                        return Some(shader::Action::request_redraw_at(next));
                     }
+                }
+                if state.bounds == bounds && render::edges_to_come() && state.hover.is_none() {
+                    return Some(shader::Action::request_redraw_at(*now + Duration::from_millis(100)));
                 }
                 if state.bounds == bounds {
                     // at most one hover a frame, however fast the mouse reports
@@ -630,6 +637,7 @@ mod tests {
             caps: false,
             grids: false,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),

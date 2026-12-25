@@ -30,6 +30,13 @@ pub(crate) fn label(sign: SignKind, l: Language) -> &'static str {
         SignKind::Pen => l.text("Lijn met dikte", "Line with width"),
         SignKind::Joint => l.text("Stortnaad", "Cast joint"),
         SignKind::Area => l.text("Kleurvlak", "Coloured area"),
+        SignKind::Cloud => l.text("Wijzigingswolk", "Revision cloud"),
+        SignKind::Angle => l.text("Hoekmaat", "Angular dimension"),
+        SignKind::Radius => l.text("Straal of diameter", "Radius or diameter"),
+        SignKind::ArcLength => l.text("Booglengte", "Arc length"),
+        SignKind::Coordinate => l.text("Coördinaat", "Coordinate"),
+        SignKind::Slope => l.text("Helling", "Slope"),
+        SignKind::Repeat => l.text("Herhaaldetail", "Repeating detail"),
     }
 }
 
@@ -45,6 +52,13 @@ pub(crate) fn command(sign: SignKind) -> &'static str {
         SignKind::Pen => "sign.pen",
         SignKind::Joint => "sign.joint",
         SignKind::Area => "sign.area",
+        SignKind::Cloud => "sign.cloud",
+        SignKind::Angle => "sign.angle",
+        SignKind::Radius => "sign.radius",
+        SignKind::ArcLength => "sign.arc-length",
+        SignKind::Coordinate => "sign.coordinate",
+        SignKind::Slope => "sign.slope",
+        SignKind::Repeat => "sign.repeat",
     }
 }
 
@@ -60,6 +74,13 @@ pub(crate) fn icon(sign: SignKind) -> &'static str {
         SignKind::Pen => "draw.line",
         SignKind::Joint => "draw.polyline",
         SignKind::Area => "draw.filled-area",
+        SignKind::Cloud => "sign.cloud",
+        SignKind::Angle => "measure.angle",
+        SignKind::Radius => "sign.radius",
+        SignKind::ArcLength => "draw.arc",
+        SignKind::Coordinate => "draw.coordinate",
+        SignKind::Slope => "sign.slope",
+        SignKind::Repeat => "sign.repeat",
     }
 }
 
@@ -77,6 +98,13 @@ pub(crate) fn hint(sign: SignKind, l: Language) -> &'static str {
         SignKind::Bars => l.text("Klik de eerste staaf en het eind van de rij. Zonder afstand komt bij elke klik een staaf; Enter rondt af.", "Click the first bar and the end of the row. Without a spacing every click is a bar; Enter ends."),
         SignKind::Pen | SignKind::Joint => l.text("Klik de punten; Enter of een klik op het laatste punt beëindigt de lijn.", "Click the points; Enter or a click on the last point ends the line."),
         SignKind::Area => l.text("Klik de hoeken; Enter of een klik op het eerste punt sluit het vlak.", "Click the corners; Enter or a click on the first point closes the area."),
+        SignKind::Cloud => l.text("Klik de punten rond wat gewijzigd is; Enter of een klik op het eerste punt sluit de wolk.", "Click the points round what was changed; Enter or a click on the first point closes the cloud."),
+        SignKind::Angle => l.text("Klik een punt op de ene lijn, het snijpunt, een punt op de andere lijn en waar de maat staat.", "Click a point on the one line, where they cross, a point on the other line and where the dimension stands."),
+        SignKind::Radius => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
+        SignKind::ArcLength => l.text("Klik het begin, een punt op de boog, het eind en waar de maat staat.", "Click the start, a point on the arc, the end and where the dimension stands."),
+        SignKind::Coordinate => l.text("Klik het punt en waar de tekst staat.", "Click the point and where its text stands."),
+        SignKind::Repeat => l.text("Klik de punten; het detail ligt links van de lijn. Enter of een klik op het laatste punt beëindigt haar.", "Click the points; the detail lies to the left of the line. Enter or a click on the last point ends it."),
+        SignKind::Slope => l.text("Klik het hoge en het lage punt. In een doorsnede volgt de helling vanzelf; typ haar in een plattegrond.", "Click the high and the low point. In a section the slope follows by itself; type it on a plan."),
     }
 }
 
@@ -90,7 +118,7 @@ impl App {
     pub(crate) fn sign_ready(&self, view: &str) -> Option<(Value, Option<[f64; 2]>)> {
         let Some(DrawKind::Sign(sign)) = self.draw_tool.filter(|_| self.annotates) else { return None };
         self.document.view_name(view)?;
-        let draft = self.worded(self.sign_draft(sign));
+        let draft = self.document.sign_on(view, self.worded(self.sign_draft(sign)));
         let looks = self.looks_of(&draft);
         Some((edit::resolved(&self.document, &draft), looks))
     }
@@ -151,12 +179,14 @@ impl App {
         let called = sign["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
         let name = called.map_or_else(|| word.to_string(), |text| format!("{word} {text}"));
         let Some(path) = self.document.add_detail(&view, &name, crop, DETAIL_SCALE) else { return };
+        self.detail_made(&view, &path);
         let mut tied = sign.clone();
         if called.is_none() {
             tied["text"] = self.document.view_name(&path).unwrap_or_default().into();
         }
         tied["view"] = path.into();
         self.document.set_sign(&view, k, tied);
+        self.tag_plans();
     }
 
     /// Makes and opens a view that shows nothing of the model, called `name`, at full size; with

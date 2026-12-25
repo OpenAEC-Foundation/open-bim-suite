@@ -208,7 +208,8 @@ impl Material {
 /// of material. The materials NEN 47 has no sign for are drawn by their hatch kind.
 fn starter_sign(key: &str) -> Option<&'static str> {
     Some(match key {
-        "concrete" | "topping-concrete" | "in-situ-concrete" => "openaec-5",
+        // (a joint between concrete units is cast full on site)
+        "concrete" | "topping-concrete" | "in-situ-concrete" | "grout" => "openaec-5",
         "steel" | "galvanised-steel" => "openaec-18",
         "aluminium" | "zinc" | "copper" => "openaec-19",
         "roofing" => "openaec-24",
@@ -491,7 +492,7 @@ mod tests {
         let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
         assert_eq!(
             without,
-            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "grout", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
+            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
         );
         // every sign a material names is a hatch of the catalogue
         assert!(library.materials.iter().all(|m| m.sign.is_none() || m.catalogue_hatch().is_some()));

@@ -119,7 +119,7 @@ pub impl App {
             for e in on_level {
                 let mut lifted = e.reshaped(&grid, lifted(e.shape_in_project(&grid), dz));
                 if e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
-                    || matches!(&e.shape,Shape::Point(p) if !p.connectors().is_empty()) {
+                    || !e.connectors().is_empty() {
                     services.push(lifted);
                     continue;
                 }

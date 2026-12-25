@@ -14,7 +14,7 @@ const walls = [{ properties: { NetSideArea: "10,5" } }, { properties: { Area: 4.
 same([modelQuantity("st", walls), modelQuantity("m2", walls), modelQuantity("m3", walls), modelQuantity("pst", walls), modelQuantity("m2", [])], [3, 15, null, null, null], "model quantities");
 const els = [{ id: 1, ids: ["a1"], name: "curtain wall:ontwerpkozijn_67x139 raam:12" }, { id: 2, ids: ["a2"], name: "curtain wall:ontwerpkozijn_67x139 bestaand kozijn:13" }, { id: 3, ids: ["a3"], name: "basic wall:wa_clt 90:14" }];
 same([ruleElements("ontwerpkozijn_67x139 & !bestaand", els), ruleElements("wa_clt 90, a2", els), ruleElements("", els), ruleElements("raam & clt", els)], [[1], [2, 3], [], []], "rules");
-const file = { data: [{ path: "/p", attributes: { "openaec::project": {}, "openaec::platform": { estimate: { source: "old", lines: [], links: {} }, number: "1" } }, children: { Model: "/m" } }] };
+const file = { data: [{ path: "/p", attributes: { "o3v::project": {}, "openaec::platform": { estimate: { source: "old", lines: [], links: {} }, number: "1" } }, children: { Model: "/m" } }] };
 const state = { source: "Estimate A.pdf", lines: [lines[0], lines[1]], links: { "20.0.20": "funderingspaal" }, elements: { "20.0.20": [{ globalId: "0a$b_c" }, { globalId: "part1", part: true }] }, scopes: { "22.0.150": "Not in the model" } };
 const written = withEstimate(file, state);
 same(written.data.find((n) => n.path === "/estimates/20.0.20").attributes["openaec::links"], [{ relation: "costs", target: "/elements/0a$b_c" }, { relation: "costs", target: "/elements/part1", part: true }], "links to elements");

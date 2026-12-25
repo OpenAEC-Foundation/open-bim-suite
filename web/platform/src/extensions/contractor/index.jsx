@@ -42,7 +42,7 @@ const checklist = (trade) => (CHECKLISTS[trade] ?? ["Scope and quantities agreed
 const newPackage = (trade) => ({ id: id(), trade, name: trade, subcontractor: "", status: STATES[0], models: [], received: [], check: { by: "outsourced", party: "", status: CHECKED[0], note: "" }, checklist: checklist(trade) });
 
 function Contractor({ project, editable, keep, run }) {
-  const saved = project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.contractor;
+  const saved = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.contractor;
   const [state, setState] = useState(() => saved ?? { packages: [], piles: { lines: [], total: null, source: "", match: {} } });
   const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(null);

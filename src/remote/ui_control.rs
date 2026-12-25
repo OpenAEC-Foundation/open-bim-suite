@@ -20,18 +20,50 @@ pub(crate) fn renderer() -> iced::Renderer {
     iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(openaec_ui::fonts::BODY, iced::Pixels(12.0)))
 }
 
+thread_local! {
+    static KEPT: std::cell::RefCell<Option<iced::Renderer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The renderer that lays out the window for a remote command, kept for the next one: a new one
+/// reads every font of the computer again before it can measure an icon.
+pub(crate) struct Kept(Option<iced::Renderer>);
+
+pub(crate) fn kept_renderer() -> Kept {
+    Kept(Some(KEPT.take().unwrap_or_else(renderer)))
+}
+
+impl std::ops::Deref for Kept {
+    type Target = iced::Renderer;
+    fn deref(&self) -> &iced::Renderer {
+        self.0.as_ref().expect("there until it is dropped")
+    }
+}
+
+impl std::ops::DerefMut for Kept {
+    fn deref_mut(&mut self) -> &mut iced::Renderer {
+        self.0.as_mut().expect("there until it is dropped")
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = KEPT.try_with(|kept| kept.replace(self.0.take()));
+    }
+}
+
 /// Runs `operation` over a view laid out at `size`, and over what lies on top of it: an open menu.
 fn walk<M>(mut element: Element<'_, M>, size: Size, operation: &mut dyn Operation) {
     let mut tree = Tree::new(&element);
-    let renderer = renderer();
+    let kept = kept_renderer();
+    let renderer: &iced::Renderer = &kept;
     let limits = layout::Limits::new(Size::ZERO, size);
-    let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
-    element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, operation);
+    let node = element.as_widget_mut().layout(&mut tree, renderer, &limits);
+    element.as_widget_mut().operate(&mut tree, Layout::new(&node), renderer, operation);
     let screen = Rectangle::with_size(size);
-    let above = element.as_widget_mut().overlay(&mut tree, Layout::new(&node), &renderer, &screen, iced::Vector::ZERO);
+    let above = element.as_widget_mut().overlay(&mut tree, Layout::new(&node), renderer, &screen, iced::Vector::ZERO);
     if let Some(mut above) = above.map(overlay::Nested::new) {
-        let node = above.layout(&renderer, size);
-        above.operate(Layout::new(&node), &renderer, operation);
+        let node = above.layout(renderer, size);
+        above.operate(Layout::new(&node), renderer, operation);
     };
 }
 

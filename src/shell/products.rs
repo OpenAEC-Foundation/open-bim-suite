@@ -207,11 +207,16 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.sun = self.prefs.sun;
         self.app.thin_lines = self.prefs.thin_lines;
         self.app.gizmo_parts = self.prefs.gizmo;
+        self.app.modeller.snaps = self.prefs.snaps;
+        self.app.modeller.angles = self.prefs.angles;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.read_agents();
         let keymap = dir.join("shortcuts.json");
         self.keymap = Keymap::load(&keymap);
         self.keymap_path = Some(keymap);
@@ -346,19 +351,20 @@ impl Studio {
     /// The workspace a web frame can take, as insets from the window's edges: for the product's
     /// page, for the tool beside it, or for both, each a half.
     fn frame_base(&self) -> Option<[f32; 4]> {
-        use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+        use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, TITLEBAR};
+        let status = self.status_height(self.width);
         if (self.frame_url().is_none() && self.beside_url().is_none()) || self.backstage || self.dialog.is_some() || self.product_menu || !self.window_open || self.planner_failed.is_some() {
             return None;
         }
         let folded = (self.compact() && self.ribbon_folded) || self.page_is_interface();
-        let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
+        let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, status);
         // a page that is the whole interface keeps its place: making room for a tip would move
         // the page's own ribbon up and down under the pointer
         if let Some(at) = self.planner_pointer.filter(|_| !self.page_is_interface() && self.beside_url().is_none()) {
             if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
                 top += if folded { PLANNER_TIP } else { PLANNER_RIBBON_TIP };
             }
-            if at.y >= self.height - STATUSBAR {
+            if at.y >= self.height - status {
                 bottom += PLANNER_TIP;
             }
         }
@@ -416,10 +422,10 @@ impl Studio {
 
     /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.
     pub fn viewport_in(&self, width: f32, height: f32) -> (f32, f32) {
-        use openaec_ui::design::shell::{DOCUMENT_TABS, RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+        use openaec_ui::design::shell::{DOCUMENT_TABS, RIBBON, RIBBON_TABS, TITLEBAR};
         let panels = [(self.prefs.left, self.left_width()), (self.prefs.right, self.prefs.right_width)];
         let side: f32 = panels.iter().filter(|(shown, _)| *shown).map(|(_, w)| w + 4.0).sum();
-        let bars = TITLEBAR + RIBBON_TABS + RIBBON + DOCUMENT_TABS + STATUSBAR;
+        let bars = TITLEBAR + RIBBON_TABS + RIBBON + DOCUMENT_TABS + self.status_height(width);
         ((width - side).max(1.0), (height - bars).max(1.0))
     }
 

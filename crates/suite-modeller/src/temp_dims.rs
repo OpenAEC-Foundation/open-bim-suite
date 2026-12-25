@@ -82,7 +82,7 @@ pub impl App {
                 offsets.push((c - middle).dot(left));
             }
         }
-        for g in self.modeller.model.grids() {
+        for g in self.modeller.model.grids().iter().filter(|g| !g.course().is_curved()) {
             if (g.end - g.start).try_normalize().is_some_and(|theirs| along.perp_dot(theirs).abs() <= PARALLEL) {
                 offsets.push((g.start - middle).dot(left));
             }

@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 mod connectors;
 mod held;
 mod nodes;
+mod ports;
+pub use ports::{ServicePort, ServicePorts};
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
 const STANDS_IN: f64 = 0.01;
@@ -61,15 +63,18 @@ pub struct Model {
     /// The numberings kept with the project (see [`crate::numbering`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) numberings: Vec<crate::numbering::Rule>,
+    /// What the user says of the systems of the building services (see [`crate::service_system`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) systems: Vec<crate::service_system::NamedSystem>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
-    /// for, and again after every change of the elements.
+    /// for, and kept up to date with every element put in or taken out.
     #[serde(skip)]
     index: Kept,
 }
 
 /// What evaluating an element looks up among the others, so it does not go through all of them:
 /// a model of twenty thousand walls is not read twenty thousand times over.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Index {
     /// The connections each element is a member of, in id order.
     joints: std::collections::HashMap<ElementId, Vec<ElementId>>,
@@ -84,11 +89,115 @@ struct Index {
     long_walls: Vec<ElementId>,
     /// See [`Model::volumes`], once asked for.
     volumes: std::sync::OnceLock<(f64, f64)>,
+    /// See [`Model::keep_joins`].
+    joins: KeptJoins,
+}
+
+/// What a connection does to its members (their ids, in order), or why it cannot be made.
+type MadeJoin = Result<(Vec<ElementId>, JoinResult), Refusal>;
+
+/// The joins kept while they are asked for over and over (see [`Model::keep_joins`]).
+#[derive(Debug, Default)]
+struct KeptJoins(std::sync::Mutex<JoinsUnderWay>);
+
+#[derive(Debug, Default)]
+struct JoinsUnderWay {
+    /// How many keep them: with none left they go.
+    keepers: usize,
+    made: std::collections::HashMap<ElementId, std::sync::Arc<std::sync::OnceLock<std::sync::Arc<MadeJoin>>>>,
+}
+
+impl KeptJoins {
+    fn lock(&self) -> std::sync::MutexGuard<'_, JoinsUnderWay> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// (No part of what an index says: only what was worked out from it.)
+impl PartialEq for KeptJoins {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Keeps the joins of a model made as long as it lives (see [`Model::keep_joins`]).
+#[must_use]
+pub struct JoinsKept<'a>(&'a Model);
+
+impl Drop for JoinsKept<'_> {
+    fn drop(&mut self) {
+        let mut joins = self.0.index().joins.lock();
+        joins.keepers -= 1;
+        if joins.keepers == 0 {
+            joins.made = Default::default();
+        }
+    }
 }
 
 /// The size of the cells walls are found by (metres), and how many cells a wall may lie in.
 const CELL: f64 = 4.0;
 const MOST_CELLS: i64 = 1024;
+
+/// Puts `id` in its place in a list in id order.
+fn put_in(ids: &mut Vec<ElementId>, id: ElementId) {
+    if let Err(at) = ids.binary_search(&id) {
+        ids.insert(at, id);
+    }
+}
+
+/// Takes `id` out of the list of `key`; a list with nothing left in it goes.
+fn take_from<K: std::hash::Hash + Eq>(lists: &mut std::collections::HashMap<K, Vec<ElementId>>, key: K, id: ElementId) {
+    let Some(ids) = lists.get_mut(&key) else { return };
+    if let Ok(at) = ids.binary_search(&id) {
+        ids.remove(at);
+    }
+    if ids.is_empty() {
+        lists.remove(&key);
+    }
+}
+
+/// The cells `e` is found by when it is a wall: those its box in plan lies in, larger by its half
+/// thickness and what counts as touching; `None` for one too long for the grid.
+fn wall_cells(grid: &TileGrid, e: &Element, start: DVec2, end: DVec2, thickness: f64) -> Option<Vec<(i64, i64)>> {
+    let origin = grid.origin(e.tile).truncate();
+    let reach = thickness.abs() / 2.0 + 4.0 * JOIN_TOLERANCE;
+    let (lo, hi) = (start.min(end) + origin - reach, start.max(end) + origin + reach);
+    let cell = |v: f64| (v / CELL).floor() as i64;
+    let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
+    if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
+        return None;
+    }
+    Some((x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).collect())
+}
+
+impl Index {
+    /// Puts `e` in, or takes it out: what it costs is what `e` itself is found by, however many
+    /// elements there are.
+    fn note(&mut self, grid: &TileGrid, e: &Element, there: bool) {
+        self.volumes = Default::default();
+        if let Some(c) = &e.cast_in {
+            if there { put_in(self.cast_ins.entry(c.host).or_default(), e.id) } else { take_from(&mut self.cast_ins, c.host, e.id) }
+        }
+        match &e.shape {
+            Shape::Connection(c) => {
+                for m in c.members() {
+                    if there { put_in(self.joints.entry(m).or_default(), e.id) } else { take_from(&mut self.joints, m, e.id) }
+                }
+            }
+            Shape::Point(PointDef { opening: Some(_), .. }) => {
+                if there { put_in(&mut self.openings, e.id) } else { self.openings.retain(|id| *id != e.id) }
+            }
+            Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => match wall_cells(grid, e, *start, *end, p.total_thickness()) {
+                None if there => put_in(&mut self.long_walls, e.id),
+                None => self.long_walls.retain(|id| *id != e.id),
+                Some(cells) => for cell in cells {
+                    if there { put_in(self.walls.entry(cell).or_default(), e.id) } else { take_from(&mut self.walls, cell, e.id) }
+                },
+            },
+            _ => {}
+        }
+    }
+}
 
 /// The index of a model's elements, made when first asked for. It is no part of what the model
 /// is: a copy finds its own, and two models are the same whatever they have found.
@@ -115,14 +224,52 @@ fn outer_radius(def: &LinearDef) -> f64 {
     def.profile.profile().map_or(0.0, |p| p.outer().iter().map(|q| q.length()).fold(0.0, f64::max))
 }
 
+/// Whether `l` is a block standing up that is wider than it is high, as a pile cap: beams run into
+/// it, it is no column that ends under one.
+pub fn is_block(l: &LinearDef) -> bool {
+    let run = l.end - l.start;
+    let Ok(p) = l.profile.profile() else { return false };
+    let (lo, hi) = p.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+    run.truncate().length() <= 1e-6 && (hi - lo).max_element() > run.length()
+}
+
+/// Whether the profile of `l` fills at least half the box round it, as one of concrete or timber
+/// does and one of rolled steel does not.
+fn is_full(l: &LinearDef) -> bool {
+    let Ok(p) = l.profile.profile() else { return false };
+    let (lo, hi) = p.outer().iter().fold((glam::DVec2::INFINITY, glam::DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+    let size = hi - lo;
+    p.area() > 0.5 * size.x * size.y
+}
+
 /// Whether what is of service `a` connects to what is of `b`: the same service, or either of none.
 fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>) -> bool {
     a.is_none() || b.is_none() || a == b
 }
 
+/// What the volume of an element counts as in [`Model::volumes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Volumed {
+    Wall,
+    Slab,
+}
+
+impl Volumed {
+    /// `None` for an element whose volume is not counted.
+    pub fn of(element: &Element) -> Option<Self> {
+        match &element.shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(Self::Wall),
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => Some(Self::Slab),
+            // (a floor laid of slabs)
+            Shape::System(s) if s.lies() => Some(Self::Slab),
+            _ => None,
+        }
+    }
+}
+
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), index: Kept::default() }
+        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), systems: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -146,41 +293,64 @@ impl Model {
         self.index.0.get_or_init(|| {
             let mut index = Index::default();
             for e in self.iter() {
-                if let Some(c) = &e.cast_in {
-                    index.cast_ins.entry(c.host).or_default().push(e.id);
-                }
-                match &e.shape {
-                    Shape::Connection(c) => {
-                        let mut members: Vec<ElementId> = c.members().collect();
-                        members.sort_unstable();
-                        members.dedup();
-                        for m in members {
-                            index.joints.entry(m).or_default().push(e.id);
-                        }
-                    }
-                    Shape::Point(PointDef { opening: Some(_), .. }) => index.openings.push(e.id),
-                    Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => {
-                        // its box in plan, larger by its half thickness and what counts as touching
-                        let origin = self.grid.origin(e.tile).truncate();
-                        let reach = p.total_thickness().abs() / 2.0 + 4.0 * JOIN_TOLERANCE;
-                        let (lo, hi) = (start.min(*end) + origin - reach, start.max(*end) + origin + reach);
-                        let cell = |v: f64| (v / CELL).floor() as i64;
-                        let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
-                        if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
-                            index.long_walls.push(e.id);
-                            continue;
-                        }
-                        for x in x0..=x1 {
-                            for y in y0..=y1 {
-                                index.walls.entry((x, y)).or_default().push(e.id);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                index.note(&self.grid, e, true);
             }
             index
         })
+    }
+
+    /// Keeps what each connection does to its members once it is worked out, until what this
+    /// gives is dropped. A connection is asked for by itself and by each of its members, several
+    /// times over: whoever evaluates many elements keeps them, on any number of threads. (The
+    /// model cannot change meanwhile: it is lent.)
+    pub fn keep_joins(&self) -> JoinsKept<'_> {
+        self.index().joins.lock().keepers += 1;
+        JoinsKept(self)
+    }
+
+    /// What connection `e` does to its members: as kept, where the joins are and it is one of
+    /// this model's own, else worked out now.
+    fn join_of(&self, e: &Element) -> std::sync::Arc<MadeJoin> {
+        let Shape::Connection(c) = &e.shape else { return std::sync::Arc::new(Err(Refusal::Missing)) };
+        let own = self.get(e.id).is_some_and(|own| std::ptr::eq(own, e));
+        let slot = {
+            let mut joins = self.index().joins.lock();
+            (own && joins.keepers > 0).then(|| joins.made.entry(e.id).or_default().clone())
+        };
+        let make = || std::sync::Arc::new(self.join(c));
+        slot.map_or_else(make, |slot| slot.get_or_init(make).clone())
+    }
+
+    /// Puts `element` in under its id, in the place of the one that is there.
+    fn put(&mut self, element: Element) {
+        let (id, held) = (element.id, held::Held::new(element));
+        let old = self.elements.insert(id, held);
+        if let Some(index) = self.index.0.get_mut() {
+            if let Some(old) = &old {
+                index.note(&self.grid, old, false);
+            }
+            index.note(&self.grid, &self.elements[&id], true);
+        }
+    }
+
+    /// Takes element `id` out.
+    fn take_out(&mut self, id: ElementId) -> Option<Element> {
+        let old = self.elements.remove(&id)?;
+        if let Some(index) = self.index.0.get_mut() {
+            index.note(&self.grid, &old, false);
+        }
+        Some(old.take())
+    }
+
+    /// Takes out `id`, of which what it stood on is gone. A fitting of three runs or more stays
+    /// with those that are left: a cross that loses a branch is a tee. When all are there still,
+    /// those of `moved` go.
+    fn loosen(&mut self, id: ElementId, moved: &[ElementId]) -> Option<Element> {
+        if let Some(rest) = self.without_branch(id, moved) {
+            self.put(rest);
+            return None;
+        }
+        self.take_out(id)
     }
 
     /// The ids of the cast-in items element `host` holds, in id order.
@@ -232,8 +402,7 @@ impl Model {
         element.mark = None;
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
-        self.elements.insert(id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
         self.next = id.0 + 1;
         Ok(id)
     }
@@ -265,10 +434,10 @@ impl Model {
     pub fn remove_all(&mut self, ids: &[ElementId]) -> Vec<Element> {
         let mut gone: std::collections::BTreeSet<ElementId> = ids.iter().copied().collect();
         gone.extend(ids.iter().flat_map(|id| self.cast_ins_of(*id)));
-        let joined: Vec<ElementId> = self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.members().any(|m| gone.contains(&m)))).map(|e| e.id).collect();
-        gone.extend(joined);
-        let removed: Vec<Element> = gone.iter().filter_map(|id| self.elements.remove(id).map(held::Held::take)).collect();
-        self.index = Kept::default();
+        let joined: std::collections::BTreeSet<ElementId> = gone.iter().flat_map(|id| self.connections_of(*id).map(|e| e.id)).filter(|id| !gone.contains(id)).collect();
+        let mut removed: Vec<Element> = gone.iter().filter_map(|id| self.take_out(*id)).collect();
+        removed.extend(joined.into_iter().filter_map(|id| self.loosen(id, &[])));
+        removed.sort_by_key(|e| e.id);
         self.ungroup_removed(&removed);
         removed
     }
@@ -277,8 +446,7 @@ impl Model {
     /// so nothing is lost; its evaluation reports the refusal.
     pub fn insert(&mut self, element: Element) {
         self.next = self.next.max(element.id.0 + 1);
-        self.elements.insert(element.id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
     }
 
     /// Changes an element, if the change evaluates.
@@ -288,8 +456,8 @@ impl Model {
         }
         element.rehome(&self.grid);
         let previous = &self.elements[&element.id];
-        if previous.shape != element.shape && (previous.linear_kind().is_some_and(LinearKind::is_service)
-            || matches!(&previous.shape, Shape::Point(p) if !p.connectors().is_empty())) {
+        if (previous.shape != element.shape || previous.type_connectors != element.type_connectors)
+            && (previous.linear_kind().is_some_and(LinearKind::is_service) || !previous.connectors().is_empty()) {
             return self.edit_connected(vec![element], &[]).map(|_| ());
         }
         // An imported branch often ends on the physical face. Keep that reference
@@ -306,8 +474,7 @@ impl Model {
             return Ok(());
         }
         self.evaluate_element(&element)?;
-        self.elements.insert(element.id, held::Held::new(element));
-        self.index = Kept::default();
+        self.put(element);
         Ok(())
     }
 
@@ -347,13 +514,12 @@ impl Model {
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
         // what is cast into it goes with it
         let held = self.cast_ins_of(id);
-        let Some(element) = self.elements.remove(&id).map(held::Held::take) else { return Vec::new() };
-        self.index = Kept::default();
+        let Some(element) = self.take_out(id) else { return Vec::new() };
         let joined: Vec<ElementId> = held
             .into_iter()
-            .chain(self.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id))).map(|e| e.id))
+            .chain(self.connections_of(id).map(|e| e.id).filter(|j| *j != id))
             .collect();
-        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j).map(held::Held::take))).collect();
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.loosen(j, &[]))).collect();
         self.ungroup_removed(&removed);
         removed
     }
@@ -397,9 +563,8 @@ impl Model {
     /// service when the connector has none; a run or a connector of no service takes any).
     pub fn connectors(&self, id: ElementId) -> Vec<(crate::element::Connector, Option<ElementId>)> {
         let Some(e) = self.get(id) else { return Vec::new() };
-        let Shape::Point(p) = &e.shape else { return Vec::new() };
         let offset = self.grid.origin(e.tile);
-        p.connectors()
+        e.connectors()
             .into_iter()
             .map(|mut c| {
                 c.at += offset;
@@ -414,17 +579,39 @@ impl Model {
             .collect()
     }
 
-    /// Ends without a compatible run, branch or equipment connector in project coordinates.
+    /// Ends without a compatible run, branch, cap or equipment connector in project coordinates.
     pub fn open_service_ends(&self, id: ElementId) -> Vec<DVec3> {
+        let mut ends = self.free_service_ends(id);
+        if let Ok(line) = self.member(id) {
+            for e in self.connections_of(id) {
+                if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(cap), .. }) = &e.shape {
+                    let closed = if cap.at_end { line.end } else { line.start };
+                    ends.retain(|end| end.distance(closed) >= TOUCH);
+                }
+            }
+        }
+        ends
+    }
+
+    /// The ends of a service run that nothing meets, capped or not.
+    fn free_service_ends(&self, id: ElementId) -> Vec<DVec3> {
         let Some(run) = self.get(id) else { return Vec::new() };
         let Some(kind) = run.linear_kind().filter(|k| k.is_service()) else { return Vec::new() };
         let Ok(line) = self.member(id) else { return Vec::new() };
         let mut ends = vec![line.start, line.end];
+        // an offset closes the end it leaves from, though the next run begins elsewhere
+        for joint in self.connections_of(id) {
+            let Shape::Connection(c @ ConnectionDef { kind: ConnectionKind::Transition(join::Transition { offset: Some(_), .. }), .. }) = &joint.shape else { continue };
+            let next = if c.primary == id { c.secondary } else { c.primary };
+            let Some((mine, _)) = self.member(next).ok().and_then(|next| join::offset_ends((line.start, line.end), (next.start, next.end))) else { continue };
+            let at = if mine == MemberEnd::Start { line.start } else { line.end };
+            ends.retain(|pt| *pt != at);
+        }
         for other in self.iter() {
             if other.id == id { continue; }
             if ends.is_empty() { break; }
-            if let Shape::Point(p) = &other.shape {
-                for port in p.connectors() {
+            if matches!(other.shape, Shape::Point(_)) {
+                for port in other.connectors() {
                     if LinearKind::of_service(port.role) == Some(kind) && serves(run.service, port.service.or(other.service)) {
                         let at = port.at + self.grid.origin(other.tile);
                         ends.retain(|pt| pt.distance(at) >= TOUCH);
@@ -496,11 +683,14 @@ impl Model {
     ///   join, named `name` and a number: a mitre between two of one profile meeting end to end at
     ///   an angle; a butt where it ends on the other's side (the other runs through), or where two
     ///   profiles meet end to end (the larger runs through). Members in one straight line get none.
+    ///   A block that is wider than it is high (a pile cap) stays whole: the beams that run into it
+    ///   or over it have it cut out of them.
     ///   Two elements of different services are not joined; a fitting takes its runs' service.
+    ///   Two runs that end at one place of a third, on either side of it, get one fitting: a cross.
     ///   Only meetings that involve an element of `changed` are joined (all, when `None`), so a join
     ///   taken away stays away until one of its members changes.
     ///
-    /// Returns the joins added and removed.
+    /// Returns the joins added (or given a member more) and removed.
     pub fn update_joins(&mut self, name: &str, changed: Option<&[ElementId]>) -> (Vec<ElementId>, Vec<ElementId>) {
         // a join between elements that did not change is as it was: only those of a changed
         // element, or of one that is gone, are looked at again
@@ -509,16 +699,25 @@ impl Model {
         let broken: Vec<ElementId> = self
             .iter()
             .filter_map(|e| match &e.shape {
+                // a cap goes when something meets the end it closes, whatever changed
+                Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(cap), primary, .. }) => {
+                    let closed = self.member(*primary).ok().map(|l| if cap.at_end { l.end } else { l.start });
+                    let free = closed.is_some_and(|at| self.free_service_ends(*primary).iter().any(|end| end.distance(at) < TOUCH));
+                    (!free).then_some(e.id)
+                }
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut && touched(c) => {
-                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
+                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))
+                        // (a transition of runs that turned from each other is none any more)
+                        || matches!(c.kind, ConnectionKind::Transition(_)) && matches!(self.join(c), Err(Refusal::NotInLine))).then_some(e.id)
+                }
+                // a beam that no longer runs into the block it stops at
+                Shape::Connection(c) if c.kind == ConnectionKind::Cut && touched(c) && self.member(c.primary).is_ok_and(|l| is_block(&l)) => {
+                    matches!(self.check_connection(c), Err(Refusal::NotTouching | Refusal::Missing)).then_some(e.id)
                 }
                 _ => None,
             })
             .collect();
-        for id in &broken {
-            self.elements.remove(id);
-        }
-        self.index = Kept::default();
+        let broken: Vec<ElementId> = broken.into_iter().filter(|id| self.loosen(*id, changed.unwrap_or_default()).is_some()).collect();
         // New automatic joins require a changed linear member. Broken connections were
         // still checked above, including those between systems.
         if changed.is_some_and(|ids| !ids.iter().any(|id| self.member(*id).is_ok())) {
@@ -558,7 +757,23 @@ impl Model {
                 if taken.contains(&(*id, end)) {
                     continue;
                 }
-                let Some((other, other_end, def)) = self.partner(*id, at, &linear, &radii, &paired) else { continue };
+                let Some((other, other_end, def)) = self.partner(*id, at, &linear, &radii, &paired) else {
+                    // a smaller or larger run that goes on from here with one side flush
+                    let next = self.flush_partner(*id, end, me, &linear, &paired).filter(|(other, other_end)| !taken.contains(&(*other, *other_end)) && changed.is_none_or(|c| c.contains(id) || c.contains(other)));
+                    let Some(((other, other_end), role)) = next.zip(self.kind_of(*id).map(LinearKind::service_role)) else { continue };
+                    let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                    let kind = ConnectionKind::Transition(join::Transition::beside(role, join::Offset::Straight));
+                    let of = |id: ElementId| self.get(id);
+                    let (level, service) = (of(*id).and_then(|e| e.level.clone()), of(*id).and_then(|e| e.service).or_else(|| of(other).and_then(|e| e.service)));
+                    let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(kind, other, *id)));
+                    joint.service = service;
+                    if let Ok(joint) = self.add(joint) {
+                        added.push(joint);
+                        paired.insert((other.min(*id), other.max(*id)));
+                        taken.extend([(*id, end), (other, other_end)]);
+                    }
+                    continue;
+                };
                 if changed.is_some_and(|c| !c.contains(id) && !c.contains(&other)) {
                     continue;
                 }
@@ -584,7 +799,11 @@ impl Model {
                         self.remove(joint);
                         continue;
                     }
-                    added.push(joint);
+                    // two branches at one place of a run are one fitting: a cross
+                    let joint = self.cross_with(joint).unwrap_or(joint);
+                    if !added.contains(&joint) {
+                        added.push(joint);
+                    }
                     paired.insert((primary.min(secondary), primary.max(secondary)));
                     taken.insert((*id, end));
                     if let Some(e) = other_end {
@@ -593,11 +812,67 @@ impl Model {
                 }
             }
         }
+        // the beams that run into a block or over it: their concrete stops at its sides, their
+        // bars run on through it
+        for (block, cap) in linear.iter().filter(|(_, l)| is_block(l)) {
+            let own = of_change.as_ref().is_none_or(|ids| ids.contains(block));
+            let middle = (cap.start + cap.end) / 2.0;
+            let reach = outer_radius(cap) + (cap.end - cap.start).length() / 2.0;
+            for (k, (beam, l)) in linear.iter().enumerate() {
+                let run = l.end - l.start;
+                if !own && of_change.as_ref().is_some_and(|ids| !ids.contains(beam))
+                    || run.z.abs() > run.truncate().length()
+                    || paired.contains(&((*block).min(*beam), (*block).max(*beam)))
+                    || join::to_segment(middle, l.start, l.end) > reach + round(k)
+                    || !is_full(l)
+                    || self.get(*beam).is_none_or(|e| e.service.is_some())
+                {
+                    continue;
+                }
+                let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                let level = self.get(*beam).and_then(|e| e.level.clone());
+                let joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, *block, *beam)));
+                if let Ok(joint) = self.add(joint) {
+                    added.push(joint);
+                    paired.insert(((*block).min(*beam), (*block).max(*beam)));
+                }
+            }
+        }
         (added, broken)
     }
 
+    /// The run of a building service that goes on where `id` ends, beside its line and of another
+    /// size, so that one side of the two is flush: what an eccentric reducer joins.
+    fn flush_partner(&self, id: ElementId, end: MemberEnd, me: &LinearDef, linear: &[(ElementId, LinearDef)], paired: &std::collections::HashSet<(ElementId, ElementId)>) -> Option<(ElementId, MemberEnd)> {
+        let kind = self.kind_of(id).filter(|k| k.is_service())?;
+        let service = self.get(id)?.service;
+        let at = if end == MemberEnd::Start { me.start } else { me.end };
+        let way = (me.end - me.start).try_normalize()?;
+        // how far a run reaches to a side of its line
+        let reach = |def: &LinearDef, side: DVec3| -> Option<f64> {
+            let (axes, _) = crate::element::linear_axes(def).ok()?;
+            Some(def.profile.profile().ok()?.support(DVec2::new(side.dot(axes.x), side.dot(axes.y))))
+        };
+        linear.iter().filter(|(o, def)| *o != id && def.profile != me.profile && !paired.contains(&(id.min(*o), id.max(*o)))).find_map(|(o, def)| {
+            if self.kind_of(*o) != Some(kind) || !serves(service, self.get(*o)?.service) {
+                return None;
+            }
+            let (mine, theirs) = join::offset_ends((me.start, me.end), (def.start, def.end))?;
+            let by = if theirs == MemberEnd::Start { def.start } else { def.end } - at;
+            let aside = by.length();
+            if mine != end || by.dot(way).abs() > JOIN_TOLERANCE || aside <= JOIN_TOLERANCE {
+                return None;
+            }
+            let side = by / aside;
+            let flush = |side: DVec3, off: f64| Some((reach(def, side)? + off - reach(me, side)?).abs() <= JOIN_TOLERANCE);
+            (flush(side, aside)? || flush(-side, -aside)?).then_some((*o, theirs))
+        })
+    }
+
     /// The linear element that element `id` meets with its end at `at`, not joined to it
-    /// yet: one whose end lies there (and which of its ends), else one on whose side it ends.
+    /// yet: one whose end lies there (and which of its ends), else one on whose side it ends. One
+    /// that goes on from here in the same line comes last: where both end on the side of a third,
+    /// it is the third that each is joined to.
     fn partner(
         &self,
         id: ElementId,
@@ -616,13 +891,16 @@ impl Model {
             })
         };
         let others = linear.iter().zip(radii).filter(|((o, _), _)| *o != id && !paired.contains(&(id.min(*o), id.max(*o))) && !apart(*o));
-        let mut side = None;
+        let way = linear.iter().find(|(i, _)| *i == id).map_or(DVec3::ZERO, |(_, me)| (me.end - me.start).normalize_or_zero());
+        let (mut side, mut on) = (None, None);
         for ((o, def), radius) in others {
-            if def.start.distance(at) <= JOIN_TOLERANCE {
-                return Some((*o, Some(MemberEnd::Start), def.clone()));
-            }
-            if def.end.distance(at) <= JOIN_TOLERANCE {
-                return Some((*o, Some(MemberEnd::End), def.clone()));
+            let end = [(MemberEnd::Start, def.start), (MemberEnd::End, def.end)].into_iter().find(|(_, p)| p.distance(at) <= JOIN_TOLERANCE);
+            if let Some((end, _)) = end {
+                if (def.end - def.start).normalize_or_zero().cross(way).length() >= 1e-6 {
+                    return Some((*o, Some(end), def.clone()));
+                }
+                on.get_or_insert_with(|| (*o, Some(end), def.clone()));
+                continue;
             }
             let axis = def.end - def.start;
             let t = (at - def.start).dot(axis) / axis.length_squared().max(1e-300);
@@ -649,7 +927,7 @@ impl Model {
                 }
             }
         }
-        side.map(|(o, _, def)| (o, None, def))
+        side.map(|(o, _, def)| (o, None, def)).or(on)
     }
 
     /// The elements per tile.
@@ -666,23 +944,27 @@ impl Model {
         self.evaluate_element(self.get(id).ok_or(Refusal::Missing)?)
     }
 
-    /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Worked
-    /// out once after every change of the elements: a pane may ask for it all the time.
+    /// The volume of the walls and that of the slabs (m³), openings and cuts taken off. Makes the
+    /// body of every one of them, once after every change of the elements: seconds for a large
+    /// model. Who has those bodies already adds up theirs (see [`Self::volumes_of`]).
     pub fn volumes(&self) -> (f64, f64) {
         *self.index().volumes.get_or_init(|| {
-            let (mut walls, mut slabs) = (0.0, 0.0);
-            for e in self.iter() {
-                let sum = match &e.shape {
-                    Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => &mut walls,
-                    Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => &mut slabs,
-                    // (a floor laid of slabs)
-                    Shape::System(s) if s.lies() => &mut slabs,
-                    _ => continue,
-                };
-                *sum += self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum());
-            }
-            (walls, slabs)
+            self.volumes_of(|e| Some(self.evaluate_element(e).map_or(0.0, |parts| parts.iter().map(|p| p.solid.volume()).sum()))).unwrap_or_default()
         })
+    }
+
+    /// [`Self::volumes`], with the volume of each wall and slab as `known`; `None` when that of
+    /// one of them is not.
+    pub fn volumes_of(&self, known: impl Fn(&Element) -> Option<f64>) -> Option<(f64, f64)> {
+        let (mut walls, mut slabs) = (0.0, 0.0);
+        for e in self.iter() {
+            match Volumed::of(e) {
+                Some(Volumed::Wall) => walls += known(e)?,
+                Some(Volumed::Slab) => slabs += known(e)?,
+                None => {}
+            }
+        }
+        Some((walls, slabs))
     }
 
     /// The solids of `element` where it is: made as it is defined, and tilted when it is.
@@ -712,23 +994,31 @@ impl Model {
         self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).chain(self.floor_voids(e)).collect()).unwrap_or_default()
     }
 
-    fn parts_of_join(&self, element: &Element, parts: Vec<crate::element::PartSolid>) -> Vec<Part> {
+    fn parts_of_join(&self, element: &Element, parts: &[crate::element::PartSolid]) -> Vec<Part> {
         let offset = self.grid.offset(TileKey::default(), element.tile);
-        parts.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material }).collect()
+        parts.iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid.translated(offset), material: p.material.clone() }).collect()
     }
 
     /// The bolts and anchors of a connection; none of another element, or of one that is not made.
     pub fn bolts(&self, id: ElementId) -> Vec<bim_library::bolt::Bolt> {
-        let Some(Shape::Connection(c)) = self.get(id).map(|e| &e.shape) else { return Vec::new() };
-        self.join(c).map_or_else(|_| Vec::new(), |(_, made)| made.bolts)
+        let Some(e) = self.get(id).filter(|e| matches!(e.shape, Shape::Connection(_))) else { return Vec::new() };
+        self.join_of(e).as_ref().as_ref().map_or_else(|_| Vec::new(), |(_, made)| made.bolts.clone())
     }
 
     fn evaluate_upright(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         if let Shape::Connection(c) = &element.shape {
-            self.check_connection(c)?;
+            let made = self.join_of(element);
+            // (one of the catalogue can be made where its join can: that is not worked out twice)
+            match (&c.kind, made.as_ref()) {
+                (ConnectionKind::Joint(_), made) => {
+                    c.check_stiffness()?;
+                    made.as_ref().map_err(|why| *why)?;
+                }
+                _ => self.check_connection(c)?,
+            }
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
-            let Ok((_, result)) = self.join(c) else { return Ok(Vec::new()) };
-            return Ok(self.parts_of_join(element, result.parts));
+            let Ok((_, result)) = made.as_ref() else { return Ok(Vec::new()) };
+            return Ok(self.parts_of_join(element, &result.parts));
         }
         let mut parts = self.body(element)?;
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
@@ -926,12 +1216,17 @@ impl Model {
     /// with the openings of the doors and windows standing in it, those of a wall also where they
     /// overlap; when it cannot be made with them (one in a frame too near its end), without.
     pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
-        let parts = self.body_with_openings(element)?;
-        // a wall under a roof or a floor: up to its underside
-        match element.under.filter(|id| *id != element.id).and_then(|id| self.get(id)) {
-            Some(above) if crate::tilt::same(above.tilt.as_ref(), element.tilt.as_ref()) && matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
-            _ => Ok(parts),
+        let mut parts = self.body_with_openings(element)?;
+        if !matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) {
+            return Ok(parts);
         }
+        // a wall under a roof or a floor: up to its underside; one on a floor or a roof: from its top
+        for (slab, below) in [(element.under, false), (element.on, true)] {
+            if let Some(slab) = slab.filter(|id| *id != element.id).and_then(|id| self.get(id)).filter(|s| crate::tilt::same(s.tilt.as_ref(), element.tilt.as_ref())) {
+                parts = self.capped(parts, element, slab, below);
+            }
+        }
+        Ok(parts)
     }
 
     /// The roof or floor a wall can reach up to: of the slabs whose outline holds the middle of the
@@ -959,9 +1254,43 @@ impl Model {
             .map(|(id, _, height)| (id, height))
     }
 
+    /// The floor or roof a wall can stand on: of the slabs whose outline holds the middle of the
+    /// wall in plan and whose top lies below the wall's top there, the highest; with how low the
+    /// foot of the wall must be to reach that top all along. None for what is not a wall.
+    pub fn slab_below(&self, wall: &Element) -> Option<(ElementId, f64)> {
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &wall.shape else { return None };
+        let middle = (*start + *end) / 2.0;
+        let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
+        self.iter()
+            .filter(|e| e.id != wall.id && crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()))
+            .filter_map(|e| {
+                let (point, normal, outline) = self.topside(e, wall)?;
+                if normal.z.abs() < 1e-6 || crate::predicates::point_in_ring(middle, &outline) == crate::predicates::Inside::Outside {
+                    return None;
+                }
+                let at = z_at(point, normal, middle);
+                if at >= base + height - 1e-3 {
+                    return None;
+                }
+                Some((e.id, at, [*start, *end].into_iter().map(|q| z_at(point, normal, q)).fold(at, f64::min)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _, low)| (id, low))
+    }
+
     /// The underside of slab `above` (a floor or a roof, level or sloped), in the frame of
     /// `target`'s tile: a point on it, its normal (upwards) and its outline in plan.
     pub fn underside(&self, above: &Element, target: &Element) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        self.slab_face(above, target, true)
+    }
+
+    /// The top face of slab `below`, as [`Model::underside`].
+    pub fn topside(&self, below: &Element, target: &Element) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        self.slab_face(below, target, false)
+    }
+
+    fn slab_face(&self, above: &Element, target: &Element, under: bool) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        let deep = |thickness: f64| if under { thickness } else { 0.0 };
         // a plane of a roof made as a system
         if let Shape::System(s) = &above.shape {
             if !s.slopes() {
@@ -972,7 +1301,7 @@ impl Model {
             let (sin, cos) = s.pitch.sin_cos();
             let normal = (-d * sin).extend(cos);
             let outline = if s.outline.is_empty() { vec![s.start, s.end, s.end + d * s.height, s.start + d * s.height] } else { s.outline.clone() };
-            return Some((s.start.extend(s.base) - normal * s.thickness() + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
+            return Some((s.start.extend(s.base) - normal * deep(s.thickness()) + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
         }
         let Shape::Planar(p) = &above.shape else { return None };
         let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
@@ -981,7 +1310,7 @@ impl Model {
             return None;
         }
         let offset = self.grid.offset(above.tile, target.tile);
-        let thickness = p.total_thickness();
+        let thickness = deep(p.total_thickness());
         let (point, normal) = match slope.filter(|s| s.angle.abs() > 1e-9) {
             None => (DVec3::new(0.0, 0.0, top - thickness), DVec3::Z),
             Some(s) => {
@@ -998,14 +1327,19 @@ impl Model {
         Some((point + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()))
     }
 
-    /// `parts` of `target` with what lies above the underside of `above`, within its outline,
-    /// taken out. A part that lies wholly above goes; one that the underside misses stays.
-    fn capped(&self, parts: Vec<Part>, target: &Element, above: &Element) -> Vec<Part> {
-        let Some((point, normal, outline)) = self.underside(above, target) else { return parts };
+    /// `parts` of `target` with what lies above the underside of `slab` (or, with `below`, under its
+    /// top), within its outline, taken out. A part that lies wholly there goes; one that the face
+    /// misses stays.
+    fn capped(&self, parts: Vec<Part>, target: &Element, slab: &Element, below: bool) -> Vec<Part> {
+        let Some((point, normal, outline)) = self.slab_face(slab, target, !below) else { return parts };
         let high = parts.iter().map(|p| p.solid.bounds().1.z).fold(point.z, f64::max) + 10.0;
+        let low = parts.iter().map(|p| p.solid.bounds().0.z).fold(point.z, f64::min) - 10.0;
         let cap = (|| {
             let profile = crate::profile::Profile::new(outline, Vec::new())?;
             let axes = crate::solid::Axes::new(DVec3::ZERO, DVec3::X, DVec3::Z)?;
+            if below {
+                return Solid::sweep_between(&profile, &axes, crate::solid::Plane { point: DVec3::new(0.0, 0.0, low), normal: -DVec3::Z }, crate::solid::Plane { point, normal });
+            }
             Solid::sweep_between(&profile, &axes, crate::solid::Plane { point, normal: -normal }, crate::solid::Plane { point: DVec3::new(0.0, 0.0, high), normal: DVec3::Z })
         })();
         let Ok(cap) = cap else { return parts };
@@ -1137,7 +1471,7 @@ impl Model {
             // a door or a window: its frame, and its leaf or its pane of glass
             Shape::Point(p) => Ok(match element.studio.as_deref() {
                 Some(frame @ crate::studio::StudioDesign::Frame{..}) if p.opening.is_some()=>frame.frame_solids(p)?,
-                _=>opening_solids(p)?,
+                _=>opening_solids(p, &element.type_connectors)?,
             }
                 .into_iter()
                 .map(|(solid, glass)| if glass { Part { class: "IfcPlate", tile: element.tile, solid, material: Some("glass".into()) } } else { part(solid) })
@@ -1160,13 +1494,14 @@ impl Model {
                     return Ok(vec![part(crate::reinforcement::hairpin_solid(l, leg)?)]);
                 }
                 let joined = self.joined(element.id, element.tile);
-                let body = join::finish(&Member::of(l)?, joined.start, joined.end, &joined.additions, &joined.removals);
+                let [start, end] = joined.ends();
+                let body = join::finish(&Member::of(l)?, start, end, &joined.additions, &joined.removals);
                 // additions or removals that cannot be made leave the member with its trims only
                 // and trims that would leave nothing of it are not made: a member never goes from
                 // the model (or from the file it is saved in) by what it is joined to
                 let body = match body {
                     Ok(body) => body,
-                    Err(_) => match join::finish(&Member::of(l)?, joined.start, joined.end, &[], &[]) {
+                    Err(_) => match join::finish(&Member::of(l)?, start, end, &[], &[]) {
                         Ok(body) => body,
                         Err(_) => join::finish(&Member::of(l)?, None, None, &[], &[])?,
                     },
@@ -1224,8 +1559,12 @@ impl Model {
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
+        c.check_stiffness()?;
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j).map(|_| ());
+        }
+        if matches!(c.kind, ConnectionKind::Cap(_)) {
+            return self.join(c).map(|_| ());
         }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
@@ -1244,6 +1583,7 @@ impl Model {
         match c.kind {
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
+            ConnectionKind::Cap(_) => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.get(c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -1253,28 +1593,34 @@ impl Model {
     }
 
     /// What the connections joining member `id` do to it (in its tile's frame), where they can be
-    /// made: its end planes, and what they add to it and take out of it.
+    /// made: its end planes, and what they add to it and take out of it. Where several cut one
+    /// end, it is cut by the one that leaves it shortest: it runs into none of what they join it to.
     fn joined(&self, id: ElementId, tile: TileKey) -> Joined {
         let mut joined = Joined::default();
         let offset = self.grid.offset(TileKey::default(), tile);
+        let axes = self.member(id).and_then(|l| crate::element::linear_axes(&l)).ok().map(|(axes, _)| axes);
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
             if !c.joins(id) {
                 continue;
             }
-            let Ok((members, result)) = self.join(c) else { continue };
+            let made = self.join_of(e);
+            let Ok((members, result)) = made.as_ref() else { continue };
             let mine = |k: usize| members.get(k) == Some(&id);
-            for (k, which, plane) in result.trims {
+            for &(k, which, plane) in &result.trims {
                 if mine(k) {
-                    let plane = Plane { point: plane.point + offset, normal: plane.normal };
-                    match which {
-                        MemberEnd::Start => joined.start = Some(plane),
-                        MemberEnd::End => joined.end = Some(plane),
+                    let at = axes.as_ref().and_then(|axes| join::along(axes, &plane));
+                    let own = match which {
+                        MemberEnd::Start => &mut joined.start,
+                        MemberEnd::End => &mut joined.end,
+                    };
+                    if own.as_ref().is_none_or(|(before, _)| join::shorter(which, *before, at)) {
+                        *own = Some((at, Plane { point: plane.point + offset, normal: plane.normal }));
                     }
                 }
             }
-            joined.additions.extend(result.additions.into_iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
-            joined.removals.extend(result.removals.into_iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
+            joined.additions.extend(result.additions.iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
+            joined.removals.extend(result.removals.iter().filter(|(k, _)| mine(*k)).map(|(_, s)| s.translated(offset)));
         }
         joined
     }
@@ -1284,7 +1630,8 @@ impl Model {
         let Some(e) = self.get(id) else { return false };
         let Shape::Linear(l) = &e.shape else { return false };
         let joined = self.joined(id, e.tile);
-        (joined.start.is_some() || joined.end.is_some()) && Member::of(l).and_then(|m| join::finish(&m, joined.start, joined.end, &[], &[])).is_err()
+        let [start, end] = joined.ends();
+        (start.is_some() || end.is_some()) && Member::of(l).and_then(|m| join::finish(&m, start, end, &[], &[])).is_err()
     }
 
     /// Whether a connection joins a building system (its other member must be one too).
@@ -1327,6 +1674,16 @@ impl Model {
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j);
         }
+        if let ConnectionKind::Cap(cap) = &c.kind {
+            if c.primary != c.secondary || !c.others.is_empty() {
+                return Err(Refusal::TwoMembers);
+            }
+            let run = self.member(c.primary)?;
+            if !self.kind_of(c.primary).is_some_and(LinearKind::is_service) {
+                return Err(Refusal::NotLinear);
+            }
+            return Ok((vec![c.primary], join::cap(&Member::of(&run)?, cap)?));
+        }
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
@@ -1354,6 +1711,8 @@ impl Model {
         let kind = match c.kind {
             ConnectionKind::Cut => return Ok((Vec::new(), JoinResult::default())),
             ConnectionKind::Joint(j) => return self.connector_join(c, &j),
+            // (of one member: made above)
+            ConnectionKind::Cap(_) => return Err(Refusal::SameMember),
             ConnectionKind::Butt => JoinKind::Butt,
             ConnectionKind::ButtToProfile => JoinKind::ButtToProfile,
             ConnectionKind::Mitre => JoinKind::Mitre,
@@ -1392,6 +1751,9 @@ const SHALLOW: f64 = 0.17;
 /// nearly so where one would be cut on the other's side. The rule table is the kind's (`LinearKind::join_rules`).
 fn auto_kind(me: (LinearKind, &LinearDef), other: (LinearKind, &LinearDef), other_end: Option<MemberEnd>) -> Option<ConnectionKind> {
     let ((kind, me), (other_kind, other)) = (me, other);
+    if other_end.is_none() && is_block(me) && !is_block(other) {
+        return None;
+    }
     let rules = kind.join_rules(other_kind);
     let role = kind.service_role();
     let like = me.profile == other.profile;
@@ -1416,10 +1778,17 @@ fn profile_area(l: &LinearDef) -> f64 {
 /// What the connections joining a member do to it, in its tile's frame.
 #[derive(Debug, Default)]
 struct Joined {
-    start: Option<Plane>,
-    end: Option<Plane>,
+    /// The plane an end is cut to, and how far along the member it crosses its axis.
+    start: Option<(Option<f64>, Plane)>,
+    end: Option<(Option<f64>, Plane)>,
     additions: Vec<Solid>,
     removals: Vec<Solid>,
+}
+
+impl Joined {
+    fn ends(&self) -> [Option<Plane>; 2] {
+        [&self.start, &self.end].map(|e| e.as_ref().map(|(_, plane)| *plane))
+    }
 }
 
 /// Whether the boxes round two solids overlap.
@@ -1539,6 +1908,74 @@ mod tests {
         Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() })
     }
 
+    #[test]
+    fn a_join_kept_is_worked_out_once_and_gone_with_the_last_that_keeps_it() {
+        let mut m = Model::new(TileGrid::new(1000).unwrap());
+        let post = |m: &mut Model, from: DVec3, to: DVec3| {
+            let def = LinearDef { start: from, end: to, profile: crate::ProfileDef::Rectangle { width: 0.2, height: 0.2 }, roll: 0.0, role: Default::default() };
+            let e = Element::in_project(&m.grid, "Member", None, Shape::Linear(def));
+            m.add(e).unwrap()
+        };
+        let a = post(&mut m, DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0));
+        let b = post(&mut m, DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 3.0));
+        let mitre = Element::in_project(&m.grid, "Mitre", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b)));
+        let c = m.add(mitre).unwrap();
+        let loose: Vec<_> = [a, b, c].map(|id| m.evaluate(id)).into();
+        let same = |m: &Model| std::sync::Arc::ptr_eq(&m.join_of(m.get(c).unwrap()), &m.join_of(m.get(c).unwrap()));
+        assert!(!same(&m), "nothing keeps it");
+        {
+            let _first = m.keep_joins();
+            let second = m.keep_joins();
+            assert!(same(&m));
+            assert_eq!(loose, [a, b, c].map(|id| m.evaluate(id)).to_vec(), "what is made of it is the same");
+            // another connection that says it is this one is not taken for it
+            let mut other = m.get(c).unwrap().clone();
+            other.shape = Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, ElementId(999)));
+            assert!(m.join_of(&other).is_err());
+            drop(second);
+            assert!(same(&m), "the first keeps it still");
+        }
+        assert!(!same(&m) && m.index().joins.lock().made.is_empty());
+    }
+
+    #[test]
+    fn what_elements_are_found_by_is_kept_up_to_date_as_finding_it_anew_gives() {
+        let mut m = Model::new(TileGrid::default());
+        let wall = |x: f64, y: f64, long: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, y), end: DVec2::new(x + long, y), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let same = |m: &Model| {
+            let mut anew = m.clone();
+            anew.index = Kept::default();
+            m.index();
+            assert_eq!(m.index(), anew.index());
+        };
+        same(&m);
+        let walls: Vec<ElementId> = (0..12).map(|k| add(&mut m, wall(f64::from(k) * 7.0, 0.0, 6.0))).collect();
+        // one too long for the cells
+        let long = add(&mut m, wall(0.0, 20.0, 50_000.0));
+        let (a, b) = (add(&mut m, beam(DVec3::new(0.0, 5.0, 0.0), DVec3::new(4.0, 5.0, 0.0))), add(&mut m, beam(DVec3::new(4.0, 5.0, 0.0), DVec3::new(4.0, 9.0, 0.0))));
+        assert!(!m.update_joins("join", None).0.is_empty());
+        same(&m);
+        assert_eq!(m.connections_of(a).count(), 1);
+        // moved, turned into something else, put back over itself, taken out
+        let mut moved = m.get(walls[3]).unwrap().clone();
+        moved.shape = wall(300.0, 40.0, 9.0);
+        m.replace(moved).unwrap();
+        same(&m);
+        let mut short = m.get(long).unwrap().clone();
+        short.shape = wall(0.0, 20.0, 5.0);
+        m.insert(short);
+        same(&m);
+        m.remove(b);
+        same(&m);
+        assert_eq!(m.connections_of(a).count(), 0);
+        m.remove_all(&walls[5..9]);
+        same(&m);
+        assert!(m.volumes().0 > 0.0);
+        let before = m.volumes().0;
+        m.remove(walls[0]);
+        assert!(m.volumes().0 < before, "the volume is worked out again after a change");
+    }
+
     /// A straight member of a rectangle.
     fn bar_of(width: f64, height: f64, start: DVec3, end: DVec3) -> Shape {
         Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width, height }, roll: 0.0, role: Default::default() })
@@ -1633,6 +2070,34 @@ mod tests {
         e.under = None;
         m.replace(e).unwrap();
         assert!((volume(&m) - 0.2 * 4.0 * 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wall_stands_on_a_sloped_floor_and_follows_it() {
+        use crate::element::Slope;
+        let mut m = Model::new(TileGrid::default());
+        // a floor rising 10 degrees along y from its edge at y = 0, its top at 0 there
+        let angle = 10f64.to_radians();
+        let outline = vec![DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0), DVec2::new(6.0, 5.0), DVec2::new(0.0, 5.0)];
+        let floor = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: Some(Slope { edge: 0, angle }) }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        // a wall up the slope, over the floor at its low end: its foot from there, its top at 3
+        let wall = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(3.0, 1.0), end: DVec2::new(3.0, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let volume = |m: &Model| m.evaluate(wall).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let (on, low) = m.slab_below(m.get(wall).unwrap()).unwrap();
+        assert!(on == floor && (low - angle.tan()).abs() < 1e-9, "{low}");
+        let mut e = m.get(wall).unwrap().clone();
+        e.on = Some(floor);
+        m.replace(e).unwrap();
+        let expected = |up: f64| 0.2 * 3.0 * (3.0 - up - 2.5 * angle.tan());
+        assert!((volume(&m) - expected(0.0)).abs() < 1e-6, "{} {}", volume(&m), expected(0.0));
+        let before = m.clone();
+        let mut f = m.get(floor).unwrap().clone();
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }) = &mut f.shape {
+            *top += 0.4;
+        }
+        m.replace(f).unwrap();
+        assert!(m.touched_since(&before).unwrap().contains(&wall));
+        assert!((volume(&m) - expected(0.4)).abs() < 1e-6);
     }
 
     #[test]
@@ -1936,6 +2401,24 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_with_a_stiffness_is_semi_rigid_and_keeps_it_in_a_file() {
+        let mut m = Model::default();
+        let column = add(&mut m, bar_of(0.3, 0.3, DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0)));
+        let beam = add(&mut m, bar_of(0.2, 0.4, DVec3::new(0.0, 0.0, 3.0), DVec3::new(5.0, 0.0, 3.0)));
+        let plain = ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam);
+        assert_eq!(plain.fixity(), Some(crate::Fixity::Rigid));
+        assert!(serde_json::to_value(&plain).unwrap().get("stiffness").is_none(), "written only where it is given");
+        let sprung = ConnectionDef { stiffness: Some(25_000.0), ..plain.clone() };
+        assert_eq!(sprung.fixity(), Some(crate::Fixity::SemiRigid));
+        assert_eq!(serde_json::from_value::<ConnectionDef>(serde_json::to_value(&sprung).unwrap()).unwrap(), sprung);
+        // a butt says nothing to the analysis, whatever is typed on it
+        assert_eq!(ConnectionDef { kind: ConnectionKind::Butt, ..sprung.clone() }.fixity(), None);
+        let of = |stiffness: f64| Element::in_project(&TileGrid::default(), "Joint", None, Shape::Connection(ConnectionDef { stiffness: Some(stiffness), ..plain.clone() }));
+        assert_eq!(m.add(of(0.0)), Err(Refusal::NotPositive));
+        assert!(m.add(of(25_000.0)).is_ok());
+    }
+
+    #[test]
     fn a_splice_and_a_base_plate_are_assemblies_with_their_fixity() {
         let mut m = Model::new(TileGrid::default());
         let steel = |a: DVec3, b: DVec3, name: &str| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel(name).unwrap(), roll: 0.0 });
@@ -2017,6 +2500,32 @@ mod tests {
         assert_eq!(added.len(), 1, "the beams in one line get none");
         let j = &joints(&m)[0];
         assert_eq!((j.kind, j.primary, j.secondary), (ConnectionKind::Butt, column, b));
+    }
+
+    #[test]
+    fn a_pile_cap_stays_whole_and_the_beams_stop_at_its_sides() {
+        let mut m = Model::new(TileGrid::default());
+        let member = |a: DVec3, b: DVec3, width: f64, height: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width, height }, roll: 0.0, role: Default::default() });
+        let block = add(&mut m, member(DVec3::new(0.0, 0.0, -1.47), DVec3::new(0.0, 0.0, -0.27), 2.2, 2.2));
+        // one through it, one that ends in it beside its middle, and one that passes it
+        let through = add(&mut m, member(DVec3::new(-3.0, 0.0, -0.57), DVec3::new(3.0, 0.0, -0.57), 0.6, 0.6));
+        let into = add(&mut m, member(DVec3::new(0.6, 0.7, -0.57), DVec3::new(0.6, 4.0, -0.57), 0.6, 0.6));
+        let past = add(&mut m, member(DVec3::new(-3.0, 1.5, -0.57), DVec3::new(-1.2, 1.5, -0.57), 0.6, 0.6));
+        m.update_joins("Joint", None);
+        let volume = |m: &Model, id| m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        assert!((volume(&m, block) - 2.2 * 2.2 * 1.2).abs() < 1e-9, "{}", volume(&m, block));
+        assert!((volume(&m, through) - 0.36 * 3.8).abs() < 1e-9, "{}", volume(&m, through));
+        assert!((volume(&m, into) - 0.36 * 2.9).abs() < 1e-9, "{}", volume(&m, into));
+        assert!((volume(&m, past) - 0.36 * 1.8).abs() < 1e-9);
+        // the one that ends in it is joined to it as to any member it ends on
+        assert_eq!(joints(&m).iter().map(|c| (c.kind, c.primary, c.secondary)).collect::<Vec<_>>(), [(ConnectionKind::Butt, block, into), (ConnectionKind::Cut, block, through)]);
+        assert_eq!(m.update_joins("Joint", None), (Vec::new(), Vec::new()), "once");
+        // moved aside, the beams are whole again
+        let mut e = m.get(block).unwrap().clone();
+        e.shape = member(DVec3::new(20.0, 0.0, -1.47), DVec3::new(20.0, 0.0, -0.27), 2.2, 2.2);
+        m.replace(e).unwrap();
+        assert_eq!(m.update_joins("Joint", Some(&[block])).1.len(), 2);
+        assert!((volume(&m, through) - 0.36 * 6.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2196,19 +2705,28 @@ mod tests {
         let bend = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Bend(_))).expect("a bend")];
         let tee = added[kinds.iter().position(|k| matches!(k, ConnectionKind::Tee(_))).expect("a tee")];
         assert_eq!(m.get(bend).unwrap().class(), "IfcDuctFitting");
-        // a quarter turn in pieces of 15°, each a closed hollow solid of the fitting's class
+        // a quarter turn is one closed hollow solid of the fitting's class
         let parts = m.evaluate(bend).unwrap();
-        assert_eq!(parts.len(), 6);
-        assert!(parts.iter().all(|p| p.class == "IfcDuctFitting" && p.solid.volume() > 0.0));
+        assert_eq!(parts.len(), 1);
+        assert_eq!((parts[0].class, parts[0].solid.check()), ("IfcDuctFitting", Ok(())));
+        assert!(parts[0].solid.volume() > 0.0 && parts[0].solid.volume() < 0.1 * 0.4 * 0.2 * 0.4 * std::f64::consts::FRAC_PI_2, "hollow: {}", parts[0].solid.volume());
         // the radius is once the width (0.4): both ducts stop 0.4 from the corner
         let (lo, hi) = m.evaluate(a).unwrap()[0].solid.bounds();
         assert!((hi.x - 3.6).abs() < 1e-9 && lo.x.abs() < 1e-9, "{lo} {hi}");
         let (lo, _) = m.evaluate(b).unwrap()[0].solid.bounds();
         assert!((lo.y - 0.4).abs() < 1e-9, "{lo}");
-        // the bend stays within the corner's square (its straight pieces reach 2 mm past the
-        // true arc at their joints), and reaches both ducts
+        // the bend stays within the corner's square, and reaches both ducts
         let (lo, hi) = parts.iter().map(|p| p.solid.bounds()).reduce(|(a, b), (c, d)| (a.min(c), b.max(d))).unwrap();
         assert!((lo.x - 3.6).abs() < 1e-9 && (hi.y - 0.4).abs() < 1e-9 && hi.x <= 4.2 + 0.003 && lo.y >= -0.2 - 0.003, "{lo} {hi}");
+        // the main has a hole where the branch leaves it: it is the wall of one side there, as wide
+        // and as high as the branch is inside
+        let Shape::Linear(LinearDef { profile, .. }) = &m.get(a).unwrap().shape else { panic!("a duct") };
+        let section = profile.profile().unwrap();
+        let (lo, hi) = section.holes()[0].iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (inside, wall) = (hi - lo, 0.2 - hi.x);
+        let whole = section.area() * 3.6;
+        let cut = whole - m.evaluate(a).unwrap()[0].solid.volume();
+        assert!((cut - inside.x * inside.y * wall).abs() < 1e-7, "{cut} {inside} {wall}");
         // the branch stops 0.1 short of the main's side (at y = −0.2), and the tee's branch fills that
         let (_, hi) = m.evaluate(branch).unwrap()[0].solid.bounds();
         assert!((hi.y + 0.3).abs() < 1e-9, "{hi}");
@@ -2221,6 +2739,168 @@ mod tests {
         add(&mut m, beam(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
         let (added, _) = m.update_joins("Joint", None);
         assert!(added.iter().all(|id| matches!(&m.get(*id).unwrap().shape, Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Bend(_) | ConnectionKind::Tee(_)))));
+    }
+
+    #[test]
+    fn a_tee_leaves_its_run_straight_on_a_collar_widening_or_at_a_slant() {
+        use join::{Tee, TeeMake};
+        let made = |m: &mut Model, joint: ElementId, tee: Tee| {
+            let mut e = m.get(joint).unwrap().clone();
+            let Shape::Connection(c) = e.shape else { panic!("a tee") };
+            e.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(tee), ..c });
+            m.replace(e.clone())?;
+            assert_eq!(serde_json::from_value::<Element>(serde_json::to_value(&e).unwrap()).unwrap(), e);
+            m.evaluate(joint)
+        };
+        // a duct 0.4 wide, and one like it from the middle of its side at y = −0.2
+        let mut m = Model::new(TileGrid::default());
+        let main = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let branch = add(&mut m, duct(DVec3::new(2.0, 0.0, 2.6), DVec3::new(2.0, -2.0, 2.6)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        let straight = m.evaluate(main).unwrap()[0].solid.volume();
+        let of = |make, turned| Tee { make, turned, ..Tee::of(crate::LinearRole::Duct) };
+        for (tee, from, to) in [
+            (of(TeeMake::Straight, false), 1.8, 2.2),
+            (of(TeeMake::Saddle, false), 1.77, 2.23),
+            (of(TeeMake::Shoe, false), 1.8, 2.3),
+            (of(TeeMake::Shoe, true), 1.7, 2.2),
+            (of(TeeMake::Cone, false), 1.75, 2.25),
+            (of(TeeMake::Wye, false), 1.8, 2.3),
+            (of(TeeMake::Wye, true), 1.7, 2.2),
+        ] {
+            let parts = made(&mut m, joint, tee).unwrap();
+            let (lo, hi) = parts[0].solid.bounds();
+            assert_eq!((parts.len(), parts[0].class, parts[0].solid.check()), (1, "IfcDuctFitting", Ok(())), "{tee:?}");
+            // from the side of the one to the end of the other, no higher than the duct it is on
+            assert!((lo - DVec3::new(from, -0.3, 2.5)).length() < 1e-6 && (hi - DVec3::new(to, -0.2, 2.7)).length() < 1e-6, "{tee:?} {lo} {hi}");
+            assert!((m.evaluate(branch).unwrap()[0].solid.bounds().1.y + 0.3).abs() < 1e-9);
+            // what widens has a wider hole under it, the rest one as wide as the branch
+            let left = m.evaluate(main).unwrap()[0].solid.volume();
+            assert_eq!(left < straight - 1e-7, matches!(tee.make, TeeMake::Shoe | TeeMake::Cone), "{tee:?} {left} {straight}");
+        }
+        // on the end of the run there is no room to lean over it
+        let mut m = Model::new(TileGrid::default());
+        add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        add(&mut m, duct(DVec3::new(3.75, 0.0, 2.6), DVec3::new(3.75, -2.0, 2.6)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        assert!(made(&mut m, joint, of(TeeMake::Wye, false)).is_err() && made(&mut m, joint, of(TeeMake::Wye, true)).is_ok());
+
+        // on a round pipe each stands on its round face
+        let mut m = Model::new(TileGrid::default());
+        add(&mut m, pipe(DVec3::new(0.0, 0.0, 1.0), DVec3::new(4.0, 0.0, 1.0)));
+        add(&mut m, pipe(DVec3::new(2.0, 0.0, 1.0), DVec3::new(2.0, 0.0, 3.0)));
+        let joint = m.update_joins("Fitting", None).0[0];
+        for make in TeeMake::ALL {
+            let parts = made(&mut m, joint, Tee { make, ..Tee::of(crate::LinearRole::Pipe) }).unwrap();
+            let (lo, _) = parts[0].solid.bounds();
+            assert_eq!((parts.len(), parts[0].solid.check()), (1, Ok(())), "{make:?}");
+            assert!(lo.z < 1.02 && lo.z > 1.0 - 1e-6, "{make:?} {lo}");
+        }
+    }
+
+    #[test]
+    fn a_bend_is_round_of_straight_pieces_or_one_sharp_corner() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        add(&mut m, duct(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
+        let bend = m.update_joins("Fitting", None).0[0];
+        let section = m.get(a).map(|e| match &e.shape { Shape::Linear(l) => l.profile.profile().unwrap().area(), _ => panic!("a duct") }).unwrap();
+        let mut volumes = Vec::new();
+        for (make, sides) in [(join::BendMake::Smooth, 6), (join::BendMake::Segments, 4), (join::BendMake::Mitre, 2)] {
+            let mut e = m.get(bend).unwrap().clone();
+            e.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(join::Bend { make, ..join::Bend::of(crate::LinearRole::Duct) }), ..match e.shape { Shape::Connection(c) => c, _ => panic!("a bend") } });
+            m.replace(e.clone()).unwrap();
+            assert_eq!(serde_json::from_value::<Element>(serde_json::to_value(&e).unwrap()).unwrap(), e);
+            // the runs stop where they did: at the width of the duct from the corner
+            assert!((m.evaluate(a).unwrap()[0].solid.bounds().1.x - 3.6).abs() < 1e-9);
+            let parts = m.evaluate(bend).unwrap();
+            assert_eq!((parts.len(), parts[0].solid.check()), (1, Ok(())), "{make:?}");
+            // two ends, and four sides outside and inside for each straight piece
+            assert_eq!(parts[0].solid.faces.len(), 2 + 8 * sides, "{make:?}");
+            volumes.push(parts[0].solid.volume() / section);
+        }
+        // a mitre is as long as the two legs of the corner, the round one as its arc
+        assert!((volumes[2] - 0.8).abs() < 1e-6, "{volumes:?}");
+        assert!(volumes[0] < volumes[1] && volumes[1] < volumes[2] && (volumes[0] - 0.4 * std::f64::consts::FRAC_PI_2).abs() < 0.01, "{volumes:?}");
+        // and reaches the outer corner of the two ducts
+        let (_, hi) = m.evaluate(bend).unwrap()[0].solid.bounds();
+        assert!((hi.x - 4.2).abs() < 1e-9, "{hi}");
+    }
+
+    #[test]
+    fn a_cap_closes_an_open_end_until_a_run_meets_it() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        assert_eq!(m.open_service_ends(a).len(), 2);
+        let cap = |at_end| Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap { at_end, ..join::Cap::of(crate::LinearRole::Duct) }), a, a));
+        let (start, end) = (add(&mut m, cap(false)), add(&mut m, cap(true)));
+        assert!(m.open_service_ends(a).is_empty());
+        // each is a closed piece of 20 mm within the duct's own length, and the duct stops at it
+        for (id, from, to) in [(start, 0.0, 0.02), (end, 3.98, 4.0)] {
+            let parts = m.evaluate(id).unwrap();
+            let (lo, hi) = parts[0].solid.bounds();
+            assert!(parts.len() == 1 && (lo.x - from).abs() < 1e-9 && (hi.x - to).abs() < 1e-9, "{lo} {hi}");
+            assert!((parts[0].solid.volume() - 0.02 * (hi.y - lo.y) * (hi.z - lo.z)).abs() < 1e-9, "no hole through it");
+            assert_eq!(m.get(id).unwrap().class(), "IfcDuctFitting");
+        }
+        let (lo, hi) = m.evaluate(a).unwrap()[0].solid.bounds();
+        assert!((lo.x - 0.02).abs() < 1e-9 && (hi.x - 3.98).abs() < 1e-9, "{lo} {hi}");
+        let back: Element = serde_json::from_value(serde_json::to_value(m.get(end).unwrap()).unwrap()).unwrap();
+        assert_eq!(&back, m.get(end).unwrap());
+        // a duct drawn on from the end takes the cap's place with a bend; the other cap stays
+        let b = add(&mut m, duct(DVec3::new(4.0, 0.0, 2.6), DVec3::new(4.0, 3.0, 2.6)));
+        let (added, removed) = m.update_joins("Fitting", Some(&[b]));
+        assert_eq!(removed, [end]);
+        assert!(matches!(&m.get(added[0]).unwrap().shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Bend(_))));
+        assert!(m.get(start).is_some() && m.open_service_ends(a).is_empty() && m.open_service_ends(b).len() == 1);
+        // a beam has no end to cap
+        let beam = add(&mut m, beam(DVec3::new(0.0, 9.0, 0.0), DVec3::new(4.0, 9.0, 0.0)));
+        let on_beam = Element::in_project(&m.grid, "Cap", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap::of(crate::LinearRole::Pipe)), beam, beam)));
+        assert_eq!(m.add(on_beam), Err(Refusal::NotLinear));
+    }
+
+    #[test]
+    fn runs_beside_each_other_get_one_fitting_flush_or_bent() {
+        let small = |y: f64| Shape::Linear(LinearDef {
+            start: DVec3::new(4.0, y, 2.6),
+            end: DVec3::new(8.0, y, 2.6),
+            profile: ProfileDef::Catalogue { designation: "ø200".into(), shape: bim_library::ProfileShape::Chs { d: 0.2, t: 0.001 } },
+            roll: 0.0,
+            role: crate::element::LinearRole::Duct,
+        });
+        // the duct is 400 wide: a round one of 200 that lies 100 aside has a side in line with it
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let b = add(&mut m, small(0.1));
+        let (added, _) = m.update_joins("Fitting", None);
+        assert_eq!(added.len(), 1);
+        let Shape::Connection(c) = &m.get(added[0]).unwrap().shape else { panic!() };
+        assert!(matches!(c.kind, ConnectionKind::Transition(join::Transition { offset: Some(join::Offset::Straight), .. })));
+        let (lo, hi) = m.evaluate(added[0]).unwrap()[0].solid.bounds();
+        assert!((lo.x - 3.85).abs() < 1e-9 && (hi.x - 4.15).abs() < 1e-9 && (lo.y + 0.2).abs() < 1e-6 && (hi.y - 0.2).abs() < 1e-6, "{lo} {hi}");
+        assert!(m.open_service_ends(a).len() == 1 && m.open_service_ends(b).len() == 1, "the ends it joins are closed");
+        // not flush, two lines stay apart by themselves
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+        let b = add(&mut m, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(8.0, 0.7, 2.6)));
+        assert!(m.update_joins("Fitting", None).0.is_empty());
+        // joined by hand: 700 aside takes 700 along, of which 500 lies between them
+        let kind = |offset| ConnectionKind::Transition(join::Transition::beside(crate::LinearRole::Duct, offset));
+        let made = Element::in_project(&m.grid, "Offset", None, Shape::Connection(ConnectionDef::new(kind(join::Offset::Round), a, b)));
+        let joint = m.add(made).unwrap();
+        let end = m.evaluate(a).unwrap()[0].solid.bounds().1.x;
+        assert!((end - 3.9).abs() < 1e-9, "{end}");
+        let round = m.evaluate(joint).unwrap()[0].solid.clone();
+        let (lo, hi) = round.bounds();
+        assert!((lo.x - 3.9).abs() < 1e-9 && (hi.x - 4.6).abs() < 1e-9 && (lo.y + 0.2).abs() < 1e-6 && (hi.y - 0.9).abs() < 1e-6, "{lo} {hi}");
+        round.check().unwrap();
+        // it stays when a run is moved a little, and goes when that is turned
+        assert!(m.update_joins("Fitting", Some(&[a])).1.is_empty());
+        let mut turned = m.get(b).unwrap().clone();
+        turned.shape = Element::in_project(&m.grid, "", None, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(4.5, 5.0, 2.6))).shape;
+        turned.tile = Element::in_project(&m.grid, "", None, duct(DVec3::new(4.5, 0.7, 2.6), DVec3::new(4.5, 5.0, 2.6))).tile;
+        m.replace(turned).unwrap();
+        assert_eq!(m.update_joins("Fitting", Some(&[b])).1, [joint]);
     }
 
     #[test]
@@ -2261,7 +2941,7 @@ mod tests {
         let riser = add(&mut m, Shape::Linear(LinearDef { roll: std::f64::consts::FRAC_PI_2, ..up }));
         let (added, _) = m.update_joins("Fitting", None);
         let parts = m.evaluate(added[0]).unwrap();
-        assert_eq!((added.len(), parts.len()), (1, 6));
+        assert_eq!((added.len(), parts.len()), (1, 1));
         // the bend turns in the duct's height (0.2): the riser starts 0.2 above the level run
         let (lo, _) = m.evaluate(riser).unwrap()[0].solid.bounds();
         assert!((lo.z - 2.8).abs() < 1e-9, "{lo}");
@@ -2389,7 +3069,7 @@ mod tests {
         assert!(joints.iter().all(|&id|m.evaluate(id).is_ok()));
         assert_eq!(m.connections_of(end).count(),1);
         assert_eq!(m.connections_of(branch).count(),1);
-        assert!(joints.iter().any(|&id|m.evaluate(id).unwrap().len()==7));
+        assert!(joints.iter().all(|&id|!m.evaluate(id).unwrap().is_empty()));
         let before=m.clone();
         let mut elbow=m.member(end).unwrap();
         elbow.profile=ProfileDef::Rectangle{width:12.,height:0.3};
@@ -2433,10 +3113,60 @@ mod tests {
         assert!(!network.contains(&apart) && !network.contains(&hot));
         assert_eq!(m.network(feed), network);
         assert_eq!(m.network(apart), vec![apart]);
+        // a cable to a light from above and one to an outlet from the wall behind it, which is of
+        // the outlet's own service
+        let light = add(&mut m, Shape::Point(PointDef { at: DVec3::new(0.0, 20.0, 2.5), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::Light }));
+        let of_data = Shape::Point(PointDef { at: DVec3::new(0.0, 25.0, 0.3), rotation: 0.0, size: DVec3::new(0.08, 0.04, 0.08), opening: None, mirrored: false, role: PointRole::Outlet });
+        let outlet = served(&mut m, of_data, Service::Data);
+        let tray = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.02, height: 0.02 }, roll: 0.0, role: crate::LinearRole::CableTray });
+        let above = served(&mut m, tray(DVec3::new(0.0, 20.0, 3.0), DVec3::new(0.0, 20.0, 2.6)), Service::Power);
+        let behind = DVec3::new(0.0, 25.02, 0.34);
+        served(&mut m, tray(DVec3::new(0.0, 26.0, 0.34), behind), Service::Power);
+        assert_eq!(m.connectors(outlet)[0].1, None, "a power cable does not end on a data outlet");
+        let data = served(&mut m, tray(DVec3::new(1.0, 25.02, 0.34), behind), Service::Data);
+        assert_eq!((m.connectors(light)[0].1, m.connectors(outlet)[0].1), (Some(above), Some(data)));
         // turned a quarter, its connectors turn with it
         let turned = PointDef { at: DVec3::ZERO, rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
         let c = turned.connectors();
         assert!((c[0].at - DVec3::new(0.0, -0.5, 0.06)).length() < 1e-9 && (c[0].out - DVec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn the_connectors_of_its_type_go_before_those_of_the_role_and_the_run_follows_them() {
+        use crate::element::{PointRole, Service};
+        use bim_library::object::{Side, TypeConnector};
+        for service in Service::ALL {
+            assert_eq!((serde_json::to_value(service).unwrap(), Service::of_key(service.key())), (service.key().into(), Some(service)));
+        }
+        let mut m = Model::default();
+        let own = TypeConnector { side: Side::Right, at: [0.0, 0.5], role: bim_library::LinearRole::Pipe, service: Some("heating_supply".into()), size: 0.02 };
+        let radiator = PointDef { at: DVec3::new(2.0, 1.0, 0.0), rotation: 0.0, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
+        let plain = Element::in_project(&m.grid, "Radiator", None, Shape::Point(radiator));
+        assert!(serde_json::to_value(&plain).unwrap().get("type_connectors").is_none(), "written only where it has them");
+        let id = m.add(Element { type_connectors: vec![own.clone()], ..plain }).unwrap();
+        let found = m.connectors(id);
+        assert_eq!(found.len(), 1, "in place of the two a radiator has");
+        assert!(found[0].0.at.distance(DVec3::new(2.5, 1.0, 0.5)) < 1e-9 && found[0].0.service == Some(Service::HeatingSupply));
+        // its box and the one stub
+        assert_eq!(m.evaluate(id).unwrap().len(), 2);
+        let profile = ProfileDef::Catalogue { designation: "Ø20".into(), shape: bim_library::ProfileShape::Chs { d: 0.02, t: 0.002 } };
+        let line = LinearDef { start: DVec3::new(2.5, 1.0, 0.5), end: DVec3::new(6.0, 1.0, 0.5), profile, roll: 0.0, role: crate::LinearRole::Pipe };
+        let mut run = Element::in_project(&m.grid, "Pipe", None, Shape::Linear(line));
+        run.service = Some(Service::HeatingSupply);
+        let run = m.add(run).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        // the type has it lower now: the element takes that, and the end of the run goes along
+        let lower = Element { type_connectors: vec![TypeConnector { at: [0.0, 0.1], ..own }], ..m.get(id).unwrap().clone() };
+        m.replace(lower.clone()).unwrap();
+        assert_eq!(m.connectors(id)[0].1, Some(run));
+        assert!(m.member(run).unwrap().start.distance(DVec3::new(2.5, 1.0, 0.1)) < 1e-9);
+        // a type that takes no pipe there is refused while the run is on it
+        let duct = TypeConnector { role: bim_library::LinearRole::Duct, service: None, ..lower.type_connectors[0].clone() };
+        assert_eq!(m.replace(Element { type_connectors: vec![duct], ..lower.clone() }), Err(Refusal::NotTouching));
+        assert_eq!(m.get(id).unwrap(), &lower);
+        // moved, it keeps them
+        let moved = lower.reshaped(&m.grid, lower.shape_in_project(&m.grid));
+        assert_eq!(moved.type_connectors, lower.type_connectors);
     }
 
     /// The connections of `m` as (kind, primary, secondary), by the order the elements were added.
@@ -2491,15 +3221,15 @@ mod tests {
         assert_eq!(
             connections_of_all(&m, &ids),
             [
-                "Bend(Bend { radius: 1.0, role: Duct }) 5 4",
-                "Bend(Bend { radius: 1.0, role: Pipe }) 9 8",
+                "Bend(Bend { radius: 1.0, role: Duct, make: Smooth }) 5 4",
+                "Bend(Bend { radius: 1.0, role: Pipe, make: Smooth }) 9 8",
                 "Butt 0 1",
                 "Butt 0 12",
                 "Butt 1 3",
                 "Butt 11 9",
                 "Mitre 2 1",
-                "Tee(Tee { length: 0.1, role: Duct }) 4 6",
-                "Transition(Transition { length: 0.3, role: Duct }) 7 5",
+                "Tee(Tee { length: 0.1, role: Duct, make: Straight, turned: false }) 4 6",
+                "Transition(Transition { length: 0.3, role: Duct, offset: None }) 7 5",
             ]
         );
     }
@@ -2580,6 +3310,73 @@ mod tests {
         let before=m.clone();
         assert!(m.connect_node(&[runs[0],runs[1],wrong],kind,"Mixed").is_err());
         assert_eq!(m,before);
+    }
+
+    #[test]
+    fn a_flat_oval_duct_turns_and_goes_over_into_a_round_and_a_rectangular_one() {
+        let of = |shape: bim_library::ProfileShape| ProfileDef::Catalogue { designation: String::new(), shape };
+        let run = |a: DVec3, b: DVec3, profile: ProfileDef| Shape::Linear(LinearDef { start: a, end: b, profile, roll: 0.0, role: crate::element::LinearRole::Duct });
+        let oval = || of(bim_library::ProfileShape::flat_oval(0.4, 0.2, 0.001));
+        let mut m = Model::new(TileGrid::default());
+        let first = add(&mut m, run(DVec3::ZERO, DVec3::X * 4.0, oval()));
+        // the section it has: a rectangle of the width less the height, and a circle
+        let sheet = |w: f64, h: f64| (w - h) * h + std::f64::consts::PI * h * h / 4.0;
+        let volume = m.evaluate(first).unwrap()[0].solid.volume();
+        assert!((volume / 4.0 - (sheet(0.4, 0.2) - sheet(0.398, 0.198))).abs() < 2e-5, "{volume}");
+        add(&mut m, run(DVec3::X * 4.0, DVec3::new(4.0, 4.0, 0.0), oval()));
+        add(&mut m, run(DVec3::new(4.0, 4.0, 0.0), DVec3::new(4.0, 8.0, 0.0), of(bim_library::ProfileShape::Chs { d: 0.315, t: 0.001 })));
+        add(&mut m, run(-DVec3::X * 4.0, DVec3::ZERO, of(bim_library::ProfileShape::Rhs { h: 0.2, b: 0.4, t: 0.001, r_out: 0.0, r_in: 0.0 })));
+        add(&mut m, run(DVec3::X * 2.0, DVec3::new(2.0, -3.0, 0.0), oval()));
+        let (added, _) = m.update_joins("Fitting", None);
+        let kinds: Vec<&str> = added.iter().map(|id| match &m.get(*id).unwrap().shape { Shape::Connection(c) => c.kind.meeting().unwrap().id(), other => panic!("{other:?}") }).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == "bend").count(), 1, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == "transition").count(), 2, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == "tee").count(), 1, "{kinds:?}");
+        for id in &added {
+            assert!(m.evaluate(*id).unwrap().iter().all(|p| p.solid.check().is_ok() && p.solid.volume() > 0.0), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn two_branches_on_either_side_of_a_run_get_one_cross_that_is_a_tee_without_one_of_them() {
+        let mut m = Model::new(TileGrid::default());
+        let main = add(&mut m, duct(-DVec3::X * 5.0, DVec3::X * 5.0));
+        let a = add(&mut m, duct(DVec3::ZERO, DVec3::Y * 3.0));
+        let (first, _) = m.update_joins("Fitting", Some(&[a]));
+        let b = add(&mut m, duct(DVec3::ZERO, -DVec3::Y * 3.0));
+        let (second, gone) = m.update_joins("Fitting", Some(&[b]));
+        // the tee that was there takes the second branch too
+        assert_eq!((&first, gone.len()), (&second, 0));
+        let members = |m: &Model, id: ElementId| match &m.get(id).unwrap().shape { Shape::Connection(c) => c.members().collect::<Vec<_>>(), other => panic!("{other:?}") };
+        assert_eq!(members(&m, first[0]), [main, a, b]);
+        assert_eq!(m.connections_of(main).count(), 1);
+        assert_eq!(m.evaluate(first[0]).unwrap().len(), 2, "a collar on each side");
+        // all at once gives the same
+        let mut once = Model::new(TileGrid::default());
+        let runs = [duct(-DVec3::X * 5.0, DVec3::X * 5.0), duct(DVec3::ZERO, DVec3::Y * 3.0), duct(DVec3::ZERO, -DVec3::Y * 3.0)].map(|run| add(&mut once, run));
+        let (added, _) = once.update_joins("Fitting", None);
+        assert_eq!((added.len(), members(&once, added[0]).len()), (1, 3));
+        // two beams on either side of a girder are each joined to it, also the last one
+        let mut beams = Model::new(TileGrid::default());
+        let of = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.3 }, roll: 0.0, role: Default::default() });
+        let girder = add(&mut beams, of(-DVec3::X * 5.0, DVec3::X * 5.0));
+        for way in [DVec3::Y, -DVec3::Y] {
+            let beam = add(&mut beams, of(DVec3::ZERO, way * 3.0));
+            assert_eq!(beams.update_joins("Joint", Some(&[beam])).0.len(), 1);
+        }
+        assert_eq!(beams.connections_of(girder).count(), 2);
+        // one branch deleted: a tee of the two that are left
+        once.remove(runs[1]);
+        assert_eq!(members(&once, added[0]), [runs[0], runs[2]]);
+        // one branch moved along: the two have a tee each
+        let grid = m.grid;
+        m.insert(m.get(b).unwrap().reshaped(&grid, duct(DVec3::X * 2.0, DVec3::new(2.0, -3.0, 0.0))));
+        let (added, gone) = m.update_joins("Fitting", Some(&[b]));
+        assert_eq!((added.len(), gone.len()), (1, 0));
+        assert_eq!((members(&m, first[0]), members(&m, added[0])), (vec![main, a], vec![main, b]));
+        // the run itself deleted: nothing holds the branches together
+        m.remove(main);
+        assert!(m.iter().all(|e| !matches!(e.shape, Shape::Connection(_))));
     }
 
     #[test]

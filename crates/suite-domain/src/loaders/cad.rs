@@ -1,8 +1,9 @@
 //! DWG/DXF polygon geometry through Hakan's MPL-2.0 acadrust reader (the codec of the shared
 //! OpenCAD drawing model, which the drawing export writes with too).
 //!
-//! This importer deliberately renders model-space polygon geometry, not a complete CAD
-//! drawing. ACIS solids, annotations, curves and external references are counted as omitted.
+//! This importer renders the polygon geometry and the lines, arcs and polylines of model space,
+//! not a complete CAD drawing. ACIS solids, texts, hatches and external references are counted as
+//! omitted.
 //!
 //! The objects of AutoCAD Architecture (walls, doors, windows, slabs, roof slabs, curtain walls,
 //! members) are custom objects the codec hands over undecoded; the autocad-dll library reads
@@ -18,7 +19,7 @@ use glam::{DMat4, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
-const MAX_ENTITIES: usize = 250_000;
+const MAX_ENTITIES: usize = 2_000_000;
 const MAX_TRIANGLES: usize = 2_000_000;
 const MAX_DEPTH: usize = 32;
 
@@ -34,9 +35,15 @@ impl Loader for CadLoader {
         progress.set(Phase::Read);
         let data = source.read()?.into_owned();
         let document = if source.extension() == "dwg" {
-            DwgReader::from_stream(Cursor::new(data)).read()
+            // a drawing with a record the reader stumbles over is read again without that record
+            DwgReader::from_stream(Cursor::new(&data[..])).read().or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
         } else {
-            DxfReader::from_reader(Cursor::new(data)).and_then(DxfReader::read)
+            // (the reader keeps what it reads from)
+            let data: std::sync::Arc<[u8]> = data.into();
+            DxfReader::from_reader(Cursor::new(data.clone())).and_then(DxfReader::read).or_else(|_| {
+                let tolerant = acadrust::DxfReaderConfiguration { failsafe: true, ..Default::default() };
+                DxfReader::from_reader(Cursor::new(data)).and_then(|reader| reader.with_configuration(tolerant).read())
+            })
         }.map_err(|error| format!("DWG/DXF: {error}"))?;
         progress.set(Phase::Convert);
         convert(&document)
@@ -68,19 +75,28 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
         visited: 0, triangles: 0, omitted: BTreeMap::new(),
     };
     for entity in document.model_space_entities() {
-        builder.entity(entity, &mut BTreeSet::new(), 0, &Placement {
+        builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &Placement {
             transform: DMat4::IDENTITY, layer: None, color: [184, 184, 189, 255], hidden: false,
         })?;
     }
     builder.layers.retain(|_, layer| !layer.indices.is_empty() || !layer.lines.is_empty());
     let omitted = builder.omitted.iter().map(|(name, count)| format!("{name}: {count}")).collect::<Vec<_>>().join(", ");
     if builder.layers.is_empty() {
-        return Err(format!("DWG/DXF: no supported polygon geometry in model space. Supported: 3DFACE, polyface, polygon and MESH faces, and AutoCAD Architecture objects. ACIS solids and line drawings are not rendered yet. Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
+        return Err(format!("DWG/DXF: nothing to show in model space. Shown are lines, arcs, circles and polylines, 3DFACE, polyface, polygon and MESH faces, and AutoCAD Architecture objects; ACIS solids, texts and hatches are not. Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
+    }
+    // a drawing without units that is larger than a kilometre would be in metres is in millimetres,
+    // as an underlay is taken
+    if document.header.insertion_units == 0 && builder.triangles == 0 && builder.extent() > 1000.0 {
+        builder.scale = 0.001;
+        for value in builder.layers.values_mut().flat_map(|layer| &mut layer.positions) {
+            *value *= 0.001;
+        }
+        builder.origin = builder.origin.map(|origin| origin * 0.001);
     }
     let origin = builder.origin.unwrap_or(DVec3::ZERO);
     let mut project = ProjectData::default();
     project.info = vec![
-        ("CAD import scope".into(), "Model-space polygon faces, mesh blocks and AutoCAD Architecture objects; no ACIS solids or annotations".into()),
+        ("CAD import scope".into(), "Model-space lines, arcs, polylines, polygon faces, mesh blocks and AutoCAD Architecture objects; no ACIS solids, texts or hatches".into()),
         ("CAD insertion units".into(), document.header.insertion_units.to_string()),
         ("CAD metres per file unit".into(), builder.scale.to_string()),
         ("CAD world origin (metres)".into(), format!("{}, {}, {}", origin.x, origin.y, origin.z)),
@@ -91,6 +107,63 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
 
 impl Builder<'_> {
     fn omit(&mut self, kind: &str) { *self.omitted.entry(kind.to_string()).or_default() += 1; }
+
+    /// How far the vertices of the layers reach along x or y.
+    fn extent(&self) -> f32 {
+        let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        for p in self.layers.values().flat_map(|layer| layer.positions.chunks_exact(3)) {
+            for k in 0..2 { low[k] = low[k].min(p[k]); high[k] = high[k].max(p[k]); }
+        }
+        (high[0] - low[0]).max(high[1] - low[1])
+    }
+
+    /// As [`Builder::entity`], an entity whose own record is wrong left out and counted, so that
+    /// one of them does not keep the whole drawing from opening. Its limits still end the reading.
+    fn entity_or_omit(&mut self, entity: &EntityType, stack: &mut BTreeSet<String>, depth: usize, parent: &Placement) -> Result<(), String> {
+        match self.entity(entity, stack, depth, parent) {
+            Err(why) if why.contains("mesh") || why.contains("polyface index") || why.contains("vertex") && !why.contains("limit") => {
+                self.omit(&format!("faulty {}", entity.as_entity().entity_type()));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// The lines of an entity in its layer, an element of their own.
+    fn lines(&mut self, lines: Vec<[DVec3; 2]>, entity: &EntityType, common: &EntityCommon, layer_name: &str, hidden: bool, color: [u8; 4]) -> Result<(), String> {
+        let lines: Vec<[DVec3; 2]> = lines.into_iter().map(|l| l.map(|p| p * self.scale)).filter(|[a, b]| a.is_finite() && b.is_finite() && a != b).collect();
+        let Some(first) = lines.first() else { self.omit("empty line"); return Ok(()) };
+        let origin = *self.origin.get_or_insert(first[0]);
+        let id = self.next_id;
+        self.next_id += 1;
+        let name = if hidden { format!("{layer_name} [hidden]") } else { layer_name.to_owned() };
+        let layer = self.layers.entry(name.clone()).or_insert_with(|| Layer {
+            name, color: DEFAULT_COLOR, colors: Some(Vec::new()), hidden, ..Layer::default()
+        });
+        let from = u32::try_from(layer.lines.len()).map_err(|_| "DWG/DXF: layer line limit exceeded")?;
+        // a corner two lines share is one vertex
+        let mut last: Option<(DVec3, u32)> = None;
+        for [a, b] in lines {
+            for p in [a, b] {
+                let index = match last { Some((at, index)) if at == p => index, _ => {
+                    let index = u32::try_from(layer.vertex_count()).map_err(|_| "DWG/DXF: layer vertex limit exceeded")?;
+                    layer.positions.extend((p - origin).as_vec3().to_array());
+                    layer.normals.extend([0.0; 3]);
+                    layer.colors.as_mut().unwrap().push(color);
+                    index
+                }};
+                layer.lines.push(index);
+                last = Some((p, index));
+            }
+        }
+        let count = u32::try_from(layer.lines.len()).map_err(|_| "DWG/DXF: layer line limit exceeded")? - from;
+        layer.line_elements.push((id, from, count));
+        layer.props.push((id, serde_json::json!({
+            "CAD handle": common.handle.to_string(), "CAD entity": entity.as_entity().entity_type(),
+            "Layer": layer_name, "Import": "Lines"
+        }).to_string()));
+        Ok(())
+    }
 
     fn entity(&mut self, entity: &EntityType, stack: &mut BTreeSet<String>, depth: usize, parent: &Placement) -> Result<(), String> {
         self.visited += 1;
@@ -133,7 +206,7 @@ impl Builder<'_> {
             if block.entity_handles.is_empty() { self.omit("empty INSERT block"); }
             for handle in &block.entity_handles {
                 if let Some(child) = document.get_entity(*handle) {
-                    self.entity(child, stack, depth + 1, &placement)?;
+                    self.entity_or_omit(child, stack, depth + 1, &placement)?;
                 } else { self.omit("missing block entity"); }
             }
             stack.remove(&key);
@@ -144,6 +217,9 @@ impl Builder<'_> {
                 let layer_color = layer_record.map(|layer| layer.color);
                 return self.aec(&object, extended, common, layer_name, hidden, color, layer_color, parent);
             }
+        }
+        if let Some(lines) = crate::underlay::curves(entity, &parent.transform) {
+            return self.lines(lines, entity, common, layer_name, hidden, color);
         }
         let mut faces = Vec::<(Vec<Vector3>, [u8; 4])>::new();
         match entity {
@@ -467,12 +543,41 @@ mod tests {
     }
 
     #[test]
-    fn rejects_line_only_drawings_and_reports_omissions_in_mixed_drawings() {
+    fn a_drawing_of_lines_opens_with_its_layers_and_colours() {
         let mut doc = CadDocument::new();
-        doc.add_entity(EntityType::Line(acadrust::Line::from_coords(0., 0., 0., 1., 1., 1.))).unwrap();
-        assert!(convert(&doc).err().unwrap().contains("no supported polygon geometry"));
-        doc.add_entity(EntityType::Face3D(face(0.0))).unwrap();
-        assert!(convert(&doc).unwrap().project.info.iter().any(|(k, v)| k == "CAD omitted entities" && v.contains("LINE: 1")));
+        doc.header.insertion_units = 4;
+        let mut line = acadrust::Line::from_coords(5000., 1000., 0., 8000., 1000., 0.);
+        line.common.color = Color::from_rgb(255, 0, 0);
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        doc.add_entity(EntityType::Circle(acadrust::entities::Circle::from_center_radius(Vector3::new(5000., 1000., 0.), 500.))).unwrap();
+        let loaded = convert(&doc).unwrap();
+        let [layer] = loaded.layers.as_slice() else { panic!("{}", loaded.layers.len()) };
+        assert_eq!((layer.triangle_count(), layer.line_elements.len()), (0, 2));
+        // the line: three metres along x from the first point, in its own colour
+        assert_eq!(layer.positions[..6], [0., 0., 0., 3., 0., 0.]);
+        assert_eq!(layer.colors.as_ref().unwrap()[0], [255, 0, 0, 255]);
+        // the circle is closed and shares the corners between its pieces
+        let (_, first, count) = layer.line_elements[1];
+        let circle = &layer.lines[first as usize..(first + count) as usize];
+        assert_eq!(circle.len(), 2 * 48);
+        assert_eq!(layer.vertex_count(), 2 + 49);
+        let far = layer.positions[6..].chunks_exact(3).map(|p| (p[0] * p[0] + p[1] * p[1]).sqrt()).fold(0.0f32, f32::max);
+        assert!((far - 0.5).abs() < 1e-5, "{far}");
+    }
+
+    #[test]
+    fn a_large_drawing_without_units_is_taken_in_millimetres_and_a_text_is_reported() {
+        let mut doc = CadDocument::new();
+        doc.header.insertion_units = 0;
+        doc.add_entity(EntityType::Line(acadrust::Line::from_coords(0., 0., 0., 12000., 0., 0.))).unwrap();
+        doc.add_entity(EntityType::Text(acadrust::entities::Text::with_value("A", Vector3::new(0., 0., 0.)))).unwrap();
+        let loaded = convert(&doc).unwrap();
+        assert!((loaded.layers[0].positions[3] - 12.0).abs() < 1e-5);
+        assert!(loaded.project.info.iter().any(|(k, v)| k == "CAD omitted entities" && v.contains("TEXT: 1")));
+        // one with nothing to draw says so
+        let mut empty = CadDocument::new();
+        empty.add_entity(EntityType::Text(acadrust::entities::Text::with_value("A", Vector3::new(0., 0., 0.)))).unwrap();
+        assert!(convert(&empty).err().unwrap().contains("nothing to show"));
     }
 
     #[test]
@@ -558,17 +663,20 @@ mod tests {
     }
 
     #[test]
-    fn malformed_mesh_index_and_nonfinite_coordinates_fail() {
+    fn a_malformed_mesh_and_a_face_without_finite_coordinates_are_left_out_and_said() {
         let mut doc = CadDocument::new();
         let mut mesh = Mesh::new();
         mesh.vertices.push(Vector3::ZERO);
         mesh.faces.push(MeshFace::new(vec![0, 1, 2]));
         doc.add_entity(EntityType::Mesh(mesh)).unwrap();
-        assert!(convert(&doc).err().unwrap().contains("index out of range"));
+        // with nothing else to show it is why the drawing does not open
+        let why = convert(&doc).err().unwrap();
+        assert!(why.contains("nothing to show") && why.contains("faulty") && why.contains("MESH"), "{why}");
         let mut doc = CadDocument::new();
         let mut geometry = face(0.0);
         geometry.first_corner.x = f64::NAN;
         doc.add_entity(EntityType::Face3D(geometry)).unwrap();
-        assert!(convert(&doc).err().unwrap().contains("non-finite"));
+        let why = convert(&doc).err().unwrap();
+        assert!(why.contains("faulty") && why.contains("3DFACE"), "{why}");
     }
 }

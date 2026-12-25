@@ -245,7 +245,7 @@ pub fn house() -> App {
     }
     // the stairs along the wall between
     let path = vec![p(foot, half + beside + wide / 2.0), p(foot + run, half + beside + wide / 2.0)];
-    add(&mut app, "TR1", &ground, Shape::Planar(PlanarDef { form: PlanarForm::Stair { base: 0.0, height: FLOOR, risers: 15, shape: bim_core::element::StairShape::Run { path, width: wide }, railing: false }, thickness: 0.04, openings: Vec::new(), build_up: None }));
+    add(&mut app, "TR1", &ground, Shape::Planar(PlanarDef { form: PlanarForm::Stair { base: 0.0, height: FLOOR, risers: 15, shape: bim_core::element::StairShape::Run { path, width: wide, winders: 0 }, railing: false }, thickness: 0.04, openings: Vec::new(), build_up: None }));
 
     // the first floor: walls under the eaves, gables and a wall between that follow the roof
     // how far the cladding stands out before the middle of the frame (the roof lies on that edge)

@@ -110,11 +110,13 @@ pub struct State {
     pub level: String,
     /// The level measured against and what lies above and below it.
     pub measured: Option<(f64, bim_civil::Volume)>,
+    /// The model of the rain over the surface kept, and what it came to.
+    pub rain: Option<(u64, Rain)>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { interval: INTERVALS[1], working: false, note: None, kept: None, level: String::new(), measured: None }
+        State { interval: INTERVALS[1], working: false, note: None, kept: None, level: String::new(), measured: None, rain: None }
     }
 }
 
@@ -131,6 +133,19 @@ pub enum Message {
     Level(String),
     /// Work out what of the surface lies above and below the level typed.
     Measure,
+    /// Work out where rain runs over the surface.
+    Rain(Language),
+    /// Where it runs over the surface that was added as this model.
+    Rained(u64, Arc<Model>, Rain),
+}
+
+/// The rain over a surface in numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rain {
+    pub streams: usize,
+    pub pools: usize,
+    /// The water that stays in the pools (m³).
+    pub volume: f64,
 }
 
 /// What the last terrain came to.

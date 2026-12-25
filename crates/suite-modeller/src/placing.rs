@@ -43,7 +43,7 @@ pub impl App {
             return self.document.view_lines(view)[run.clone()].iter().map(|[a, b]| segment((*a).into(), (*b).into())).collect();
         }
         if let Some(line) = grid.and_then(|i| model.grids().get(i)) {
-            return vec![segment(line.start, line.end)];
+            return line.course().points().windows(2).map(|w| segment(w[0], w[1])).collect();
         }
         let mut faces = Vec::new();
         for id in ids {
@@ -65,6 +65,12 @@ pub impl App {
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
+        // a part of a run is shown in the run under the cursor
+        self.modeller.in_run = self.part_under(x, y, width, height);
+        if let Some(part) = &self.modeller.in_run {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(part.at + glam::DVec3::Z * part.size.z / 2.0), None);
+            return true;
+        }
         if let Some((tool, _)) = self.modeller.tool.filter(|(t, _)| t.opens()) {
             // a door or window aims at the wall under the cursor
             self.modeller.snap_mark = None;
@@ -94,6 +100,11 @@ pub impl App {
             (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), None);
             return true;
         }
+        if let Some((tool, _)) = self.modeller.tool.filter(|_| self.upright_shown().is_some()) {
+            let at = self.section_point(tool, x, y, width, height);
+            (self.modeller.cursor, self.modeller.snap_mark) = (at.map(|(p, _)| p), at.and_then(|(_, kind)| kind));
+            return true;
+        }
         let (z, _, _) = self.work_plane();
         let at = self.plane_point(x, y, width, height, z).map(|p| self.snapped_as(p, x, y, width, height));
         self.modeller.cursor = at.map(|(p, _)| p);
@@ -115,6 +126,9 @@ pub impl App {
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
         let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && !t.on_face())?;
+        if let Some(part) = self.modeller.in_run.clone().filter(|_| tool == ModelTool::Appliance) {
+            return Some(Shape::Point(part));
+        }
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;
@@ -326,6 +340,15 @@ impl PlacingOverlay {
                     b.move_to(Point::new(p.x - MARK, p.y));
                     b.line_to(Point::new(p.x, p.y));
                     b.line_to(Point::new(p.x, p.y - MARK));
+                }),
+            ),
+            // a tangent: a circle with a line on it
+            Snap::Tangent => (
+                Color::from_rgb8(120, 200, 80),
+                Path::new(|b| {
+                    b.circle(Point::new(p.x, p.y + MARK * 0.2), MARK * 0.8);
+                    b.move_to(Point::new(p.x - MARK, p.y - MARK * 0.6));
+                    b.line_to(Point::new(p.x + MARK, p.y - MARK * 0.6));
                 }),
             ),
             // held to an axis or rounded: the crosshair, no ring; rounding, as good as always on,

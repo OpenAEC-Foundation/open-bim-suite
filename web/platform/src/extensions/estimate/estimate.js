@@ -61,10 +61,11 @@ export function ruleElements(rule, elements) {
   return elements.filter((e) => words.some((w) => w.every((part) => holds(e, part)))).map((e) => e.id);
 }
 
+import { PROJECT } from "../../schema.js";
+
 const ESTIMATE = "openaec::estimate";
 const LINKS = "openaec::links";
 const LABEL = "openaec::label";
-const PROJECT = "openaec::project";
 const ELEMENT = "/elements/";
 
 /**

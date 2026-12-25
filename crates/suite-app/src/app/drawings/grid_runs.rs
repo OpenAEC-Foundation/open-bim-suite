@@ -49,7 +49,7 @@ impl App {
                     None => DatumKind::Grid(model.project.grids.iter().position(|g| g.name == r.name)?),
                 };
                 let [a, b] = r.ends.map(|q| frame.world(q).to_array());
-                Some(Datum { clipped: None, line: crate::model::GridLine { name: r.name, a, b }, kind })
+                Some(Datum { clipped: None, line: crate::model::GridLine { name: r.name, a, b, rise: 0.0, bare: r.heads.map(|head| !head && r.level.is_none()) }, kind })
             })
             .collect()
     }

@@ -11,6 +11,7 @@ use glam::DVec2;
 use openaec_ui::Language;
 use suite_modeller::element_props::ElementField;
 use suite_modeller::type_select::{type_defined, Current, TypeSelectMessage};
+use suite_library::ObjectsExt;
 use suite_modeller::*;
 
 fn model() -> App {
@@ -213,7 +214,7 @@ fn a_door_holds_an_object_type_of_the_library_that_gives_its_size() {
 fn a_stair_holds_an_object_type_and_takes_its_width() {
     let mut app = model();
     let path = vec![DVec2::new(0.0, 0.0), DVec2::new(3.6, 0.0)];
-    let form = PlanarForm::Stair { base: 0.0, height: 2.8, risers: 16, shape: bim_core::element::StairShape::Run { path, width: 0.8 }, railing: false };
+    let form = PlanarForm::Stair { base: 0.0, height: 2.8, risers: 16, shape: bim_core::element::StairShape::Run { path, width: 0.8, winders: 0 }, railing: false };
     let id = app.add_element("Stair", None, Shape::Planar(PlanarDef { form, thickness: 0.15, openings: Vec::new(), build_up: None })).unwrap();
     app.select_modelled(id);
     let choices = app.type_choices(Language::English).expect("a selector for a stair");
@@ -719,8 +720,11 @@ fn an_object_type_edited_follows_to_its_elements_and_a_door_takes_the_sill_of_it
     assert!((foot(&app) - 0.2).abs() < 1e-9, "the sill is the type's");
     // the type's size changes: the door follows
     app.library.object_types[at].size[0] = 1.1;
-    let followed = app.follow_type(TypeRef::Object(&doors[0]));
-    assert_eq!(followed.changed, vec![id]);
+    // the object's pane in the Library says so, and its button makes the door as the type is now
+    app.object_update(crate::app::objects::ObjectMessage::Pick(doors[0].clone()));
+    let used = app.type_use(TypeRef::Object(&doors[0]));
+    assert_eq!((used.elements, used.stale), (vec![id], vec![id]));
+    app.object_update(crate::app::objects::ObjectMessage::Follow);
     assert_eq!(point_size(&app, id).x, 1.1);
     assert_eq!(app.type_use(TypeRef::Object(&doors[0])).stale, Vec::<ElementId>::new());
 }
@@ -1096,6 +1100,299 @@ fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view
 }
 
 #[test]
+fn making_and_removing_a_view_is_a_step_each() {
+    let mut app = model();
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let names = |app: &App| app.document.plans().iter().map(|p| p.name.clone()).chain(app.document.sections().iter().map(|s| s.name.clone())).collect::<Vec<_>>();
+    let before = names(&app);
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Ceiling, "A view"));
+    let made = names(&app);
+    assert_eq!(made.len(), before.len() + 1);
+    let view = app.document.plans().last().unwrap().path.clone();
+    // on a sheet, and removed: it leaves the sheet too
+    let _ = app.update(Message::NewSheet("Sheet"));
+    let sheet = app.document.sheets()[0].path.clone();
+    app.document.place_plan(&sheet, &view).unwrap();
+    app.keep_model_history();
+    let _ = app.update(Message::RemovePlan(view.as_str().into()));
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (before.clone(), 0));
+    let _ = app.update(Message::Undo);
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (made.clone(), 1), "back, and on its sheet");
+    let _ = app.update(Message::Redo);
+    assert_eq!((names(&app), app.document.sheets()[0].views.len()), (before.clone(), 0));
+    // back to before it was made: the view, the placing, the sheet
+    while app.can_undo() {
+        let _ = app.update(Message::Undo);
+    }
+    assert_eq!((names(&app), app.document.sheets().len()), (before.clone(), 0));
+    let _ = app.update(Message::Redo);
+    assert_eq!(names(&app), made);
+}
+
+#[test]
+fn a_dependent_view_shares_its_marks_and_a_camera_looks_from_eye_height() {
+    let mut app = model();
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let main = app.shown_view().unwrap().to_string();
+    let _ = app.update(Message::NewDependentView);
+    let part = app.shown_view().unwrap().to_string();
+    assert!(part != main && app.document.main_view(&part) == Some(main.as_str()));
+    // cropped it is alone in that; a text on it is on the whole plan too, and gone from both with one step back
+    let _ = app.update(Message::CropPlan(part.as_str().into(), Some(([0.0; 2], [4.0; 2]))));
+    assert!(app.document.plan(&main).unwrap().crop.is_none());
+    let texts = |app: &App| [&main, &part].map(|v| app.document.plan(v).unwrap().notes.len());
+    let _ = app.update(Message::NoteTool(true));
+    let _ = app.update(Message::AddNote(part.as_str().into(), [1.0, 1.0], "a text".into()));
+    assert_eq!(texts(&app), [1, 1]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(texts(&app), [0, 0]);
+    let _ = app.update(Message::Redo);
+    assert_eq!(texts(&app), [1, 1]);
+    // let go it stays as it is, and that is a step too
+    let _ = app.update(Message::MakeIndependent(part.as_str().into()));
+    assert_eq!((app.document.main_view(&part), texts(&app)), (None, [1, 1]));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.main_view(&part), Some(main.as_str()));
+    // the camera: two clicks, no section
+    let sections = app.document.sections().len();
+    let _ = app.update(Message::CameraTool(true));
+    assert!(app.camera_tool && app.section_tool);
+    let _ = app.update(Message::NewSection([0.0, -5.0], [0.0, 0.0], "Section"));
+    let view = app.document.views_3d().last().unwrap();
+    assert_eq!((view.camera.eye, view.camera.target, view.camera.perspective), ([0.0, -5.0, 1.6], [0.0, 0.0, 1.6], true));
+    assert!(app.document.sections().len() == sections && !app.camera_tool && !app.section_tool);
+}
+
+#[test]
+fn appliances_are_put_on_a_circuit_of_a_board_with_its_schedule() {
+    use crate::app::kinds::modeller::circuits::{CircuitField as F, CircuitMessage as M};
+    use bim_core::{PointDef, PointRole};
+    let mut app = model();
+    app.modeller.in_modeller = true;
+    app.annotates = true;
+    let place = |app: &mut App, role: PointRole, x: f64| {
+        let shape = Shape::Point(PointDef { at: glam::DVec3::new(x, 0.0, 1.0), rotation: 0.0, size: role.usual().0, opening: None, mirrored: false, role });
+        let level = app.document.levels()[0].path.clone();
+        app.add_element(if role == PointRole::Board { "Board" } else { "Thing" }, Some(level), shape).unwrap()
+    };
+    let (board, other) = (place(&mut app, PointRole::Board, 0.0), place(&mut app, PointRole::Board, 1.0));
+    let lights = [3.0, 4.0].map(|x| place(&mut app, PointRole::Light, x));
+    let outlet = place(&mut app, PointRole::Outlet, 5.0);
+    app.keep_model_history();
+    let pick = |app: &mut App, ids: &[ElementId]| {
+        app.sel.clear();
+        app.select_modelled_group(ids);
+    };
+    let typed = |app: &mut App, field: F, value: &str| {
+        let _ = app.update(Message::Circuit(M::Typed(field, value.into())));
+        let _ = app.update(Message::Circuit(M::Apply));
+    };
+    // two lights at once, on a board without circuits: it gets its first
+    pick(&mut app, &lights);
+    typed(&mut app, F::Watts, "120");
+    let _ = app.update(Message::Circuit(M::Board(Some(board))));
+    assert_eq!(app.modeller.model.circuit_load(board), [(240.0, 2)]);
+    assert_eq!(app.selected_modelled(), lights);
+    assert_ne!(app.modeller.model.get(board).unwrap().name, app.modeller.model.get(other).unwrap().name, "its schedule goes by its name");
+    // a second circuit, for the outlet
+    pick(&mut app, &[board]);
+    typed(&mut app, F::Name(1), "Lights");
+    let _ = app.update(Message::Circuit(M::Add));
+    pick(&mut app, &[outlet]);
+    typed(&mut app, F::Watts, "3700");
+    let _ = app.update(Message::Circuit(M::Board(Some(board))));
+    let _ = app.update(Message::Circuit(M::Number(2)));
+    assert_eq!(app.modeller.model.circuit_load(board), [(240.0, 2), (3700.0, 1)]);
+    assert!(app.circuit_rows(app.theme.palette(), Language::English).is_some());
+    pick(&mut app, &[board]);
+    let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    assert!(ui.find("Make circuit schedule").is_ok(), "the board lists its circuits");
+    drop(ui);
+    // the schedule: a row a circuit, only of this board
+    let _ = app.update(Message::Circuit(M::Schedule));
+    let rows: Vec<String> = app.schedules[app.active_schedule.unwrap()].rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect();
+    assert_eq!(rows, ["1|Lights|16 A|2|240", "2||16 A|1|3700", "Total|||3|3940"]);
+}
+
+#[test]
+fn a_view_shows_the_phase_it_stands_in() {
+    use crate::app::common::phases::PhaseMessage as M;
+    use crate::document::phases::{PhaseLook, PhaseShow};
+    let mut app = model();
+    for x in [0.0, 5.0] {
+        app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    }
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let view = app.shown_view().unwrap().to_string();
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::Phase(M::Gone(Some("New".into()))));
+    let phase = |app: &App, id| app.modeller.model.get(ElementId(id)).unwrap().phase.clone();
+    let (existing, new) = (Some("Existing".to_string()), Some("New".to_string()));
+    assert_eq!((phase(&app, 1).made, phase(&app, 1).gone), (existing.clone(), new.clone()), "what goes was there");
+    assert!(app.phase_rows(app.theme.palette(), Language::English).is_some());
+    // the view stands in no phase: all as it is
+    assert!(app.phased_elements(&view).is_empty());
+    let _ = app.update(Message::Phase(M::View(new.clone())));
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Goes)]);
+    let _ = app.update(Message::Phase(M::Show(PhaseShow::After)));
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Hidden)]);
+    // cut, the wall that goes is not there
+    let faces = |app: &mut App| {
+        app.cuts.clear();
+        app.cut_view(&view);
+        let mut of: Vec<u64> = app.cuts[&view].fills.iter().filter_map(|f| f.element).collect();
+        of.sort();
+        of.dedup();
+        of
+    };
+    assert_eq!(faces(&mut app), [2]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.phased_elements(&view), [(ElementId(1), PhaseLook::Goes)]);
+    assert_eq!(faces(&mut app), [1, 2]);
+    // a phase called otherwise is so for its elements and views
+    let _ = app.update(Message::Phase(M::Names("Existing, Extension".into())));
+    let _ = app.update(Message::Phase(M::Apply));
+    assert_eq!((phase(&app, 1).gone.as_deref(), app.document.view_phase(&view).unwrap().phase.as_str()), (Some("Extension"), "Extension"));
+    // drawn in a view of an earlier phase it is made in that
+    let _ = app.update(Message::Phase(M::View(existing.clone())));
+    let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(9.0, 0.0), end: DVec2::new(9.0, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    assert_eq!(phase(&app, id.0).made, existing);
+}
+
+#[test]
+fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
+    use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
+    let mut app = model();
+    app.library.add_buildup(bim_library::BuildUp::new("own.wall", Role::Wall, vec![bim_library::Layer::new("concrete", 0.2)])).unwrap();
+    let kind = BuildUpDef::from_library(&app.library, "own.wall");
+    let wall = |x: f64, length: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, length), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }.with_build_up(kind.clone()));
+    for (x, length) in [(0.0, 4.0), (5.0, 6.0)] {
+        app.add_element("Wall", None, wall(x, length)).unwrap();
+    }
+    let _ = floor(&mut app, "Floor", 20.0, None);
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::OwnSchedule(M::New));
+    let table = |app: &App| {
+        let s = &app.schedules[app.active_schedule.expect("its table shows")];
+        s.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect::<Vec<_>>()
+    };
+    // of the walls alone; both are of one type, so they are one row
+    let (view, own) = app.shown_own_schedule().unwrap();
+    assert_eq!((own.kinds.len(), app.schedules[app.active_schedule.unwrap()].rows[0].elements.clone()), (1, vec![1, 2]));
+    assert!(table(&app)[0].ends_with("|2"), "{:?}", table(&app));
+    app.keep_model_history();
+    let _ = app.update(Message::OwnSchedule(M::Add("=[Length]*[Height]".into())));
+    assert!(table(&app)[0].ends_with("|2|30"), "{:?}", table(&app));
+    // one step back, and forward again
+    let _ = app.update(Message::Undo);
+    assert!(table(&app)[0].ends_with("|2"));
+    let _ = app.update(Message::Redo);
+    assert!(table(&app)[0].ends_with("|2|30"));
+    // a heading typed is taken over with Enter
+    let _ = app.update(Message::OwnSchedule(M::Typed(OwnField::Heading(2), "m²".into())));
+    let _ = app.update(Message::OwnSchedule(M::Apply));
+    assert_eq!(app.schedules[app.active_schedule.unwrap()].columns[2], "m²");
+    // a wall more is in it at once, and on the drawing of its view
+    app.add_element("Wall", None, wall(9.0, 1.0)).unwrap();
+    assert!(table(&app)[0].ends_with("|3|33"), "{:?}", table(&app));
+    assert!(app.document.plan(&view).unwrap().tags.iter().any(|n| n.text == "33"));
+    // renamed it is the same schedule still
+    let n = app.schedules.len();
+    let _ = app.update(Message::OwnSchedule(M::Typed(OwnField::Name, "Walls".into())));
+    let _ = app.update(Message::OwnSchedule(M::Apply));
+    assert_eq!((app.schedules.len(), app.schedules[app.active_schedule.unwrap()].name.as_str()), (n, "Walls"));
+    assert!(app.own_schedule_pane(app.theme.palette(), Language::English).is_some());
+    // taken away its table goes too, and the step back brings it again
+    let rows = |app: &App| app.schedules.iter().find(|s| s.name == "Walls").map(|s| s.rows.iter().map(|r| (r.cells.clone(), r.elements.clone())).collect::<Vec<_>>());
+    let before = rows(&app);
+    assert!(before.as_ref().is_some_and(|r| !r.is_empty()));
+    let _ = app.update(Message::RemovePlan(view.as_str().into()));
+    assert_eq!((app.schedules.len(), app.active_schedule), (n - 1, None));
+    let _ = app.update(Message::Undo);
+    assert_eq!(rows(&app), before);
+    // and it is kept with the project
+    let nodes = serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap();
+    assert!(nodes.contains("=[Length]*[Height]") && nodes.contains("m²"));
+}
+
+#[test]
+fn purging_takes_out_the_types_no_element_has_in_one_step() {
+    use crate::app::LibrariesMessage;
+    use bim_library::{BuildUp, Layer};
+    let mut app = model();
+    for id in ["own.wall.1", "own.wall.2"] {
+        app.library.add_buildup(BuildUp::new(id, Role::Wall, vec![Layer::new("concrete", 0.2)])).unwrap();
+    }
+    let build = BuildUpDef::from_library(&app.library, "own.wall.1").unwrap();
+    let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4.0, base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+    app.add_element("Wall", None, Shape::Planar(wall.with_build_up(Some(build)))).unwrap();
+    app.keep_model_history();
+    let before = app.library.clone();
+    let _ = app.update(Message::Libraries(LibrariesMessage::Purge));
+    assert!(app.library.buildup("own.wall.1").is_some() && app.library.buildup("own.wall.2").is_none());
+    assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.contains('1')));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.library, before);
+}
+
+#[test]
+fn ma_gives_the_type_of_one_element_to_those_picked_after_it() {
+    use crate::app::ext::*;
+    use suite_app::app::common::element_tree::TreeMessage;
+    let mut app = open_typed(typed_file());
+    let [a, b] = [10, 11].map(|local| imported_beam(&app, local));
+    // (a column stays an element of its file)
+    let column = ElementId(u64::MAX);
+    let shown = |app: &mut App, id: ElementId| {
+        if id == column {
+            return app.model.as_ref().unwrap().element_with_key(crate::model::ElementKey { model: 0, source: 12 }).unwrap();
+        }
+        app.select_modelled(id);
+        let crate::selection::Pickable::Element(shown) = app.sel.items()[0] else { panic!("an element") };
+        app.sel.clear();
+        shown
+    };
+    let pick = |app: &mut App, id: ElementId| {
+        let id = shown(app, id);
+        let _ = app.update(Message::ElementTree(TreeMessage::Element(id)));
+    };
+    let key = |app: &mut App, id: ElementId| {
+        let id = shown(app, id);
+        app.instance_type_key(id).unwrap()
+    };
+    let (wide, small, square) = (key(&mut app, a), key(&mut app, b), key(&mut app, column));
+    assert_ne!(wide, small);
+    let _ = app.update(Message::MatchType);
+    assert!(app.match_hint(Language::English).unwrap().contains("has the type"));
+    pick(&mut app, a);
+    assert_eq!(app.modeller.matching.as_ref().unwrap().from, Some(wide.clone()));
+    assert!(app.sel.is_empty());
+    // a column is no beam: it keeps its own, and the banner says why
+    pick(&mut app, column);
+    assert!(app.match_hint(Language::English).unwrap().contains("another sort"));
+    assert_eq!(key(&mut app, column), square);
+    pick(&mut app, b);
+    assert_eq!(key(&mut app, b), wide);
+    // the tool stays on until Escape, and one step takes the change back
+    assert!(app.modeller.matching.is_some());
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.matching.is_none());
+    let _ = app.update(Message::Undo);
+    assert_eq!(key(&mut app, b), small);
+    // with an element selected it is the one that says the type, and another tool ends this one
+    app.select_modelled(b);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::MatchType, Language::English));
+    assert_eq!(app.modeller.matching.as_ref().unwrap().from, Some(small));
+    let _ = app.update(Message::SplitTool);
+    assert!(app.modeller.matching.is_none() && app.modeller.split);
+}
+
+#[test]
 fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
     use crate::app::ext::*;
     use crate::app::MenuItem;
@@ -1138,7 +1435,7 @@ fn three_d_grid_labels_can_be_hidden_without_losing_the_grid_or_levels() {
     let mut file = typed_file();
     file.project.levels.push(("Ground".into(),0.));
     for x in [0.,3.,6.] {
-        file.project.grids.push(crate::model::GridLine { name:format!("{x}"),a:[x,0.,0.],b:[x,8.,0.] });
+        file.project.grids.push(crate::model::GridLine { name:format!("{x}"),a:[x,0.,0.],b:[x,8.,0.], rise: 0.0, bare: [false; 2] });
     }
     let mut app = open_typed(file);
     assert!(app.grid_dims);

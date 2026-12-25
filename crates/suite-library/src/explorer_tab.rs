@@ -8,6 +8,7 @@
 //! project's library as a file of types only.
 
 use crate::app::{App, Message, Status, FONT_BOLD};
+use crate::prices::PricesExt;
 use crate::theme::Palette;
 use bim_library::profile::{self, LinearRole, Series};
 use bim_core::element::PlanarForm;
@@ -78,8 +79,8 @@ pub impl App {
             }
             LibraryMessage::Import => return import_task(),
             LibraryMessage::AddInb => {
-                let added = self.library.merge(&bim_library::inb::library());
-                self.status = Status::Loaded(format!("INB: {added} added to the library"));
+                let added = self.library.merge(&bim_library::dutch::library());
+                self.status = Status::Loaded(format!("Dutch types: {added} added to the library"));
                 // what the model shows of its types (their names) is made again
                 if added > 0 && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
                     self.show_modelled();
@@ -97,6 +98,10 @@ pub impl App {
             LibraryMessage::Exported(None) => {}
             LibraryMessage::Exported(Some(Ok(name))) => self.status = Status::Loaded(format!("Library saved as {name}")),
             LibraryMessage::Exported(Some(Err(e))) => self.status = Status::Error(e),
+            LibraryMessage::ExportPrices => return self.export_prices(),
+            LibraryMessage::PricesExported(None) => {}
+            LibraryMessage::PricesExported(Some(Ok(done))) => self.status = Status::Loaded(done),
+            LibraryMessage::PricesExported(Some(Err(e))) => self.status = Status::Error(e),
         }
         Task::none()
     }
@@ -220,7 +225,7 @@ pub impl App {
         let actions = row![
             button(text(l.text("Importeren…", "Import…")).size(12)).padding([4, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(send(LibraryMessage::Import)),
             button(text(l.text("Exporteren…", "Export…")).size(12)).padding([4, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(send(LibraryMessage::Export)),
-            button(text(l.text("+ INB-types", "+ INB types")).size(12)).padding([4, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(send(LibraryMessage::AddInb)),
+            button(text(l.text("+ Nederlandse types", "+ Dutch types")).size(12)).padding([4, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(send(LibraryMessage::AddInb)),
         ]
         .spacing(6);
         let mut body = Column::new().spacing(1).push(container(actions).padding([2, 4]));
@@ -468,14 +473,6 @@ pub(crate) fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &Bui
         list = list.push(small(format!("R {r:.2} m²K/W ({})", l.text("alleen de lagen", "the layers alone")), p));
     }
     column![canvas_widget(Section { bands, depth: total, line: p.text, plain: false }).width(Fill).height(height), list, buildup_levels(p, l, lib, b)].spacing(6).into()
-}
-
-/// A section through build-up `b` as a drawing of `detail` shows it: its outline, one hatch or
-/// its layers, without hatches where the drawing does not hatch.
-pub(crate) fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_library::template::Detail, hatched: bool, height: f32) -> Element<'a, Message> {
-    let bands = b.drawn(detail).iter().map(|band| (band.thickness, band.material.and_then(|key| lib.material(key)).map_or(HatchKind::Generic, |m| m.hatch), [0, 0, 0])).collect::<Vec<_>>();
-    let plain = !hatched || b.drawn(detail).iter().all(|band| band.material.is_none());
-    canvas_widget(Section { bands, depth: b.thickness(), line: p.text, plain }).width(Fill).height(height).into()
 }
 
 /// A build-up at each level of detail, side by side: its outline at 200, its layers with their
@@ -946,7 +943,7 @@ fn import_task() -> Task<Message> {
 /// The library file's bytes: IFCX of the library's types alone.
 pub fn library_bytes(library: &Library, name: &str) -> Vec<u8> {
     let file = bim_library::ifcx::file(library, name, &format!("Open BIM Suite {}", suite_app::version::app()), &crate::export::ifcx::timestamp());
-    serde_json::to_vec(&file).unwrap_or_default()
+    serde_json::to_vec(&bim_library::schema::Ordered(&file)).unwrap_or_default()
 }
 
 /// The library of one item of `library` alone; none when it has no such item.

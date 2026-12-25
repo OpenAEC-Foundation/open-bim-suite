@@ -1,6 +1,11 @@
 use crate::document::Document;
 use crate::drawing2d::{Align, Line2d, Pen, Text2d};
 
+/// The suite's own typeface: a style that names it has its sheets lettered as every drawing is.
+const SUITE_FONT: &str = "Inter";
+/// How high the capitals of a typeface are to its em, about.
+const CAPITALS: f64 = 0.718;
+
 /// Title-block geometry in paper metres, shared by the canvas and drawing exports.
 pub struct TitleBlock {
     pub owns_frame: bool,
@@ -51,13 +56,19 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
         office_stamp(&mut out, doc, sheet, style);
         return out;
     }
-    let mut text = |s: &str, x: f64, y: f64, h: f64, width: f64| {
+    // `h` is the height of the capitals; the typeface of the house style where this computer has it,
+    // else (and for the suite's own) the drawing's lettering
+    let [body, heading] = [&style.fonts.text, &style.fonts.heading].map(|name| Some(crate::typeface::Face::of(name)).filter(|face| *name != SUITE_FONT && !name.trim().is_empty() && face.installed()));
+    let mut text = |s: &str, x: f64, y: f64, h: f64, width: f64, face: &Option<crate::typeface::Face>| {
         if s.is_empty() {
             return;
         }
-        let height = h.min(width / (s.chars().count() as f64 * 0.95));
+        let height = match face {
+            Some(face) => (h / CAPITALS).min(width / (f64::from(face.measure(s, 100.0)) / 100.0).max(0.01)),
+            None => h.min(width / (s.chars().count() as f64 * 0.95)),
+        };
         out.texts.push(Text2d {
-            family: None,
+            family: face.as_ref().map(|face| face.family.clone()),
             bold: false,
             italic: false,
             color: None,
@@ -84,7 +95,7 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
         if let Some((caption, _)) = field.label() {
             // close under the line above, so that it stays clear of the value in a low row
             let height = 0.0016_f64.min(h * 0.2);
-            text(caption, x + pad, y + h - height - 0.0008_f64.min(h * 0.1), height, width);
+            text(caption, x + pad, y + h - height - 0.0008_f64.min(h * 0.1), height, width, &body);
         }
         let value = match field {
             Field::Logo => {
@@ -99,7 +110,7 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
                     address.website.clone(),
                 ];
                 for (i, line) in lines.iter().enumerate() {
-                    text(line, x + pad, y + h * (0.68 - 0.23 * i as f64), 0.0025_f64.min(h * 0.17), width);
+                    text(line, x + pad, y + h * (0.68 - 0.23 * i as f64), 0.0025_f64.min(h * 0.17), width, &body);
                 }
                 continue;
             }
@@ -107,7 +118,7 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
             Field::Scale => scale_label(sheet),
             _ => doc.title_value(sheet, field).to_owned(),
         };
-        text(&value, x + pad, y + pad, 0.003_f64.min(h * 0.3), width);
+        text(&value, x + pad, y + pad, 0.003_f64.min(h * 0.3), width, if matches!(field, Field::Company | Field::Title) { &heading } else { &body });
     }
     out
 }
@@ -184,7 +195,7 @@ fn edited_office_fields(out: &mut TitleBlock, doc: &Document, sheet: &crate::doc
         });
         let value = if field == Field::Address { &doc.project_address } else { doc.title_value(sheet,field) };
         if !value.is_empty() {
-            let face = crate::typeface::Face { bold: banner, ..crate::typeface::Face::of("Segoe UI") };
+            let face = crate::typeface::Face { bold: banner, ..crate::typeface::Face::of(if banner { &style.fonts.heading } else { &style.fonts.text }) };
             let measured = f64::from(face.measure(value,100.))/100.;
             out.texts.push(Text2d { pen: Pen::Text, text: value.into(), at: at(x,y),
                 height: height.min(width/measured.max(0.01))*unit, family: Some(face.family), bold: banner, italic: false,
@@ -251,16 +262,20 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
     );
     shape(&round(vec![[-17.71, 16.38], [-17.71, 33.44], [-33.99, 17.16], [-33.99, 14.54], [-27.02, 7.57]], 2, 180.), accent);
     shape(&[[0., 0.], [0., 15.45], [-0.57, 16.02], [-16.59, 0.]], accent);
+    // how wide a text is, in its own height
+    let wide = |s: &str, family: &str, bold: bool| {
+        crate::typeface::installed_file(family, bold, false).map(|(bytes, _)| bytes)
+            .and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok())
+            .map(|font| s.chars().filter_map(|c| font.glyph_hor_advance(font.glyph_index(c)?)).map(f64::from).sum::<f64>() / f64::from(font.units_per_em()))
+            .unwrap_or_else(|| s.chars().count() as f64 * 0.55)
+            .max(0.01)
+    };
     let mut text = |s: &str, x, y, em: f64, width: f64, color, align, bold: bool| {
         if s.trim().is_empty() {
             return;
         }
         let family = if em >= 5.0 { &style.fonts.heading } else { &style.fonts.text };
-        let advance = (family == "Segoe UI").then(|| crate::typeface::segoe_ui(bold)).flatten()
-            .and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok())
-            .map(|font| s.chars().filter_map(|c| font.glyph_hor_advance(font.glyph_index(c)?)).map(f64::from).sum::<f64>() / f64::from(font.units_per_em()))
-            .unwrap_or_else(|| s.chars().count() as f64 * 0.55);
-        let size = em.min(width / advance.max(0.01));
+        let size = em.min(width / wide(s, family, bold));
         out.texts.push(Text2d {
             family: Some(family.as_str().into()),
             bold,
@@ -290,16 +305,21 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         out.fields.push((field, [at(x - 0.4, y - height * 0.25), at(x + width, y + height * 0.87)], doc.title_value(sheet, field).to_owned()));
     }
     let l = Align::Left;
+    // what has yet to be filled in says so, where it goes
+    let or = |value: &str, empty: &str| if value.trim().is_empty() { empty.to_owned() } else { value.to_owned() };
     text(&sheet.name, -190.65, 87.52, 5.95, 125., [255; 3], l, true);
-    text(doc.title_value(sheet, Field::Project), -190.65, 72.97, 4.59, 127., purple, l, true);
+    text(&or(doc.title_value(sheet, Field::Project), "PROJECT"), -190.65, 72.97, 4.59, 127., purple, l, true);
     text(&doc.project_address, -190.65, 66.26, 4.59, 127., purple, l, false);
     text("Opdrachtgever:", -190.65, 54.57, 3.17, 24., purple, l, true);
-    text(doc.title_value(sheet, Field::Client), -166.46, 54.57, 3.17, 102., purple, l, false);
+    text(&or(doc.title_value(sheet, Field::Client), "OPDRACHTGEVER"), -166.46, 54.57, 3.17, 102., purple, l, false);
     let office = &style.company;
     let address = format!("{} {}", office.postcode, office.city);
     let phone = if office.phone.is_empty() { String::new() } else { format!("T. {}", office.phone) };
     // (the name alone is in the logo already)
     let alone = [&office.address, &office.city, &office.phone, &office.email, &office.website].iter().all(|v| v.is_empty());
+    // one size for the whole address, the longest line staying clear of the paper's edge
+    let lines = [(&office.name, true), (&office.address, false), (&address, false), (&phone, false), (&office.email, false), (&office.website, false)];
+    let em = lines.iter().map(|(line, bold)| 33. / wide(line, &style.fonts.text, *bold)).fold(2.65, f64::min);
     for (value, y) in [
         (if alone && style.logo.is_some() { &office.phone } else { &office.name }, 90.51),
         (&office.address, 86.84),
@@ -308,7 +328,7 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
         (&office.email, 72.16),
         (&office.website, 68.49),
     ] {
-        text(value, -40.16, y, 2.65, 39., purple, l, y > 90.);
+        text(value, -40.16, y, em, 39., purple, l, y > 90.);
     }
     text(&office.slogan, -175.2, 11.1, 3.0, 38.3, purple, l, false);
     if !for_construction(doc.title_value(sheet, Field::Status)) {
@@ -435,7 +455,32 @@ fn scale_label(sheet: &crate::document::Sheet) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::for_construction;
+    use super::*;
+
+    #[test]
+    fn the_title_block_is_lettered_in_the_typefaces_of_the_house_style() {
+        let mut doc = Document::default();
+        let key = doc.add_sheet("Ground floor");
+        let mut style = bim_library::house::HouseStyle::starter();
+        style.company.name = "Office".into();
+        let texts = |style: &bim_library::house::HouseStyle| title_block(&doc, doc.sheet(&key).unwrap(), style).texts;
+        // the suite's own style, and a typeface this computer lacks: the drawing's own lettering
+        assert!(texts(&style).iter().all(|t| t.family.is_none()));
+        style.fonts.text = "No Such Family 12345".into();
+        let plain = texts(&style);
+        assert!(plain.iter().all(|t| t.family.is_none()));
+        // (a computer without this family has nothing to show)
+        if !crate::typeface::Face::of("Arial").installed() {
+            return;
+        }
+        style.fonts.heading = "Arial".into();
+        let lettered = texts(&style);
+        let family = |value: &str| lettered.iter().find(|t| t.text == value).unwrap().family.as_deref();
+        assert_eq!((family("Office"), family("Ground floor")), (Some("Arial"), Some("Arial")), "the company and the title in the headings' typeface");
+        assert_eq!(lettered.iter().filter(|t| t.family.is_some()).count(), 2, "the rest in the typeface of running text");
+        // each stands where it stood
+        assert!(plain.iter().zip(&lettered).all(|(a, b)| a.text == b.text && a.at == b.at));
+    }
 
     #[test]
     fn only_a_sheet_that_says_so_may_be_built_from() {

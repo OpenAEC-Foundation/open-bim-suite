@@ -398,9 +398,11 @@ dependencies = [
 name = "bim-bcf"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "roxmltree 0.20.0",
  "serde",
+ "serde_json",
  "uuid",
  "zip 2.6.1",
 ]
@@ -465,6 +467,13 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "bim-projection"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
 ]
 
 [[package]]
@@ -3149,6 +3158,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "ifcx-save"
+version = "0.1.0"
+source = "git+https://github.com/OpenAEC-Foundation/ifcx?rev=88d623c797fe85311cd1a4fb90c6704b71fcd5dc#88d623c797fe85311cd1a4fb90c6704b71fcd5dc"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6732,6 +6751,7 @@ dependencies = [
  "bim-docs",
  "bim-gis",
  "bim-library",
+ "bim-projection",
  "bim-structural",
  "bim-validator-core",
  "bytemuck",
@@ -6756,6 +6776,7 @@ dependencies = [
  "ifc-lite-geometry",
  "ifc-lite-processing",
  "ifcx-core",
+ "ifcx-save",
  "image",
  "inventor-read",
  "js-sys",
@@ -6906,6 +6927,7 @@ name = "suite-validator"
 version = "0.1.0"
 dependencies = [
  "bim-bcf",
+ "bim-library",
  "bim-validator-core",
  "easy-ext",
  "glam 0.30.10",

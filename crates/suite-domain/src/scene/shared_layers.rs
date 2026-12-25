@@ -90,6 +90,10 @@ impl Layers {
         *self = data.into();
         result
     }
+    /// The layers as they are held: what is derived from one holds as long as it is the same.
+    pub fn shared(&self) -> impl Iterator<Item = &Arc<Layer>> {
+        self.0.iter().map(|l| &l.data)
+    }
     pub fn shared_with(&self, index: usize, other: &Self) -> bool {
         self.0
             .get(index)

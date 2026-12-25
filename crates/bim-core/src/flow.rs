@@ -1,0 +1,411 @@
+//! What flows through the runs of the building services: the terminals say how much they take or
+//! give, and every run carries what the terminals beyond it add up to, seen from the unit that
+//! feeds them. Also the parts that stand in a run: a damper, a valve, a pump.
+
+use crate::element::{Connector, Service};
+use crate::{join, ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearKind, LinearRole, Model, PointDef, PointRole, Refusal, Shape};
+use glam::DVec3;
+use std::collections::{BTreeMap, VecDeque};
+
+/// How near two points are to count as one (metres).
+const TOUCH: f64 = 1e-3;
+/// How much of a run is left at least on either side of a part put in it (metres).
+const LEFT: f64 = 0.02;
+/// How steep a run may be to have a part put in it, that stands level: its rise to its length.
+const LEVEL: f64 = 0.03;
+
+/// What a run carries.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flow {
+    /// Cubic metres an hour.
+    pub hourly: f64,
+    /// Metres a second, through the clear section of the run; none where that has no size.
+    pub speed: Option<f64>,
+}
+
+impl PointRole {
+    /// The runs it stands in, when it is a part of a run: they stop at either side of it.
+    pub fn in_line(self) -> Option<LinearRole> {
+        match self {
+            PointRole::Valve | PointRole::Pump | PointRole::Meter => Some(LinearRole::Pipe),
+            PointRole::Damper | PointRole::FireDamper | PointRole::Silencer | PointRole::Fan => Some(LinearRole::Duct),
+            _ => None,
+        }
+    }
+
+    /// Whether it says how much flows: a terminal, where a run ends in a room.
+    pub fn takes_flow(self) -> bool {
+        matches!(self, PointRole::AirTerminal | PointRole::Sanitary | PointRole::Radiator | PointRole::Sprinkler)
+    }
+}
+
+/// The role of a point element that is no door, window or opening.
+fn role_of(e: &Element) -> Option<PointRole> {
+    match &e.shape {
+        Shape::Point(PointDef { opening: None, role, .. }) => Some(*role),
+        _ => None,
+    }
+}
+
+/// A run with what the flow asks of it.
+struct Run {
+    id: ElementId,
+    line: LinearDef,
+    kind: LinearKind,
+    service: Option<Service>,
+}
+
+impl Run {
+    fn takes(&self, kind: LinearKind, service: Option<Service>) -> bool {
+        self.kind == kind && (self.service.is_none() || service.is_none() || self.service == service)
+    }
+
+    /// Whether an end of either lies on the other.
+    fn meets(&self, other: &Run) -> bool {
+        let (a, b) = (&self.line, &other.line);
+        let (lo, hi) = (b.start.min(b.end) - TOUCH, b.start.max(b.end) + TOUCH);
+        // (most lie far apart)
+        if a.start.max(a.end).cmplt(lo).any() || a.start.min(a.end).cmpgt(hi).any() {
+            return false;
+        }
+        let ends = |l: &LinearDef, o: &LinearDef| [l.start, l.end].into_iter().any(|q| join::to_segment(q, o.start, o.end) < TOUCH);
+        ends(a, b) || ends(b, a)
+    }
+
+    fn section(&self) -> f64 {
+        clear_area(&self.line.profile)
+    }
+}
+
+/// The area what flows through a run of `profile` has (square metres): inside the wall of a tube,
+/// else its section; nothing where it has no size.
+pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
+    let Ok(profile) = profile.profile() else { return 0.0 };
+    let within = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].perp_dot(ring[(k + 1) % ring.len()])).sum::<f64>().abs() / 2.0;
+    profile.holes().iter().map(|h| within(h)).reduce(f64::max).unwrap_or_else(|| profile.area())
+}
+
+impl Model {
+    /// What every run of duct and pipe carries that has terminals beyond it which say how much.
+    /// It is counted from the unit that feeds the network; without one, from its largest run. A
+    /// network fed by two units has none, for then it cannot be said which way a part of it flows,
+    /// and in a ring everything goes the way with the fewest runs.
+    pub fn flows(&self) -> BTreeMap<ElementId, Flow> {
+        let mut found = BTreeMap::new();
+        if !self.iter().any(|e| e.flow.is_some()) {
+            return found;
+        }
+        let member = |e: &Element| match e.shape_in_project(&self.grid) {
+            Shape::Linear(l) => Some(l),
+            _ => None,
+        };
+        let runs: Vec<Run> = self
+            .iter()
+            .filter_map(|e| {
+                let kind = e.linear_kind().filter(|k| matches!(k, LinearKind::Duct | LinearKind::Pipe))?;
+                Some(Run { id: e.id, line: member(e)?, kind, service: e.service })
+            })
+            .collect();
+        let place: BTreeMap<ElementId, usize> = runs.iter().enumerate().map(|(k, r)| (r.id, k)).collect();
+        // which run goes on into which: where they meet, through a part that stands in the run,
+        // and over a fitting between two lines
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); runs.len()];
+        let mut link = |a: usize, b: usize| {
+            if a != b && !next[a].contains(&b) {
+                next[a].push(b);
+                next[b].push(a);
+            }
+        };
+        // (from west to east, so that only runs that overlap that way are held against each other)
+        let mut sweep: Vec<(f64, f64, usize)> = runs.iter().enumerate().map(|(k, r)| (r.line.start.x.min(r.line.end.x), r.line.start.x.max(r.line.end.x), k)).collect();
+        sweep.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (at, &(_, east, a)) in sweep.iter().enumerate() {
+            for &(_, _, b) in sweep[at + 1..].iter().take_while(|(west, ..)| *west <= east + TOUCH) {
+                if runs[a].takes(runs[b].kind, runs[b].service) && runs[a].meets(&runs[b]) {
+                    link(a, b);
+                }
+            }
+        }
+        let mut asked = vec![0.0; runs.len()];
+        let mut fed: Vec<Option<ElementId>> = vec![None; runs.len()];
+        let mut twice = vec![false; runs.len()];
+        for e in self.iter() {
+            if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(_), primary, secondary, .. }) = &e.shape {
+                if let (Some(a), Some(b)) = (place.get(primary), place.get(secondary)) {
+                    link(*a, *b);
+                }
+                continue;
+            }
+            let Some(role) = role_of(e) else { continue };
+            let on = |c: &Connector| {
+                let (at, kind) = (c.at + self.grid.origin(e.tile), LinearKind::of_service(c.role)?);
+                runs.iter().position(|r| r.takes(kind, c.service.or(e.service)) && (r.line.start.distance(at) < TOUCH || r.line.end.distance(at) < TOUCH))
+            };
+            let mut met: Vec<usize> = e.connectors().iter().filter_map(on).collect();
+            met.dedup();
+            if role.takes_flow() {
+                for k in &met {
+                    asked[*k] += e.flow.unwrap_or(0.0);
+                }
+            } else if let (Some(_), [a, b]) = (role.in_line(), &met[..]) {
+                link(*a, *b);
+            } else {
+                for k in met {
+                    twice[k] |= fed[k].is_some_and(|by| by != e.id);
+                    fed[k] = Some(e.id);
+                }
+            }
+        }
+        let mut seen = vec![false; runs.len()];
+        for first in 0..runs.len() {
+            if seen[first] {
+                continue;
+            }
+            // everything that hangs together with it
+            let mut all = vec![first];
+            seen[first] = true;
+            let mut at = 0;
+            while at < all.len() {
+                for &k in &next[all[at]] {
+                    if !std::mem::replace(&mut seen[k], true) {
+                        all.push(k);
+                    }
+                }
+                at += 1;
+            }
+            let units: std::collections::BTreeSet<ElementId> = all.iter().filter_map(|k| fed[*k]).collect();
+            if units.len() > 1 || all.iter().any(|k| twice[*k]) || all.iter().all(|k| asked[*k] <= 0.0) {
+                continue;
+            }
+            let mut roots: Vec<usize> = all.iter().copied().filter(|k| fed[*k].is_some()).collect();
+            if roots.is_empty() {
+                let largest = all.iter().copied().reduce(|a, b| if runs[b].section() > runs[a].section() + 1e-9 { b } else { a });
+                roots.extend(largest);
+            }
+            // away from the unit, and then back to it
+            let mut from: BTreeMap<usize, Option<usize>> = roots.iter().map(|k| (*k, None)).collect();
+            let (mut order, mut queue) = (Vec::new(), VecDeque::from(roots));
+            while let Some(k) = queue.pop_front() {
+                order.push(k);
+                for &n in &next[k] {
+                    if let std::collections::btree_map::Entry::Vacant(free) = from.entry(n) {
+                        free.insert(Some(k));
+                        queue.push_back(n);
+                    }
+                }
+            }
+            for &k in order.iter().rev() {
+                let hourly = asked[k];
+                if let Some(Some(before)) = from.get(&k) {
+                    asked[*before] += hourly;
+                }
+                if hourly > 0.0 {
+                    let area = runs[k].section();
+                    found.insert(runs[k].id, Flow { hourly, speed: (area > 1e-9).then(|| hourly / 3600.0 / area) });
+                }
+            }
+        }
+        found
+    }
+
+    /// The part (`role`, `size` long, across and high, at least as large as the run) as it stands
+    /// in run `run` at the point of its axis nearest `at` in plan, turned along it. Refused when
+    /// the run does not carry such a part, is too steep or has no room there.
+    pub fn part_in_run(&self, run: ElementId, at: DVec3, role: PointRole, size: DVec3) -> Result<PointDef, Refusal> {
+        let e = self.get(run).ok_or(Refusal::Missing)?;
+        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        if role.in_line() != Some(line.role) || size.min_element() <= 0.0 {
+            return Err(Refusal::NotInLine);
+        }
+        let flat = (line.end - line.start).truncate();
+        let long = flat.length();
+        if long < TOUCH || (line.end.z - line.start.z).abs() > LEVEL * long {
+            return Err(Refusal::NotInLine);
+        }
+        let way = flat / long;
+        let along = (at - line.start).truncate().dot(way);
+        let half = size.x / 2.0;
+        if along - half < LEFT || along + half > long - LEFT {
+            return Err(Refusal::TooShortForFitting);
+        }
+        let on = |d: f64| line.start + (line.end - line.start) * (d / long);
+        let middle = on(along);
+        // as large as the run at least
+        let (axes, _) = crate::element::linear_axes(&line)?;
+        let profile = line.profile.profile()?;
+        let reach = |dir: DVec3| {
+            let local = glam::DVec2::new(dir.dot(axes.x), dir.dot(axes.y));
+            profile.support(local) + profile.support(-local)
+        };
+        let size = DVec3::new(size.x, size.y.max(reach(way.perp().extend(0.0))), size.z.max(reach(DVec3::Z)));
+        let part = PointDef { at: middle - DVec3::Z * size.z / 2.0, rotation: way.y.atan2(way.x), size, opening: None, mirrored: false, role };
+        // something that ends on the run where the part comes has to go first
+        let (from, to) = (on(along - half), on(along + half));
+        let taken = self.iter().filter(|o| o.id != run && o.linear_kind() == e.linear_kind()).any(|o| match o.shape_in_project(&self.grid) {
+            Shape::Linear(l) => [l.start, l.end].into_iter().any(|q| join::to_segment(q, from, to) < TOUCH),
+            _ => false,
+        });
+        if taken {
+            return Err(Refusal::TooShortForFitting);
+        }
+        Ok(part)
+    }
+
+    /// Puts a part in run `run` (see [`Model::part_in_run`]): the run stops at one side of it and
+    /// a new one like it goes on from the other. What was joined to the far part of the run is
+    /// joined to the new one. Gives the part and the new run; the model stays as it was when it is
+    /// refused.
+    pub fn put_in_run(&mut self, run: ElementId, at: DVec3, role: PointRole, size: DVec3, name: &str, next_name: &str) -> Result<(ElementId, ElementId), Refusal> {
+        let part = self.part_in_run(run, at, role, size)?;
+        let e = self.get(run).cloned().ok_or(Refusal::Missing)?;
+        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        let way = (line.end - line.start).truncate().normalize_or_zero();
+        let along = (part.at - line.start).truncate().dot(way);
+        let ends: Vec<DVec3> = part.connectors().iter().map(|c| c.at).collect();
+        let &[before, after] = &ends[..] else { return Err(Refusal::NotInLine) };
+        let mut next = self.clone();
+        let mut beyond = e.reshaped(&self.grid, Shape::Linear(LinearDef { start: after, ..line.clone() }));
+        beyond.name = next_name.to_string();
+        beyond.source = None;
+        let beyond = next.add(beyond)?;
+        // the joins past the part are of the new run
+        let joints: Vec<ElementId> = next.connections_of(run).map(|j| j.id).collect();
+        for id in joints {
+            let past = next.join_node(id).is_some_and(|node| (node - line.start).truncate().dot(way) > along);
+            let Some(mut joint) = next.get(id).filter(|_| past).cloned() else { continue };
+            if let Shape::Connection(c) = &mut joint.shape {
+                for member in [&mut c.primary, &mut c.secondary].into_iter().chain(c.others.iter_mut()).filter(|m| **m == run) {
+                    *member = beyond;
+                }
+            }
+            next.insert(joint);
+        }
+        next.insert(e.reshaped(&self.grid, Shape::Linear(LinearDef { end: before, ..line })));
+        next.evaluate(run)?;
+        let mut element = Element::in_project(&self.grid, name, e.level.clone(), Shape::Point(part));
+        element.service = e.service;
+        element.phase = e.phase.clone();
+        let element = next.add(element)?;
+        *self = next;
+        Ok((element, beyond))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProfileDef;
+
+    fn run(m: &mut Model, role: LinearRole, service: Service, from: [f64; 3], to: [f64; 3], profile: ProfileDef) -> ElementId {
+        let line = LinearDef { start: from.into(), end: to.into(), profile, roll: 0.0, role };
+        let mut e = Element::in_project(&m.grid, "Run", None, Shape::Linear(line));
+        e.service = Some(service);
+        m.add(e).unwrap()
+    }
+
+    fn duct(m: &mut Model, from: [f64; 3], to: [f64; 3], width: f64, height: f64) -> ElementId {
+        run(m, LinearRole::Duct, Service::SupplyAir, from, to, ProfileDef::Rectangle { width, height })
+    }
+
+    fn point(m: &mut Model, role: PointRole, at: [f64; 3], size: [f64; 3], flow: Option<f64>) -> ElementId {
+        let shape = Shape::Point(PointDef { at: at.into(), rotation: 0.0, size: size.into(), opening: None, mirrored: false, role });
+        let mut e = Element::in_project(&m.grid, "Thing", None, shape);
+        e.flow = flow;
+        m.add(e).unwrap()
+    }
+
+    /// A unit at the origin that blows into a main along x, with branches at x = 4 and 8, each
+    /// down to a terminal; the main ends at x = 8.
+    fn network() -> (Model, [ElementId; 5]) {
+        let mut m = Model::default();
+        point(&mut m, PointRole::AirHandlingUnit, [-1.0, -0.25, 2.5], [2.0, 1.0, 1.0], None);
+        let main = duct(&mut m, [0.0, 0.0, 3.0], [8.0, 0.0, 3.0], 0.5, 0.25);
+        let near = duct(&mut m, [4.0, 0.0, 3.0], [4.0, 3.0, 3.0], 0.2, 0.2);
+        let far = duct(&mut m, [8.0, 0.0, 3.0], [8.0, 3.0, 3.0], 0.2, 0.2);
+        let drops = [4.0, 8.0].map(|x| duct(&mut m, [x, 3.0, 3.0], [x, 3.0, 2.6], 0.2, 0.2));
+        point(&mut m, PointRole::AirTerminal, [4.0, 3.0, 2.5], [0.3, 0.3, 0.1], Some(150.0));
+        point(&mut m, PointRole::AirTerminal, [8.0, 3.0, 2.5], [0.3, 0.3, 0.1], Some(300.0));
+        (m, [main, near, far, drops[0], drops[1]])
+    }
+
+    #[test]
+    fn a_run_carries_what_the_terminals_beyond_it_ask() {
+        let (mut m, [main, near, far, near_drop, far_drop]) = network();
+        let flows = m.flows();
+        let hourly = |id| flows[&id].hourly;
+        assert_eq!([main, near, far, near_drop, far_drop].map(hourly), [450.0, 150.0, 300.0, 150.0, 300.0]);
+        // 450 m³/h through 0.5 × 0.25 m
+        assert!((flows[&main].speed.unwrap() - 1.0).abs() < 1e-9, "{:?}", flows[&main]);
+        // a second unit on the same network: which way it flows cannot be said
+        let other = point(&mut m, PointRole::AirHandlingUnit, [3.0, 3.25, 2.5], [2.0, 1.0, 1.0], None);
+        let to_it = m.get(other).unwrap().connectors().iter().find(|c| c.service == Some(Service::SupplyAir)).unwrap().at;
+        duct(&mut m, to_it.to_array(), [8.0, 3.0, 3.0], 0.2, 0.2);
+        assert!(m.flows().is_empty(), "{:?}", m.flows());
+    }
+
+    #[test]
+    fn without_a_unit_it_is_counted_from_the_largest_run_and_without_figures_not_at_all() {
+        let (mut m, [main, _, far, ..]) = network();
+        let unit = m.iter().find(|e| role_of(e) == Some(PointRole::AirHandlingUnit)).unwrap().id;
+        m.remove(unit);
+        assert_eq!((m.flows()[&main].hourly, m.flows()[&far].hourly), (450.0, 300.0));
+        let terminals: Vec<Element> = m.iter().filter(|e| e.flow.is_some()).cloned().collect();
+        for e in terminals {
+            m.replace(Element { flow: None, ..e }).unwrap();
+        }
+        assert!(m.flows().is_empty());
+    }
+
+    #[test]
+    fn water_goes_through_the_inside_of_a_pipe_and_a_radiator_takes_it_from_supply_and_return() {
+        let mut m = Model::default();
+        let radiator = point(&mut m, PointRole::Radiator, [0.0, 0.0, 0.1], [1.0, 0.1, 0.6], Some(36.0));
+        let ends: Vec<Connector> = m.get(radiator).unwrap().connectors();
+        let tube = || ProfileDef::Polygon {
+            outer: [[-0.011, -0.011], [0.011, -0.011], [0.011, 0.011], [-0.011, 0.011]].map(Into::into).to_vec(),
+            holes: vec![[[-0.01, -0.01], [-0.01, 0.01], [0.01, 0.01], [0.01, -0.01]].map(Into::into).to_vec()],
+        };
+        let runs: Vec<ElementId> = ends.iter().map(|c| run(&mut m, LinearRole::Pipe, c.service.unwrap(), c.at.to_array(), (c.at + c.out * 2.0).to_array(), tube())).collect();
+        let flows = m.flows();
+        for id in runs {
+            // 36 m³/h is 10 l/s, through 20 × 20 mm
+            assert_eq!(flows[&id].hourly, 36.0);
+            assert!((flows[&id].speed.unwrap() - 25.0).abs() < 1e-6, "{:?}", flows[&id]);
+        }
+    }
+
+    #[test]
+    fn a_damper_put_in_a_run_stands_between_its_two_parts_and_lets_the_flow_through() {
+        let (mut m, [main, near, far, ..]) = network();
+        m.update_joins("Join", None);
+        let tee = |m: &Model, of: ElementId| m.connections_of(of).filter(|e| matches!(&e.shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Tee(_)))).count();
+        assert_eq!(tee(&m, main), 1);
+        // before the first branch: the branch goes on from the new part
+        let (damper, beyond) = m.put_in_run(main, DVec3::new(2.0, 0.4, 0.0), PointRole::FireDamper, DVec3::new(0.2, 0.25, 0.25), "Fire damper 1", "Run 2").unwrap();
+        m.update_joins("Join", Some(&[main, beyond]));
+        let (Shape::Linear(a), Shape::Linear(b)) = (m.get(main).unwrap().shape_in_project(&m.grid), m.get(beyond).unwrap().shape_in_project(&m.grid)) else { panic!("two runs") };
+        assert!((a.end.x - 1.9).abs() < 1e-9 && (b.start.x - 2.1).abs() < 1e-9 && b.end.x == 8.0, "{a:?} {b:?}");
+        assert_eq!((tee(&m, main), tee(&m, beyond)), (0, 1));
+        // it is as large as the duct, of its service, and both parts end on it
+        let e = m.get(damper).unwrap();
+        let Shape::Point(p) = &e.shape else { panic!("a point") };
+        assert!((p.size - DVec3::new(0.2, 0.5, 0.25)).length() < 1e-9 && e.service == Some(Service::SupplyAir) && e.class() == "IfcDamper", "{p:?}");
+        assert_eq!(m.connectors(damper).into_iter().map(|(_, run)| run).collect::<Vec<_>>(), [Some(main), Some(beyond)]);
+        assert!(m.open_service_ends(main).is_empty() && m.open_service_ends(beyond).is_empty());
+        let flows = m.flows();
+        assert_eq!([main, beyond, near, far].map(|id| flows[&id].hourly), [450.0, 450.0, 150.0, 300.0]);
+    }
+
+    #[test]
+    fn a_part_is_refused_where_it_has_no_room_or_the_run_is_not_its_kind() {
+        let (mut m, [main, _, _, drop, _]) = network();
+        let before = m.iter().count();
+        let mut put = |run, x: f64, role| m.put_in_run(run, DVec3::new(x, 0.0, 0.0), role, DVec3::splat(0.2), "Part", "Run").unwrap_err();
+        assert_eq!(put(main, 0.05, PointRole::Damper), Refusal::TooShortForFitting, "at the end");
+        assert_eq!(put(main, 4.05, PointRole::Damper), Refusal::TooShortForFitting, "on a branch");
+        assert_eq!(put(main, 2.0, PointRole::Valve), Refusal::NotInLine, "a valve is for a pipe");
+        assert_eq!(put(main, 2.0, PointRole::AirTerminal), Refusal::NotInLine);
+        assert_eq!(put(drop, 4.0, PointRole::Damper), Refusal::NotInLine, "an upright run");
+        assert_eq!(m.iter().count(), before);
+    }
+}

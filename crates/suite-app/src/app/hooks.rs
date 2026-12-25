@@ -21,8 +21,12 @@ pub struct Hooks {
     pub anchor_last_dimension: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::hold_drawing`].
     pub hold_drawing: fn(&mut App, &str, &[ElementId]),
+    /// Provided by the Modeller; see [`sample_building`].
+    pub sample_building: fn(&bim_library::Library) -> crate::model::Model,
     /// Provided by the Modeller; see [`App::label_says`].
     pub label_says: fn(&App, ElementId, &str) -> String,
+    /// Provided by the Modeller; see [`App::label_values`].
+    pub label_values: fn(&App, &str, usize) -> Vec<(crate::document::LabelField, String)>,
     /// Provided by the Modeller; see [`App::place_label`].
     pub place_label: fn(&mut App, &str, ElementId, &str, [f64; 2], f64) -> bool,
     /// Provided by the Modeller; see [`App::dimension_value_field`].
@@ -75,7 +79,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::type_use`].
     pub type_use: fn(&App, TypeRef) -> Use,
     /// Provided by the Modeller; see [`App::set_join_recipe`].
-    pub set_join_recipe: fn(&mut App, ConnectionKind),
+    pub set_join_recipe: fn(&mut App, ConnectionKind, bim_core::LineJoin, Option<f64>),
     /// Provided by the Modeller; see [`App::save_design_options`].
     pub save_design_options: fn(&mut App, &std::path::Path) -> Option<Task<Message>>,
 
@@ -91,7 +95,7 @@ pub struct Hooks {
     /// Provided by the Library; see [`App::assignable_systems`].
     pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
     /// Provided by the Library; see [`App::join_type_picker`].
-    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'static, Message>,
+    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &bim_core::ConnectionDef) -> iced::Element<'static, Message>,
 
     // ---- Provided by the Validator (`suite-validator`).
     /// Provided by the Validator; see [`App::collab_go_to`].
@@ -100,6 +104,9 @@ pub struct Hooks {
     /// Provided by the Validator; see [`App::collab_marks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab_marks: fn(&App) -> Vec<crate::views3d::Colored>,
+    /// Provided by the Validator; see [`App::collab_lengths`].
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub collab_lengths: fn(&App) -> Vec<(glam::Vec3, String)>,
     /// Provided by the Validator; see [`App::refresh_package_index`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub refresh_package_index: fn(&mut App),
@@ -142,6 +149,11 @@ fn hooks() -> &'static Hooks {
     HOOKS.get().expect("the hooks of the core are not filled in: call `wiring::install` at start")
 }
 
+/// A small building to draw as a sample, of the types in `library`.
+pub fn sample_building(library: &bim_library::Library) -> crate::model::Model {
+    (hooks().sample_building)(library)
+}
+
 impl App {
     /// Adds a structural plan of `level` that shows the pile schedule, named `name`; the path of
     /// the plan made.
@@ -167,6 +179,12 @@ impl App {
         (hooks().label_says)(self, element, ty)
     }
 
+    /// The fields of label `index` of floor plan `view` whose value can be typed in the label, with
+    /// what each says: a value that changes the element.
+    pub fn label_values(&self, view: &str, index: usize) -> Vec<(crate::document::LabelField, String)> {
+        (hooks().label_values)(self, view, index)
+    }
+
     /// Labels `element` on floor plan `view` with label type `ty`, the middle of its text at
     /// `centre` and turned by `angle`; false when it cannot have that label. The plans say it after
     /// the next [`App::tag_plans`].
@@ -186,6 +204,13 @@ impl App {
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub(crate) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         (hooks().collab_marks)(self)
+    }
+
+    /// The length of each shortest distance the 3D view draws for clashes on clearance: where
+    /// it is written, and the text.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn collab_lengths(&self) -> Vec<(glam::Vec3, String)> {
+        (hooks().collab_lengths)(self)
     }
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
@@ -300,7 +325,7 @@ impl App {
     /// those elements are (a label of a model that came finds its element, one of a model that
     /// went is not drawn).
     pub fn retag_read_labels(&mut self) {
-        if self.document.plans().iter().any(|p| p.labels.iter().any(|l| l.read.is_some())) {
+        if self.document.all_labels().any(|(_, l)| l.read.is_some()) {
             self.tag_plans();
         }
     }
@@ -404,9 +429,11 @@ impl App {
     }
 
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
-    /// cut, and a join of members takes no cut).
-    pub fn set_join_recipe(&mut self, kind: ConnectionKind) {
-        (hooks().set_join_recipe)(self, kind)
+    /// cut, and a join of members takes no cut). `line` is what the type says of the edges of
+    /// planar elements: a type with a finish is one for a line join, any other for members.
+    /// `stiffness` is the type's rotational stiffness, where it has one.
+    pub fn set_join_recipe(&mut self, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
+        (hooks().set_join_recipe)(self, kind, line, stiffness)
     }
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
@@ -435,9 +462,9 @@ impl App {
     }
 
     /// The line of a join's properties that picks its type: the types of the project's library
-    /// between two members, with the one the join is of now picked (none when its sizes are
-    /// its own).
-    pub fn join_type_picker(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'static, Message> {
+    /// between two members, or between two planar elements where the join is one of those, with
+    /// the one the join is of now picked (none when its sizes are its own).
+    pub fn join_type_picker(&self, p: Palette, l: Language, now: &bim_core::ConnectionDef) -> Element<'static, Message> {
         (hooks().join_type_picker)(self, p, l, now)
     }
 

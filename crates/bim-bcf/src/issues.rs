@@ -44,9 +44,9 @@ pub struct Topic {
     pub comments: Vec<Comment>,
     pub viewpoints: Vec<Viewpoint>,
     /// The files of its folder as they were read; none once it is changed.
-    original: Option<BTreeMap<String, Vec<u8>>>,
+    pub(crate) original: Option<BTreeMap<String, Vec<u8>>>,
     /// The files of its folder that are no markup, viewpoint or snapshot (attachments).
-    attachments: BTreeMap<String, Vec<u8>>,
+    pub(crate) attachments: BTreeMap<String, Vec<u8>>,
 }
 
 /// A remark on a topic.
@@ -135,13 +135,22 @@ impl Topic {
         Topic { guid: new_guid(), title: title.to_string(), kind: "Issue".into(), status: "Open".into(), creation_date: now(), creation_author: author.to_string(), ..Topic::default() }
     }
 
-    /// Marks it changed by `author`: it is written from its values from now on.
+    /// Its files that are no markup, viewpoint or picture, by their names.
+    pub fn attachments(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.attachments
+    }
+
+    pub fn set_attachments(&mut self, files: BTreeMap<String, Vec<u8>>) {
+        self.attachments = files;
+    }
+
     /// Has the topic written from its values as they are now, not as it was read: for a copy
     /// that goes elsewhere.
     pub fn written_anew(&mut self) {
         self.original = None;
     }
 
+    /// Marks it changed by `author`: it is written from its values from now on.
     pub fn touch(&mut self, author: &str) {
         self.original = None;
         self.modified_date = now();

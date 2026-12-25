@@ -385,6 +385,39 @@ fn named_square(name: &str, id: u64, x: f32) -> Arc<Model> {
 }
 
 #[test]
+fn a_file_written_again_can_be_read_again_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("structure.obj");
+    let square = |x: f32| format!("v {x} 0 0\nv {} 0 0\nv {x} 1 0\nf 1 2 3\n", x + 1.0);
+    std::fs::write(&path, square(0.0)).unwrap();
+    let mut app = App::default();
+    app.set_model(named_square("architect", 7, 0.0));
+    app.add_model(Arc::new(loaders::load(&path).unwrap()));
+    app.models[1].placed.moved = glam::DVec3::new(5.0, 0.0, 0.0);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(0) && !app.newer_file(1));
+    // another program writes it
+    std::fs::write(&path, square(3.0)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    let _ = app.update(Message::LookAtFiles);
+    assert!(app.newer_file(1) && !app.newer_file(0));
+    let mut ui = test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    assert!(ui.find("Newer version on disk").is_ok());
+    drop(ui);
+    let _ = app.update(Message::RereadModel(1));
+    assert_eq!(app.replacing, Some(1));
+    let _ = app.update(Message::Loaded(loaders::load(&path).map(Arc::new)));
+    assert_eq!((app.models.len(), app.models[1].placed.moved.x), (2, 5.0), "in its place, moved as it was");
+    assert!(!app.newer_file(1));
+    // what this program writes itself is not news
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later + std::time::Duration::from_secs(5)).unwrap();
+    app.saved_to(&path);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(1));
+}
+
+#[test]
 fn a_hidden_or_detached_distant_model_does_not_change_the_fit() {
     use serde_json::json;
     let mut app = App::default();
@@ -511,9 +544,11 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     app.set_base(1, origin::Base::Site).unwrap();
     assert_eq!(app.models[1].placed.moved, DVec3::new(106.0, 200.0, 0.0));
     assert_eq!(app.models[1].placed.base, "site");
-    // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
+    // the map: the second file's zero lies 10.5, 5, 1 from the first's, and its internal origin
+    // 10, 5 further from that zero than the first's from its own
     app.set_base(1, origin::Base::Map).unwrap();
-    assert_eq!(app.models[1].placed.moved, DVec3::new(10.5, 5.0, 1.0));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(20.5, 10.0, 1.0));
+    assert_eq!(app.models[1].placed.turned, 0.0);
     // a typed move is no base any more; the file's own coordinates are the base 'as loaded'
     app.set_base(1, origin::Base::Loaded).unwrap();
     assert_eq!((app.models[1].placed.moved, app.models[1].placed.base.as_str()), (DVec3::ZERO, ""));
@@ -585,7 +620,7 @@ fn an_added_model_is_laid_on_the_first_by_the_grids_they_share() {
     use crate::model::GridLine;
     let with_grids = |name: &str, id: u64, x: f32, off: [f32; 2]| {
         let mut model = (*named_square(name, id, x)).clone();
-        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0] };
+        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0], rise: 0.0, bare: [false; 2] };
         model.project.grids = vec![g("1", [0.0, -5.0], [0.0, 5.0]), g("A", [-5.0, 0.0], [5.0, 0.0]), g("2", [6.0, -5.0], [6.0, 5.0])];
         Arc::new(model)
     };

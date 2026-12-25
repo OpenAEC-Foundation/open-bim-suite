@@ -5,6 +5,8 @@
 //!   selected. It says which classes it takes, in what order it counts and what a mark is made
 //!   of, and shows beforehand what every element has and what it would get. Applying it is one
 //!   step to take back.
+//! - **Equal elements** share a mark where that is asked, as precast pieces do; how many there are
+//!   of a mark stands on its drawing.
 //! - **A numbering is kept with the project** under its name, among the branches of the explorer,
 //!   and is run again from there after a change.
 //! - The mark is a property of the element: the labels of a drawing, the schedules and the files
@@ -16,13 +18,13 @@
 use crate::app::kinds::modeller::explorer::ExplorerMessage;
 use crate::app::kinds::modeller::numbering::{NumberField, NumberingMessage, NumberingPreview, NumberingUi};
 use crate::app::{App, Message, FONT_BOLD};
-use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::numbering::{doubles, Along, Digits, Field, Item, Part, Place, Rule, Target};
 use bim_core::{Element, ElementId};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use iced::widget::{checkbox, column, container, pick_list, row, text, text_input, Column};
+use iced::widget::{checkbox, column, container, row, text, text_input, Column};
+use openaec_ui::design::a11y::menu::pick_list;
 use iced::{Center, Element as Widget, Fill, Length};
 use openaec_ui::design::a11y;
 use openaec_ui::design::a11y::action::button;
@@ -122,6 +124,7 @@ pub impl App {
                     material: of(&["Material", "materials"]),
                     group: marks.get(&id).cloned().unwrap_or_default(),
                     mark: of(&["Mark", "Tag"]),
+                    likeness: String::new(),
                     low,
                     high,
                 }
@@ -157,6 +160,16 @@ pub impl App {
         (all, scope)
     }
 
+    /// Says of the items the numbering in the pane takes which are equal, where it asks that.
+    fn liken(&self, all: &mut [Item], scope: &HashSet<u64>) {
+        let Some(rule) = self.modeller.numbering.as_ref().map(|ui| &ui.rule).filter(|r| r.equal) else { return };
+        let taken = || all.iter().filter(|i| rule.takes(i)).map(|i| i.id);
+        let alike = self.modeller.model.alike(taken().filter(|id| scope.contains(id)).map(ElementId), taken().map(ElementId));
+        for item in all.iter_mut() {
+            item.likeness = alike.get(&ElementId(item.id)).cloned().unwrap_or_default();
+        }
+    }
+
     /// Works out what the numbering in the pane would give, when the rule, the selection or the
     /// model is another than it was worked out for.
     fn refresh_numbering(&mut self) {
@@ -166,6 +179,8 @@ pub impl App {
             return;
         }
         let (all, scope) = self.modelled_items();
+        let mut all = all;
+        self.liken(&mut all, &scope);
         let items: Vec<Item> = all.iter().filter(|i| scope.contains(&i.id)).cloned().collect();
         let mut classes: Vec<String> = items.iter().map(|i| i.class.clone()).collect();
         classes.sort();
@@ -206,7 +221,8 @@ pub impl App {
             }
             NumberingMessage::Apply => {
                 let Some(rule) = self.modeller.numbering.as_ref().map(|ui| ui.rule.clone()) else { return };
-                let (all, scope) = self.modelled_items();
+                let (mut all, scope) = self.modelled_items();
+                self.liken(&mut all, &scope);
                 let items: Vec<Item> = all.into_iter().filter(|i| scope.contains(&i.id)).collect();
                 let _ = self.apply_numbering(&rule, &items);
                 if let Some(ui) = &mut self.modeller.numbering {
@@ -366,6 +382,8 @@ pub impl App {
                 rows = rows.push(pick_list(again, now, move |c| set(change(&from, &|_, per| *per = c.0.into_iter().collect()))).text_size(12).padding([2, 6]).width(Fill));
             }
         }
+        let from = rule.clone();
+        rows = rows.push(checkbox(rule.equal).label(l.text("Gelijke elementen hetzelfde nummer", "Equal elements the same number")).on_toggle(move |on| set(Rule { equal: on, ..from.clone() })).size(14).text_size(12));
         let mut with = rule.clone();
         with.parts.push(Part::Text { text: "-".into() });
         rows = rows.push(press(l.text("Onderdeel toevoegen", "Add part"), Some(set(with))));

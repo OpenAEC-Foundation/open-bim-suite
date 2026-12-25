@@ -14,6 +14,16 @@
 //! (`structural:100000+synthetic:100000`), combined as Add does. For a model with structural
 //! objects it also times, on the CPU, deriving the display, building the hover grid and a click,
 //! and adds a pass (and a throughput run) with every third member selected.
+//!
+//! `O3V_BENCH_EDGES=1` runs `--throughput` with the edges of the elements, as the Modeller shows
+//! them; `O3V_NO_OCCLUSION=1` draws what is hidden and every edge too, to tell what leaving them
+//! out gains; `O3V_CULL_STATS=1` says per frame how much was drawn; `O3V_BENCH_FRAMES=1` leaves
+//! out the timings of the processor, for a quick look at the frames alone; `O3V_BENCH_LAYERS=1`
+//! shows the layers too that the file switches off; `O3V_BENCH_CUT=1` cuts the model to the middle
+//! half of its length, width and height, with the cut faces filled.
+//!
+//! Of every model it first times what the processor still does and a user waits for: a plan, a
+//! section and an elevation, the edges of the 3D view, and a click.
 
 use crate::loaders;
 use crate::model::Model;
@@ -160,7 +170,23 @@ pub fn synthetic(n: usize) -> crate::model::Model {
 
 pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
     crate::app::wiring::install();
-    let model = Arc::new(scenario(file)?);
+    let mut model = Arc::new(scenario(file)?);
+    // a project of the Modeller has its meshes from the app, as the window shows it
+    let mut patterns = Arc::default();
+    if model.layers.is_empty() && model.structural_display.is_none() {
+        let mut app = crate::app::App::default();
+        app.set_model(model.clone());
+        patterns = app.surface_pattern_lines.clone();
+        model = app.model.clone().ok_or("an empty project")?;
+    }
+    let edges = std::env::var_os("O3V_BENCH_EDGES").is_some();
+    let section = std::env::var_os("O3V_BENCH_CUT").is_some().then(|| {
+        let whole = crate::section::SectionBox::around(&model.bounds);
+        let quarter = (whole.max - whole.min) / 4.0;
+        crate::section::SectionBox { min: whole.min + quarter, max: whole.max - quarter, ..whole }
+    });
+    // the layers a file switches off are left out, unless asked for
+    let all_layers = std::env::var_os("O3V_BENCH_LAYERS").is_some();
     println!(
         "{}: {} layers, {} vertices, {} triangles, {} points, loaded in {:.2} s",
         model.file_name(),
@@ -170,6 +196,14 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         model.point_count(),
         model.load_time.as_secs_f32()
     );
+    let mut largest: Vec<_> = model.layers.iter().filter(|l| !l.indices.is_empty()).collect();
+    largest.sort_by_key(|l| std::cmp::Reverse(l.indices.len()));
+    for l in largest.iter().take(8) {
+        println!("  {}{}: {} triangles in {} elements", l.name, if l.hidden { " (off)" } else { "" }, l.indices.len() / 3, l.elements.len());
+    }
+    if std::env::var_os("O3V_BENCH_FRAMES").is_none() {
+        processor_timings(&model);
+    }
     if let Some(d) = &model.structural_display {
         println!(
             "structural: {} nodes, {} members, {} segment instances, {} glyph instances",
@@ -224,17 +258,18 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
     if throughput {
         let settings = RenderSettings {
             covered: false,
-            mode: RenderMode::Solid,
+            mode: if edges { RenderMode::SolidEdges } else { RenderMode::Solid },
             grid: true,
             background: srgb3(p.viewport),
             grid_minor: srgb4(p.grid_minor),
             grid_major: srgb4(p.grid_major),
             model_matrix: glam::Mat4::IDENTITY,
-            section: None,
+            section,
             plane: None,
-            caps: false,
+            caps: section.is_some(),
             grids: true,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),
@@ -245,7 +280,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         let submit = |camera: Camera, units: &Arc<Vec<[f32; 4]>>, marked: &Arc<Marks>, pipeline: &mut ScenePipeline| {
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
-                visible: vec![true; model.layers.len()],
+                visible: model.layers.iter().map(|l| all_layers || !l.hidden).collect(),
                 camera,
                 settings,
                 explode: Some(index.clone()),
@@ -256,7 +291,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
-                patterns: Default::default(),
+                patterns: patterns.clone(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -315,6 +350,9 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 s.over_budget,
                 if s.passes() { "PASS" } else { "FAIL" }
             );
+        }
+        if std::env::var_os("O3V_BENCH_FRAMES").is_some() {
+            return Ok(());
         }
         // selecting, isolating and hiding every element must each be done within one frame
         let mut timed = |what: String, ms: f64| {
@@ -397,6 +435,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
             caps: section.is_some(),
             grids: true,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),
@@ -406,7 +445,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         let frame = |camera: Camera, pipeline: &mut ScenePipeline| {
             let primitive = ScenePrimitive {
                 model: Some(model.clone()),
-                visible: vec![true; model.layers.len()],
+                visible: model.layers.iter().map(|l| all_layers || !l.hidden).collect(),
                 camera,
                 settings,
                 explode: None,
@@ -417,7 +456,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
-                patterns: Default::default(),
+                patterns: patterns.clone(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -459,6 +498,53 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Times the work on the triangles of a model that the processor does: a drawing of it cut and
+/// with its hidden lines worked out, the edges the 3D view draws, and a click, that looks in an
+/// index made once.
+fn processor_timings(model: &Model) {
+    use crate::drawing::{cut_along, plan_at, Shown};
+    use crate::scene::pick::{pick_triangle, PickIndex};
+    use glam::Vec3;
+    if model.triangle_count() == 0 {
+        return;
+    }
+    let timed = |what: &str, work: &mut dyn FnMut() -> usize| {
+        let t = Instant::now();
+        let n = work();
+        println!("processor, {what}: {:.1} ms ({n})", t.elapsed().as_secs_f64() * 1000.0);
+    };
+    let layers = vec![true; model.layers.len()];
+    let (low, high) = (Vec3::from(model.bounds.min), Vec3::from(model.bounds.max));
+    let middle = (low + high) / 2.0;
+    // a storey and a half up, or halfway a lower model
+    let at = (low.z + 4.5).min(middle.z);
+    timed("floor plan, lines", &mut || plan_at(model, Shown::layers(&layers), at - 1.7, at).segments.len());
+    let (from, to) = ([f64::from(low.x) - 1.0, f64::from(middle.y)], [f64::from(high.x) + 1.0, f64::from(middle.y)]);
+    let plane = |y: f64| crate::document::CutPlane { from: [from[0], y], to: [to[0], y], depth: f64::from(high.y - low.y) + 2.0, level: None };
+    timed("section, lines seen beyond", &mut || cut_along(model, Shown::layers(&layers), plane(from[1])).below.len());
+    timed("elevation, lines seen", &mut || cut_along(model, Shown::layers(&layers), plane(f64::from(low.y) - 1.0)).below.len());
+    timed("edges of the 3D view, lines", &mut || model.layers.iter().map(|l| crate::viewport::render::feature_edges(&l.positions, &l.indices, 30.0).len() / 2).sum());
+    let mut index = None;
+    timed("index to click in, layers", &mut || {
+        let made = PickIndex::new(model);
+        let n = made.layers.len();
+        index = Some(made);
+        n
+    });
+    let mut camera = Camera::default();
+    camera.set_preset(ViewPreset::Iso);
+    camera.fit(&model.bounds, 16.0 / 9.0);
+    timed("1000 clicks, hits", &mut || {
+        (0..1000)
+            .filter(|k| {
+                let ndc = ((k % 40) as f32 / 20.0 - 0.975, (k / 40) as f32 / 12.5 - 0.96);
+                let (eye, way) = camera.ray(ndc, 16.0 / 9.0);
+                pick_triangle(model, &layers, eye, way, &|_, _| Vec3::ZERO, &|_| true, &|_, _| false, index.as_ref()).is_some()
+            })
+            .count()
+    });
 }
 
 /// Times the CPU side of the structural objects for a viewport of `size` logical pixels: deriving
@@ -649,6 +735,7 @@ mod tests {
     use crate::explode::ExplodeIndex;
     use crate::model::{Layer, Model};
     use crate::units::{unit_state, UNIT_HIDDEN};
+    use suite_domain::view3d::section::SectionBox;
 
     /// The colour in the middle of `model` rendered from above (64x64, solid), with `offsets`
     /// as the units texture.
@@ -691,6 +778,7 @@ mod tests {
                 caps: false,
                 grids: false,
                 ambient: false,
+                sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),
@@ -717,6 +805,250 @@ mod tests {
         let rgba = read_target(&device, &queue, &target, (w, h)).expect("read back");
         let at = ((h / 2 * w + w / 2) * 4) as usize;
         [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+    }
+
+    /// A box added to `layer` as an element.
+    fn block(layer: &mut Layer, low: [f32; 3], high: [f32; 3], id: u64) {
+        let first = layer.indices.len() as u32;
+        for side in 0..6 {
+            let (axis, up) = (side / 2, side % 2 == 1);
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let base = layer.vertex_count() as u32;
+            for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
+                let mut p = [0.0f32; 3];
+                p[axis] = if up { high[axis] } else { low[axis] };
+                p[u] = if a { high[u] } else { low[u] };
+                p[v] = if b { high[v] } else { low[v] };
+                layer.positions.extend(p);
+                let mut n = [0.0f32; 3];
+                n[axis] = if up { 1.0 } else { -1.0 };
+                layer.normals.extend(n);
+                layer.colors.get_or_insert_default().push([(40 + id * 37 % 200) as u8, (40 + id * 91 % 200) as u8, 90, 255]);
+            }
+            layer.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
+        }
+        layer.elements.push((id, first, layer.indices.len() as u32 - first));
+    }
+
+    /// A facade with a window in it, and thousands of boxes in the building behind.
+    fn building() -> Arc<Model> {
+        let mut layer = Layer { name: "Building".into(), ..Layer::default() };
+        let mut block = |low: [f32; 3], high: [f32; 3], id: u64| block(&mut layer, low, high, id);
+        // the facade round a window of 4 by 4 m
+        for (k, (low, high)) in [([0.0, 0.0, 0.0], [13.0, 0.3, 20.0]), ([17.0, 0.0, 0.0], [30.0, 0.3, 20.0]), ([13.0, 0.0, 0.0], [17.0, 0.3, 8.0]), ([13.0, 0.0, 12.0], [17.0, 0.3, 20.0])].into_iter().enumerate() {
+            block(low, high, k as u64 + 1);
+        }
+        for k in 0..24_000u64 {
+            let (x, y, z) = ((k % 30) as f32, 3.0 + (k / 600) as f32 * 0.5, (k / 30 % 20) as f32);
+            block([x + 0.2, y, z + 0.2], [x + 0.8, y + 0.3, z + 0.8], k + 10);
+        }
+        Arc::new(Model::new("building".into(), "Test", vec![layer]))
+    }
+
+    /// The pixels two pictures of 800 wide differ in: place, and both colours.
+    #[allow(clippy::type_complexity)]
+    fn differences(a: &[u8], b: &[u8]) -> Vec<((usize, usize), [u8; 4], [u8; 4])> {
+        let of = |p: &[u8]| [p[0], p[1], p[2], p[3]];
+        a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b).map(|(k, (a, b))| ((k % 800, k / 800), of(a), of(b))).collect()
+    }
+
+    /// How the model is cut in a picture, and whether its cut faces are filled.
+    #[derive(Clone, Copy, Default)]
+    struct Cutting {
+        section: Option<SectionBox>,
+        plane: Option<crate::section::SectionPlane>,
+        caps: bool,
+    }
+
+    /// Draws frames of `model`, one after another: the picture, and how many triangles were
+    /// drawn and left out as hidden.
+    #[allow(clippy::type_complexity)]
+    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<Cutting>) -> (Vec<u8>, (u64, u64)) {
+        let index = Arc::new(ExplodeIndex::new(&model));
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+        let (w, h) = (800u32, 600u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut pipeline = ScenePipeline::new(&device, format);
+        let p = ThemeKind::Light.palette();
+        let looks: Arc<Vec<[f32; 4]>> = Arc::default();
+        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, cutting: Option<Cutting>| {
+            let cutting = cutting.unwrap_or_default();
+            let primitive = ScenePrimitive {
+                model: Some(model.clone()),
+                visible: vec![true; model.layers.len()],
+                camera,
+                settings: RenderSettings {
+                    covered: false,
+                    mode: RenderMode::SolidEdges,
+                    grid: false,
+                    background: srgb3(p.viewport),
+                    grid_minor: srgb4(p.grid_minor),
+                    grid_major: srgb4(p.grid_major),
+                    model_matrix: glam::Mat4::IDENTITY,
+                    section: cutting.section,
+                    plane: cutting.plane.map(|p| p.uniform(&model.bounds)),
+                    caps: cutting.caps,
+                    grids: false,
+                    ambient: false,
+                    sun: None,
+                    point_size: 2.5,
+                    cloud_depth: false,
+                    cloud_color: Default::default(),
+                    bounds: None,
+                },
+                explode: Some(index.clone()),
+                offsets: units.clone(),
+                looks: looks.clone(),
+                structural_selected: Arc::default(),
+                structural_hovered: Arc::default(),
+                structural_shown: None,
+                datum: None,
+                overlay: Default::default(),
+                patterns: Default::default(),
+                faces: Default::default(),
+                caps: Default::default(),
+                moving,
+            };
+            let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(w as f32, h as f32));
+            primitive.prepare(&mut pipeline, &device, &queue, &bounds, &Viewport::with_physical_size(iced::Size::new(w, h), 1.0));
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            primitive.render(&pipeline, &mut encoder, &view, &iced::Rectangle { x: 0, y: 0, width: w, height: h });
+            queue.submit([encoder.finish()]);
+            // (waits for the frame, so its answers are there for the next)
+            (read_target(&device, &queue, &target, (w, h)).expect("read back"), pipeline.drawn_and_hidden())
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn leaving_out_what_a_facade_hides_changes_no_pixel_and_what_a_window_shows_stays() {
+        let model = building();
+        let index = ExplodeIndex::new(&model);
+        let mut frame = frames(model.clone());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
+        let mut turned = camera;
+        for step in 0..6 {
+            turned.yaw = camera.yaw + step as f32 * 0.12;
+            let (whole, counts) = frame(turned, &units, false, None);
+            assert_eq!(counts.1, 0, "another view at rest: nothing is known of it yet");
+            let (mut less, mut left) = frame(turned, &units, false, None);
+            for _ in 0..2 {
+                (less, left) = frame(turned, &units, false, None);
+            }
+            assert!(left.1 * 3 > left.0, "a good part lies behind the facade: {left:?}");
+            assert!(whole == less, "step {step}: the picture changed ({left:?})");
+        }
+        // hiding the facade shows the building behind it in that same frame
+        let mut flags = vec![0u8; index.len()];
+        for k in 0..4 {
+            flags[index.unit(0, k * 24)] = UNIT_HIDDEN;
+        }
+        let (_, open) = frame(turned, &Arc::new(unit_state(&[], &flags)), false, None);
+        assert_eq!(open.1, 0);
+        // and turning on leaves parts out while it moves
+        for step in 0..6 {
+            turned.yaw += step as f32 * 0.01;
+            frame(turned, &units, true, None);
+        }
+        assert!(frame(turned, &units, true, None).1 .1 > 0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_cut_view_draws_what_is_left_and_shows_and_no_pixel_changes() {
+        let model = building();
+        let index = ExplodeIndex::new(&model);
+        let (mut frame, mut whole) = (frames(model.clone()), frames(model.clone()));
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.yaw += 0.3;
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
+        // everything is drawn where something is moved: a part of the facade, which each cut takes away
+        let mut offsets = vec![[0.0f32; 4]; index.len()];
+        offsets[index.unit(0, 0)] = [0.0, -0.001, 0.0, 0.0];
+        let moved = Arc::new(unit_state(&offsets, &[]));
+        let bounds = SectionBox::around(&model.bounds);
+        let section = |turn: f32| Some(SectionBox { min: glam::Vec3::new(4.3, 7.15, 2.4), max: glam::Vec3::new(21.4, 19.2, 14.5), turn, ..bounds });
+        let plane = Some(crate::section::SectionPlane { normal: glam::Vec3::NEG_Y, offset: -7.15 });
+        for (k, cutting) in [
+            Cutting { section: section(0.0), plane: None, caps: true },
+            Cutting { section: section(0.2), plane: None, caps: true },
+            Cutting { section: section(0.0), plane: None, caps: false },
+            Cutting { section: None, plane, caps: true },
+        ].into_iter().enumerate() {
+            let (all, every) = whole(camera, &moved, false, Some(cutting));
+            let (first, left) = frame(camera, &units, false, Some(cutting));
+            let other = differences(&first, &all);
+            println!("cut {k}: {left:?} of {every:?}, {} pixels differ: {:?}", other.len(), &other[..other.len().min(12)]);
+            if let Some(dir) = std::env::var_os("O3V_TEST_PICTURES").map(std::path::PathBuf::from) {
+                crate::write_png(&dir.join(format!("cut{k}-all.png")), 800, 600, &all).expect("png");
+                crate::write_png(&dir.join(format!("cut{k}-less.png")), 800, 600, &first).expect("png");
+            }
+            assert!(other.is_empty(), "cut {k}: what is cut away is left out");
+            assert!(left.0 < every.0, "cut {k}: {left:?} of {every:?}");
+            let (mut less, mut known) = (first, left);
+            for _ in 0..3 {
+                (less, known) = frame(camera, &units, false, Some(cutting));
+            }
+            assert!(less == all, "cut {k}: what lies behind something is left out");
+            assert!(known.1 > 0, "cut {k}: {known:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn bars_left_out_in_closed_concrete_change_no_pixel_and_a_cut_shows_them() {
+        // a beam with bars in it and one that comes out, the bars known to be cast in or not
+        let beam = |inside: Vec<(u32, u32)>| {
+            let mut concrete = Layer { name: "Beams".into(), ..Layer::default() };
+            block(&mut concrete, [0.0; 3], [5.0, 0.4, 0.6], 1);
+            let mut bars = Layer { name: "Beams › Bars".into(), inside, ..Layer::default() };
+            for (low, high) in [([0.1, 0.1, 0.1], [4.9, 0.13, 0.13]), ([0.1, 0.25, 0.1], [4.9, 0.28, 0.13]), ([0.1, 0.1, 0.4], [5.6, 0.13, 0.43])] {
+                block(&mut bars, low, high, 1);
+            }
+            bars.elements = vec![(1, 0, 108)];
+            Arc::new(Model::new("beam".into(), "Test", vec![concrete, bars]))
+        };
+        let units = Arc::new(unit_state(&[], &[]));
+        let (known, unknown) = (beam(vec![(0, 72)]), beam(Vec::new()));
+        let mut camera = Camera::default();
+        camera.fit(&known.bounds, 800.0 / 600.0);
+        let (mut less, mut whole) = (frames(known), frames(unknown));
+        let (a, drawn) = less(camera, &units, false, None);
+        let (b, all) = whole(camera, &units, false, None);
+        assert!(a == b, "the picture is the same without the bars in the concrete");
+        assert_eq!((drawn.0, all.0), (24, 48));
+        // cut lengthwise: the bars show, as they did
+        let section = Some(SectionBox { min: glam::Vec3::new(-1.0, 0.11, -1.0), max: glam::Vec3::splat(9.0), turn: 0.0, pivot: glam::Vec3::ZERO });
+        let cut = Some(Cutting { section, ..Default::default() });
+        let (c, _) = less(camera, &units, false, cut);
+        let (d, _) = whole(camera, &units, false, cut);
+        assert!(c == d && c != a);
+        // with the cut filled they lie behind the fill: left out again
+        let filled = Some(Cutting { section, caps: true, ..Default::default() });
+        let (e, drawn) = less(camera, &units, false, filled);
+        assert!(e != c && e != a);
+        assert_eq!(drawn.0, 24);
+        assert!(less(camera, &units, false, cut).0 == c, "and there when the fill goes");
+        // and closed again
+        assert!(less(camera, &units, false, None).0 == a);
     }
 
     #[test]
@@ -847,6 +1179,7 @@ mod tests {
             caps: false,
             grids: false,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),

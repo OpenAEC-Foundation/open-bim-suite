@@ -10,6 +10,9 @@
 //!   its type, its level), and counters, each of which starts again for every class, type or
 //!   level when it is asked to.
 //!
+//! - **Equal elements** can share one mark, as precast pieces do: those of one likeness (see
+//!   [`crate::Model::alike`]) get the mark of the first of them, and count once.
+//!
 //! What the rule gives is only worked out here; whoever asked for it writes it down.
 
 use glam::DVec3;
@@ -30,6 +33,8 @@ pub struct Item {
     pub group: String,
     /// The mark it has now.
     pub mark: String,
+    /// What it is alike to: equal pieces have the same. Empty: nothing is known to be equal to it.
+    pub likeness: String,
     /// The corners of its box (metres).
     pub low: DVec3,
     pub high: DVec3,
@@ -176,6 +181,9 @@ pub struct Rule {
     /// Also takes the marks off what the rule does not take. Off unless it is asked for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_others: bool,
+    /// Equal elements get one mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub equal: bool,
 }
 
 /// From the lowest up, then from top to bottom and from left to right on a plan.
@@ -197,7 +205,7 @@ impl Part {
 
 impl Default for Rule {
     fn default() -> Self {
-        Self { name: String::new(), classes: Vec::new(), order: usual_order(), place: Place::Middle, parts: usual_parts(), target: Target::Mark, clear_others: false }
+        Self { name: String::new(), classes: Vec::new(), order: usual_order(), place: Place::Middle, parts: usual_parts(), target: Target::Mark, clear_others: false, equal: false }
     }
 }
 
@@ -238,6 +246,212 @@ impl crate::Model {
         let before = self.numberings.len();
         self.numberings.retain(|r| r.name != name);
         self.numberings.len() < before
+    }
+}
+
+/// Pieces whose sizes are this near each other (metres) are one piece: what is drawn a millimetre
+/// longer than its neighbour comes out of the same mould.
+const ALIKE: f64 = 0.005;
+
+/// What makes an element the piece it is, wherever and whichever way round it stands.
+struct Piece {
+    /// What has to be the same: its class, its grade and its reinforcement, but for where along
+    /// it the extra bars and stirrups lie.
+    key: String,
+    /// Those, each by what it is and where it runs from and to; seen from its start and its end.
+    extras: [Vec<(String, f64, f64)>; 2],
+    /// Half its size along itself, across and up.
+    half: DVec3,
+    /// The corners of its solids, recesses and all, seen along itself from the middle of it.
+    points: Vec<DVec3>,
+    faces: Vec<Side>,
+}
+
+/// A face of a [`Piece`]: its rings (the outer one and its holes), what stands square to it and
+/// the box it lies in.
+struct Side {
+    rings: Vec<Vec<DVec3>>,
+    normal: DVec3,
+    low: DVec3,
+    high: DVec3,
+}
+
+impl Side {
+    /// `None` for a face without a surface.
+    fn new(rings: Vec<Vec<DVec3>>) -> Option<Self> {
+        let outer = rings.first()?;
+        let normal = outer.iter().zip(outer.iter().cycle().skip(1)).map(|(a, b)| a.cross(*b)).sum::<DVec3>().try_normalize()?;
+        let (low, high) = outer.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
+        Some(Self { rings, normal, low, high })
+    }
+
+    /// Whether `p` lies on it.
+    fn has(&self, p: DVec3) -> bool {
+        if (self.low - p).max_element() > ALIKE || (p - self.high).max_element() > ALIKE || (p - self.rings[0][0]).dot(self.normal).abs() > ALIKE {
+            return false;
+        }
+        let (u, v) = self.normal.any_orthonormal_pair();
+        let mut within = false;
+        for ring in &self.rings {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let along = *b - *a;
+                let t = ((p - *a).dot(along) / along.length_squared().max(1e-18)).clamp(0.0, 1.0);
+                if p.distance(*a + along * t) <= ALIKE {
+                    return true;
+                }
+                let ([ax, ay], [bx, by]) = ([(*a - p).dot(u), (*a - p).dot(v)], [(*b - p).dot(u), (*b - p).dot(v)]);
+                within ^= (ay > 0.0) != (by > 0.0) && ax - ay * (bx - ax) / (by - ay) > 0.0;
+            }
+        }
+        within
+    }
+}
+
+/// `p` turned `quarters` quarters round about the middle.
+fn quarters(p: DVec3, quarters: usize) -> DVec3 {
+    match quarters % 4 {
+        0 => p,
+        1 => DVec3::new(-p.y, p.x, p.z),
+        2 => DVec3::new(-p.x, -p.y, p.z),
+        _ => DVec3::new(p.y, -p.x, p.z),
+    }
+}
+
+impl Piece {
+    /// Whether `p` lies on its surface.
+    fn has(&self, p: DVec3) -> bool {
+        self.faces.iter().any(|f| f.has(p))
+    }
+
+    /// Whether `other` is the same piece, whichever of the four ways round it is turned: every
+    /// corner of the one lies on the surface of the other (not on a corner of it: a round recess
+    /// has its corners elsewhere in every piece). A mirrored one is another.
+    fn is(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= ALIKE;
+        self.key == other.key && (0..4).any(|turn| {
+            let half = quarters(other.half, turn).abs();
+            let extras = &other.extras[usize::from(turn == 2)];
+            (self.half - half).abs().max_element() <= ALIKE / 2.0
+                && self.extras[0].len() == extras.len()
+                && self.extras[0].iter().zip(extras).all(|(a, b)| a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2))
+                && other.points.iter().all(|p| self.has(quarters(*p, turn)))
+                && self.points.iter().all(|p| other.has(quarters(*p, 4 - turn)))
+        })
+    }
+}
+
+/// What of an element has to be the same for it to be the same piece, that is known before its
+/// solids are made.
+fn kind(e: &crate::Element) -> String {
+    format!("{} {} {:?} {:?} {}", e.class(), e.grade.as_deref().unwrap_or("-"), e.reinforcement, e.nets, e.extras.len())
+}
+
+impl crate::Model {
+    /// Which of the elements `ids` are the same piece: elements with the same word are, wherever
+    /// and whichever way round they stand (see [`Piece`]). Left out are one without solids and one
+    /// that is of no kind any of `of` is of: none of those can be equal to it.
+    pub fn alike(&self, of: impl IntoIterator<Item = crate::ElementId>, ids: impl IntoIterator<Item = crate::ElementId>) -> std::collections::HashMap<crate::ElementId, String> {
+        let kinds: HashSet<String> = of.into_iter().filter_map(|id| self.get(id)).map(kind).collect();
+        let ids: Vec<crate::ElementId> = ids.into_iter().filter(|id| self.get(*id).is_some_and(|e| kinds.contains(&kind(e)))).collect();
+        let mut found: Vec<(crate::ElementId, Piece)> = Vec::new();
+        let mut said = std::collections::HashMap::new();
+        for (id, piece) in self.pieces(&ids) {
+            let same = found.iter().find(|(_, other)| other.is(&piece)).map(|(first, _)| *first);
+            let first = match same {
+                Some(first) => first,
+                None => {
+                    found.push((id, piece));
+                    id
+                }
+            };
+            said.insert(id, format!("as {}", first.0));
+        }
+        said
+    }
+
+    /// The pieces of `ids`, in their order; made on several threads where there are many (the
+    /// browser has one).
+    fn pieces(&self, ids: &[crate::ElementId]) -> Vec<(crate::ElementId, Piece)> {
+        // (a core is left for the window and one for the rest of the computer)
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 16);
+        if cfg!(target_arch = "wasm32") || ids.len() < 32 || threads < 2 {
+            return ids.iter().filter_map(|id| Some((*id, self.piece(*id)?))).collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut made: Vec<(usize, Piece)> = std::thread::scope(|scope| {
+            let work = || {
+                let mut made = Vec::new();
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(id) = ids.get(k) else { return made };
+                    made.extend(self.piece(*id).map(|piece| (k, piece)));
+                }
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        });
+        made.sort_by_key(|(k, _)| *k);
+        made.into_iter().map(|(k, piece)| (ids[k], piece)).collect()
+    }
+
+    fn piece(&self, id: crate::ElementId) -> Option<Piece> {
+        use crate::element::{PlanarForm, Shape};
+        use glam::DVec2;
+        let e = self.get(id)?;
+        let mut long = 0.0;
+        let way = match e.shape_in_project(&self.grid) {
+            Shape::Linear(l) => {
+                long = l.start.distance(l.end);
+                let flat = (l.end - l.start).truncate();
+                if flat.length() > crate::LINEAR_TOLERANCE { flat } else { DVec2::from_angle(l.roll) }
+            }
+            Shape::System(s) => s.end - s.start,
+            Shape::Planar(p) => match p.form {
+                PlanarForm::Wall { start, end, .. } => end - start,
+                // along its longest side
+                PlanarForm::Slab { outline, .. } => outline.iter().zip(outline.iter().cycle().skip(1)).map(|(a, b)| *b - *a).max_by(|a, b| a.length().total_cmp(&b.length()))?,
+                PlanarForm::Stair { .. } => DVec2::X,
+            },
+            _ => DVec2::X,
+        }.try_normalize()?;
+        let parts = self.evaluate(id).ok()?;
+        let solids = || parts.iter().filter(|p| p.class != crate::reinforcement::BAR_CLASS);
+        let seen = |part: &crate::model::Part, p: DVec3| {
+            let p = p + self.grid.origin(part.tile);
+            DVec3::new(p.truncate().dot(way), way.perp_dot(p.truncate()), p.z)
+        };
+        let mut points: Vec<DVec3> = solids().flat_map(|part| part.solid.positions.iter().map(move |p| seen(part, *p))).collect();
+        if points.is_empty() {
+            return None;
+        }
+        let (low, high) = points.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
+        let middle = (low + high) / 2.0;
+        points.iter_mut().for_each(|p| *p -= middle);
+        // (a corner is there once for every face it is of)
+        let fine = |p: &DVec3| (*p * 1e4).round().to_array().map(|v| v as i64);
+        points.sort_by_key(fine);
+        points.dedup_by_key(|p| fine(p));
+        let faces = solids().flat_map(|part| part.solid.faces.iter().filter_map(move |f| {
+            Side::new(f.rings.iter().map(|ring| ring.iter().map(|i| seen(part, part.solid.positions[*i as usize]) - middle).collect()).collect())
+        })).collect();
+        let said = |extras: Vec<crate::reinforcement::Extra>| -> Vec<(String, f64, f64)> {
+            let mut own: Vec<(String, f64, f64)> = extras.iter().map(|x| {
+                let mut value = serde_json::to_value(x).unwrap_or_default();
+                let mut take = |key: &str| value.as_object_mut().and_then(|o| o.remove(key)).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let (from, to) = (take("from"), take("to"));
+                (value.to_string(), from, to)
+            }).collect();
+            own.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            own
+        };
+        let round = e.extras.iter().map(|x| x.turned_end_for_end(long)).collect();
+        Some(Piece {
+            key: kind(e),
+            extras: [said(e.extras.clone()), said(round)],
+            half: (high - low) / 2.0,
+            points,
+            faces,
+        })
     }
 }
 
@@ -321,9 +535,20 @@ impl Rule {
         let (mut taken, others): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| self.takes(i));
         self.arrange(&mut taken, &self.order);
         let mut counts: HashMap<(usize, Vec<&str>), i64> = HashMap::new();
+        // the marks given to equal elements, by what the parts of a mark read of them
+        let mut given: HashMap<Vec<&str>, String> = HashMap::new();
+        let reads: Vec<Field> = self.parts.iter().flat_map(|p| match p {
+            Part::Value { field, .. } => vec![*field],
+            Part::Counter { per, .. } => per.clone(),
+            Part::Text { .. } => Vec::new(),
+        }).collect();
         let mut out: Vec<Numbered> = taken
             .into_iter()
             .map(|item| {
+                let alike = (self.equal && !item.likeness.is_empty()).then(|| std::iter::once(item.likeness.as_str()).chain(reads.iter().map(|f| f.of(item))).collect::<Vec<_>>());
+                if let Some(after) = alike.as_ref().and_then(|a| given.get(a)) {
+                    return Numbered { id: item.id, before: self.current(item).to_string(), after: after.clone() };
+                }
                 let mut after = String::new();
                 for (k, part) in self.parts.iter().enumerate() {
                     match part {
@@ -337,7 +562,11 @@ impl Rule {
                         }
                     }
                 }
-                Numbered { id: item.id, before: self.current(item).to_string(), after: after.trim().to_string() }
+                let after = after.trim().to_string();
+                if let Some(alike) = alike {
+                    given.insert(alike, after.clone());
+                }
+                Numbered { id: item.id, before: self.current(item).to_string(), after }
             })
             .collect();
         // (a name is not cleared: an element without one is not found again)
@@ -348,14 +577,17 @@ impl Rule {
     }
 }
 
-/// The marks that more than one element would have once `numbered` is written, among all `items`.
+/// The marks that more than one element would have once `numbered` is written, among all `items`;
+/// where equal elements share a mark, those that elements that are not equal would have.
 pub fn doubles(rule: &Rule, items: &[Item], numbered: &[Numbered]) -> Vec<String> {
     let new: HashMap<u64, &str> = numbered.iter().map(|n| (n.id, n.after.as_str())).collect();
     let given: HashSet<&str> = new.values().copied().filter(|m| !m.is_empty()).collect();
     let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut alike: HashSet<(&str, &str)> = HashSet::new();
     for item in items {
         let mark = new.get(&item.id).copied().unwrap_or(rule.current(item));
-        if given.contains(mark) {
+        let another = !rule.equal || item.likeness.is_empty() || alike.insert((mark, &item.likeness));
+        if given.contains(mark) && another {
             *seen.entry(mark).or_default() += 1;
         }
     }
@@ -406,6 +638,68 @@ mod tests {
         assert_eq!((made[0].after.as_str(), made[25].after.as_str(), made[26].after.as_str(), made[27].after.as_str()), ("B001.A", "B026.Z", "B027.AA", "V001.AB"));
         let tens = Rule { parts: vec![Part::Counter { start: 10, step: 10, width: 1, digits: Digits::Number, per: Vec::new() }], ..Rule::default() };
         assert_eq!(tens.number(&items)[2].after, "30");
+    }
+
+    #[test]
+    fn equal_elements_share_one_mark() {
+        let mut items: Vec<Item> = (0..5).map(|i| item(i, "IfcBeam", if i < 4 { "1" } else { "2" }, [i as f64, 0.0, 0.0])).collect();
+        for (item, like) in items.iter_mut().zip(["a", "b", "a", "", "a"]) {
+            item.likeness = like.into();
+        }
+        let counter = |per| Part::Counter { start: 1, step: 1, width: 1, digits: Digits::Number, per };
+        let mut rule = Rule { parts: vec![Part::Text { text: "B".into() }, counter(Vec::new())], equal: true, ..Rule::default() };
+        let made = rule.number(&items);
+        assert_eq!(marks(&made), [(0, "B1"), (1, "B2"), (2, "B1"), (3, "B3"), (4, "B1")]);
+        assert!(doubles(&rule, &items, &made).is_empty(), "they are meant to be the same");
+        // counted again for every level: equal ones of another level have a mark of their own
+        rule.parts[1] = counter(vec![Field::Level]);
+        assert_eq!(rule.number(&items)[4].after, "B1");
+        assert_eq!(doubles(&rule, &items, &rule.number(&items)), Vec::<String>::new());
+        rule.equal = false;
+        assert_eq!(marks(&rule.number(&items))[2], (2, "B3"));
+    }
+
+    #[test]
+    fn pieces_are_alike_wherever_and_whichever_way_they_lie() {
+        use crate::{Element, LinearDef, Model, ProfileDef, Shape, TileGrid};
+        let grid = TileGrid::default();
+        let mut model = Model::new(grid);
+        let mut beam = |at: DVec3, degrees: f64, long: f64, grade: &str| {
+            let way = glam::DVec2::from_angle(degrees.to_radians()).extend(0.0);
+            let mut e = Element::in_project(&grid, "Beam", None, Shape::Linear(LinearDef { start: at, end: at + way * long, profile: ProfileDef::Rectangle { width: 0.4, height: 0.6 }, roll: 0.0, role: Default::default() }));
+            e.grade = Some(grade.into());
+            model.add(e).unwrap()
+        };
+        let one = beam(DVec3::ZERO, 0.0, 5.0, "C45/55");
+        let turned = beam(DVec3::new(20.0, 3.0, 4.0), 37.0, 5.0, "C45/55");
+        let back = beam(DVec3::new(-20.0, 3.0, 0.0), 180.0, 5.0, "C45/55");
+        let longer = beam(DVec3::new(0.0, 9.0, 0.0), 0.0, 5.01, "C45/55");
+        let weaker = beam(DVec3::new(0.0, 19.0, 0.0), 0.0, 5.0, "C30/37");
+        let about = beam(DVec3::new(0.0, 29.0, 0.0), 0.0, 5.002, "C45/55");
+        // more stirrups at one end: the same piece turned end for end, another with them in the middle
+        let mut denser = |y: f64, degrees: f64, from: f64| {
+            let id = beam(DVec3::new(50.0, y, 0.0), degrees, 5.0, "C45/55");
+            (id, crate::reinforcement::Extra::Stirrups { from, to: from + 1.0, diameter: 0.008, spacing: 0.1, sort: None })
+        };
+        let (near, far, middle) = (denser(0.0, 0.0, 0.1), denser(9.0, 180.0, 3.9), denser(18.0, 0.0, 2.0));
+        for (id, extra) in [near, far, middle] {
+            let mut e = model.get(id).unwrap().clone();
+            e.extras = vec![extra];
+            model.replace(e).unwrap();
+        }
+        let (near, far, middle) = (near.0, far.0, middle.0);
+        let all = [one, turned, back, longer, weaker, about, near, far, middle];
+        let words = model.alike(all, all);
+        let like = |id| words[&id].as_str();
+        let of_one = model.alike([one], all);
+        assert_eq!(of_one.len(), 5, "what is of another grade or has other bars is not looked at: {of_one:?}");
+        assert!(of_one.iter().all(|(id, word)| words[id] == *word), "and the words are the same");
+        // many are made side by side: in the same order, so with the same words
+        let many: Vec<_> = all.iter().copied().cycle().take(90).collect();
+        assert_eq!(model.alike(all, many), words);
+        assert!([turned, back, about].iter().all(|id| like(*id) == like(one)), "{words:?}");
+        assert!([longer, weaker, near, middle].iter().all(|id| like(*id) != like(one)), "{words:?}");
+        assert!(like(near) == like(far) && like(near) != like(middle), "{words:?}");
     }
 
     #[test]

@@ -17,7 +17,7 @@ same(merged(issues, fromMarkups("p/site.pdf", markups)).length, 2, "read twice")
 same(merged(issues, fromMarkups("p/other.pdf", markups)).length, 4, "another document");
 const answered = replied(issues, issues[1].guid, "Me", "komt op de plattegrond", "2026-12-10");
 same(answered[1].comments.map((c) => [c.author, c.comment]), [["Me", "komt op de plattegrond"]], "a reply");
-const file = { data: [{ path: "/p", attributes: { "openaec::project": {} }, children: { Model: "/m" } }] };
+const file = { data: [{ path: "/p", attributes: { "o3v::project": {} }, children: { Model: "/m" } }] };
 const kept = withIssues(file, [{ ...answered[0], elements: ["0a$b"], world: [1, 2, 3], status: "Closed" }, answered[1]]);
 const node = kept.data.find((n) => n.path === `/issues/${issues[0].guid}`);
 same(node.attributes["openaec::links"], [{ relation: "remarks", target: "p/site.pdf" }, { relation: "concerns", target: "/elements/0a$b" }], "links");

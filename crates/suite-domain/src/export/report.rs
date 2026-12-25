@@ -6,12 +6,13 @@
 //! columns; its headings come back at the top of each page it runs onto; a row can be marked
 //! with the colour of how it came out.
 //!
-//! The text is set in Inter, the house font, embedded (WinAnsi: a character outside it is `?`).
+//! The text is set in the typefaces of the house style where this computer has them and they may
+//! be embedded, else in Inter, the suite's font (WinAnsi: a character outside it is `?`).
 //! Pictures go in as JPEG as they are; the logo with its transparency.
 
 use super::pdf::{literal, num_to, utf16};
 use super::pdf_font::{deflate, font, push_font, win_ansi_char, Font};
-use std::sync::OnceLock;
+use std::rc::Rc;
 
 /// How a row came out, as its mark shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,8 +59,11 @@ pub struct Cover {
     pub picture: Option<Jpeg>,
 }
 
-/// The house a report is in the style of: whose name stands on it, its colour and its logo. The
-/// suite's own when nothing is set.
+/// The house a report is in the style of: whose name stands on it, its colours, its typefaces and
+/// its logo. The suite's own when nothing is set.
+///
+/// The name, the colour and the logo file are set for the reports alone; what they leave open is
+/// taken from the project's house style ([`House::in_style`]).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct House {
@@ -69,6 +73,27 @@ pub struct House {
     pub accent: String,
     /// A logo file (SVG, PNG or JPEG); none for the suite's.
     pub logo: Option<std::path::PathBuf>,
+    /// What the project's house style says beside those: never kept with them.
+    #[serde(skip)]
+    pub style: Style,
+}
+
+/// What a report takes of the project's house style; what is empty is the suite's own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Style {
+    /// The logo as a data URI.
+    pub logo: Option<String>,
+    /// The colour behind the headings of a table, of the text and of the second text.
+    pub primary: Option<[u8; 3]>,
+    pub text: Option<[u8; 3]>,
+    pub muted: Option<[u8; 3]>,
+    /// The typefaces of running text and of headings.
+    pub fonts: [String; 2],
+}
+
+/// A colour as a PDF writes it.
+fn pdf_rgb(rgb: [u8; 3]) -> String {
+    rgb.map(|v| num_to(f64::from(v) / 255.0, 3)).join(" ")
 }
 
 impl House {
@@ -78,31 +103,117 @@ impl House {
         if hex.len() != 6 || !hex.is_ascii() {
             return None;
         }
-        let part = |k: usize| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).ok().map(|v| num_to(f64::from(v) / 255.0, 3));
-        Some(format!("{} {} {}", part(0)?, part(1)?, part(2)?))
+        let part = |k: usize| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).ok();
+        Some(pdf_rgb([part(0)?, part(1)?, part(2)?]))
     }
 
     /// Whether the colour typed reads as one (or is left empty).
     pub fn accent_reads(&self) -> bool {
         self.accent.trim().is_empty() || self.colour().is_some()
     }
-}
 
-static HOUSE: std::sync::RwLock<Option<House>> = std::sync::RwLock::new(None);
-
-/// Sets the house the reports made from now on are in the style of.
-pub fn set_house(house: House) {
-    if let Ok(mut kept) = HOUSE.write() {
-        *kept = Some(house);
+    /// This house, what it leaves open taken from the house style of the project. What that style
+    /// has as the suite's own style has it says nothing: a report without an office's style looks
+    /// as the suite's reports do.
+    pub fn in_style(&self, style: &bim_library::house::HouseStyle) -> House {
+        let own = bim_library::house::HouseStyle::starter();
+        let colour = |key: &str| style.colour(key).filter(|rgb| own.colour(key) != Some(*rgb));
+        let mut house = self.clone();
+        if house.company.trim().is_empty() && style.company.name != own.company.name {
+            house.company = style.company.name.clone();
+        }
+        if house.accent.trim().is_empty() {
+            // (an office that gives a primary colour and no accent has its lines in the primary)
+            house.accent = colour("accent").or_else(|| colour("primary")).map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+        }
+        let font = |now: &str, own: &str| if now == own { String::new() } else { now.to_string() };
+        house.style = Style {
+            logo: style.logo.clone(),
+            primary: colour("primary"),
+            text: colour("text"),
+            muted: colour("muted"),
+            fonts: [font(&style.fonts.text, &own.fonts.text), font(&style.fonts.heading, &own.fonts.heading)],
+        };
+        house
     }
 }
 
-fn house() -> House {
-    HOUSE.read().ok().and_then(|h| h.clone()).unwrap_or_default()
+/// How the pages of a report look: its colours as a PDF writes them, and the typefaces of its
+/// text and of its headings.
+struct Look {
+    /// The name on the cover and at the foot of the pages.
+    company: String,
+    accent: String,
+    ink: String,
+    muted: String,
+    /// Behind the headings of a table, and the headings on it.
+    head: String,
+    on_head: &'static str,
+    faces: [(Font, String); 2],
 }
 
-fn accent() -> String {
-    house().colour().unwrap_or_else(|| ACCENT.to_string())
+impl Look {
+    fn of(house: &House) -> Look {
+        let or = |rgb: Option<[u8; 3]>, own: &str| rgb.map_or_else(|| own.to_string(), pdf_rgb);
+        // white on a dark colour, black on a light one
+        let light = house.style.primary.is_some_and(|[r, g, b]| 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) > 150_000);
+        let face = |bold: bool| {
+            let family = house.style.fonts[usize::from(bold)].as_str();
+            let named = (!family.is_empty()).then(|| crate::typeface::installed_file(family, bold, false)).flatten();
+            match named {
+                Some((bytes, name)) => (font(bytes), name.to_string()),
+                None if bold => (font(crate::INTER_SEMIBOLD), "Inter-SemiBold".to_string()),
+                None => (font(crate::INTER_REGULAR), "Inter-Regular".to_string()),
+            }
+        };
+        Look {
+            company: if house.company.trim().is_empty() { "Open BIM Suite".into() } else { house.company.trim().into() },
+            accent: house.colour().unwrap_or_else(|| ACCENT.to_string()),
+            ink: or(house.style.text, "0.09 0.1 0.11"),
+            muted: or(house.style.muted, "0.4 0.43 0.47"),
+            head: or(house.style.primary, "0.11 0.12 0.13"),
+            on_head: if light { "0 0 0" } else { "1 1 1" },
+            faces: [face(false), face(true)],
+        }
+    }
+
+    /// How wide `text` is at `size` points.
+    fn measure(&self, text: &str, size: f64, bold: bool) -> f64 {
+        let widths = &self.faces[usize::from(bold)].0.widths;
+        text.chars().map(|c| f64::from(widths[usize::from(code(c))])).sum::<f64>() / 1000.0 * size
+    }
+
+    /// The lines `text` takes in `room` points at `size`: broken between words, a word too long
+    /// for a line broken where it must.
+    fn wrap(&self, text: &str, size: f64, bold: bool, room: f64) -> Vec<String> {
+        let mut lines = Vec::new();
+        for paragraph in text.split('\n') {
+            let mut line = String::new();
+            for word in paragraph.split(' ') {
+                let tried = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if self.measure(&tried, size, bold) <= room || line.is_empty() && self.measure(word, size, bold) <= room {
+                    line = tried;
+                    continue;
+                }
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                // a word longer than the line: as much of it as fits on each
+                let mut rest = word.to_string();
+                while self.measure(&rest, size, bold) > room && rest.chars().count() > 1 {
+                    let mut cut = rest.chars().count() - 1;
+                    while cut > 1 && self.measure(&rest.chars().take(cut).collect::<String>(), size, bold) > room {
+                        cut -= 1;
+                    }
+                    lines.push(rest.chars().take(cut).collect());
+                    rest = rest.chars().skip(cut).collect();
+                }
+                line = rest;
+            }
+            lines.push(line);
+        }
+        lines
+    }
 }
 
 /// What a report holds, from the top down.
@@ -134,56 +245,14 @@ const ACCENT: &str = "0.851 0.467 0.024";
 /// Points per millimetre.
 const MM: f64 = 72.0 / 25.4;
 
-fn fonts() -> &'static [Font; 2] {
-    static FONTS: OnceLock<[Font; 2]> = OnceLock::new();
-    FONTS.get_or_init(|| [font(crate::INTER_REGULAR), font(crate::INTER_SEMIBOLD)])
-}
-
 /// The WinAnsi code of a character, as the text is written; `?` for one it lacks.
 fn code(c: char) -> u8 {
     (32..=255u8).find(|&b| win_ansi_char(b) == c).unwrap_or(b'?')
 }
 
-/// How wide `text` is at `size` points.
-fn measure(text: &str, size: f64, bold: bool) -> f64 {
-    let widths = &fonts()[usize::from(bold)].widths;
-    text.chars().map(|c| f64::from(widths[usize::from(code(c))])).sum::<f64>() / 1000.0 * size
-}
-
-/// The lines `text` takes in `room` points at `size`: broken between words, a word too long
-/// for a line broken where it must.
-fn wrap(text: &str, size: f64, bold: bool, room: f64) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split(' ') {
-            let tried = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if measure(&tried, size, bold) <= room || line.is_empty() && measure(word, size, bold) <= room {
-                line = tried;
-                continue;
-            }
-            if !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-            }
-            // a word longer than the line: as much of it as fits on each
-            let mut rest = word.to_string();
-            while measure(&rest, size, bold) > room && rest.chars().count() > 1 {
-                let mut cut = rest.chars().count() - 1;
-                while cut > 1 && measure(&rest.chars().take(cut).collect::<String>(), size, bold) > room {
-                    cut -= 1;
-                }
-                lines.push(rest.chars().take(cut).collect());
-                rest = rest.chars().skip(cut).collect();
-            }
-            line = rest;
-        }
-        lines.push(line);
-    }
-    lines
-}
-
 /// The pages as they are laid out, and the pictures they show (by their place in `pictures`).
 struct Pages {
+    look: Rc<Look>,
     done: Vec<String>,
     page: String,
     /// Where the next line goes: points down from the top of the page.
@@ -239,15 +308,13 @@ impl Pages {
     }
 }
 
-const INK: &str = "0.09 0.1 0.11";
-const MUTED: &str = "0.4 0.43 0.47";
-
 /// A table's rows as lines per cell, the headings first and again at the top of each page.
 fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
     const SIZE: f64 = 8.0;
     const LINE: f64 = SIZE * 1.35;
     const PAD: f64 = 4.0;
     const MARK: f64 = 5.0;
+    let look = p.look.clone();
     let total: f64 = widths.iter().sum::<f64>().max(1e-9);
     let cols: Vec<f64> = widths.iter().map(|w| w / total * (WIDTH - MARK)).collect();
     let xs: Vec<f64> = cols
@@ -258,16 +325,16 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
             Some(at)
         })
         .collect();
-    let cells = |texts: &[String], bold: bool| -> Vec<Vec<String>> { cols.iter().enumerate().map(|(k, w)| wrap(texts.get(k).map(String::as_str).unwrap_or(""), SIZE, bold, w - 2.0 * PAD)).collect() };
+    let cells = |texts: &[String], bold: bool| -> Vec<Vec<String>> { cols.iter().enumerate().map(|(k, w)| look.wrap(texts.get(k).map(String::as_str).unwrap_or(""), SIZE, bold, w - 2.0 * PAD)).collect() };
     let head = cells(headings, true);
     let head_height = head.iter().map(Vec::len).max().unwrap_or(1) as f64 * LINE + 2.0 * PAD;
     let draw_head = |p: &mut Pages| {
-        p.fill(LEFT, head_height, WIDTH, "0.11 0.12 0.13");
+        p.fill(LEFT, head_height, WIDTH, &look.head);
         let top = p.y;
         for (k, lines) in head.iter().enumerate() {
             p.y = top + PAD;
             for line in lines {
-                p.text(xs[k] + PAD, SIZE, true, "1 1 1", line);
+                p.text(xs[k] + PAD, SIZE, true, look.on_head, line);
                 p.y += LINE;
             }
         }
@@ -291,7 +358,7 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
         for (k, lines) in wrapped.iter().enumerate() {
             p.y = top + PAD;
             for line in lines {
-                p.text(xs[k] + PAD, SIZE, false, INK, line);
+                p.text(xs[k] + PAD, SIZE, false, &look.ink, line);
                 p.y += LINE;
             }
         }
@@ -304,6 +371,8 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
 /// over an amber bar, the picture of the model, and what the report covers.
 fn cover(p: &mut Pages, c: &Cover, logo: Option<f64>) -> String {
     use std::fmt::Write;
+    let look = p.look.clone();
+    let (ink, muted) = (look.ink.as_str(), look.muted.as_str());
     let mut s = String::new();
     // the millimetre grid: every millimetre faint, every centimetre a little stronger
     let (w, h) = PAGE;
@@ -328,22 +397,21 @@ fn cover(p: &mut Pages, c: &Cover, logo: Option<f64>) -> String {
     if logo.is_some() {
         let _ = writeln!(p.page, "q {} 0 0 34 {} {} cm /Logo Do Q", num_to(wide, 2), num_to(LEFT, 2), num_to(h - 48.0 - 34.0, 2));
     }
-    let company = house().company;
-    p.text_at(LEFT + (if logo.is_some() { wide + 10.0 } else { 0.0 }), h - 48.0 - 22.0, 13.0, true, INK, if company.trim().is_empty() { "Open BIM Suite" } else { company.trim() });
+    p.text_at(LEFT + (if logo.is_some() { wide + 10.0 } else { 0.0 }), h - 48.0 - 22.0, 13.0, true, ink, &look.company);
     // the title over an amber bar, white behind it so the grid does not run through
     p.y = 150.0;
-    let title = wrap(&c.title, 30.0, true, WIDTH - 20.0);
-    let sub = wrap(&c.subtitle, 12.0, false, WIDTH - 20.0);
+    let title = look.wrap(&c.title, 30.0, true, WIDTH - 20.0);
+    let sub = look.wrap(&c.subtitle, 12.0, false, WIDTH - 20.0);
     let block = title.len() as f64 * 38.0 + sub.len() as f64 * 17.0 + 26.0;
     p.fill(LEFT - 10.0, block, WIDTH + 20.0, "1 1 1");
-    p.fill(LEFT - 10.0, block, 5.0, &accent());
+    p.fill(LEFT - 10.0, block, 5.0, &look.accent);
     p.y += 8.0;
     for line in &title {
-        p.text(LEFT + 6.0, 30.0, true, INK, line);
+        p.text(LEFT + 6.0, 30.0, true, ink, line);
         p.y += 38.0;
     }
     for line in &sub {
-        p.text(LEFT + 6.0, 12.0, false, MUTED, line);
+        p.text(LEFT + 6.0, 12.0, false, muted, line);
         p.y += 17.0;
     }
     p.y = 150.0 + block + 24.0;
@@ -364,29 +432,26 @@ fn cover(p: &mut Pages, c: &Cover, logo: Option<f64>) -> String {
     p.fill(LEFT - 10.0, facts_h, WIDTH + 20.0, "1 1 1");
     p.y += 8.0;
     for (label, value) in &c.facts {
-        p.text(LEFT + 6.0, 9.0, false, MUTED, label);
-        let lines = wrap(value, 9.5, true, WIDTH - 140.0);
-        p.text(LEFT + 130.0, 9.5, true, INK, lines.first().map(String::as_str).unwrap_or(""));
+        p.text(LEFT + 6.0, 9.0, false, muted, label);
+        let lines = look.wrap(value, 9.5, true, WIDTH - 140.0);
+        p.text(LEFT + 130.0, 9.5, true, ink, lines.first().map(String::as_str).unwrap_or(""));
         p.y += 18.0;
     }
     std::mem::take(&mut p.page)
 }
 
-/// Compresses with zlib, as a PDF's FlateDecode reads it.
-
-
-/// The logo of the house when it has one that reads, else the suite's.
-fn logo() -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
-    house().logo.as_deref().and_then(logo_of).or_else(own_logo)
+/// The logo of the house when it has one that reads: its file, else the one of the house style;
+/// else the suite's.
+fn logo(house: &House) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+    let file = house.logo.as_deref().and_then(|path| logo_of(&std::fs::read(path).ok()?));
+    file.or_else(|| logo_of(&crate::raster::of_data_uri(house.style.logo.as_deref()?)?)).or_else(own_logo)
 }
 
-/// A logo file as RGB and its transparency, at most 512 pixels wide or high.
-#[cfg(not(target_arch = "wasm32"))]
-fn logo_of(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+/// A logo (an SVG, a PNG or a JPEG) as RGB and its transparency, at most 512 pixels wide or high.
+fn logo_of(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
     use resvg::{tiny_skia, usvg};
-    let bytes = std::fs::read(path).ok()?;
-    let rgba = if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")) {
-        let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default()).ok()?;
+    let rgba = if image::guess_format(bytes).is_err() {
+        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
         let size = tree.size();
         let scale = 512.0 / size.width().max(size.height()).max(1.0);
         let (w, h) = ((size.width() * scale).round().max(1.0) as u32, (size.height() * scale).round().max(1.0) as u32);
@@ -395,7 +460,7 @@ fn logo_of(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
         let pixels: Vec<u8> = pixmap.pixels().iter().flat_map(|px| { let c = px.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
         image::RgbaImage::from_raw(w, h, pixels)?
     } else {
-        let read = image::load_from_memory(&bytes).ok()?;
+        let read = image::load_from_memory(bytes).ok()?;
         if read.width().max(read.height()) > 512 { read.thumbnail(512, 512).to_rgba8() } else { read.to_rgba8() }
     };
     let (w, h) = rgba.dimensions();
@@ -405,11 +470,6 @@ fn logo_of(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
         alpha.push(px.0[3]);
     }
     Some((w, h, rgb, alpha))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn logo_of(_: &std::path::Path) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
-    None
 }
 
 /// The suite's logo: its SVG drawn 256 pixels wide, as RGB and its transparency.
@@ -431,13 +491,15 @@ fn own_logo() -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
     Some((SIZE, SIZE, rgb, alpha))
 }
 
-/// The report as a PDF file: `title` heads each page after the cover.
-pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block]) -> Vec<u8> {
+/// The report as a PDF file in the style of `house`: `title` heads each page after the cover.
+pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, blocks: &[Block]) -> Vec<u8> {
     use std::fmt::Write;
-    let logo = logo();
-    let mut p = Pages { done: Vec::new(), page: String::new(), y: TOP, pictures: Vec::new() };
+    let logo = logo(house);
+    let look = Rc::new(Look::of(house));
+    let (ink, muted) = (look.ink.as_str(), look.muted.as_str());
+    let mut p = Pages { look: look.clone(), done: Vec::new(), page: String::new(), y: TOP, pictures: Vec::new() };
     let ratio = logo.as_ref().map(|l| f64::from(l.0) / f64::from(l.1.max(1)));
-    let accent = accent();
+    let accent = look.accent.as_str();
     let first = cover(&mut p, cover_page, ratio);
     p.done.push(first);
     p.y = TOP;
@@ -447,10 +509,10 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
                 p.y += 8.0;
                 p.room(16.0 * 1.4 + 50.0);
                 let top = p.y;
-                p.fill(LEFT, 13.0, 4.0, &accent);
+                p.fill(LEFT, 13.0, 4.0, accent);
                 p.y = top - 1.0;
-                for line in wrap(text, 15.0, true, WIDTH - 12.0) {
-                    p.text(LEFT + 11.0, 15.0, true, INK, &line);
+                for line in look.wrap(text, 15.0, true, WIDTH - 12.0) {
+                    p.text(LEFT + 11.0, 15.0, true, ink, &line);
                     p.y += 15.0 * 1.4;
                 }
                 p.y += 4.0;
@@ -458,15 +520,15 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
             Block::Subheading(text) => {
                 p.y += 6.0;
                 p.room(11.0 * 1.4 + 40.0);
-                p.lines(&wrap(text, 11.0, true, WIDTH), 11.0, true, INK);
+                p.lines(&look.wrap(text, 11.0, true, WIDTH), 11.0, true, ink);
                 p.y += 2.0;
             }
             Block::Text(text) => {
-                p.lines(&wrap(text, 9.5, false, WIDTH), 9.5, false, INK);
+                p.lines(&look.wrap(text, 9.5, false, WIDTH), 9.5, false, ink);
                 p.y += 4.0;
             }
             Block::Note(text) => {
-                p.lines(&wrap(text, 8.5, false, WIDTH), 8.5, false, MUTED);
+                p.lines(&look.wrap(text, 8.5, false, WIDTH), 8.5, false, muted);
                 p.y += 3.0;
             }
             Block::Counts(tiles) => {
@@ -480,9 +542,9 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
                     p.fill(x, 46.0, w, "0.955 0.958 0.962");
                     p.fill(x, 46.0, 3.0, mark.rgb());
                     p.y = top + 7.0;
-                    p.text(x + 11.0, 17.0, true, INK, number);
+                    p.text(x + 11.0, 17.0, true, ink, number);
                     p.y = top + 29.0;
-                    p.text(x + 11.0, 8.0, false, MUTED, what);
+                    p.text(x + 11.0, 8.0, false, muted, what);
                 }
                 p.y = top + 58.0;
             }
@@ -493,7 +555,7 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
                 p.picture(picture, LEFT, w, h);
                 p.y += h + 3.0;
                 if !caption.is_empty() {
-                    p.lines(&wrap(caption, 8.0, false, WIDTH), 8.0, false, MUTED);
+                    p.lines(&look.wrap(caption, 8.0, false, WIDTH), 8.0, false, muted);
                 }
                 p.y += 6.0;
             }
@@ -525,15 +587,15 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
                     let _ = writeln!(s, "q {} 0 0 16 {} {} cm /Logo Do Q", num_to(wide, 2), num_to(LEFT, 2), num_to(top - 3.0, 2));
                 }
                 let x = LEFT + if logo.is_some() { wide + 6.0 } else { 0.0 };
-                let _ = writeln!(s, "BT {INK} rg /F2 9 Tf {} {} Td {} Tj ET", num_to(x, 2), num_to(top + 2.0, 2), literal(title));
-                let _ = writeln!(s, "BT {MUTED} rg /F1 8 Tf {} {} Td {} Tj ET", num_to(PAGE.0 - LEFT - measure(date, 8.0, false), 2), num_to(top + 2.0, 2), literal(date));
+                let _ = writeln!(s, "BT {ink} rg /F2 9 Tf {} {} Td {} Tj ET", num_to(x, 2), num_to(top + 2.0, 2), literal(title));
+                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} {} Td {} Tj ET", num_to(PAGE.0 - LEFT - look.measure(date, 8.0, false), 2), num_to(top + 2.0, 2), literal(date));
                 let _ = writeln!(s, "{accent} rg {} {} {} 1.5 re f", num_to(LEFT, 2), num_to(top - 9.0, 2), num_to(WIDTH, 2));
             }
             s.push_str(body);
             let foot = format!("{} / {count}", k + 1);
-            let _ = writeln!(s, "BT {MUTED} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(PAGE.0 - LEFT - measure(&foot, 8.0, false), 2), literal(&foot));
+            let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(PAGE.0 - LEFT - look.measure(&foot, 8.0, false), 2), literal(&foot));
             if k > 0 {
-                let _ = writeln!(s, "BT {MUTED} rg /F1 8 Tf {} 30 Td (Open BIM Suite) Tj ET", num_to(LEFT, 2));
+                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(LEFT, 2), literal(&look.company));
             }
             s
         })
@@ -547,7 +609,7 @@ pub fn report_pdf(cover_page: &Cover, title: &str, date: &str, blocks: &[Block])
     let kids: Vec<String> = (0..count).map(|k| format!("{} 0 R", pages_from + 2 * k)).collect();
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
     objects.push(format!("<< /Type /Pages /Kids [{}] /Count {count} >>", kids.join(" ")).into_bytes());
-    for (k, (f, name)) in fonts().iter().zip(["Inter-Regular", "Inter-SemiBold"]).enumerate() {
+    for (k, (f, name)) in look.faces.iter().enumerate() {
         push_font(&mut objects, f, name, if k == 0 { 80 } else { 120 });
     }
     objects.push(format!("<< /Title {} /Producer (Open BIM Suite) >>", utf16(title)).into_bytes());
@@ -645,7 +707,7 @@ mod tests {
             Block::Heading("Bevindingen".into()),
             Block::Table { widths: vec![1.0, 3.0], headings: vec!["Element".into(), "Waarom".into()], rows },
         ];
-        let bytes = report_pdf(&cover(), "Controlerapport", "2026-11-14", &blocks);
+        let bytes = report_pdf(&House::default(), &cover(), "Controlerapport", "2026-11-14", &blocks);
         let s: String = bytes.iter().map(|&b| b as char).collect();
         assert!(s.starts_with("%PDF-1.4") && s.trim_end().ends_with("%%EOF"));
         let pages = s.matches("/Type /Page /Parent").count();
@@ -663,22 +725,60 @@ mod tests {
 
     #[test]
     fn text_wraps_between_words_and_a_long_word_where_it_must() {
-        let lines = wrap("een twee drie vier vijf zes zeven acht", 10.0, false, 60.0);
-        assert!(lines.len() > 2 && lines.iter().all(|l| measure(l, 10.0, false) <= 60.0), "{lines:?}");
-        let long = wrap("Basic Wall:NLRS_21_WA_CLT_100_zonder_spaties_heel_lang", 10.0, false, 80.0);
-        assert!(long.len() > 1 && long.iter().all(|l| measure(l, 10.0, false) <= 80.0 + 1e-6), "{long:?}");
+        let look = Look::of(&House::default());
+        let lines = look.wrap("een twee drie vier vijf zes zeven acht", 10.0, false, 60.0);
+        assert!(lines.len() > 2 && lines.iter().all(|l| look.measure(l, 10.0, false) <= 60.0), "{lines:?}");
+        let long = look.wrap("Basic Wall:NLRS_21_WA_CLT_100_zonder_spaties_heel_lang", 10.0, false, 80.0);
+        assert!(long.len() > 1 && long.iter().all(|l| look.measure(l, 10.0, false) <= 80.0 + 1e-6), "{long:?}");
         assert_eq!(long.concat(), "Basic Wall:NLRS_21_WA_CLT_100_zonder_spaties_heel_lang".replace(' ', ""));
     }
 
     #[test]
     fn the_house_font_gives_its_own_widths() {
-        assert!(measure("W", 10.0, false) > measure("i", 10.0, false));
-        assert!(measure("Wand", 10.0, true) >= measure("Wand", 10.0, false));
+        let look = Look::of(&House::default());
+        assert!(look.measure("W", 10.0, false) > look.measure("i", 10.0, false));
+        assert!(look.measure("Wand", 10.0, true) >= look.measure("Wand", 10.0, false));
         assert_eq!(code('€'), 0x80);
         assert_eq!(code('é'), 0xE9);
-        assert!(logo().is_some(), "the logo reads out of its SVG");
+        assert!(logo(&House::default()).is_some(), "the logo reads out of its SVG");
         // a house of its own: its colour when it reads as one
         assert_eq!(House { accent: "#0055AA".into(), ..House::default() }.colour().as_deref(), Some("0 0.333 0.667"));
         assert!(House { accent: "blauw".into(), ..House::default() }.colour().is_none() && !House { accent: "blauw".into(), ..House::default() }.accent_reads());
+    }
+
+    #[test]
+    fn a_report_follows_the_house_style_where_nothing_is_set_for_the_reports() {
+        use bim_library::house::HouseStyle;
+        // the suite's own style says nothing: the report looks as it always did
+        assert_eq!(House::default().in_style(&HouseStyle::starter()), House::default());
+        let mut style = HouseStyle::starter();
+        style.company.name = "Office".into();
+        for (key, rgb) in [("primary", [0x40, 0x12, 0x4A]), ("accent", [0x00, 0x55, 0xAA]), ("text", [0x10, 0x20, 0x30])] {
+            style.colours.iter_mut().find(|c| c.key == key).unwrap().rgb = rgb;
+        }
+        let house = House::default().in_style(&style);
+        assert_eq!((house.company.as_str(), house.accent.as_str(), house.style.primary, house.style.muted), ("Office", "#0055AA", Some([0x40, 0x12, 0x4A]), None));
+        let table = [Block::Heading("Rules".into()), Block::Table { widths: vec![1.0], headings: vec!["Rule".into()], rows: vec![Row { cells: vec!["Wall".into()], mark: None }] }];
+        let text = contents(&report_pdf(&house, &cover(), "Report", "2026-12-24", &table)).join("\n");
+        assert!(text.contains("(Office)") && !text.contains("(Open BIM Suite)"), "the office's name on the cover and at the foot");
+        assert!(text.contains("0 0.333 0.667 rg") && text.contains("0.251 0.071 0.29 rg") && text.contains("0.063 0.125 0.188 rg"), "its accent, primary and text colours");
+        // what is set for the reports themselves goes before it
+        let own = House { company: "Other".into(), accent: "#FF0000".into(), ..House::default() }.in_style(&style);
+        assert_eq!((own.company.as_str(), own.accent.as_str()), ("Other", "#FF0000"));
+        // an office with a primary colour alone has its lines in that
+        style.colours.iter_mut().find(|c| c.key == "accent").unwrap().rgb = HouseStyle::starter().colour("accent").unwrap();
+        assert_eq!(House::default().in_style(&style).accent, "#40124A");
+    }
+
+    #[test]
+    fn a_report_carries_the_logo_of_the_house_style() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let own = |uri: String| logo(&House { style: Style { logo: Some(uri), ..Style::default() }, ..House::default() }).map(|l| (l.0, l.1));
+        let png = include_bytes!("../../../../assets/icons/128x128.png");
+        assert_eq!(own(format!("data:image/png;base64,{}", STANDARD.encode(png))), Some((128, 128)));
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
+        assert_eq!(own(format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg))), Some((512, 256)));
+        // one that does not read leaves the suite's
+        assert_eq!(own("data:image/png;base64,AAAA".into()), Some((256, 256)));
     }
 }

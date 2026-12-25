@@ -31,8 +31,18 @@ pub struct RemoteCall {
 }
 
 impl RemoteCall {
-    pub fn new(cmd: &str, args: Value) -> (Self, mpsc::Receiver<Answer>) {
+    pub fn new(cmd: &str, mut args: Value) -> (Self, mpsc::Receiver<Answer>) {
         let (tx, rx) = mpsc::channel();
+        // a picture of the project is one of the window without what stands round the project
+        let cmd = if cmd == "preview" {
+            if !args.is_object() {
+                args = serde_json::json!({});
+            }
+            args["area"] = "viewport".into();
+            "screenshot"
+        } else {
+            cmd
+        };
         (Self { cmd: cmd.to_string(), args, reply: Arc::new(Mutex::new(Some(tx))) }, rx)
     }
 

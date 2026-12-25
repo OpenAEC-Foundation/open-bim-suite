@@ -1,4 +1,5 @@
 use super::*;
+use bim_library::schema::without_nulls;
 
 /// The IfcX class of a level.
 pub const STOREY_CLASS: &str = "IfcBuildingStorey";
@@ -39,6 +40,8 @@ impl Document {
                     let refs: Vec<_> = d.references().map(|(at, anchor)| json!([at, anchor.map(Anchor::to_ifcx)])).collect();
                     let mut v = json!({"references":refs, "axis":chain.axis, "baseline":chain.baseline, "offset":chain.offset, "style":style});
                     if !chain.shifts.is_empty() { v["shifts"] = json!(chain.shifts); }
+                    if let Some(keep) = &chain.keep { v["keep"] = keep.to_ifcx(); }
+                    if let Some(rule) = &chain.rule { v["rule"] = json!(rule); }
                     return v;
                 }
                 match (d.style, d.anchors) {
@@ -66,6 +69,9 @@ impl Document {
                 }
                 if let Some(ty) = &n.ty {
                     note["type"] = ty.clone().into();
+                }
+                if let Some(rule) = &n.rule {
+                    note["rule"] = json!(rule);
                 }
                 note
             };
@@ -104,7 +110,7 @@ impl Document {
             if !p.images.is_empty() { view["images"] = p.images.iter().map(|i| json!({"image": i.encoded(), "bounds": i.bounds})).collect::<Vec<_>>().into(); }
             if p.pile_symbols { view["pile_symbols"] = true.into(); }
             if !p.pile_offsets.is_empty() { view["pile_offsets"] = json!(p.pile_offsets); }
-            nodes.push(json!({"path": p.path, "attributes": {"o3v::view::plan": with_hidden(with_drawing(view, &p.drawing), &p.hidden)}}));
+            nodes.push(json!({"path": p.path, "attributes": {"o3v::view::plan": without_nulls(with_hidden(with_drawing(view, &p.drawing), &p.hidden))}}));
         }
         for (i, s) in self.sections.iter().enumerate() {
             children.insert(format!("section {}", i + 1), s.path.clone().into());
@@ -114,9 +120,10 @@ impl Document {
             });
             let mut view = shaped(view, &s.shapes, &s.lines);
             if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
+            if !s.labels.is_empty() { view["labels"] = s.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
             if let Some(ty) = &s.ty { view["type"] = ty.clone().into(); }
             if !s.presentation.is_null() { view["presentation"] = s.presentation.clone(); }
-            nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": with_hidden(with_drawing(view, &s.drawing), &s.hidden)}}));
+            nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": without_nulls(with_hidden(with_drawing(view, &s.drawing), &s.hidden))}}));
         }
         for (i, v) in self.views_3d.iter().enumerate() {
             children.insert(format!("3d view {}", i + 1), v.path.clone().into());
@@ -128,7 +135,7 @@ impl Document {
             if let Some(shown) = &v.analysis {
                 view["analysis"] = shown.to_json();
             }
-            nodes.push(json!({"path": v.path, "attributes": {"o3v::view::3d": with_hidden(view, &v.hidden)}}));
+            nodes.push(json!({"path": v.path, "attributes": {"o3v::view::3d": without_nulls(with_hidden(view, &v.hidden))}}));
         }
         for (i, s) in self.sheets.iter().enumerate() {
             children.insert(format!("sheet {}", i + 1), s.path.clone().into());
@@ -141,10 +148,16 @@ impl Document {
             }).collect();
             let mut sheet = json!({"number": s.number, "name": s.name, "fields": s.fields, "revisions": s.revisions, "paper": s.paper, "views": views});
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
-            nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
+            nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": without_nulls(sheet)}}));
         }
-        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.bar_rules != Default::default() || self.levels.iter().any(|l| l.area.is_some()) {
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.bar_rules != Default::default() || !self.phases.is_empty() || !self.parameters.is_empty() || self.levels.iter().any(|l| l.area.is_some()) {
             let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
+            if !self.parameters.is_empty() {
+                root["parameters"] = self.parameters_value();
+            }
+            if !self.phases.is_empty() {
+                root["phases"] = self.phases.clone().into();
+            }
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
             }
@@ -172,7 +185,7 @@ impl Document {
                     root["bar_rules"]["controlled"] = true.into();
                 }
             }
-            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": root}}));
+            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": without_nulls(root)}}));
         }
         nodes
     }
@@ -200,6 +213,10 @@ impl Document {
             Some(bim_core::reinforcement::detailing::Detailing { fck: of("fck")?, fyk: of("fyk")?, stock: of("stock")?, lapped: of("lapped")?, life: of("life").unwrap_or(50.0), plate: is("plate"), controlled: is("controlled") })
         }) {
             self.set_bar_rules(rules);
+        }
+        for root in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")) {
+            self.phases_from(root);
+            self.parameters_from(root);
         }
         let corner = |v: &Value| -> Option<[f64; 2]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
         for (path, area) in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("level_areas")?.as_object()).flatten() {
@@ -255,8 +272,8 @@ impl Document {
                     if !length.is_finite() || length < 1e-12 { return None; }
                     let mut dimension = Dimension { from: refs[0].0, to: refs.last()?.0, style: style(d.get("style")), anchors: [None, None], chain: None };
                     let axis = axis.map(|x| x / length);
-                    let offset = d.get("offset").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.006);
-                    dimension.chain = Some(DimensionChain { axis, baseline: d.get("baseline").and_then(pair), offset, inner: Vec::new(), shifts: d.get("shifts").and_then(|s| serde_json::from_value::<Vec<f64>>(s.clone()).ok()).unwrap_or_default() });
+                    let offset = d.get("offset").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(super::DIMENSION_OFFSET);
+                    dimension.chain = Some(DimensionChain { axis, baseline: d.get("baseline").and_then(pair), offset, inner: Vec::new(), shifts: d.get("shifts").and_then(|s| serde_json::from_value::<Vec<f64>>(s.clone()).ok()).unwrap_or_default(), keep: d.get("keep").and_then(super::dimensions::Keep::from_ifcx), rule: d.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok()) });
                     dimension.set_references(&refs, axis);
                     Some(dimension)
                 } else {
@@ -266,7 +283,7 @@ impl Document {
         };
         let notes = |v: Option<&Value>| -> Vec<Note> {
             let all = v.and_then(Value::as_array).into_iter().flatten();
-            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false), ty: n.get("type").and_then(Value::as_str).map(String::from) })).filter(|n| !n.text.trim().is_empty()).collect()
+            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false), ty: n.get("type").and_then(Value::as_str).map(String::from), rule: n.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok()) })).filter(|n| !n.text.trim().is_empty()).collect()
         };
         let lines = |v: Option<&Value>| -> Vec<[[f64; 2]; 2]> {
             let all = v.and_then(Value::as_array).into_iter().flatten();
@@ -395,6 +412,7 @@ impl Document {
                     notes: notes(s.get("notes")),
                     lines: geometry(s),
                     line_types: line_types(s),
+                    labels: s.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Label::from_ifcx).collect(),
                     ty: s.get("type").and_then(Value::as_str).map(String::from),
                     shapes: shapes(s),
                     fills: Fill::from_ifcx(s.get("fills")),

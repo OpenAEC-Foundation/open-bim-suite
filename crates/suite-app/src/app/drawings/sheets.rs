@@ -95,7 +95,7 @@ impl App {
         let hidden = |l: usize, v: u32| index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
         let shown = crate::drawing::Shown { layers: &layers, hidden: &hidden, ..crate::drawing::Shown::all() };
         let mut cut = crate::drawing::view_at(&model, shown, camera.forward, saved.clip.as_ref());
-        cut.stamp = crate::drawing::cut::Stamp::new();
+        cut.stamp = crate::drawing::Stamp::new();
         self.cuts.insert(key, Arc::new(cut));
     }
 
@@ -156,10 +156,10 @@ impl App {
             .iter()
             .map(|v| match (v.draft, v.drawing.as_deref().and_then(|path| Some((path, self.document.view_marks(path)?)))) {
                 (Some(k), _) => Placed::Draft(k),
-                (None, Some((path, (dimensions, crop)))) => Placed::View {
+                (None, Some((path, (_, crop)))) => Placed::View {
                     cut: self.cuts.get(path).cloned(),
                     crop,
-                    dimensions: dimensions.to_vec(),
+                    dimensions: self.document.view_dimensions(path).to_vec(),
                     notes: self.document.view_notes(path).unwrap_or(&[]).iter().chain(self.document.view_tags(path)).cloned().collect(),
                     lines: self.document.view_lines(path).iter().chain(self.document.view_symbols(path)).copied().collect(),
                     fills: self.document.view_fills(path).cloned().collect(),
@@ -569,7 +569,7 @@ impl SheetDrawing {
                     let Some(whole) = laid(v, cut.as_deref(), *crop, fit) else { continue };
                     for (crop, shift, split) in pieces(v, *crop) {
                         let on = |q: [f64; 2]| whole([q[0] + shift[0], q[1] + shift[1]]);
-                        let mut draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
+                        let draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
                             let mut lines = segments.iter().filter_map(|[a, z]| {
                                 let (a, z) = (a.map(f64::from), z.map(f64::from));
                                 let (a, z) = match crop {
@@ -885,7 +885,7 @@ impl canvas::Program<Message> for SheetDrawing {
                                 for (i, (actual, [from,to])) in d.intervals().enumerate() {
                                     let (a,b) = (on(from), on(to));
                                     if !here([(from[0]+to[0])/2., (from[1]+to[1])/2.]) || !seen(a,b) { continue; }
-                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, shift: paper * d.figure_shift(i) as f32, behind: None, style };
+                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, shift: paper * d.figure_shift(i) as f32, behind: None, kept: false, style };
                                     crate::app::marks::draw_interval_px(&mut frame, a, b, actual.map(on), i == 0, d.interval_value(from,to,style), ink, look);
                                 }
                             }

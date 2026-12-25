@@ -63,14 +63,36 @@ pub impl App {
                         let n = outline.len();
                         lines.extend((0..n).map(|k| (outline[k], outline[(k + 1) % n])));
                     }
+                    bim_core::StairShape::Spiral { centre, foot, .. } => lines.push((centre, foot)),
                 },
                 Shape::System(s) => lines.push((s.start, s.end)),
                 Shape::Point(_) | Shape::Connection(_) => {}
             }
         }
-        lines.extend(self.shown_grid_segments());
+        lines.extend(self.shown_grid_courses().into_iter().filter(|c| !c.is_curved()).map(|c| (c.start, c.end)));
         lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
         lines
+    }
+
+    /// What stands upright and is round (piles, round columns): its centre and radius in plan, its
+    /// foot and its top. Not element `except`.
+    fn rounds_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, f64, f64, f64)> {
+        let grid = self.modeller.model.grid;
+        self.modeller
+            .model
+            .iter()
+            .filter(|e| e.id != except)
+            .filter_map(|e| {
+                let Shape::Linear(l) = e.shape_in_project(&grid) else { return None };
+                if (l.end - l.start).truncate().length() > 1e-9 {
+                    return None;
+                }
+                let (axes, _) = bim_core::element::linear_axes(&l).ok()?;
+                let (centre, radius) = round_of(l.profile.profile().ok()?.outer())?;
+                let centre = (axes.origin + axes.x * centre.x + axes.y * centre.y).truncate();
+                Some((centre, radius, l.start.z.min(l.end.z), l.start.z.max(l.end.z)))
+            })
+            .collect()
     }
 
     /// The faces of the elements as a click can land on them, in plan: the outline of each as a
@@ -96,8 +118,12 @@ pub impl App {
                     rings.extend(band(start, end, -half, half).map(|r| (r, base, base + height)));
                 }
                 Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, shape, .. }, .. }) => match shape {
-                    bim_core::StairShape::Run { path, width } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0)).map(|r| (r, base, base + height))),
+                    bim_core::StairShape::Run { path, width, .. } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0)).map(|r| (r, base, base + height))),
                     bim_core::StairShape::Outline { outline, .. } => rings.push((outline, base, base + height)),
+                    bim_core::StairShape::Spiral { centre, foot, .. } => {
+                        let round = (0..32).map(|k| centre + glam::DVec2::from_angle(k as f64 * std::f64::consts::TAU / 32.0).rotate(foot - centre)).collect();
+                        rings.push((round, base, base + height));
+                    }
                 },
                 Shape::Planar(_) => {}
                 // a standing system: from the face of its innermost layer to that of its outermost
@@ -159,8 +185,8 @@ pub impl App {
     /// the view shows of the files open beside it (a Revit or an IFC file's own grids), but not
     /// those of a model that is switched off. A line of the project that the view shows too is
     /// there once.
-    fn shown_grid_segments(&self) -> Vec<(DVec2, DVec2)> {
-        let mut lines: Vec<(DVec2, DVec2)> = self.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
+    fn shown_grid_courses(&self) -> Vec<bim_core::Course> {
+        let mut lines: Vec<bim_core::Course> = self.modeller.model.grids().iter().map(|g| g.course()).collect();
         let Some(scene) = self.model.as_ref().filter(|_| self.grids_shown()) else { return lines };
         // the grids of several models stand in the order of the models, each model's together
         let off: Vec<bool> = self.models.iter().flat_map(|e| std::iter::repeat(!e.visible).take(e.model.project.grids.len())).collect();
@@ -169,14 +195,30 @@ pub impl App {
             if off.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            let (a, b) = (DVec2::new(g.a[0] as f64, g.a[1] as f64), DVec2::new(g.b[0] as f64, g.b[1] as f64));
+            let (course, a, b) = (g.course(), g.course().start, g.course().end);
             // (a file's grid is kept in single precision: within a millimetre is the same line)
-            let same = |l: &(DVec2, DVec2)| (l.0.distance(a) < 1e-3 && l.1.distance(b) < 1e-3) || (l.0.distance(b) < 1e-3 && l.1.distance(a) < 1e-3);
+            let same = |l: &bim_core::Course| ((l.start.distance(a) < 1e-3 && l.end.distance(b) < 1e-3) || (l.start.distance(b) < 1e-3 && l.end.distance(a) < 1e-3)) && l.at(0.5).distance(course.at(0.5)) < 2e-3;
             if !lines.iter().any(same) {
-                lines.push((a, b));
+                lines.push(course);
             }
         }
         lines
+    }
+
+    /// The curved grid lines a click can land on, in the short straight pieces they are drawn in;
+    /// a point on one of them is put on the arc itself by [`SnapsExt::on_curved_grid`].
+    fn curved_grid_pieces(&self) -> Vec<(DVec2, DVec2)> {
+        self.shown_grid_courses().into_iter().filter(|c| c.is_curved()).flat_map(|c| c.points().windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect()
+    }
+
+    /// Point `p`, on the arc of a curved grid line where it lies within two millimetres of one.
+    fn on_curved_grid(&self, p: DVec2) -> DVec2 {
+        self.shown_grid_courses()
+            .into_iter()
+            .filter(|c| c.is_curved())
+            .map(|c| c.at(c.nearest(p)))
+            .find(|q| q.distance(p) < 2e-3)
+            .unwrap_or(p)
     }
 }
 
@@ -191,6 +233,28 @@ pub fn best_snap<T: Copy>(candidates: impl IntoIterator<Item = (T, Snap, f32)>) 
     let nearest = all.iter().map(|c| c.2).min_by(f32::total_cmp)?;
     // (the first of equals stays: `min_by_key` keeps the first it finds)
     all.into_iter().filter(|c| c.2 <= nearest + TIE_PIXELS).min_by(|a, b| a.1.priority().cmp(&b.1.priority()).then(a.2.total_cmp(&b.2)))
+}
+
+/// The circle an outline of many short sides goes round; none for one that is not round.
+pub(crate) fn round_of(outline: &[DVec2]) -> Option<(DVec2, f64)> {
+    if outline.len() < 12 {
+        return None;
+    }
+    let centre = outline.iter().sum::<DVec2>() / outline.len() as f64;
+    let radius = outline.iter().map(|p| p.distance(centre)).fold(0.0, f64::max);
+    (radius > 1e-6 && outline.iter().all(|p| (p.distance(centre) - radius).abs() < radius * 1e-3)).then_some((centre, radius))
+}
+
+/// Where the two lines from `from` that just touch a circle meet it; none from inside it.
+pub(crate) fn tangent_points(from: DVec2, centre: DVec2, radius: f64) -> Option<[DVec2; 2]> {
+    let away = from - centre;
+    let far = away.length();
+    if far <= radius * (1.0 + 1e-9) {
+        return None;
+    }
+    let (cos, out) = (radius / far, away / far);
+    let sin = (1.0 - cos * cos).sqrt();
+    Some([1.0, -1.0].map(|side| centre + (out * cos + out.perp() * (sin * side)) * radius))
 }
 
 #[cfg(test)]
@@ -212,8 +276,24 @@ mod tests {
     }
 
     #[test]
+    fn a_tangent_touches_the_circle_square_to_its_radius() {
+        let (from, centre) = (DVec2::new(5.0, 0.0), DVec2::ZERO);
+        let points = tangent_points(from, centre, 3.0).unwrap();
+        for p in points {
+            assert!((p.length() - 3.0).abs() < 1e-12 && (p - from).dot(p).abs() < 1e-9, "{p}");
+        }
+        assert!((points[0] - points[1]).length() > 1.0);
+        assert!(tangent_points(DVec2::new(1.0, 0.0), centre, 3.0).is_none(), "from inside there is none");
+        let ring: Vec<DVec2> = (0..32).map(|k| DVec2::from_angle(f64::from(k) * std::f64::consts::TAU / 32.0) * 0.25 + DVec2::new(1.0, 2.0)).collect();
+        let (centre, radius) = round_of(&ring).unwrap();
+        assert!(centre.distance(DVec2::new(1.0, 2.0)) < 1e-9 && (radius - 0.25).abs() < 1e-9);
+        let square: Vec<DVec2> = (0..16).map(|k| DVec2::new(f64::from(k % 4), f64::from(k / 4))).collect();
+        assert!(round_of(&square).is_none());
+    }
+
+    #[test]
     fn the_priorities_follow_the_order_of_the_kinds_of_point() {
-        let order = [Snap::End, Snap::Middle, Snap::Center, Snap::Intersection, Snap::Perpendicular, Snap::Line, Snap::Grid];
+        let order = [Snap::End, Snap::Middle, Snap::Center, Snap::Intersection, Snap::Perpendicular, Snap::Tangent, Snap::Line, Snap::Grid];
         assert!(order.windows(2).all(|w| w[0].priority() < w[1].priority()), "{order:?}");
         // the labels of the switches, and so of the marks, differ
         let names: std::collections::HashSet<_> = Snap::ALL.iter().map(|s| s.label(openaec_ui::Language::Dutch)).collect();

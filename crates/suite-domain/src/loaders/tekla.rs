@@ -85,7 +85,7 @@ fn layers(meshes: Vec<tekla_read::Mesh>) -> Vec<Layer> {
     meshes
         .into_iter()
         .map(|mesh| Layer {
-            name: mesh.name, color: mesh.color, positions: mesh.positions, normals: mesh.normals, colors: mesh.colors, indices: mesh.indices, elements: mesh.elements, props: mesh.props, hidden: mesh.hidden, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None
+            name: mesh.name, color: mesh.color, positions: mesh.positions, normals: mesh.normals, colors: mesh.colors, indices: mesh.indices, elements: mesh.elements, props: mesh.props, hidden: mesh.hidden, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None
         })
         .collect()
 }
@@ -115,13 +115,13 @@ fn levels_and_grids(grids: &[Grid]) -> (Vec<(String, f32)>, Vec<GridLine>) {
         if let Some((y0, y1)) = span(&g.y) {
             for (name, x) in &g.x {
                 let x = o[0] + x;
-                lines.push(GridLine { name: name.clone(), a: [x as f32 * MM, (o[1] + y0 - e[0]) as f32 * MM, z], b: [x as f32 * MM, (o[1] + y1 + e[1]) as f32 * MM, z] });
+                lines.push(GridLine { name: name.clone(), a: [x as f32 * MM, (o[1] + y0 - e[0]) as f32 * MM, z], b: [x as f32 * MM, (o[1] + y1 + e[1]) as f32 * MM, z], rise: 0.0, bare: [false; 2] });
             }
         }
         if let Some((x0, x1)) = span(&g.x) {
             for (name, y) in &g.y {
                 let y = o[1] + y;
-                lines.push(GridLine { name: name.clone(), a: [(o[0] + x0 - e[2]) as f32 * MM, y as f32 * MM, z], b: [(o[0] + x1 + e[3]) as f32 * MM, y as f32 * MM, z] });
+                lines.push(GridLine { name: name.clone(), a: [(o[0] + x0 - e[2]) as f32 * MM, y as f32 * MM, z], b: [(o[0] + x1 + e[3]) as f32 * MM, y as f32 * MM, z], rise: 0.0, bare: [false; 2] });
             }
         }
     }

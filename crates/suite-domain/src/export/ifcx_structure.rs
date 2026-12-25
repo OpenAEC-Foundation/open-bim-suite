@@ -74,6 +74,8 @@ pub enum Relation {
     Voids,
     /// A door or window in an opening: `IfcRelFillsElement`.
     Fills,
+    /// A member of a zone, a system or another group: `IfcRelAssignsToGroup`.
+    Groups,
     /// A child without a class: its geometry or another part of it.
     Part,
     /// Inherits a classified node, its type: `IfcRelDefinesByType`.
@@ -85,7 +87,7 @@ pub enum Relation {
 }
 
 impl Relation {
-    pub const ALL: [Relation; 8] = [Relation::Aggregates, Relation::Contains, Relation::Voids, Relation::Fills, Relation::Part, Relation::Type, Relation::Material, Relation::Inherits];
+    pub const ALL: [Relation; 9] = [Relation::Aggregates, Relation::Contains, Relation::Voids, Relation::Fills, Relation::Groups, Relation::Part, Relation::Type, Relation::Material, Relation::Inherits];
 
     /// The IFC relation it stands for.
     pub fn ifc(self) -> &'static str {
@@ -94,6 +96,7 @@ impl Relation {
             Relation::Contains => "IfcRelContainedInSpatialStructure",
             Relation::Voids => "IfcRelVoidsElement",
             Relation::Fills => "IfcRelFillsElement",
+            Relation::Groups => "IfcRelAssignsToGroup",
             Relation::Part => "children",
             Relation::Type => "IfcRelDefinesByType",
             Relation::Material => "IfcRelAssociatesMaterial",
@@ -259,6 +262,7 @@ impl Structure {
                 match upper.as_str() {
                     "IFCRELAGGREGATES" | "IFCRELNESTS" => holds.extend(e.get_ref(4).into_iter().flat_map(|p| many(5).into_iter().map(move |c| (p, c)))),
                     "IFCRELCONTAINEDINSPATIALSTRUCTURE" => holds.extend(e.get_ref(5).into_iter().flat_map(|p| many(4).into_iter().map(move |c| (p, c)))),
+                    "IFCRELASSIGNSTOGROUP" | "IFCRELASSIGNSTOGROUPBYFACTOR" => holds.extend(e.get_ref(6).into_iter().flat_map(|p| many(4).into_iter().map(move |c| (p, c)))),
                     "IFCRELVOIDSELEMENT" | "IFCRELFILLSELEMENT" => holds.extend(e.get_ref(4).zip(e.get_ref(5))),
                     "IFCRELDEFINESBYPROPERTIES" => holds.extend(e.get_ref(5).into_iter().flat_map(|set| many(4).into_iter().map(move |o| (o, set)))),
                     "IFCRELDEFINESBYTYPE" => inherits.extend(e.get_ref(5).into_iter().flat_map(|t| many(4).into_iter().map(move |o| (o, "type", t)))),
@@ -279,7 +283,10 @@ impl Structure {
             let class = class_of(kind);
             let mut attributes = vec![("bsi::ifc::class".to_string(), class.clone()), ("bsi::ifc::prop::GlobalId".to_string(), guid.to_string())];
             let name = said(2);
-            for (key, value) in [("Name", name.clone()), ("Description", said(3)), ("ObjectType", said(4)), ("Tag", said(7))] {
+            // the eighth attribute of a place is its long name, of an element its tag
+            let place = matches!(upper.as_str(), "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCSPACE" | "IFCSPATIALZONE");
+            let zone = if upper == "IFCZONE" { said(5) } else { None };
+            for (key, value) in [("Name", name.clone()), ("Description", said(3)), ("ObjectType", said(4)), (if place || zone.is_some() { "LongName" } else { "Tag" }, zone.or_else(|| said(7)))] {
                 if let Some(value) = value {
                     attributes.push((format!("bsi::ifc::prop::{key}"), value));
                 }
@@ -578,8 +585,10 @@ fn child_relation(parent: Option<&str>, child: Option<&str>) -> Relation {
     let opening = |c: &str| ["ifcopeningelement", "ifcopeningstandardcase", "ifcvoidingfeature"].contains(&c.to_ascii_lowercase().as_str());
     // a set of properties or quantities is a part of what it describes
     let set = |c: &str| ["ifcpropertyset", "ifcelementquantity"].contains(&c.to_ascii_lowercase().as_str());
+    let group = |c: &str| ["ifczone", "ifcgroup", "ifcsystem", "ifcdistributionsystem", "ifcbuildingsystem", "ifcbuiltsystem", "ifcasset", "ifcinventory"].contains(&c.to_ascii_lowercase().as_str());
     match (parent, child) {
         (Some(_), Some(c)) if set(c) => Relation::Part,
+        (Some(p), Some(_)) if group(p) => Relation::Groups,
         (Some(p), Some(c)) if spatial(p) && spatial(c) => Relation::Aggregates,
         (Some(p), Some(_)) if spatial(p) => Relation::Contains,
         (Some(_), Some(c)) if opening(c) => Relation::Voids,
@@ -870,6 +879,10 @@ mod tests {
             #24=IFCQUANTITYLENGTH('Length',$,$,4.25,$);\n\
             #25=IFCELEMENTQUANTITY('0aaaaaaaaaaaaaaaaaaa25',$,'Qto_WallBaseQuantities',$,$,(#24));\n\
             #26=IFCRELDEFINESBYPROPERTIES('0aaaaaaaaaaaaaaaaaaa26',$,$,$,(#4),#25);\n\
+            #30=IFCSPACE('0aaaaaaaaaaaaaaaaaaa30',$,'0.01',$,$,$,$,'Living room',.ELEMENT.,.INTERNAL.,$);\n\
+            #31=IFCRELAGGREGATES('0aaaaaaaaaaaaaaaaaaa31',$,$,$,#3,(#30));\n\
+            #32=IFCZONE('0aaaaaaaaaaaaaaaaaaa32',$,'Dwelling 1',$,'Fire compartment','First dwelling');\n\
+            #33=IFCRELASSIGNSTOGROUP('0aaaaaaaaaaaaaaaaaaa33',$,$,$,(#30),$,#32);\n\
             ENDSEC;\nEND-ISO-10303-21;\n";
         let s = Structure::read_step("small.ifc", ifc.as_bytes()).expect("an IFC file");
         // the text is the file's own lines; a node knows the line of its record
@@ -879,12 +892,15 @@ mod tests {
         assert_eq!((wall.class.as_deref(), wall.name.as_deref()), (Some("IfcWall"), Some("Wall A")));
         assert!(s.lines[s.entries[wall.entries[0] as usize].line as usize].text.starts_with("#4=IFCWALL"));
         // the project is the one root, and the tree runs down the spatial structure to the wall
-        assert_eq!(s.roots, [s.index["#1"]]);
-        assert_eq!(node("#3").children, [("Wall A #4".to_string(), "#4".to_string())]);
+        // and the zone beside it, which holds a space of the storey
+        assert_eq!(s.roots, [s.index["#1"], s.index["#32"]]);
+        assert_eq!(node("#3").children, [("0.01 #30".to_string(), "#30".to_string()), ("Wall A #4".to_string(), "#4".to_string())]);
+        assert_eq!(node("#32").children, [("0.01 #30".to_string(), "#30".to_string())]);
         // the relations are named as IFCX's are
         let kind = |from: &str, to: &str| s.links.iter().find(|l| l.from == s.index[from] && l.target == to).map(|l| l.kind);
         assert_eq!(kind("#1", "#2"), Some(Relation::Aggregates));
         assert_eq!(kind("#3", "#4"), Some(Relation::Contains));
+        assert_eq!(kind("#32", "#30"), Some(Relation::Groups));
         assert_eq!(kind("#4", "#7"), Some(Relation::Voids));
         assert_eq!(kind("#4", "#5"), Some(Relation::Type));
         assert_eq!(kind("#4", "#6"), Some(Relation::Material));
@@ -894,6 +910,8 @@ mod tests {
         assert_eq!((pset.class.as_deref(), pset.name.as_deref()), (Some("IfcPropertySet"), Some("Pset_WallCommon")));
         assert_eq!(kind("#4", "#22"), Some(Relation::Part));
         let said = |path: &str, key: &str| s.entries[node(path).entries[0] as usize].attributes.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(said("#30", "bsi::ifc::prop::LongName").as_deref(), Some("Living room"));
+        assert_eq!(said("#32", "bsi::ifc::prop::LongName").as_deref(), Some("First dwelling"));
         assert_eq!(said("#22", "bsi::ifc::prop::FireRating").as_deref(), Some("REI 60, tested"));
         assert_eq!(said("#22", "bsi::ifc::prop::IsExternal").as_deref(), Some("true"));
         assert_eq!(said("#25", "bsi::ifc::prop::Length").as_deref(), Some("4.25"));

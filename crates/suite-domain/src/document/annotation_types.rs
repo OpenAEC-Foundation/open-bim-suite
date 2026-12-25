@@ -378,6 +378,14 @@ pub struct Annotations {
     pub types: AnnotationTypes,
     /// Per view: its path, dimensions, texts, labels, line types, and for a section its look.
     pub views: Vec<ViewMarks>,
+    /// The 3D views: the path and the name of each. How one looks is not here: it is turned all the
+    /// time.
+    pub views_3d: Vec<(String, String)>,
+    /// What the title blocks of all sheets say of the project (its name, number and client), and
+    /// its address.
+    pub project: (super::TitleFields, String),
+    pub phases: Vec<String>,
+    pub parameters: Vec<super::parameters::Parameter>,
 }
 
 /// How far the tags of a floor plan were dragged: of spaces and members, of piles, and of piles
@@ -427,28 +435,28 @@ pub struct ViewMarks {
     pub crop: Option<([f64; 2], [f64; 2])>,
 }
 
-/// The keys of a view's presentation that are marks on it: its signs, and how it looks
-/// ([`crate::drawing::view_look::KEYS`]).
-const OWN_MARKS: [&str; 8] = ["signs", "drawingStyle", "look", "grids", "section_marks", "caption", "sheet_caption", "shade"];
+/// The keys of a view's presentation that are marks on it: its signs, how it looks
+/// ([`crate::drawing::view_look::KEYS`]), its colour scheme and which drawing template it follows.
+const OWN_MARKS: [&str; 19] = ["signs", "schedule", super::dependent::DEPENDENT, super::phases::PHASE, crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend", "drawingStyle", "look", "grids", "section_marks", "sheet_frame", "dimensions", "levels", "caption", "sheet_caption", "shade", "template", crate::drawing::view_look::BY_TEMPLATE];
 
 impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
         let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: Vec::new(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
-        Annotations { dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect() }
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
+        Annotations { phases: self.phases.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect(), views_3d: self.views_3d.iter().map(|v| (v.path.clone(), v.name.clone())).collect() }
     }
 
     /// Whether the marks and types are `then` (see [`Document::annotations`]), without copying.
     pub fn annotations_are(&self, then: &Annotations) -> bool {
-        if self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() {
+        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.phases != then.phases || self.parameters != then.parameters || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() || !self.views_3d.iter().map(|v| (&v.path, &v.name)).eq(then.views_3d.iter().map(|(path, name)| (path, name))) {
             return false;
         }
         if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
             return false;
         }
         let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None, &p.presentation, (&p.fills, p.crop)));
-        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &EMPTY_LABELS, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
+        let sections = self.sections.iter().map(|s| (&s.path, &s.dimensions, &s.notes, &s.labels, &s.line_types, Some((&s.ty, s.kind, s.depth, s.scale)), &s.presentation, (&s.fills, s.crop)));
         plans.chain(sections).zip(&then.views).all(|((path, dims, notes, labels, line_types, section, shown, (fills, crop)), v)| {
             let section_same = match (&v.section, section) {
                 (None, None) => true,
@@ -460,11 +468,18 @@ impl Document {
     }
 
     /// Puts back the marks and types as they were: a view that is still there gets its own as
-    /// they were then; one made since keeps what it has.
+    /// they were then; one made since keeps what it has (see [`Document::set_views_there`]).
     pub fn set_annotations(&mut self, then: &Annotations) {
+        (self.project_fields, self.project_address) = then.project.clone();
+        (self.phases, self.parameters) = (then.phases.clone(), then.parameters.clone());
         self.dimension_styles.0 = then.dimension_styles.clone();
         self.label_types = then.label_types.clone();
         self.annotation_types = then.types.clone();
+        for (path, name) in &then.views_3d {
+            if let Some(v) = self.views_3d.iter_mut().find(|v| v.path == *path) {
+                v.name.clone_from(name);
+            }
+        }
         for v in &then.views {
             for (key, own) in OWN_MARKS.into_iter().zip(&v.own) {
                 if self.view_presentation(&v.path)[key] == *own {
@@ -483,7 +498,7 @@ impl Document {
                 (p.fills, p.crop) = (v.fills.clone(), v.crop);
                 put_tag_places(p, &v.tags);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
-                (s.dimensions, s.notes, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.line_types.clone());
+                (s.dimensions, s.notes, s.labels, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
                 (s.fills, s.crop) = (v.fills.clone(), v.crop);
                 if let Some((ty, kind, depth, scale)) = &v.section {
                     (s.ty, s.kind, s.depth, s.scale) = (ty.clone(), *kind, *depth, *scale);
@@ -593,13 +608,20 @@ impl Document {
                 n.ty = Some(to.trim().to_string());
             }
         }
+        for ty in self.label_types.iter_mut().filter(|t| t.text_type.as_deref() == Some(from)) {
+            ty.text_type = Some(to.trim().to_string());
+        }
         true
     }
 
     /// Removes a text type: the texts that held it keep their values, as an own type.
     pub fn remove_text_type(&mut self, name: &str) -> bool {
+        let size = self.annotation_types.text.get(name).map(|t| t.size);
         if !self.annotation_types.text.remove(name) {
             return false;
+        }
+        for ty in self.label_types.iter_mut().filter(|t| t.text_type.as_deref() == Some(name)) {
+            (ty.text_type, ty.face, ty.size) = (None, Default::default(), size.unwrap_or(ty.size));
         }
         for n in self.plans.iter_mut().flat_map(|p| p.notes.iter_mut()).chain(self.sections.iter_mut().flat_map(|s| s.notes.iter_mut())) {
             if n.ty.as_deref() == Some(name) {
@@ -782,8 +804,6 @@ impl Document {
         true
     }
 }
-
-static EMPTY_LABELS: Vec<Label> = Vec::new();
 
 #[cfg(test)]
 mod tests {

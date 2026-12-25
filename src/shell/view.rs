@@ -25,7 +25,7 @@ impl Studio {
         let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
-        let selected = self.app.selection.len() + self.app.structural.selected.len();
+        let selected = self.app.sel.len() + self.app.structural.selected.len();
         if selected > 0 {
             left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
         }
@@ -41,7 +41,14 @@ impl Studio {
                 Some(full) => iced::widget::tooltip(bar, iced::widget::container(iced::widget::text(full).size(look.text.label).font(fonts::BODY).color(look.color.text)).padding([4, 8]).max_width(560).style(move |_| w::panel_style(look)), iced::widget::tooltip::Position::Top).gap(4).into(),
                 None => bar,
             };
-            row![bar, self.snap_switches(look), self.mcp_lamp(look)].into()
+            if self.status_height(self.width) > openaec_ui::design::shell::STATUSBAR {
+                // (narrower still, the wheel brings the last ones into view)
+                let hidden = iced::widget::scrollable::Direction::Horizontal(iced::widget::scrollable::Scrollbar::hidden());
+                let snaps = container(iced::widget::scrollable(self.snap_switches(look)).direction(hidden)).width(Length::Fill).style(move |_| container::Style { background: Some(c.statusbar.into()), ..Default::default() });
+                column![row![bar, self.mcp_lamp(look)], snaps].into()
+            } else {
+                row![bar, self.snap_switches(look), self.mcp_lamp(look)].into()
+            }
         } };
         let screen = column![
             self.title_bar(look),
@@ -194,7 +201,7 @@ impl Studio {
         let off = self.app.modeller.snaps_off_once;
         let once = chip(l.text("Volgende klik vrij", "Next click free").to_string(), off).on_press(Msg::App(Message::SnapsOffOnce));
         let once = openaec_ui::design::a11y::node(once, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Volgende klik zonder snaps", "Next click without snaps")).checked(off));
-        line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit, F10 de polaire volgrichting", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking"), None));
+        line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit, F10 de polaire volgrichting", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking"), Some("F4")));
         line.into()
     }
 
@@ -205,10 +212,12 @@ impl Studio {
         let l = self.l();
         let c = look.color;
         let status = if self.app.remote.enabled { link_status() } else { LinkStatus::Off };
+        #[cfg(not(target_arch = "wasm32"))]
+        let status = if self.agents.agents.allow { status } else { LinkStatus::Off };
         let (color, label, tip) = match status {
             LinkStatus::Connected => (iced::Color::from_rgb8(0x2e, 0xa0, 0x43), l.text("MCP verbonden", "MCP connected"), l.text("Een AI-agent is verbonden via open-3d-viewer-mcp", "An AI agent is connected through open-3d-viewer-mcp")),
             LinkStatus::Ready => (iced::Color::from_rgb8(0xd2, 0x99, 0x22), l.text("MCP beschikbaar", "MCP available"), l.text("Klaar voor een AI-agent via open-3d-viewer-mcp", "Ready for an AI agent through open-3d-viewer-mcp")),
-            LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("Afstandsbediening staat uit (--no-remote of O3V_REMOTE=0)", "Remote control is off (--no-remote or O3V_REMOTE=0)")),
+            LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("AI-agents mogen deze app niet gebruiken: zie Instellingen, Verbinden met AI (of gestart met --no-remote of O3V_REMOTE=0)", "AI agents may not use this app: see Settings, Connect with AI (or started with --no-remote or O3V_REMOTE=0)")),
         };
         let dot = container(Space::new().width(8).height(8)).style(move |_| container::Style {
             background: Some(color.into()),
@@ -228,7 +237,17 @@ impl Studio {
         w::with_tooltip(look, cell.into(), tip, None)
     }
 
+    /// The look of the title bar: black in every theme, with what stands on it as the dark theme
+    /// (with high contrast: the dark one of those) draws it.
+    pub(super) fn on_black(look: Look) -> Look {
+        let dark = if look.high_contrast() { ThemeId::HighContrastDark } else { ThemeId::Dark };
+        let mut black = Look::from(dark).with_text_size(look.text_size);
+        black.color.frame = iced::Color::BLACK;
+        black
+    }
+
     fn title_bar(&self, look: Look) -> Element<'_, Msg> {
+        let look = Self::on_black(look);
         let _timing = crate::frame_log::canvas("title_bar");
         // the Modeller changes the model, so taking a step back or forth is at hand there
         let modelling = self.product() == Product::Modeller;
@@ -313,7 +332,7 @@ impl Studio {
         // connection is one element, and what this lists are its kinds.
         let connection = || {
             let ids = vec![
-                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.walls-through",
+                "model.connector", "model.connect-frame", "model.butt", "model.mitre", "model.butt-profile", "model.cut", "model.apart", "model.join-again", "model.end-plate", "model.fin-plate", "model.splice", "model.base-plate", "model.join-planes", "model.keep-flush", "model.walls-through",
                 "model.walls-mitre",
             ];
             (l.text("Verbinding", "Connection"), vec![RibbonPart::Menu(RibbonMenu { key: "connection", label: l.text("Verbinding ▾", "Connection ▾"), icon: "grid.end-couple", ids })])
@@ -329,7 +348,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.thin-lines"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"]), smalls(&["view.looks"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
@@ -343,7 +362,7 @@ impl Studio {
         // what is done with what is selected, at the right of a modelling tab: selecting, the
         // changes, the tools of two lines and the offset (on the plan shown), and grouping
         let modify = |grouping: bool| {
-            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split"])];
+            let mut parts = vec![large("model.select"), large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), smalls(&["model.scale", "model.split", "model.match-type"])];
             if grouping {
                 parts.push(smalls(&["model.group", "model.ungroup"]));
             }
@@ -426,11 +445,11 @@ impl Studio {
             RibbonPage::Mep => vec![
                 (l.text("Selecteren", "Select"), vec![large("model.select")]),
                 (l.text("Ventilatie", "HVAC"), vec![large("mep.duct"), large("mep.round-duct"), smalls(&["mep.supply","mep.return","mep.exhaust"])]),
-                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe"), smalls(&["mep.cold","mep.hot","mep.gas"]), smalls(&["mep.waste","mep.rain"])]),
+                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe"), smalls(&["mep.cold","mep.hot","mep.gas"]), smalls(&["mep.waste","mep.rain","mep.fire-water"])]),
                 (l.text("Verwarming","Heating"), vec![smalls(&["mep.heat","mep.heat-return"])]),
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
-                (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open"])]),
+                (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open","mep.beside","mep.offset","mep.cap","mep.sleeve"])]),
                 connection(),
                 modify(true),
             ],
@@ -443,7 +462,7 @@ impl Studio {
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
                 (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
-                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"]), smalls(&["project.isometric", "project.empty-view", "project.lap-table"])]),
+                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.pile-plan", "project.ceiling-plan"]), smalls(&["annotate.section", "project.isometric", "project.empty-view"]), smalls(&["annotate.camera", "project.dependent-view", "project.lap-table"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
             ],
@@ -452,10 +471,10 @@ impl Studio {
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
                 (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.region", "draw.mask"])]),
-                (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.area"])]),
-                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image")]),
-                (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.edit", "model.delete"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.spline", "draw.region", "draw.mask"])]),
+                (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.repeat"]), smalls(&["sign.area", "sign.cloud"]), smalls(&["sign.coordinate", "sign.slope"])]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image"), large("schedule.own")]),
+                (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.scale", "model.array"]), smalls(&["model.edit", "model.delete"])]),
                 (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
             ],
             // the clouds of the project, how their points show and the meshes made of them
@@ -468,7 +487,7 @@ impl Studio {
                 (l.text("Velden", "Fields"), vec![smalls(&["field.next", "field.previous"]), smalls(&["field.step-next", "field.step-previous"])]),
             ],
             // the four sources of library content
-            RibbonPage::Library => vec![(l.text("Bibliotheek", "Library"), vec![large("library.general"), large("library.country"), large("library.company"), large("library.project")])],
+            RibbonPage::Library => vec![(l.text("Bibliotheek", "Library"), vec![large("library.general"), large("library.country"), large("library.company"), large("library.project")]), (l.text("Opruimen", "Clean up"), vec![large("library.purge")])],
             // the project folder, the picked document, and its link with the model
             RibbonPage::Docs => vec![
                 (l.text("Projectmap", "Project folder"), vec![large("docs.folder"), smalls(&["docs.refresh", "docs.leave"])]),
@@ -480,7 +499,7 @@ impl Studio {
                 (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
                 (l.text("Kaart", "Map"), vec![large("gis.map"), smalls(&["camera.top", "camera.ortho", "camera.perspective"])]),
                 (l.text("Omgeving", "Surroundings"), vec![large("gis.surroundings")]),
-                (l.text("Terrein", "Terrain"), vec![large("gis.terrain"), large("gis.points")]),
+                (l.text("Terrein", "Terrain"), vec![large("gis.terrain"), large("gis.points"), large("gis.rain")]),
             ],
             // roads, structures and rail: the pages are there, their tools are still to come
             RibbonPage::Infra | RibbonPage::Civil | RibbonPage::Rail => vec![(l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])])],
@@ -531,9 +550,9 @@ impl Studio {
                 (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
                 (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
                 (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
-                (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"])]),
+                (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"]), smalls(&["cloud.thin"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
-                (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh")]),
+                (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh"), large("cloud.export-faces")]),
             ],
             // the project's models together, the checks and the clashes; its issues are on the BCF tab
             RibbonPage::Collaborate => vec![
@@ -742,7 +761,7 @@ impl Studio {
                 icon: small("file.open"),
                 name: path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
                 path: path.parent().and_then(|p| p.to_str()).unwrap_or(""),
-                date: "",
+                date: self.recent_schemas.get(path).map_or("", String::as_str),
                 on_press: Some(Msg::OpenRecent(path.clone())),
             })
             .collect();
@@ -756,6 +775,8 @@ impl Studio {
             self.edition.name(),
             vec![
                 (l.text("Versie", "Version"), SHOWN_VERSION.to_string()),
+                // the release of the shared schema every IFCX file is written by
+                (l.text("IFCX-schema", "IFCX schema"), bim_library::schema::RELEASE.to_string()),
                 (l.text("Licentie", "License"), "LGPL-3.0".to_string()),
                 ("Blueprint", "OpenAEC UI 0.4".to_string()),
             ],
@@ -1072,7 +1093,7 @@ impl Studio {
             ]
             .into();
         }
-        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
+        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && !app.picked_on_sheet().is_empty()) {
             return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo)));
         }
         self.kept_pane(move || column![
@@ -1111,6 +1132,8 @@ impl Studio {
             Dialog::Settings => {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
+                #[cfg(not(target_arch = "wasm32"))]
+                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI")));
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
@@ -1130,7 +1153,29 @@ impl Studio {
                         w::property_row(look, l.text("Tekstgrootte", "Text size"), w::select(look, text_sizes.0, text_sizes.1, |n| Msg::TextSize(n.value), D::Regular)),
                         w::property_row(look, l.text("Interfacegrootte", "Interface size"), w::select(look, &Scale::ALL, scale, |s: Scale| Msg::Scale(s.0), D::Regular)),
                         w::mono_label(look, l.text("3D-weergave", "3D view")),
+                        {
+                            // which graphics card draws: the first thing to know when it is slow
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let draws = crate::platform::gpu::drawing();
+                            #[cfg(target_arch = "wasm32")]
+                            let draws: Option<(String, Option<String>)> = None;
+                            draws.map_or(column![], |(name, faster)| {
+                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), iced::widget::text(name).size(12).into())].spacing(6);
+                                match faster {
+                                    Some(faster) => row.push(w::secondary(look, l.text("Deze computer heeft een snellere: {name}. Die wordt nu niet gebruikt.", "This computer has a faster one: {name}. It is not used now.").replace("{name}", &faster))),
+                                    None => row,
+                                }
+                            })
+                        },
                         w::checkbox(look, l.text("Omgevingsschaduw tonen", "Show ambient shadows"), self.app.ambient, Some(|_| Msg::App(Message::ToggleAmbient))),
+                        w::checkbox(look, l.text("Zon met slagschaduw tonen", "Show the sun with its shadows"), self.app.sun.on, Some(|_| Msg::App(Message::ToggleSun))),
+                        {
+                            let (day, time) = crate::app::common::sun::said(self.app.sun, l);
+                            let dated = w::slider(look, 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
+                            // by the quarter of an hour
+                            let timed = w::slider(look, 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
+                            column![w::property_row(look, l.text("Datum van de zon", "Date of the sun"), dated), w::property_row(look, l.text("Tijd van de zon", "Time of the sun"), timed)].spacing(6)
+                        },
                         w::checkbox(look, l.text("Model afsnijden bij inzoomen (parallelle weergave)", "Cut the model when zooming in (parallel view)"), self.app.front_cut, Some(|_| Msg::App(Message::ToggleFrontCut))),
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
@@ -1208,6 +1253,8 @@ impl Studio {
                         iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
                     }
                     SettingsPage::Shortcuts => self.shortcuts_page(look),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    SettingsPage::Agents => settings_scrolled(self.agents_page(look)),
                 };
                 w::dialog(
                     look,

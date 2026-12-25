@@ -112,6 +112,8 @@ impl TypeProvider for Texts {
             _ => return None,
         }
         app.document.set_text_type(t);
+        // (labels take their letters from it too)
+        app.tag_plans();
         Some(id.to_string())
     }
 }

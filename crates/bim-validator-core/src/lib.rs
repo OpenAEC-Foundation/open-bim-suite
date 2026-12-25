@@ -10,6 +10,7 @@ mod summary;
 mod values;
 pub use html::{report_html, reports_html, ReportLanguage};
 pub use summary::{summarize, summary_text, ModelOutcome, RuleChange, Summary};
+pub use values::expression_finds;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

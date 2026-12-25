@@ -7,7 +7,7 @@
 //! that document tidies the second away.
 //!
 //! An entry is IFCX in the form the suite writes everywhere. The document is a node at the path of
-//! its id with [`DOCUMENT`]. Every element it is about that has an IFCX node path gets a node at
+//! its id with [`DOCUMENT`], and `openaec::links` to the elements it concerns. Every element it is about that has an IFCX node path gets a node at
 //! that path with `openaec::document::<id>`: layered over the model, the element carries its
 //! documents.
 
@@ -21,6 +21,13 @@ use crate::folder::File;
 
 /// The attribute of a document's own node.
 pub const DOCUMENT: &str = "openaec::document";
+
+/// The attribute with what a node relates to, as the shared schema has it.
+const LINKS: &str = "openaec::links";
+
+/// The release of the shared IFCX schema an entry is written by; the same as the rest of the
+/// suite's (`bim_library::schema`).
+pub const SCHEMA: &str = "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/v2026.52.1/openaec.ifcx";
 
 /// Where a document stands, after the states of a container in ISO 19650.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -188,6 +195,11 @@ impl Document {
     /// The entry as an IFCX file, with `author` and `timestamp` in its header.
     pub fn to_ifcx(&self, author: &str, timestamp: &str) -> Value {
         let mut data = vec![json!({"path": self.id, "attributes": {"bsi::ifc::prop::Name": self.name(), DOCUMENT: self}})];
+        // what it concerns, on its own node as the shared schema has it
+        let links: Vec<Value> = self.elements.iter().filter(|e| !e.path.is_empty()).map(|e| json!({"relation": "concerns", "target": e.path})).collect();
+        if !links.is_empty() {
+            data[0]["attributes"][LINKS] = links.into();
+        }
         // an element in several documents gets one attribute per document, so the files compose
         let carried = json!({"name": self.name(), "file": self.file, "status": self.status, "revision": self.revision});
         for element in self.elements.iter().filter(|e| !e.path.is_empty()) {
@@ -197,7 +209,7 @@ impl Document {
         }
         json!({
             "header": {"id": format!("{}.ifcx", self.id), "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
-            "imports": [],
+            "imports": [{"uri": SCHEMA}],
             "schemas": {},
             "data": data,
         })
@@ -219,6 +231,19 @@ impl Document {
             None => Err("IFCX: no document in this file".into()),
         }
     }
+}
+
+/// An entry's file as it is written: its header and imports before its nodes, so what opens it finds
+/// the release of the schema without reading it whole.
+fn written(file: &Value) -> serde_json::Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct File<'a> {
+        header: &'a Value,
+        imports: &'a Value,
+        schemas: &'a Value,
+        data: &'a Value,
+    }
+    serde_json::to_vec_pretty(&File { header: &file["header"], imports: &file["imports"], schemas: &file["schemas"], data: &file["data"] })
 }
 
 /// Two entries of the same document as one: the one changed last stands for what is said once
@@ -342,7 +367,7 @@ impl Register {
         let folder = project.join(crate::REGISTER_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let path = folder.join(format!("{}.ifcx", document.id));
-        let bytes = serde_json::to_vec_pretty(&document.to_ifcx(author, timestamp)).map_err(|e| e.to_string())?;
+        let bytes = written(&document.to_ifcx(author, timestamp)).map_err(|e| e.to_string())?;
         put(&path, &bytes)?;
         // the copies that were read as one with it say nothing the new file does not
         for copy in self.files.remove(&document.id).unwrap_or_default().into_iter().filter(|copy| *copy != path) {
@@ -409,12 +434,13 @@ mod tests {
         d.link(ElementLink { key: "3hVbZ0ukP2nhs5mXkY1vT9".into(), path: String::new(), name: "Door 3".into(), model: "kade12.ifc".into() });
         let value = d.to_ifcx("Open BIM Suite 1.0", "2026-11-17T09:00:00Z");
         assert_eq!(value["header"], json!({"id": format!("{ID}.ifcx"), "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Suite 1.0", "timestamp": "2026-11-17T09:00:00Z"}));
-        assert_eq!((&value["imports"], &value["schemas"]), (&json!([]), &json!({})));
+        assert_eq!((&value["imports"], &value["schemas"]), (&json!([{"uri": SCHEMA}]), &json!({})));
         // the document's own node, at the path of its id
         let node = &value["data"][0];
         assert_eq!((node["path"].as_str(), node["attributes"]["bsi::ifc::prop::Name"].as_str()), (Some(ID), Some("Ground floor plan")));
         assert_eq!(node["attributes"][DOCUMENT]["status"], "shared");
         assert_eq!(node["attributes"][DOCUMENT]["revisions"][0]["code"], "P01");
+        assert_eq!(node["attributes"][LINKS], json!([{"relation": "concerns", "target": "9d6c7f0a-1111-4222-8333-444455556666"}]));
         // the element with an IFCX path carries the document; the one without has no node
         assert_eq!(value["data"].as_array().unwrap().len(), 2);
         let element = &value["data"][1];

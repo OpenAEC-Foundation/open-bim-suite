@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
 use iced::widget::column;
 
 pub(crate) fn status_key(status: ValidationStatus) -> &'static str {
@@ -47,7 +48,7 @@ fn status_tone(status: &str) -> Option<Tone> {
 /// The kinds an issue can be, as BCF names them.
 pub(crate) const KINDS: [&str; 5] = ["Issue", "Clash", "Remark", "Request", "Fault"];
 
-fn kind_label(kind: &str, l: Language) -> String {
+pub(crate) fn kind_label(kind: &str, l: Language) -> String {
     match kind {
         "Issue" => l.text("Issue", "Issue").to_string(),
         "Clash" => l.text("Clash", "Clash").to_string(),
@@ -93,6 +94,15 @@ fn spec_tone(status: ValidationStatus, severity: Severity) -> Option<Tone> {
 pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
     fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
+        if self.collab.models_height.is_none() {
+            return self.collab_body_in(look, l, None);
+        }
+        // a height dragged for the list of models leaves room for the tabs, however low the window
+        iced::widget::responsive(move |size| self.collab_body_in(look, l, Some(size.height))).into()
+    }
+
+    /// The panel in a height of `room` (pixels), where that is known.
+    fn collab_body_in(&self, look: Look, l: Language, room: Option<f32>) -> Element<'_, Message> {
         let p = self.theme.palette();
         let state = &self.collab;
         let tab = |which: Tab, label: String| {
@@ -147,11 +157,30 @@ pub impl App {
             .align_y(Alignment::Center);
             rows = rows.push(line);
         }
-        // many models: their list scrolls in a few rows, so the tabs under it stay in view
-        models = if self.models.len() > 6 { models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128)) } else { models.push(rows) };
+        // many models: their list scrolls in a few rows, so the tabs under it stay in view; the
+        // edge under it is dragged for more or fewer
+        const FEW: f32 = 128.0;
+        let height = match (state.models_height, self.models.len()) {
+            (Some(height), n) if n > 0 => Some(height.min(room.unwrap_or(f32::MAX) * 0.6).max(super::grip::LEAST_HEIGHT)),
+            (_, n) if n > 6 => Some(FEW),
+            _ => None,
+        };
+        models = match height {
+            Some(height) => models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height)),
+            None => models.push(rows),
+        };
+        let edge: Element<'_, Message> = if self.models.is_empty() {
+            w::divider(look).into()
+        } else {
+            let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(self.models.len() as f32 * 22.0), line: p.border }).width(Length::Fill).height(9);
+            let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
+            iced::widget::tooltip(named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), container(w::secondary(look, says)).padding([4, 8]).style(move |_| container::Style { background: Some(iced::Background::Color(p.surface)), border: iced::Border { color: p.border, width: 1.0, radius: 4.0.into() }, ..Default::default() }), iced::widget::tooltip::Position::Bottom)
+                .delay(std::time::Duration::from_millis(600))
+                .into()
+        };
         let mut body = column![
             models,
-            w::divider(look),
+            edge,
             tabs,
             w::divider(look),
         ]
@@ -281,14 +310,14 @@ pub impl App {
         let logo = state.house.logo.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         list = list.push(
             column![
-                w::secondary(look, l.text("Huisstijl van de rapporten", "House style of the reports")),
+                w::secondary(look, l.text("Huisstijl van de rapporten (wat leeg is, volgt de huisstijl van het project)", "House style of the reports (what is empty follows the house style of the project)")),
                 row![
                     container(w::text_field(look, l.text("Naam van het bureau", "Name of the firm"), &state.house.company, Some(|t| go(Event::House(0, t))), D::Compact, None)).width(Length::FillPortion(3)),
                     container(w::text_field(look, l.text("Kleur #RRGGBB", "Colour #RRGGBB"), &state.house.accent, Some(|t| go(Event::House(1, t))), D::Compact, (!state.house.accent_reads()).then_some(l.text("Schrijf de kleur als #RRGGBB", "Write the colour as #RRGGBB")))).width(Length::FillPortion(2)),
                 ]
                 .spacing(6),
                 row![
-                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van Open BIM Suite", "Logo of Open BIM Suite").to_string())).width(Length::Fill),
+                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van de huisstijl", "Logo of the house style").to_string())).width(Length::Fill),
                     w::button(look, l.text("Logo kiezen", "Choose logo"), K::Secondary, D::Compact, None, Some(go(Event::HouseLogo))),
                     w::button(look, l.text("Standaard", "Default"), K::Quiet, D::Compact, None, state.house.logo.is_some().then(|| go(Event::HouseLogoOff))),
                 ]
@@ -309,16 +338,7 @@ pub impl App {
                 ))
                 .into();
         }
-        let needle = state.search.trim().to_lowercase();
-        let fits = |t: &Topic| {
-            let said = [&t.title, &t.description, &t.assigned_to, &t.kind].iter().any(|s| s.to_lowercase().contains(&needle)) || t.labels.iter().any(|s| s.to_lowercase().contains(&needle));
-            let me = state.author.trim().to_lowercase();
-            let mine = !state.only_mine || (!me.is_empty() && t.assigned_to.to_lowercase().contains(&me));
-            let status = state.status_filter.is_empty() || status_label(&t.status, l) == status_label(&state.status_filter, l);
-            let whose = state.assignee_filter.is_empty() || t.assigned_to == state.assignee_filter;
-            (needle.is_empty() || said) && (state.show_closed || !closed(&t.status)) && mine && status && whose
-        };
-        let shown: Vec<&Topic> = state.issues.topics.iter().filter(|t| fits(t)).collect();
+        let shown = state.issues_listed();
         list = list.push(w::text_field(look, l.text("Zoeken in issues", "Search issues"), &state.search, Some(|t| go(Event::Search(t))), D::Compact, None));
         // the list narrowed to a status and to whom the issues are assigned
         let status_now = state.filter_statuses.iter().find(|c| c.0 > 0 && status_label(STATUSES[c.0 - 1], l) == status_label(&state.status_filter, l)).or(state.filter_statuses.first()).cloned();
@@ -330,8 +350,22 @@ pub impl App {
             ]
             .spacing(8),
         );
+        // and put in order and under headings
+        let order_now = IssueOrder::ALL.iter().position(|o| *o == state.issue_order).and_then(|k| state.issue_orders.get(k)).cloned();
+        let grouping_now = IssueGrouping::ALL.iter().position(|g| *g == state.issue_grouping).and_then(|k| state.issue_groupings.get(k)).cloned();
+        list = list.push(
+            row![
+                column![w::mono_label(look, l.text("Sorteren", "Sort")), w::select_named(look, l.text("Issues sorteren op", "Sort issues by"), &state.issue_orders, order_now, |c: Choice| go(Event::OrderIssues(IssueOrder::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Groeperen", "Group")), w::select_named(look, l.text("Issues groeperen op", "Group issues by"), &state.issue_groupings, grouping_now, |c: Choice| go(Event::GroupIssues(IssueGrouping::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+            ]
+            .spacing(8),
+        );
         let name = state.issues_path.as_ref().and_then(|path| path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let mut facts = vec![format!("{} / {}", shown.len(), state.issues.topics.len())];
+        let ticked = state.issues_ticked().len();
+        if ticked > 0 {
+            facts.push(format!("{ticked} {}", l.text("aangevinkt", "ticked")));
+        }
         facts.extend(name);
         if state.issues_changed {
             facts.push(l.text("gewijzigd", "changed").to_string());
@@ -345,8 +379,26 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center),
         );
+        let all = !shown.is_empty() && shown.iter().all(|t| state.ticked.contains(&t.guid));
+        list = list.push(w::checkbox(look, l.text("Alles aanvinken, om samen op te slaan of te versturen", "Tick all, to save or send together"), all, Some(|on| go(Event::TickShown(on)))));
+        // how many stand under each heading: the list itself may stop before the last
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        if state.issue_grouping != IssueGrouping::Off {
+            for t in &shown {
+                *counts.entry(state.issue_heading(t)).or_default() += 1;
+            }
+        }
+        let (more, mut heading) = (shown.len().saturating_sub(SHOWN), None);
         for topic in shown.into_iter().take(SHOWN) {
             let picked = state.topic.as_deref() == Some(topic.guid.as_str());
+            if state.issue_grouping != IssueGrouping::Off {
+                let now = state.issue_heading(topic);
+                if heading.as_ref() != Some(&now) {
+                    let words = format!("{now} · {}", counts.get(&now).copied().unwrap_or(0));
+                    list = list.push(named(w::heading(look, words.clone(), 12.0), Node::new(Role::Label, words)));
+                    heading = Some(now);
+                }
+            }
             let mut about = vec![kind_label(&topic.kind, l)];
             if !topic.priority.is_empty() {
                 about.push(priority_label(&topic.priority, l));
@@ -369,10 +421,21 @@ pub impl App {
             if let Some((small, _)) = small {
                 line = line.push(iced::widget::image(small.clone()).width(56).height(42).content_fit(iced::ContentFit::Cover));
             }
-            list = list.push(named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())));
+            let ticked = state.ticked.contains(&topic.guid);
+            let guid = topic.guid.clone();
+            list = list.push(
+                row![
+                    named(w::checkbox(look, "", ticked, Some(move |on| go(Event::TickIssue(guid.clone(), on)))), Node::new(Role::CheckBox, format!("{}: {}", l.text("Aanvinken", "Tick"), topic.title)).checked(ticked)),
+                    named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())),
+                ]
+                .align_y(Alignment::Center),
+            );
             if picked {
                 list = list.push(self.collab_topic(look, l, topic));
             }
+        }
+        if more > 0 {
+            list = list.push(w::secondary(look, format!("+{more}")));
         }
         list.into()
     }
@@ -629,6 +692,9 @@ pub impl App {
             .wrap(),
         );
         list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        list = list.push(self.class_filter_field(look, l));
+        // the findings held to the classes asked: those on an element of one of them
+        let filter = self.class_filter();
         for (c, checked) in state.checked.iter().enumerate() {
             let report = match &checked.report {
                 Ok(report) => report,
@@ -650,6 +716,7 @@ pub impl App {
                 ));
             }
             let mut any = false;
+            let in_class = |f: &bim_validator_core::Finding| filter.as_ref().is_none_or(|ids| self.finding_element(checked.model, f.express_id).is_some_and(|id| ids.contains(&id)));
             for (s, spec) in report.specifications.iter().enumerate() {
                 if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
                     any = true;
@@ -665,6 +732,11 @@ pub impl App {
                 if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
+                // held to a class: only the rules an element of it does not meet, and how many
+                let held = filter.as_ref().map(|_| spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)).count());
+                if held == Some(0) {
+                    continue;
+                }
                 any = true;
                 let open = state.open_spec == Some((c, s));
                 let name = spec_name(spec.identifier.as_deref(), &spec.name, l);
@@ -676,7 +748,9 @@ pub impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                        w::secondary(look, if let Some(held) = held {
+                            format!("{held} {}", l.text("in deze klasse", "in this class"))
+                        } else if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
                             l.text("Geen objecten gevonden", "No matching objects").to_string()
                         } else {
                             format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
@@ -695,7 +769,7 @@ pub impl App {
                     }
                     const PAGE: usize = 40;
                     let mut groups = std::collections::BTreeMap::new();
-                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)) {
                         groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
                     let grouped = groups.len() > 1;
@@ -730,7 +804,9 @@ pub impl App {
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
+                list = list.push(w::secondary(look, if filter.is_some() {
+                    l.text("Geen bevindingen in deze klasse.", "No findings in this class.")
+                } else if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         list.into()
@@ -782,6 +858,13 @@ pub impl App {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
+                        // room to work at a device: before or behind it, or both
+                        if rule.kind == ClashKind::Free {
+                            let label = l.text("Vrij aan voor- én achterkant (anders één van beide)", "Free before and behind (else one of the two)");
+                            named(w::checkbox(look, label, rule.both_sides, Some(move |on| go(Event::ClashBothSides(k, on)))), Node::new(Role::CheckBox, format!("{} {label}", rule.name)).checked(rule.both_sides))
+                        } else {
+                            Element::from(Space::new())
+                        },
                         named(
                             w::checkbox(look, l.text("Alleen tussen modellen", "Only between models"), rule.between_models, Some(move |on| go(Event::ClashBetween(k, on)))),
                             Node::new(Role::CheckBox, format!("{} {}", rule.name, l.text("Alleen tussen modellen", "Only between models"))).checked(rule.between_models),
@@ -835,6 +918,7 @@ pub impl App {
                                     measure(l.text("Inhoud", "Volume"), Measure::Volume),
                                     measure(l.text("Oppervlak", "Area"), Measure::Area),
                                     measure(l.text("Hoogte", "Height"), Measure::Height),
+                                    named(button(text(l.text("Oriëntatie", "Orientation")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Orientation, s)).on_press_maybe((!counting && measuring).then(|| go(Event::ClashMeasure(k, Measure::Orientation)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Oriëntatie", "Orientation"))).selected(rule.measure == Measure::Orientation)),
                                     named(button(text(l.text("Aantal", "Count")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Count, s)).on_press_maybe(counting.then(|| go(Event::ClashMeasure(k, Measure::Count)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Aantal", "Count"))).selected(rule.measure == Measure::Count)),
                                 ]
                                 .spacing(4)
@@ -847,6 +931,12 @@ pub impl App {
                                 ]
                                 .spacing(4)
                                 .align_y(Alignment::Center),
+                                // what the two numbers of an orientation say, only where it is measured
+                                if measuring && rule.measure == Measure::Orientation {
+                                    Element::from(w::secondary(look, l.text("Graden vanaf het noorden (Y), met de klok mee, van … tot …; 315 tot 45 gaat door het noorden. De kant die van het midden van het gebouw af kijkt telt.", "Degrees from north (Y), clockwise, from … to …; 315 to 45 goes through north. The side that looks away from the middle of the building counts.")))
+                                } else {
+                                    Element::from(Space::new())
+                                },
                             ]
                             .spacing(2)
                         },
@@ -869,6 +959,16 @@ pub impl App {
         }
         if open {
             list = list.push(w::divider(look)).push(self.collab_matrix(look, l)).push(w::divider(look));
+            let bad = !state.clash_limit.1.trim().parse::<usize>().is_ok_and(|n| CLASH_LIMITS.contains(&n));
+            list = list.push(
+                row![
+                    w::secondary(look, l.text("Bewaar per zoekactie hooguit", "Keep of a run at most")),
+                    container(w::text_field(look, l.text("aantal", "number"), &state.clash_limit.1, Some(|t| go(Event::ClashLimit(t))), D::Compact, bad.then_some(l.text("1 tot 200000", "1 to 200000")))).width(84),
+                    w::secondary(look, l.text("clashes", "clashes")),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
         }
         list = list.push(
             row![
@@ -1008,7 +1108,9 @@ pub impl App {
         if accepted > 0 {
             options = options.push(w::checkbox(look, l.text("Geaccepteerde tonen", "Show accepted"), state.show_accepted, Some(|on| go(Event::ShowAccepted(on)))));
         }
-        list = list.push(options);
+        list = list.push(options).push(self.class_filter_field(look, l));
+        let filter = self.class_filter();
+        let in_class = |c: &ClashRow| filter.as_ref().is_none_or(|ids| ids.contains(&c.a) || ids.contains(&c.b));
         // how a clash is said: how far, or that it lies inside, or that it is one element twice
         let says = |clash: &ClashRow| -> (String, Tone) {
             let mm = (clash.distance * 1000.0).round();
@@ -1022,6 +1124,7 @@ pub impl App {
                 Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
                 Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
                 Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
+                Kind::Blocked => (format!("{mm} mm {}", l.text("vrij", "free")), Tone::Error),
                 Kind::Measured(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Counted(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
@@ -1072,7 +1175,7 @@ pub impl App {
             }
             container(out).padding(iced::Padding { left: indent, ..iced::Padding::ZERO }).into()
         };
-        let hidden = |k: usize| !state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k);
+        let hidden = |k: usize| (!state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k)) || !in_class(&state.clashes[k]);
         let groups = self.collab_groups();
         let (mut rule, mut shown, mut covered): (Option<&str>, usize, usize) = (None, 0, 0);
         for group in &groups {
@@ -1084,8 +1187,10 @@ pub impl App {
             // the clashes of one test under its name
             if rule != Some(first.rule.as_str()) {
                 rule = Some(first.rule.as_str());
-                let of_rule = state.clashes.iter().filter(|c| c.rule == first.rule).count();
-                list = list.push(w::heading(look, format!("{} · {of_rule}", first.rule), 13.0));
+                let of_rule = state.clashes.iter().filter(|c| c.rule == first.rule && in_class(c)).count();
+                if of_rule > 0 {
+                    list = list.push(w::heading(look, format!("{} · {of_rule}", first.rule), 13.0));
+                }
             }
             let visible: Vec<usize> = group.iter().copied().filter(|&k| !hidden(k)).collect();
             if visible.is_empty() {
@@ -1213,14 +1318,17 @@ pub impl App {
             // a column is picked by its number to move it or change its width
             let p = self.theme.palette();
             let layout = rules.matrix_layout();
-            let mut head = row![Space::new().width(Length::Fill)].spacing(2);
-            for &(k, width) in &layout {
+            let mut head = row![Space::new().width(Length::Fill)].spacing(super::grip::COLUMN_GAP);
+            for (at, &(k, width)) in layout.iter().enumerate() {
                 let picked = state.matrix_column == Some(k);
                 let label = format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name);
-                head = head.push(named(
+                let pick = named(
                     button(container(text((k + 1).to_string()).size(12)).width(Length::Fill).center_x(Length::Fill)).width(width).padding([2, 0]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::MatrixColumnPick(if picked { None } else { Some(k) }))),
                     Node::new(Role::ToggleButton, label).selected(picked),
-                ));
+                );
+                // dragged it goes to another place, by its edge to another width
+                let drag = iced::widget::canvas(super::grip::ColumnHead { column: k, at, widths: layout.iter().map(|c| c.1).collect() }).width(Length::Fill).height(Length::Fill);
+                head = head.push(iced::widget::stack![pick, drag]);
             }
             let mut grid = column![head].spacing(4);
             for (i, a) in rules.disciplines.iter().enumerate() {
@@ -1338,22 +1446,24 @@ impl std::fmt::Display for KindChoice {
     }
 }
 
-const KIND_CHOICES_NL: [KindChoice; 7] = [
+const KIND_CHOICES_NL: [KindChoice; 8] = [
     KindChoice { kind: ClashKind::Hard, label: "Doorsnijding" },
     KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
     KindChoice { kind: ClashKind::Sight, label: "Zichtlijn" },
     KindChoice { kind: ClashKind::Frame, label: "Kozijnstaal" },
     KindChoice { kind: ClashKind::Above, label: "Erboven" },
+    KindChoice { kind: ClashKind::Free, label: "Werkruimte" },
     KindChoice { kind: ClashKind::Measure, label: "Maat" },
     KindChoice { kind: ClashKind::Must, label: "Moet" },
 ];
 
-const KIND_CHOICES_EN: [KindChoice; 7] = [
+const KIND_CHOICES_EN: [KindChoice; 8] = [
     KindChoice { kind: ClashKind::Hard, label: "Crossing" },
     KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
     KindChoice { kind: ClashKind::Sight, label: "Sight line" },
     KindChoice { kind: ClashKind::Frame, label: "Frame steel" },
     KindChoice { kind: ClashKind::Above, label: "Above" },
+    KindChoice { kind: ClashKind::Free, label: "Room to work" },
     KindChoice { kind: ClashKind::Measure, label: "Measure" },
     KindChoice { kind: ClashKind::Must, label: "Must" },
 ];

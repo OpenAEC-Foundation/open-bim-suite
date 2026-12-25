@@ -275,7 +275,7 @@ export default function App() {
     if (!project) return;
     const folder = project.file.replace(/[.]project[.]ifcx$/, "");
     const nameOf = (url) => decodeURIComponent(String(url).split("/").pop());
-    const planned = project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [] };
+    const planned = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [] };
     // a 4D planning that is no file of the planner (a list of tasks of another program) is
     // handed over as the list the planner reads whole, so its names and durations come along
     const listed = planned.tasks.length > 0 && !/[.]ifc$/i.test(planned.source) ? { id: "4d:tasks", name: `${planned.source.replace(/[.][a-z0-9]+$/i, "") || "Planning"}.csv` } : null;
@@ -295,7 +295,7 @@ export default function App() {
         const answer = await fetch(url, { method: "PUT", body: bytes });
         if (!answer.ok) throw new Error(`The project's folder does not take this file (HTTP ${answer.status}); save the planning as IFC.`);
         const p = now.current.project;
-        const platform = p.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"] ?? {};
+        const platform = p.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"] ?? {};
         const patch = {};
         const path = `${folder.split("/").pop()}/${clean}`;
         if (!p.links.some((l) => nameOf(l.url) === clean)) patch.documents = [...(platform.documents ?? []), { label: clean.replace(/[.][a-z0-9]+$/i, ""), path, party: "" }];
@@ -323,7 +323,7 @@ export default function App() {
   }, [report]);
   // the planning the 4D planning was read from, when it is a document of the project
   const planningUrl = () => {
-    const source = project?.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.planning4d?.source ?? "";
+    const source = project?.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.planning4d?.source ?? "";
     return project?.links.find((l) => source !== "" && decodeURIComponent(l.url.split("/").pop()) === source)?.url ?? null;
   };
   // a report and the elements of the models it is about (a calculation of a pile cap and that

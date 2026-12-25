@@ -20,6 +20,8 @@ use std::sync::Arc;
 const FAMILY: &str = "Segoe UI";
 pub mod edit;
 pub mod legend;
+mod measures;
+pub mod repeat;
 pub mod place;
 
 const SMALL: f64 = 2.65;
@@ -60,10 +62,22 @@ fn number(v: &Value, or: f64) -> f64 {
     v.as_f64().filter(|n| n.is_finite()).unwrap_or(or)
 }
 
-/// How wide `text` is in `family`, to the em: by the typeface where it is installed.
+/// How wide `text` is in `family`, to the em. The typeface of the signs is measured as it is
+/// drawn: by its own file where it is installed, else by the app's own font. Of another family it
+/// is an estimate.
 pub fn em_width(text: &str, family: &str, bold: bool, italic: bool) -> f64 {
-    let face = if family == FAMILY { crate::typeface::segoe_ui_of(bold, italic) } else { None }.and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok());
-    let Some(face) = face else { return text.chars().count() as f64 * 0.54 };
+    let bytes = (family == FAMILY).then(|| crate::typeface::segoe_ui_of(bold, italic).unwrap_or_else(|| own_font(bold)));
+    width_in(bytes, text)
+}
+
+/// The file of the app's own font that stands in for a typeface the system lacks.
+fn own_font(bold: bool) -> &'static [u8] {
+    openaec_ui::fonts::FILES[if bold { 2 } else { 1 }]
+}
+
+/// How wide `text` is in the font of a file, to the em; an estimate without one.
+fn width_in(bytes: Option<&[u8]>, text: &str) -> f64 {
+    let Some(face) = bytes.and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok()) else { return text.chars().count() as f64 * 0.54 };
     let units = f64::from(face.units_per_em());
     text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0.54, |a| f64::from(a) / units)).sum()
 }
@@ -299,6 +313,11 @@ fn said<'a>(doc: &Document, s: &'a Value) -> Cow<'a, Value> {
     if let Some(name) = of.and_then(|path| doc.view_name(path)).filter(|_| !s["text"].is_string()) {
         out["text"] = name.into();
     }
+    // a detail that is on a sheet is called with the number of that
+    let sheet = |path: &str| doc.sheets().iter().find(|sheet| sheet.views.iter().any(|v| v.plan == path)).map(|sheet| sheet.number.clone());
+    if let Some(number) = of.filter(|_| s["kind"] == "callout").and_then(sheet).filter(|n| !n.is_empty()) {
+        out["sheet"] = number.into();
+    }
     if let Some(view) = of.and_then(|path| doc.section(path)) {
         out["looks"] = serde_json::json!(view.axes().1);
     }
@@ -332,7 +351,8 @@ fn label(d: &mut Draw, s: &Value, name: &str, from: DVec2) {
     d.text(foot, name, set);
 }
 
-/// The frame round what a detail shows, with its name.
+/// The frame round what a detail shows, with its name; where the detail is on a sheet a ring beside
+/// it has its number over that of the sheet.
 fn callout(d: &mut Draw, s: &Value) {
     let (Some(a), Some(b)) = (point(&s["from"]), point(&s["to"])) else { return };
     let (lo, hi) = (a.min(b), a.max(b));
@@ -344,7 +364,26 @@ fn callout(d: &mut Draw, s: &Value) {
     }
     round.push(round[0]);
     d.path(&round, 0.35, BLACK);
-    label(d, s, s["text"].as_str().unwrap_or_default(), lo);
+    let name = s["text"].as_str().unwrap_or_default();
+    let Some(sheet) = s["sheet"].as_str() else { return label(d, s, name, lo) };
+    const RING: f64 = 5.0;
+    let away = point(&s["label"]).unwrap_or(DVec2::ZERO);
+    let way = if away.length() > 1e-6 { away.normalize() } else { DVec2::new(-1.0, -1.0).normalize() };
+    let at = lo + way * away.length().max(RING + 2.5) * d.mm;
+    // the frame's corner is round: the line starts on its bend
+    let bend = lo + r - (DVec2::ONE.normalize() * r);
+    let u = (bend - at).normalize_or_zero();
+    let ring = Draw::arc(at, RING * d.mm, 0.0, std::f64::consts::TAU, 32);
+    d.line(bend, at + u * RING * d.mm, 0.25, BLACK);
+    d.mask(&ring);
+    d.circle(at, RING * d.mm, 0.25, BLACK);
+    d.line(at - DVec2::X * RING * d.mm, at + DVec2::X * RING * d.mm, 0.25, BLACK);
+    // "Detail 1" is 1 in the ring
+    let short = name.split_whitespace().last().unwrap_or_default();
+    let fits = |words: &str, size: f64| size.min(8.0 / (words.chars().count().max(1) as f64 * 0.62));
+    let (upper, lower) = (fits(short, 3.0), fits(sheet, 2.5));
+    d.text(at + DVec2::Y * 1.0 * d.mm, short, Set { align: Align::Center, bold: true, ..Set::of(upper) });
+    d.text(at - DVec2::Y * (1.0 + lower * 0.75) * d.mm, sheet, Set { align: Align::Center, ..Set::of(lower) });
 }
 
 /// A height on an upright view: an open triangle with its point on it and what it is.
@@ -501,12 +540,17 @@ fn runs_of(look: &Value, all: &[Datum2]) -> Vec<Run> {
             // the low end is the one on the left or below
             let (low, high) = if a.x + a.y <= b.x + b.y { (a, b) } else { (b, a) };
             let grid = &look["grid"];
-            let heads = look["heads"][&m.name].as_str().or(grid["heads"].as_str()).unwrap_or(if m.one_head { "high" } else { "both" });
+            let heads = match look["heads"][&m.name].as_str().or(grid["heads"].as_str()) {
+                Some(heads) => [heads != "high", heads != "low"],
+                // as the line has them itself
+                None if (a - low).length_squared() < (b - low).length_squared() => m.bare.map(|bare| !bare),
+                None => [!m.bare[1], !m.bare[0]],
+            };
             Some(Run {
                 name: m.name.clone(),
                 level: m.level,
                 ends: [low.to_array(), high.to_array()],
-                heads: if m.level.is_some() { [false; 2] } else { [heads != "high", heads != "low"] },
+                heads: if m.level.is_some() { [false; 2] } else { heads },
                 bubble: number(&grid["bubble"], 3.0),
             })
         })
@@ -640,8 +684,33 @@ fn sign_of(d: &mut Draw, s: &Value) {
         Some("leader") => leader(d, s),
         Some("line") => stretch(d, s),
         Some("dots") => dots(d, s),
-        Some("area") => d.area(&points(&s["points"]), colour(&s["color"]).unwrap_or(BLACK)),
+        Some("area") => hatched(d, s),
+        Some("cloud") => measures::cloud(d, s),
+        Some("repeat") => repeat::repeat(d, s),
+        Some("angle") => measures::angle(d, s),
+        Some("radius") => measures::radius(d, s),
+        Some("arc-length") => measures::arc_length(d, s),
+        Some("coordinate") => measures::coordinate(d, s),
+        Some("slope") => measures::slope(d, s),
         _ => {}
+    }
+}
+
+/// The rows of a hatch stand at least this far apart on paper (millimetres): closer ones are left
+/// out.
+const CLOSEST: f64 = 0.5;
+
+/// A filled area, with the lines of the hatch of the catalogue it names over its colour.
+fn hatched(d: &mut Draw, s: &Value) {
+    let round = points(&s["points"]);
+    d.area(&round, colour(&s["color"]).unwrap_or(BLACK));
+    let Some(hatch) = s["hatch"].as_str().and_then(bim_library::hatch::hatch).filter(|_| round.len() > 2) else { return };
+    let pattern = crate::hatching::Pattern::from(hatch);
+    let loops = [round.iter().map(|p| p.to_array().map(|v| v as f32)).collect::<Vec<_>>()];
+    let (rows, apart) = crate::hatching::rows(&loops, &pattern, d.mm * 1000.0);
+    let every = (CLOSEST * d.mm / f64::from(apart).max(1e-9)).ceil().clamp(1.0, 1e6) as i32;
+    for (_, [a, b]) in rows.into_iter().filter(|(row, _)| row % every == 0) {
+        d.line(DVec2::from(a.map(f64::from)), DVec2::from(b.map(f64::from)), 0.13, pattern.line);
     }
 }
 
@@ -721,7 +790,7 @@ mod tests {
     #[test]
     fn a_grid_has_its_bubble_at_the_end_the_look_says() {
         let (doc, plan) = plan(json!({"look": {"grid": {"heads": "low"}}}));
-        let grid = Datum2 { name: "A".into(), a: [8.0, 1.0], b: [0.0, 1.0], level: None, one_head: false };
+        let grid = Datum2 { name: "A".into(), a: [8.0, 1.0], b: [0.0, 1.0], level: None, via: Vec::new(), bare: [false; 2] };
         let letters: Vec<_> = art(&doc, &plan, 50.0, &[grid]).into_iter().filter_map(|o| if let Op::Text(t) = o { Some(t) } else { None }).collect();
         assert_eq!(letters.len(), 1);
         assert!(letters[0].bold && letters[0].at[0] < 0.0, "{:?}", letters[0]);
@@ -731,7 +800,7 @@ mod tests {
     #[test]
     fn a_view_names_the_grids_it_shows_and_how_far_they_run() {
         let (doc, plan) = plan(json!({"look": {"show": ["A"], "runs": {"A": [[-1.0, 1.0], [4.0, 1.0]]}, "grid": {"heads": "low"}}}));
-        let grid = |name: &str| Datum2 { name: name.into(), a: [0.0, 1.0], b: [8.0, 1.0], level: None, one_head: false };
+        let grid = |name: &str| Datum2 { name: name.into(), a: [0.0, 1.0], b: [8.0, 1.0], level: None, via: Vec::new(), bare: [false; 2] };
         let ops = art(&doc, &plan, 50.0, &[grid("A"), grid("B")]);
         let says: Vec<_> = ops.iter().filter_map(|o| if let Op::Text(t) = o { Some(t.text.as_str()) } else { None }).collect();
         assert_eq!(says, ["A"]);
@@ -742,7 +811,7 @@ mod tests {
     #[test]
     fn a_run_follows_its_line_and_is_changed_on_one_view_only() {
         let (mut doc, plan) = plan(json!({"look": {"runs": {"A": [[4.0, 1.0], [-1.0, 1.0]]}, "grid": {"heads": "low"}}}));
-        let grid = |name: &str, y: f64| Datum2 { name: name.into(), a: [0.0, y], b: [8.0, y], level: None, one_head: false };
+        let grid = |name: &str, y: f64| Datum2 { name: name.into(), a: [0.0, y], b: [8.0, y], level: None, via: Vec::new(), bare: [false; 2] };
         // the grid line of the model lies elsewhere now: its stretch went along
         let all = [grid("A", 3.0), grid("B", 5.0)];
         let drawn = runs(&doc, &plan, &all);
@@ -760,7 +829,7 @@ mod tests {
         assert_eq!(now[1], drawn[1], "the other grid line stays as it was");
         assert!(!doc.set_run_heads(&plan, &["A".into()], [false, true]), "nothing changed");
         // a level with the name of a grid line has a line of its own
-        let level = Datum2 { name: "A".into(), a: [2.0, 0.0], b: [2.0, 6.0], level: Some(1.0), one_head: false };
+        let level = Datum2 { name: "A".into(), a: [2.0, 0.0], b: [2.0, 6.0], level: Some(1.0), via: Vec::new(), bare: [false; 2] };
         assert_eq!(runs(&doc, &plan, &[level])[0].ends, [[2.0, 0.0], [2.0, 6.0]]);
         // a view with no look of its own gets none
         assert!(doc.set_view_presentation(&plan, Value::Null) && runs(&doc, &plan, &all).is_empty());
@@ -771,12 +840,26 @@ mod tests {
     fn the_dashes_of_a_grid_keep_their_size_and_end_alike() {
         let (doc, plan) = plan(json!({"look": {"grid": {"heads": "low"}}}));
         let runs = |mm: f64| {
-            let grid = Datum2 { name: String::new(), a: [0.0, 0.0], b: [0.0, mm / 20.0], level: None, one_head: false };
+            let grid = Datum2 { name: String::new(), a: [0.0, 0.0], b: [0.0, mm / 20.0], level: None, via: Vec::new(), bare: [false; 2] };
             let ops = art(&doc, &plan, 50.0, &[grid]);
             ops.iter().filter_map(|o| if let Op::Line(a, b, w, _) = o { (*w == 0.18).then(|| ((a[1] - b[1]).abs() * 20.0 * 100.0).round() / 100.0) } else { None }).collect::<Vec<_>>()
         };
         assert_eq!(runs(70.48), [6.18, 0.53, 8.0, 0.53, 8.0, 0.53, 8.0, 0.53, 6.18]);
         assert_eq!(runs(10.0), [10.0], "too short for a pattern");
+    }
+
+    #[test]
+    fn a_detail_frame_says_on_which_sheet_the_detail_is() {
+        let (mut doc, view) = plan(json!({"signs": []}));
+        let level = doc.levels()[0].path.clone();
+        let detail = doc.add_plan_of(&level, crate::document::PlanKind::Floor, "Detail 1").unwrap();
+        assert!(doc.set_view_presentation(&view, json!({"signs": [{"kind": "callout", "from": [0, 0], "to": [2, 2], "label": [-2.0, -4.0], "text": "1", "view": detail}]})));
+        let says = |doc: &Document| art(doc, &view, 100.0, &[]).into_iter().filter_map(|o| if let Op::Text(t) = o { Some(t.text) } else { None }).collect::<Vec<_>>();
+        assert_eq!(says(&doc), ["1"], "on no sheet yet");
+        let sheet = doc.add_sheet("Details");
+        doc.place_plan(&sheet, &detail).unwrap();
+        let number = doc.sheet(&sheet).unwrap().number.clone();
+        assert_eq!(says(&doc), ["1".to_string(), number]);
     }
 
     #[test]

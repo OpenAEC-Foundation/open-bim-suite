@@ -28,10 +28,14 @@
 //!   [`Coupling`]): the ducts dashed with a row of dimensions of their own along the foot, the
 //!   starter bars a short way out of the top with theirs over it, and how many in the text block.
 //! - **Alone**: the other elements of the model are hidden in the view.
-//! - **What it is** under it: its name, its type or profile, its sizes in millimetres, its
-//!   strength class and its volume. Of a reinforced element in a table, with the bending schedule
-//!   of its bars beside it: each a view of its own on the sheet, made again with every change;
-//!   of any other, a few lines of text in the view.
+//! - **What it is** under it: its mark and how many of it there are, its name, its type or
+//!   profile, its sizes in millimetres, its strength class, its volume and its weight. Of a
+//!   reinforced element in a table, with the bending schedule of its bars beside it: each a view of
+//!   its own on the sheet, made again with every change; of any other, a few lines of text in the
+//!   view.
+//! - **Several elements** selected give a sheet for every mark among them: equal pieces have one.
+//! - **The sheet of a mark** is what its piece is made from: its bars count from 1 on it, and a
+//!   reinforced one is drawn at 1:20 on the paper that takes.
 //! - **Made again**: [`App::remake_drawing`] puts the drawing of now on a sheet made before.
 //! - **The sheet**: A3, named after the element, the view at the largest usual scale that fits.
 //!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
@@ -138,9 +142,10 @@ pub fn frame(shape: &Shape) -> Option<Frame> {
             let volume = profile.area() * length;
             let (a, b) = (l.start.truncate(), l.end.truncate());
             if (b - a).length() < 1e-6 {
-                // a column: seen along the project's y, as wide as its profile
+                // a column: seen square to its own side, however it is turned, as wide as its profile
                 let reach = width.max(0.2) / 2.0;
-                let (side, _, _) = side(a - DVec2::X * reach, a + DVec2::X * reach, depth / 2.0, 0.0, 0.0);
+                let own = bim_core::element::linear_axes(l).ok()?.0.x.truncate();
+                let (side, _, _) = side(a - own * reach, a + own * reach, depth / 2.0, 0.0, 0.0);
                 let (low, high) = (l.start.z.min(l.end.z), l.start.z.max(l.end.z));
                 return Some(Frame { side, lo: DVec2::new(reach - width / 2.0, low), hi: DVec2::new(reach + width / 2.0, high), across: Vec::new(), up: Vec::new(), sizes: [width, length, depth], volume });
             }
@@ -343,10 +348,15 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     if (l.end.z - l.start.z).abs() > 1e-6 {
         return found;
     }
-    let low = profile.outer().iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+    let (low, high) = profile.outer().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
     let length = (l.end - l.start).length();
     for t in tongues {
         let at_start = t.from + t.to < length;
+        if t.lo <= low + 1e-6 && t.hi >= high - 1e-6 && t.is_left() {
+            // it reaches on, as high as it is
+            if at_start { found.from = found.from.min(frame.lo.x + t.from) } else { found.to = found.to.max(frame.lo.x + t.to) }
+            continue;
+        }
         if !t.is_left() {
             // cut off: it is that much shorter
             if at_start { found.from = found.from.max(frame.lo.x + t.to) } else { found.to = found.to.min(frame.lo.x + t.from) }
@@ -367,6 +377,32 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
 }
 
 /// The dashes of a line at 1 : `scale`.
+/// `frame` of a standing member as high as its connections make it.
+pub fn standing_as_made(shape: &Shape, mut frame: Frame, tongues: &[bim_core::reinforcement::Tongue]) -> Frame {
+    let Shape::Linear(l) = shape else { return frame };
+    let length = (l.end - l.start).length();
+    if length < 1e-6 || (l.end - l.start).truncate().length() > 1e-6 {
+        return frame;
+    }
+    let (mut from, mut to) = (0.0, length);
+    for t in tongues {
+        // (cut off it stops before the tongue, else it takes the tongue with it)
+        match (t.from + t.to < length, t.is_left()) {
+            (true, left) => from = if left { t.from.min(from) } else { t.to.max(from) },
+            (false, left) => to = if left { t.to.max(to) } else { t.from.min(to) },
+        }
+    }
+    if to - from != length {
+        let up = l.end.z > l.start.z;
+        let (below, above) = if up { (from, length - to) } else { (length - to, from) };
+        frame.lo.y += below;
+        frame.hi.y -= above;
+        frame.volume *= (to - from) / length;
+        frame.sizes[1] = to - from;
+    }
+    frame
+}
+
 fn dashes([a, b]: Segment, scale: f64) -> Vec<Segment> {
     // on paper (metres): a dash and the gap after it
     const DASH: (f64, f64) = (0.003, 0.0015);
@@ -555,7 +591,10 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         (Slice::level('A', frame, at, LOOK)?, DVec2::new(lo.x - min.x, OUT - min.y))
     } else {
         let along = (l.end - l.start).truncate().normalize();
-        let half = (l.start.truncate() + l.end.truncate()) / 2.0 - along * (OFF_MIDDLE * scale).min(length / 4.0);
+        // (halfway what is left of it: the size of its length stands there)
+        let left = ends(shape, frame, tongues);
+        let middle = (left.from + left.to) / 2.0 - lo.x;
+        let half = l.start.truncate() + along * (middle - (OFF_MIDDLE * scale).min(length / 4.0));
         let into = along.perp();
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };
@@ -866,7 +905,12 @@ impl App {
             _ => None,
         };
         let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-        let mut data = vec![(l.text("Element", "Element"), e.name.clone(), false)];
+        let mut data = Vec::new();
+        if let Some(mark) = &e.mark {
+            let number = self.modeller.model.iter().filter(|o| o.mark.as_ref() == Some(mark) && o.class() == e.class()).count();
+            data.push((l.text("Merk", "Mark"), format!("{mark} · {number}×"), true));
+        }
+        data.push((l.text("Element", "Element"), e.name.clone(), false));
         data.extend(kind.map(|kind| (l.text("Type", "Type"), kind, false)));
         data.push((l.text("Afmetingen", "Dimensions"), format!("{} × {} × {} mm", mm(frame.sizes[0]), mm(frame.sizes[1]), mm(frame.sizes[2])), false));
         if let Some(grade) = &e.grade {
@@ -874,6 +918,9 @@ impl App {
         }
         if frame.volume > 0.0 {
             data.push((l.text("Volume", "Volume"), format!("{:.3} m³", frame.volume), true));
+        }
+        if let Some(weight) = self.element_weight(e) {
+            data.push((l.text("Gewicht", "Weight"), format!("{weight:.0} kg"), true));
         }
         if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
             // as the bending shop makes them: cut to their centre lines, long ones in pieces that lap
@@ -897,6 +944,17 @@ impl App {
         data
     }
 
+    /// `frame` of `e` as long as it is made: its connections make a member shorter.
+    fn as_made(&self, e: &Element, shape: &Shape, frame: &Frame) -> Frame {
+        let mut made = frame.clone();
+        let ends = ends(shape, frame, &self.modeller.model.tongues(e.id));
+        if ends.to - ends.from != frame.hi.x - frame.lo.x {
+            made.sizes[0] = ends.to - ends.from;
+            made.volume = self.made_volume(e).unwrap_or(frame.volume);
+        }
+        made
+    }
+
     /// The rows of the table that says what element `id` is.
     pub fn element_rows(&self, id: bim_core::ElementId, l: Language) -> Vec<[String; 2]> {
         let model = &self.modeller.model;
@@ -905,10 +963,26 @@ impl App {
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return Vec::new() };
-        let mut rows: Vec<[String; 2]> = self.element_data(e, &shape, &frame, l).into_iter().map(|(what, is, _)| [what.to_string(), is]).collect();
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Vec::new() };
+        let mut rows: Vec<[String; 2]> = self.element_data(e, &shape, &self.as_made(e, &shape, &frame), l).into_iter().map(|(what, is, _)| [what.to_string(), is]).collect();
         rows.extend(coupling(model, e.id, &frame).text(l).into_iter().map(|text| [l.text("Aansluiting", "Coupling").to_string(), text]));
         rows
+    }
+
+    /// What one piece of a concrete or steel element weighs (kg), its recesses taken off; its bars
+    /// count with the concrete. None for what is made of something else.
+    fn element_weight(&self, e: &Element) -> Option<f64> {
+        let grade = e.grade.as_deref()?;
+        let density = if grade.starts_with('C') && grade.contains('/') { 2500.0 } else if grade.starts_with('S') { 7850.0 } else { return None };
+        self.made_volume(e).map(|volume| volume * density)
+    }
+
+    /// The volume of an element as it is made (m³), its recesses taken off; its bars count with
+    /// the concrete. None for one without solids.
+    fn made_volume(&self, e: &Element) -> Option<f64> {
+        let parts = self.modeller.model.evaluate(e.id).ok()?;
+        let volume: f64 = parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS).map(|p| p.solid.volume()).sum();
+        (volume > 0.0).then_some(volume)
     }
 
     /// The place of the modelled elements among the models shown, as their keys have it.
@@ -945,7 +1019,7 @@ impl App {
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return Default::default() };
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Default::default() };
         // the element's own drawing in the view, wherever that looks from
         let plane = self.document.section(path).map(|s| s.plane());
         let place = |p: DVec3| match (&plane, frame.side) {
@@ -1045,13 +1119,31 @@ impl App {
             let id = group.id;
             return self.assembly_drawing(id, l);
         }
-        let Some(e) = self.defined().cloned() else { return };
-        // a drawing of it from before its sections were views of their own is made again
-        let outdated = self.document.sheets().iter().map(|s| s.path.clone()).find(|s| self.drawn_element(s) == Some((e.id, true)));
-        match outdated {
-            Some(sheet) => self.remake_drawing(&sheet, l),
-            None => self.draw_element(&e, None, l),
+        let mut drawn = Vec::new();
+        for e in self.pieces_to_draw() {
+            // a drawing of it from before its sections were views of their own is made again
+            let outdated = self.document.sheets().iter().map(|s| s.path.clone()).find(|s| self.drawn_element(s) == Some((e.id, true)));
+            match outdated {
+                Some(sheet) => {
+                    self.remake_drawing(&sheet, l);
+                    drawn.push(sheet);
+                }
+                None => drawn.extend(self.draw_element(&e, None, l)),
+            }
         }
+        if let Some(first) = drawn.first() {
+            self.tag_plans();
+            self.open_doc_sheet(first);
+        }
+    }
+
+    /// The elements selected that a drawing can be made of, one of every mark among them.
+    pub fn pieces_to_draw(&self) -> Vec<Element> {
+        let mut marks = std::collections::HashSet::new();
+        self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id))
+            .filter(|e| frame(&e.shape_in_project(&self.modeller.model.grid)).is_some())
+            .filter(|e| e.mark.as_ref().is_none_or(|m| marks.insert((e.class(), m.clone()))))
+            .cloned().collect()
     }
 
     /// The element sheet `path` is the drawing of, and whether it was made before the sections and
@@ -1099,24 +1191,29 @@ impl App {
             self.cuts.remove(view.as_str());
         }
         self.cut_epoch += 1;
-        self.draw_element(&e, Some(path), l);
+        if self.draw_element(&e, Some(path), l).is_some() {
+            self.tag_plans();
+            self.open_doc_sheet(path);
+        }
     }
 
-    /// Draws `e` on the sheet `onto`, or on a new one named after it.
-    fn draw_element(&mut self, e: &Element, onto: Option<&str>, l: Language) {
+    /// Draws `e` on the sheet `onto`, or on a new one named after it, and gives that; none for what
+    /// has no drawing.
+    fn draw_element(&mut self, e: &Element, onto: Option<&str>, l: Language) -> Option<String> {
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         // the doors and windows standing in a wall open it as its own openings do
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = self.modeller.model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return };
+        let frame = standing_as_made(&shape, frame(&shape)?, &self.modeller.model.tongues(e.id));
+        let called = e.mark.as_ref().unwrap_or(&e.name).clone();
         let reinforced = e.reinforcement.is_some() || e.plate_bars().is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
-        let mut name = format!("{word} {}", e.name);
+        let mut name = format!("{word} {called}");
         let mut n = 1;
         while self.document.sections().iter().any(|s| s.name == name) || self.document.plans().iter().any(|p| p.name == name) {
             n += 1;
-            name = format!("{word} {} ({n})", e.name);
+            name = format!("{word} {called} ({n})");
         }
         let view = match frame.side {
             Some((from, to, depth)) => self.document.add_section_of(SectionKind::Elevation, &name, from, to, depth),
@@ -1129,9 +1226,9 @@ impl App {
                 plan
             }
         };
-        let Some(view) = view else { return };
+        let view = view?;
         let mut scale = scale_for(frame.hi - frame.lo);
-        let mark = self.first_mark(e.id);
+        let mark = if e.mark.is_some() { 1 } else { self.first_mark(e.id) };
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
         // the ducts and starter bars of its connections with what stands under and on it
@@ -1153,7 +1250,7 @@ impl App {
             let room = |b: &BarDrawing, scale: f64| b.room(ends.to - ends.from, frame.hi.y - frame.lo.y, scale);
             let mut fits = scale_for(room(b, scale));
             // the steps of a section and small bars are read at 1 : 20, on larger paper
-            if fits > CAGE_SCALE && b.fine {
+            if fits > CAGE_SCALE && (b.fine || e.mark.is_some()) {
                 let large = draw(CAGE_SCALE).map(|b| room(&b, CAGE_SCALE) / CAGE_SCALE);
                 if large.is_some_and(|r| r.x <= CAGE_ROOM[0] && r.y <= CAGE_ROOM[1]) {
                     fits = CAGE_SCALE;
@@ -1222,7 +1319,7 @@ impl App {
         let mut low = top;
         if tables.is_empty() {
             let line = scale * NOTE_HEIGHT * 1.6;
-            let mut text: Vec<String> = self.element_data(e, &shape, &frame, l).into_iter().map(|(what, is, named)| if named { format!("{what}: {is}") } else { is }).collect();
+            let mut text: Vec<String> = self.element_data(e, &shape, &self.as_made(e, &shape, &frame), l).into_iter().map(|(what, is, named)| if named { format!("{what}: {is}") } else { is }).collect();
             text.extend(coupled.text(l));
             for (k, row) in text.iter().enumerate() {
                 self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
@@ -1247,7 +1344,8 @@ impl App {
         self.document.set_view_hidden(&view, others.clone());
         // its sections, each at its place beside or over the elevation, which shows their marks
         let point = |p: [f64; 2]| DVec2::from(p);
-        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: l.text("Aanzicht", "Elevation").to_string() }];
+        let seen = if frame.side.is_some() { l.text("Aanzicht", "Elevation") } else { l.text("Plattegrond", "Plan") };
+        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: seen.to_string() }];
         let mut marks = Vec::new();
         for slice in bars.iter().flat_map(|b| &b.slices) {
             let span = if slice.level.is_some() { (lo.x, hi.x) } else { (lo.y, hi.y) };
@@ -1303,8 +1401,7 @@ impl App {
                 }
             }
         }
-        self.tag_plans();
-        self.open_doc_sheet(&sheet);
+        Some(sheet)
     }
 
     /// The tables of reinforced element `e` in the drawing `name`: what it is, and the bending
@@ -1394,6 +1491,10 @@ impl App {
             // its caption is its own, under what it shows, and no frame stands round it
             let foot = (DVec2::from(part.crop.0) - part.origin) / scale - DVec2::Y * CAPTION * 0.6;
             self.present(&part.view, "sheet_caption", false.into());
+            // (a table has its title)
+            if part.caption.is_empty() {
+                continue;
+            }
             self.present(&part.view, "caption", serde_json::json!({"text": part.caption, "offset": foot.to_array()}));
         }
     }
