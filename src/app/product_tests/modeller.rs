@@ -10086,6 +10086,8 @@ pub mod modeller_lib {
             let _ = app.update(Message::Navigate(Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
         };
         let main = of(&app, "IfcDuctSegment")[0];
+        // (the ducts were not made by a message: a step of their own)
+        app.keep_model_history();
         app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
         app.place_message(PlaceMessage::Appliance(PointRole::FireDamper));
         // it is shown in the duct before it is clicked
@@ -10159,6 +10161,8 @@ pub mod modeller_lib {
         app.select_modelled(terminal);
         let _ = app.update(Message::ElementField(ElementField::Flow, "600".into()));
         let _ = app.update(Message::ElementFieldDone);
+        let air = app.modeller.model.get(terminal).unwrap();
+        assert!(app.modeller.flows.contains_key(&duct), "{:?} {:?} {:?} {end}", air.flow, air.service, air.connectors());
         let state = |app: &App| -> (f64, f64) {
             let Shape::Linear(l) = &app.modeller.model.get(duct).unwrap().shape else { panic!("a duct") };
             (bim_core::flow::clear_area(&l.profile), app.modeller.flows[&duct].speed.unwrap())
