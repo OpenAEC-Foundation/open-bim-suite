@@ -257,17 +257,17 @@ pub fn of_button(id: &str) -> String {
 
 /// The buttons of the window that are commands of their own: those that are no command yet under
 /// the same name (`file.save` is the command, whoever gives it).
-fn buttons() -> &'static [(String, &'static str, String, bool)] {
-    static ALL: std::sync::OnceLock<Vec<(String, &'static str, String, bool)>> = std::sync::OnceLock::new();
+fn buttons() -> &'static [(String, crate::shell::Button)] {
+    static ALL: std::sync::OnceLock<Vec<(String, crate::shell::Button)>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let models: Vec<String> = mcp::model_commands().iter().filter_map(|c| c["name"].as_str().map(str::to_string)).collect();
-        crate::shell::every_button().into_iter().map(|b| (of_button(b.id), b.id, b.about, b.asks)).filter(|(id, ..)| plain(id).is_none() && !models.contains(id)).collect()
+        crate::shell::every_button().into_iter().map(|b| (of_button(b.id), b)).filter(|(id, _)| plain(id).is_none() && !models.contains(id)).collect()
     })
 }
 
 /// The button behind the command with fixed name `id`, by its name in the window.
 pub fn button(id: &str) -> Option<&'static str> {
-    buttons().iter().find(|(name, ..)| name == id).map(|(_, button, ..)| *button)
+    buttons().iter().find(|(name, _)| name == id).map(|(_, button)| button.id)
 }
 
 /// Carries out command `id` with `params`: `place` puts the files it names where they may be (or
@@ -400,9 +400,11 @@ pub fn list() -> Vec<Command> {
     }
     drop(add);
     // every button and shortcut of the window, by the name it has there
-    for (id, button, about, asks) in buttons() {
-        let mut command = Command::new(id, &format!("{about}. A button of the window ({button}): it does what a click on it does, on what is open and selected."));
-        if *asks {
+    for (id, button) in buttons() {
+        let mut command = Command::new(id, &format!("{}. A button of the window ({}): it does what a click on it does, on what is open and selected.", button.about, button.id));
+        // found by where it stands too: the products it is a button of
+        command.keywords = ["ribbon", "toolbar", "shortcut"].into_iter().chain(button.products.iter().copied()).map(str::to_string).collect();
+        if button.asks {
             command = command
                 .param("file_path", json!({ "type": "string", "description": "The file it would ask for in a window." }))
                 .param("overwrite", json!({ "type": "boolean", "description": "Replace that file when it is there." }));

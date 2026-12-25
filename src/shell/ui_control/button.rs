@@ -43,6 +43,8 @@ pub struct Button {
     pub about: String,
     /// It asks for a file in a window.
     pub asks: bool,
+    /// The products it is a button of, by their keys (`modeller`).
+    pub products: Vec<&'static str>,
 }
 
 /// Every button and shortcut of every product of the suite, each once.
@@ -54,7 +56,8 @@ pub fn every_button() -> Vec<Button> {
     for product in crate::product::Product::ALL {
         studio.set_product(product);
         for command in studio.default_commands() {
-            if all.iter().any(|b| b.id == command.id) {
+            if let Some(known) = all.iter_mut().find(|b| b.id == command.id) {
+                known.products.push(product.key());
                 continue;
             }
             let label = command.label.trim_end_matches('…').trim();
@@ -62,7 +65,7 @@ pub fn every_button() -> Vec<Button> {
                 Some(more) => format!("{label}: {more}"),
                 None => label.to_string(),
             };
-            all.push(Button { id: command.id, about, asks: command.kind == CommandKind::Dialog });
+            all.push(Button { id: command.id, about, asks: command.kind == CommandKind::Dialog, products: vec![product.key()] });
         }
     }
     all

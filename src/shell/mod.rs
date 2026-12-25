@@ -21,7 +21,7 @@ mod ribbon_data;
 mod tests;
 mod ui_control;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ui_control::every_button;
+pub(crate) use ui_control::{every_button, Button};
 mod update;
 pub(crate) mod view;
 
