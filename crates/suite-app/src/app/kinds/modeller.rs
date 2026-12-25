@@ -153,6 +153,9 @@ pub struct Modeller {
     pub join_sight: std::cell::RefCell<JoinSight>,
     /// Why the last step was refused.
     pub refusal: Option<Refusal>,
+    /// The elements modelling commands made under a name (`as`), for the commands that come
+    /// after them, also in a later call: `$name`.
+    pub command_names: std::collections::HashMap<String, Vec<bim_core::ElementId>>,
     /// What joins made automatically are called, in the interface language.
     pub join_word: &'static str,
     /// What a fitting with branches on more than one side is called.

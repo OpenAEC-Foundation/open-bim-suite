@@ -3,6 +3,8 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod button;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use button::every_button;
+#[cfg(not(target_arch = "wasm32"))]
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod menus;

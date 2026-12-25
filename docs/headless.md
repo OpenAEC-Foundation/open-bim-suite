@@ -51,10 +51,10 @@ api() { curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" -H "Content-Type: ap
 
 api file.new '{"level": "Ground"}'
 api model.add '{"kind": "wall", "width": 0.3, "closed": true, "at": [[0,0],[10,0],[10,8],[0,8]]}'
-api drawings '{"action": "new_sheet", "name": "Plans"}'
-api drawings '{"action": "list"}'
-api drawings '{"action": "place", "sheet": "Plans", "view": "Ground"}'
-api export_sheets '{"action": "export", "format": "pdf", "path": "plans.pdf"}'
+api drawing.manage '{"action": "new_sheet", "name": "Plans"}'
+api drawing.manage '{"action": "list"}'
+api drawing.manage '{"action": "place", "sheet": "Plans", "view": "Ground"}'
+api sheet.export '{"action": "export", "format": "pdf", "path": "plans.pdf"}'
 api file.save '{"path": "house.ifcx"}'
 curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" http://127.0.0.1:8765/files/plans.pdf -o plans.pdf
 ```
@@ -63,18 +63,20 @@ Lengths are metres and angles degrees, x east, y north, z up.
 
 ## On the command line
 
-`suite-cli` runs the same commands without a server in between.
+`suite-cli` is the command line every OpenAEC tool has: the same commands as on the screen, for
+scripts, for an AI assistant and for other programs.
 
 ```sh
 suite-cli commands                       # the names of all commands
-suite-cli commands --search clash        # those that fit, with what they take
+suite-cli commands --search clash        # those that fit, the best first, with what they take
 suite-cli commands --json                # everything, for programs
 suite-cli run --in house.ifcx --cmd 'model.add={"kind":"wall","level":"Ground","at":[[0,0],[8,0]]}' --out wall.ifcx
 suite-cli run --script steps.txt --out house.ifcx
 suite-cli run --in house.ifcx --cmd 'document.preview={"save_to":"house.png"}'
 suite-cli send app.screenshot '{"save_to":"view.png"}'   # in the open app
-suite-cli mcp                            # the MCP server for an AI agent
-suite-cli serve --in house.ifcx          # this API; serve --app is that of the open app
+suite-cli connect                        # for an AI assistant: connect yourself to the suite
+suite-cli mcp                            # the MCP server for an AI assistant
+suite-cli serve --in house.ifcx          # the API for other programs; serve --app is that of the open app
 ```
 
 `run` works without a window and starts an empty project when there is no `--in`. A script has one
@@ -83,20 +85,61 @@ command is one line of JSON. The exit status is 0 when all is done, 1 when a com
 when the call was wrong, and then nothing was run. An existing `--out` is replaced only with
 `--overwrite`.
 
-## What an AI agent may do
+A command has one fixed name, `group.name`: `file.open`, `model.add`, `element.find`,
+`drawing.manage`, `clash.manage`. A parameter a command does not know is refused, with those it
+takes. A modelling command may have `"as": "walls"`; later ones name what it made as `"$walls"`
+(all) or `"$walls.0"` (the first). `model.run` takes a list of modelling commands, which go into the
+model together and are one step to take back.
 
-`suite-cli mcp`, `suite-cli send`, `suite-cli serve --app` and `open-3d-viewer-mcp` do what the user
-chose in the app, in the settings under *Connect with AI*: whether an agent is let in, the folders it
-may open from and write in, and whether a closed app is started, is worked without, or stays closed.
-The choice is read for every command. It is in `agents.json` in the settings folder of the app; when
-the OpenAEC launcher is there, `launcher/agents.json` beside that folder goes first. `run` and
-`serve` are started by the user and not held to it.
+## For an AI assistant
+
+Give an assistant the sentence the app shows in the settings under *Connect with AI*; it runs
+`suite-cli connect` and is connected. `connect` knows Claude Code, Claude Desktop, Codex, Gemini CLI
+and Cursor; for another it prints what goes in its settings.
+
+An assistant sees two tools, as of every OpenAEC tool: `suite_command_search` finds commands (without
+words only their names; with words those that fit, the best first, at most `max`) and
+`suite_command_run` runs one or more, `[{"command": "file.open", "params": {...}}]`, until the first
+that fails. A list with a mistake in it runs nothing.
+
+It works in the open app, where the user sees it. While the app is closed it does what the user
+chose: the app is started, the work goes on without a window, or the assistant is told to have the
+app opened.
+
+## What an AI assistant may do
+
+`suite-cli mcp`, `suite-cli send` and `suite-cli serve --app` do what the user chose in the app, in
+the settings under *Connect with AI*: whether an assistant is let in, the folders it may open from
+and save to (the folder Documents when none is chosen), and what happens while the app is closed.
+The choice is read for every command. It is in `agents.json` in the folder `OpenAEC/suite` of the
+user's settings; when the OpenAEC launcher is there, `OpenAEC/launcher/agents.json` goes first.
+`run` is started by the user and not held to it; `mcp --headless` and `serve` use only the folders
+given with `--read-root` and `--write-root`.
+
+## The API of the command line
+
+`suite-cli serve` gives other programs the same commands over HTTP, on this computer only. The
+first line it prints has the address and a new key, `{"url": "http://127.0.0.1:4711", "key": "…"}`;
+with the SHA-256 of a key of your own in `API_KEY_SHA256` that key counts.
+
+| Request | What |
+|---------|------|
+| `GET /v1/health` | Whether it runs, and its version; without a key. |
+| `GET /v1/openapi.json` | The commands as an OpenAPI 3.1 description; without a key. |
+| `GET /v1/tools` | The commands, each with what it takes. |
+| `POST /v1/tools/<command>` | Runs one command; the body holds its parameters. |
+| `POST /mcp` | The MCP server, with the two tools above. |
+
+A refusal is `{"error_code", "melding", "remedie"}`: 401 without the right key, 404 for a command
+that is not there, 422 for wrong parameters or a command that failed. `open-bim-headless`, above,
+is the same suite as a service, with a work folder and files that go in and out.
 
 ## The buttons
 
-Every button of the ribbon, every menu row and every shortcut has a fixed name, and `app.button`
-presses it: `{"id": "view.wireframe"}`. Without `id` it gives all names, with `search` those that fit.
-A button that asks for a file takes `file_path`; without a window it needs one.
+Every button of the ribbon, every menu row and every shortcut is a command under its own name:
+`view.wireframe`, `file.saveAs` (the button `file.save-as`). One that asks for a file in a window
+takes `file_path`. `app.button` lists the buttons with their state (on, greyed) and presses one by
+the name it has in the window.
 
 ## Without a graphics card
 

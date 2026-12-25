@@ -3925,6 +3925,11 @@
     "Highest speed [m/s]": "Högsta hastighet [m/s]",
     "Size by speed": "Storlek efter hastighet",
     "Sleeves": "Genomföringar",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Inget att göra: dessa ledningar går inte rakt igenom någon vägg eller något bjälklag, eller så finns det redan en öppning."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Inget att göra: dessa ledningar går inte rakt igenom någon vägg eller något bjälklag, eller så finns det redan en öppning.",
+    "An AI agent is connected through suite-cli": "En AI-agent är ansluten via suite-cli",
+    "Ready for an AI agent through suite-cli": "Redo för en AI-agent via suite-cli",
+    "An AI assistant, such as Claude, can work in the suite. You see what it does and take it back with Ctrl+Z. Give it this sentence; it connects itself.": "En AI-assistent, som Claude, kan arbeta i sviten. Du ser vad den gör och ångrar det med Ctrl+Z. Ge den den här meningen; den ansluter sig själv.",
+    "Connect yourself to Open BIM Suite. Run this:": "Anslut dig till Open BIM Suite. Kör detta:",
+    "Sentence for your assistant": "Mening till din assistent"
   }
 }

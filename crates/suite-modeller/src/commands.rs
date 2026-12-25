@@ -241,7 +241,8 @@ pub impl App {
             return Err("The user is in the middle of an edit: finish or cancel it first".into());
         }
         let before = (self.modeller.model.clone(), self.library.clone(), self.document.levels().to_vec());
-        let mut run = Run::default();
+        // (a name given by an earlier call still says what that call made)
+        let mut run = Run { named: self.modeller.command_names.clone(), ..Run::default() };
         let mut results = Vec::with_capacity(list.len());
         for (i, command) in list.iter().enumerate() {
             let id = command["id"].as_str().unwrap_or_default();
@@ -258,6 +259,9 @@ pub impl App {
             }
         }
         let mut out = json!({ "results": results });
+        if !dry {
+            self.modeller.command_names = std::mem::take(&mut run.named);
+        }
         if run.changed {
             let made = std::mem::take(&mut run.joined);
             let last = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);

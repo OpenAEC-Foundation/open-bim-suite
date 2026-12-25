@@ -80,23 +80,6 @@ pub enum Names {
     Prefixed,
 }
 
-/// The names the Blueprint gives to what every app can do, and the command behind each.
-const COMMAND_NAMES: [(&str, &str); 13] = [
-    ("file.new", "new_project"),
-    ("file.open", "open_file"),
-    ("file.save", "save_file"),
-    ("document.inspect", "get_state"),
-    ("document.preview", "preview"),
-    ("app.screenshot", "screenshot"),
-    ("app.show", "show"),
-    ("app.button", "ui_button"),
-    ("app.folders", "folders"),
-    ("edit.undo", "undo"),
-    ("edit.redo", "redo"),
-    ("view.fit", "zoom_to"),
-    ("view.set", "set_view"),
-];
-
 const PREFIXED_NOTE: &str = " Here every tool name starts with viewer3d_: open_file is viewer3d_open, save_file is \
 viewer3d_opslaan, get_state is viewer3d_stand, and the others are viewer3d_ plus the name used above. Files are in \
 the work folder; give paths relative to it.";
@@ -195,10 +178,12 @@ fn command_tools() -> [Value; 2] {
 /// Every command with its definition, under the name an agent runs it by.
 fn commands() -> Vec<Value> {
     let mut all = model_commands();
-    all.extend(tools().into_iter().filter(|t| !matches!(t["name"].as_str(), Some("model_run" | "command_list" | "command_run"))).map(|mut t| {
-        if let Some((name, _)) = COMMAND_NAMES.iter().find(|(_, plain)| t["name"] == *plain) {
+    all.extend(tools().into_iter().filter(|t| !matches!(t["name"].as_str(), Some("command_list" | "command_run"))).map(|mut t| {
+        if let Some((name, _)) = super::commands::NAMES.iter().find(|(_, plain)| t["name"] == *plain) {
             t["name"] = json!(name);
         }
+        // (what is said of it names the other commands as they are run)
+        t["description"] = json!(super::commands::renamed(t["description"].as_str().unwrap_or_default()));
         t
     }));
     all
@@ -206,7 +191,7 @@ fn commands() -> Vec<Value> {
 
 /// The command behind a name `command_run` is given.
 fn plain_command(id: &str) -> Option<String> {
-    COMMAND_NAMES.iter().find(|(name, _)| *name == id).map(|(_, plain)| plain.to_string()).or_else(|| command_of(id)).filter(|c| !matches!(c.as_str(), "command_list" | "command_run"))
+    super::commands::plain(id).map(str::to_string).or_else(|| command_of(id)).filter(|c| !matches!(c.as_str(), "command_list" | "command_run"))
 }
 
 /// Every command with what it does and takes, for a client that is no MCP client.
@@ -258,67 +243,8 @@ pub fn is_command(id: &str) -> bool {
 
 /// Other words people use for a command, which are in neither its name nor its explanation. Only a
 /// search reads them.
-const KEYWORDS: [(&str, &str); 56] = [
-    ("model.level", "storey floor height elevation"),
-    ("model.grid", "axis axes bay stramien"),
-    ("model.add", "create draw build wall slab column beam roof door window stair pile footing duct pipe"),
-    ("model.copy", "duplicate repeat array storey"),
-    ("model.move", "shift displace offset"),
-    ("model.change", "edit modify set resize thickness material"),
-    ("model.delete", "remove erase"),
-    ("model.list", "count inventory read"),
-    ("model.types", "library catalogue profile family"),
-    ("file.new", "create blank"),
-    ("file.open", "load import read"),
-    ("file.save", "write export store ifc"),
-    ("document.inspect", "status summary info"),
-    ("document.preview", "picture image render thumbnail result"),
-    ("app.screenshot", "picture image render photo"),
-    ("app.show", "film video movie record"),
-    ("app.folders", "directory permission allowed"),
-    ("app.button", "ribbon menu shortcut toolbar action press"),
-    ("edit.undo", "revert back mistake"),
-    ("edit.redo", "again repeat"),
-    ("view.fit", "zoom frame centre extents"),
-    ("view.set", "camera top front side perspective parallel"),
-    ("navigate", "pan rotate zoom orbit walk"),
-    ("find_elements", "search filter query where"),
-    ("get_element", "properties parameters volume area size"),
-    ("get_project_info", "rooms levels storeys address"),
-    ("set_layer_visibility", "category hide isolate"),
-    ("hide_elements", "invisible"),
-    ("show_all_elements", "unhide reveal"),
-    ("export_sheets", "pdf print plot paper"),
-    ("export_drawing", "pdf svg dxf dwg print plot"),
-    ("element_drawings", "shop workshop fabrication pdf"),
-    ("drawings", "dimension label tag text detail annotate layout title block floor plan"),
-    ("open_drawing", "floor plan section elevation tab"),
-    ("underlays", "background trace pdf dwg"),
-    ("openings", "hole recess penetration"),
-    ("reinforce", "rebar bars mesh stirrup"),
-    ("numbering", "mark tag sequence"),
-    ("groups", "block assembly prefab"),
-    ("modeller_options", "alternative variant scenario"),
-    ("hatch_standard", "pattern fill"),
-    ("surface_patterns", "texture brick tile hatch"),
-    ("color_elements", "paint highlight gradient"),
-    ("model_opacity", "transparent ghost"),
-    ("section_box", "crop clip cut"),
-    ("section_plane", "clip cut slice"),
-    ("measure_distance", "length ruler dimension"),
-    ("place_service_runs", "duct pipe cable mep"),
-    ("place_service_points", "sanitary radiator fixture equipment"),
-    ("set_gis_location", "coordinates address rd georeference"),
-    ("load_map", "aerial satellite background"),
-    ("load_surroundings", "context buildings terrain neighbourhood"),
-    ("collab_issue", "remark comment topic bcf"),
-    ("collab_clashes", "collision interference overlap detection"),
-    ("collab_check", "validate verify quality rules"),
-    ("collab_takeoff", "quantities quantity bill schedule excel"),
-];
-
 fn keywords(id: &str) -> &'static str {
-    KEYWORDS.iter().find(|(name, _)| *name == id).map_or("", |(_, words)| words)
+    super::commands::words_of(id)
 }
 
 /// The words of a search.
@@ -756,8 +682,8 @@ pub fn tools() -> Vec<Value> {
             json!({ "level": { "type": "string", "description": "The name of its first level" }, "discard": { "type": "boolean" } }), &[], false),
         tool("show", "How the work of agents is shown to the user. What a command makes is there at once for you; the window plays it: agents with a name and a colour put the elements, the dimensions and the views on the sheets in place. on: false shows everything at once; agents: how many (1 to 24, usually 10); names: their names; seconds: how long the work of one command takes on the screen, or the whole of play (0: as long as fits the work); orbit: degrees a second the camera goes round the model meanwhile. play: true builds the whole open project once more, whatever file it came from: the model from the ground up, then the views with dimensions, then the sheets. film: the path of an .mp4 (absolute, or in the work folder) records that, with fps (30) and area: viewport (usual) or window; overwrite: true replaces a file; it needs ffmpeg on this computer. The answer comes at once: call again without parameters to see whether it still plays (seconds_left) and whether the film is ready. stop: true ends it.",
             json!({ "on": { "type": "boolean" }, "agents": { "type": "integer" }, "names": { "type": "array", "items": { "type": "string" } }, "seconds": { "type": "number" }, "orbit": { "type": "number" }, "play": { "type": "boolean" }, "film": { "type": "string" }, "fps": { "type": "integer" }, "area": { "type": "string", "enum": ["viewport", "window"] }, "overwrite": { "type": "boolean" }, "stop": { "type": "boolean" } }), &[], false),
-        tool("model_run", "The Modeller: carry out modelling commands (model.level, model.grid, model.add, model.copy, model.move, model.change, model.delete, model.list, model.types; command_list says what they take) in one step to take back: all of them, or none when one is refused. command_run does this with those among its commands.",
-            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } }, "dry": { "type": "boolean", "description": "Only answer what they would make; nothing is changed" } }), &["commands"], false),
+        tool("model_run", "The Modeller: carry out modelling commands (model.level, model.grid, model.add, model.copy, model.move, model.change, model.delete, model.list, model.types; command_list says what they take) in one step to take back: all of them, or none when one is refused. Put a whole storey, or a whole building, in one list: that is much faster than a command per element. A command of the list is {id, params, as}; with as: \"walls\" later ones name what it made as \"$walls\" (all) or \"$walls.0\" (the first).",
+            json!({ "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "id": { "type": "string" }, "params": { "type": "object" }, "as": { "type": "string" } }, "required": ["id"] } }, "dry": { "type": "boolean", "description": "Only answer what they would make; nothing is changed" }, "agent": { "type": "string", "description": "The name the user sees at this work in the window; several agents at once each take their own" } }), &["commands"], false),
         tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end. With the Cast-in tool on (keys IV; choose its kind with tool_option), the point is a point of the plan: the item goes in the face of the wall under it that the point is nearer to (at the height of the tool's strip above the level worked on), or in the top of the slab under it, its axis square to the face and into that element, its outer end flush with the face; a sleeve goes through the whole thickness and cuts its hole. The item keeps the element it is cast into as its host, and goes with it when the host is moved or deleted. With the Grid tool on, the first point starts a grid line and the second ends it (a grid line is drawn in the plan, too).",
             json!({"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number","description":"Door and Window: the way the width runs, in degrees from the x axis"},"mirrored":{"type":"boolean","description":"Door: hinged at the end of its width and not at its start"}}), &["x","y"], false),
         tool("modeller_options", "The Modeller: the design options and variants of the modelled project. action list (default) gives the options (id, name, group, elements, takes_away), the variants, the variant shown, the option edited, whether the project is kept in Git and what the variant shown holds (elements, wall and slab volume in m3). add_option (name, group: options of one group exclude each other), add_variant (name, options: their ids), assign (ids, option: its id, none for the base), take_away (option, ids, removed: false gives them back), edit (option: new elements go into it; none for the base), activate (variant: its name; none for the base alone), git (on: keep the project in Git; every save then writes a file per option and variant and commits them), delete_option (option), delete_variant (variant), quantities (variant), housing_demo (a terraced house with a dormer, two extensions of one group and a garage, in the variants Basis, Comfort and Maximaal).",
@@ -1084,7 +1010,7 @@ pub fn handle(msg: &Value, names: Names, call: &mut Call) -> Option<Value> {
             let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
             let instructions = match names {
                 Names::Prefixed => format!("{INSTRUCTIONS}{PREFIXED_NOTE}{MODELLING}"),
-                Names::Commands => format!("{INSTRUCTIONS}{}", with_shown_names(MODELLING)),
+                Names::Commands => format!("{}{}", super::commands::renamed(INSTRUCTIONS), super::commands::renamed(MODELLING)),
                 Names::Plain => format!("{INSTRUCTIONS}{MODELLING}"),
             };
             json!({
@@ -1627,12 +1553,8 @@ mod tests {
         assert!(many["total"].as_u64().unwrap() > 20);
         assert_eq!(ids(&list_commands(&json!({ "search": "the", "max": 3 }))).len(), 3);
         // the words people use beside those of the command
-        for (search, best) in [("video", "app.show"), ("rebar", "reinforce"), ("collision", "collab_clashes"), ("storey height", "model.level"), ("unhide", "show_all_elements")] {
+        for (search, best) in [("video", "app.show"), ("rebar", "model.reinforce"), ("collision", "clash.manage"), ("storey height", "model.level"), ("unhide", "element.showAll")] {
             assert_eq!(ids(&list_commands(&json!({ "search": search })))[0], best, "{search}");
-        }
-        for (name, words) in KEYWORDS {
-            assert!(commands().iter().any(|c| c["name"] == name), "{name} is no command");
-            assert!(!words.is_empty());
         }
         // nothing fits: the groups there are, to look further in
         let none = list_commands(&json!({ "search": "qqqq" }));

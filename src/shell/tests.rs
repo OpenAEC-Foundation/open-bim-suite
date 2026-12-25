@@ -979,16 +979,18 @@ fn the_user_chooses_whether_an_ai_agent_may_use_the_app_and_where() {
     studio.prefs_path = Some(dir.join("prefs.json"));
     studio.dialog = Some(Dialog::Settings);
     let _ = studio.update(Msg::SettingsPage(SettingsPage::Agents));
-    assert!(studio.agents.agents.allow, "until the user says otherwise");
+    assert!(studio.agents.settings.allow, "until the user says otherwise");
+    // the sentence an assistant connects itself with
+    assert!(studio.agents_sentence.ends_with("\" connect") && studio.agents_sentence.contains("suite-cli"), "{}", studio.agents_sentence);
     let _ = studio.update(Msg::Agents(AgentsMsg::WhenClosed(WhenClosed::Headless)));
     let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, Some(dir.clone()))));
     let _ = studio.update(Msg::Agents(AgentsMsg::Allow(false)));
     // it is kept at once, for the next command of an agent
-    let kept = Choice::of(&dir).agents;
+    let kept = Choice::now(&dir).settings;
     assert_eq!((kept.allow, kept.when_app_closed, kept.read_folder.as_str(), kept.write_folder), (false, WhenClosed::Headless, "", dir.to_string_lossy().into_owned()));
-    // every folder again
+    // the folder Documents again
     let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, None)));
-    assert_eq!(Choice::of(&dir).agents.write_folder, "");
+    assert_eq!(Choice::now(&dir).settings.write_folder, "");
     let _ = std::fs::remove_dir_all(dir);
 }
 

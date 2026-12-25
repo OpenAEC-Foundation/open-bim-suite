@@ -1,0 +1,32 @@
+{
+  "source": "https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint",
+  "commit": "fbbf81c07ce1850a97c60442a0fd255a59da356f",
+  "app": "suite",
+  "name": "Open BIM Suite",
+  "screen": "rust",
+  "files": {
+    "openaec/check/check_ifcx_lossless.py": "a73e2303500531173399eaf7bfa64b1d6aafe0c468473724e3717749b1f4e5ef",
+    "openaec/check/check_tool.py": "c5a89ffeb54d0db1493307d6e44573b720275f24cf511fae717b89afb4234a96",
+    "openaec/check/shared.ifcx": "99cfe61fb6c3d8af36fc3a8f9362cd448f71954ac5895aa358a4feeb6f21d942",
+    "openaec/crates/openaec-command/Cargo.toml": "23907d6cf4e8645034df891ca5de3944c13bd31b44889300c9b89899a2b549cc",
+    "openaec/crates/openaec-command/src/api.rs": "03f310dd1953f1f314fc18e2bd4d49d1e7388958af444cb0a6883f507ebcc50d",
+    "openaec/crates/openaec-command/src/cli.rs": "fa012f14e3fdb3681af951170cdb668039a3bc9a509ebba691963a04cac6ffad",
+    "openaec/crates/openaec-command/src/connect.rs": "ba03c063e443b7d6fd5af378377839fe992fbdde0be2f9a170c1179212e7cb3a",
+    "openaec/crates/openaec-command/src/folders.rs": "a20549646b66b48ae7de9ab6d2f343914813c46805f4dd9ab201ed045bf32ae0",
+    "openaec/crates/openaec-command/src/lib.rs": "b184666c24b0301eb272daa163ade251c19d1740a52ebb76994f5d68a4ad0261",
+    "openaec/crates/openaec-command/src/link.rs": "836b32609680356154a306d8ce8fd8d8e08a8819599d5a3760b574a0e5b0154a",
+    "openaec/crates/openaec-command/src/mcp.rs": "3f2ecb51b99046b7b09ff0d67ec9ad11de0b5819fa6bcc6de7588a2ef485fe67",
+    "openaec/crates/openaec-command/src/rank.rs": "8ac40218fcd849c9cadf7c6888c065463edd6db41b8c3301b392eddd4a3641bd",
+    "openaec/crates/openaec-command/src/route.rs": "116639d705ad8e3b61cb4375bdcb965749e8636aba2aa25361b229bd62e42927",
+    "openaec/crates/openaec-file/Cargo.toml": "4751b40fafcd4c7c5356e910ca52cde205887e13cfe862c157f336556120e596",
+    "openaec/crates/openaec-file/src/browser.rs": "8a550245ae617bebfd3c0f8d12fb11ee05f72fb4e0891fcf5cf6685d5f423fd8",
+    "openaec/crates/openaec-file/src/lib.rs": "8772158ec72439cba45305f2494d2c2553e371aad12d9e600f20835b1aa1d143",
+    "openaec/crates/openaec-session/Cargo.toml": "90c349d44872e54bbee8a05b521ab19ffa9141f76c056eafaab7bdd3d95be176",
+    "openaec/crates/openaec-session/src/js.rs": "aad378fd3f36f35880eadfc89ebc14f153d0957873c06b9a3a918295cb388414",
+    "openaec/crates/openaec-session/src/lib.rs": "9e4b2b6aaf68e1ab81791a49e1c87ed049c55f367bfb01449e4c21259033b0cf",
+    "openaec/crates/openaec-session/src/prelude.js": "832c5547cde814fd37bf47ba097ab253105f160ef6c26aff9a23610e8a103c87",
+    "openaec/crates/openaec-session/tests/tool/bundle.js": "b092b06ea472341bfc064f17a636ad2a4a1f5152c528f04b2ef904ee23bca8e2",
+    "openaec/crates/openaec-session/tests/tool/main.rs": "76c5e11a47028ce978f8ecf22f3338bcfa85e5090f1601212fb9498fa9708482",
+    "openaec/GIDS.md": "741e1f4d3bbc61e4b3ddcdb90a7fe8cf6ce72a3f0584eae2a41f45ebbc6f4a0e"
+  }
+}

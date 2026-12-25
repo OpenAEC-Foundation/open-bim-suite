@@ -8,7 +8,7 @@ pub mod link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod choice;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod client;
+pub mod commands;
 pub mod structural;
 pub mod drawings;
 pub mod aids;
@@ -53,6 +53,15 @@ pub use crate::app::kinds::remote::base::RemoteCall;
 static LISTENING: AtomicBool = AtomicBool::new(false);
 /// Clients connected now (the MCP server keeps one connection while it runs).
 static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+/// When an assistant last had a command carried out through the link of every OpenAEC tool, in
+/// seconds since 1970; 0 before the first.
+static LAST_COMMAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long after its last command an assistant still counts as connected (seconds).
+const CONNECTED_FOR: u64 = 30;
+
+fn seconds_now() -> u64 {
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// What the status bar's lamp shows of the remote control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +77,7 @@ pub enum LinkStatus {
 pub fn link_status() -> LinkStatus {
     if !LISTENING.load(Ordering::Relaxed) {
         LinkStatus::Off
-    } else if CLIENTS.load(Ordering::Relaxed) > 0 {
+    } else if CLIENTS.load(Ordering::Relaxed) > 0 || seconds_now().saturating_sub(LAST_COMMAND.load(Ordering::Relaxed)) < CONNECTED_FOR {
         LinkStatus::Connected
     } else {
         LinkStatus::Ready
@@ -77,6 +86,8 @@ pub fn link_status() -> LinkStatus {
 
 /// An internal command that only makes the window redraw (the lamp changed).
 const LINK_CHANGED: &str = "_link";
+/// An internal command that asks which file is in front and whether it has work that is not saved.
+const FRONT: &str = "_front";
 
 /// The subscription stream: starts the listener and yields its commands as messages.
 pub fn serve() -> impl Stream<Item = Message> {
@@ -85,6 +96,9 @@ pub fn serve() -> impl Stream<Item = Message> {
         // the HTTP endpoint does not need the control port: it keeps its commands coming when
         // that cannot be bound or announced (no settings folder, port taken)
         let http = start_mcp_http(&tx);
+        // the link every OpenAEC tool has for assistants; it is open for as long as this runs
+        #[cfg(not(target_arch = "wasm32"))]
+        let _link = link_for_assistants(&tx);
         if let Err(e) = listen(tx) {
             eprintln!("remote control: {e}");
             if !http {
@@ -138,6 +152,70 @@ fn start_mcp_http(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>
 #[cfg(target_arch = "wasm32")]
 fn start_mcp_http(_: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>) -> bool {
     false
+}
+
+/// Opens the link of every OpenAEC tool (`openaec_command::link`): `suite-cli`, and through it an
+/// assistant or another program, finds the open app by a file in the folder `OpenAEC/suite` and has
+/// commands carried out here under their fixed names, as a click would. None when there is no
+/// settings folder or no port to listen on.
+#[cfg(not(target_arch = "wasm32"))]
+fn link_for_assistants(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>) -> Option<Arc<openaec_command::link::Server>> {
+    use openaec_command::link::{Front, Request, Server, CONTINUE};
+    let dir = choice::dir()?;
+    fn ask(tx: &iced::futures::channel::mpsc::UnboundedSender<RemoteCall>, cmd: &str, args: Value) -> Result<Value, String> {
+        let (call, answer) = RemoteCall::new(cmd, args);
+        tx.unbounded_send(call).map_err(|_| "the app is closing".to_string())?;
+        answer.recv().map_err(|_| "the app dropped the command".to_string())?
+    }
+    let carry = {
+        let tx = tx.clone();
+        move |request: Request| {
+            LAST_COMMAND.store(seconds_now(), Ordering::Relaxed);
+            let _ = tx.unbounded_send(RemoteCall::new(LINK_CHANGED, Value::Null).0);
+            let result = if request.command == CONTINUE {
+                // to go on with a document: a file that is not in front is opened, unless work
+                // that is not saved would be lost; work that is in no file cannot be taken over
+                match request.params["path"].as_str() {
+                    None => Err("Open BIM Suite cannot take over a document that is in no file.".to_string()),
+                    Some(path) => ask(&tx, FRONT, Value::Null).and_then(|front| {
+                        let same = |a: &str, b: &str| std::path::Path::new(a).canonicalize().ok().zip(std::path::Path::new(b).canonicalize().ok()).is_some_and(|(a, b)| a == b);
+                        if front["path"].as_str().is_some_and(|open| same(open, path)) {
+                            Ok(json!({}))
+                        } else if front["unsaved"] == true {
+                            Err("Open BIM Suite has work that is not saved in another document.".to_string())
+                        } else {
+                            ask(&tx, "open_file", json!({ "path": path }))
+                        }
+                    }),
+                }
+            } else {
+                commands::carry(&request.command, &request.params, &admitted, &mut |plain, args| ask(&tx, plain, args.clone()))
+            };
+            request.answer(result);
+        }
+    };
+    let server = match Server::start(&dir, crate::shell::VERSION, carry) {
+        Ok(server) => Arc::new(server),
+        Err(e) => {
+            eprintln!("the link for assistants: {e}");
+            return None;
+        }
+    };
+    // which document is in front, said whenever it is another one or is saved or not any more
+    let (watched, tx) = (Arc::downgrade(&server), tx.clone());
+    std::thread::spawn(move || {
+        let mut before = None;
+        while let Some(server) = watched.upgrade() {
+            let Ok(now) = ask(&tx, FRONT, Value::Null) else { break };
+            let front = Front { path: now["path"].as_str().map(PathBuf::from), chosen: true, elsewhere: false, unsaved: now["unsaved"] == true };
+            if before.as_ref() != Some(&front) && server.front(&front).is_ok() {
+                before = Some(front);
+            }
+            drop(server);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+    Some(server)
 }
 
 fn listen(tx: iced::futures::channel::mpsc::UnboundedSender<RemoteCall>) -> std::io::Result<()> {
@@ -206,7 +284,7 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
 /// Whether the user lets an agent do this, and where its files are then.
 fn admitted(cmd: &str, args: &mut Value) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
-    return choice::Choice::now().admit(cmd, args);
+    return choice::admit(&choice::now(), cmd, args);
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (cmd, args);
@@ -409,8 +487,9 @@ pub impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             "folders" => {
-                let chosen = choice::Choice::now();
-                call.answer(Ok(json!({ "read": chosen.agents.read_folder, "write": chosen.agents.write_folder, "work_folder": crate::managed::work_folder(), "chosen_by_launcher": chosen.launcher })));
+                let chosen = choice::now();
+                let folders = chosen.settings.folders();
+                call.answer(Ok(json!({ "read": folders.read, "write": folders.write, "work_folder": crate::managed::work_folder(), "chosen_by_launcher": chosen.launcher })));
                 return Task::none();
             }
             "load_map" | "load_surroundings" => {
@@ -499,6 +578,8 @@ pub impl App {
         match cmd {
             // the lamp changed: nobody waits for the answer, the window just redraws
             LINK_CHANGED => Ok(Value::Null),
+            // (asked every other second by the link for assistants, which says it to them)
+            FRONT => Ok(json!({ "path": self.save_target.as_ref().map(|target| match target { crate::app::SaveTarget::Model(path, _) | crate::app::SaveTarget::Project(path) => path.display().to_string() }), "unsaved": self.unsaved() })),
             "get_state" => Ok(self.state_json()),
             // what is selected alone: what a page around the view asks often
             "get_selection" => Ok(json!({ "selection": self.selection_json() })),

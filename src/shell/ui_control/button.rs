@@ -35,6 +35,39 @@ fn found(commands: &[Command<Msg>], search: &str, max: usize) -> Value {
     json!({ "total": hits.len(), "buttons": hits.iter().take(max).map(|(_, c)| told(c)).collect::<Vec<_>>() })
 }
 
+/// A button of the window as the list of commands has it.
+pub struct Button {
+    /// Its fixed name on the ribbon, in a menu and under its shortcut (`file.save-as`).
+    pub id: &'static str,
+    /// What it does, in English: its label, and what its tooltip says more.
+    pub about: String,
+    /// It asks for a file in a window.
+    pub asks: bool,
+}
+
+/// Every button and shortcut of every product of the suite, each once.
+pub fn every_button() -> Vec<Button> {
+    crate::app::wiring::install();
+    let mut studio = Studio::new(crate::app::App::default()).with_edition(crate::product::Edition::Studio);
+    studio.set_look(None, Some(openaec_ui::Language::English));
+    let mut all: Vec<Button> = Vec::new();
+    for product in crate::product::Product::ALL {
+        studio.set_product(product);
+        for command in studio.default_commands() {
+            if all.iter().any(|b| b.id == command.id) {
+                continue;
+            }
+            let label = command.label.trim_end_matches('…').trim();
+            let about = match command.detail.filter(|d| !d.is_empty() && *d != command.label) {
+                Some(more) => format!("{label}: {more}"),
+                None => label.to_string(),
+            };
+            all.push(Button { id: command.id, about, asks: command.kind == CommandKind::Dialog });
+        }
+    }
+    all
+}
+
 impl Studio {
     /// A click on Save writes the open file, which an agent may do only in the folder it is given.
     pub(super) fn may_save(&self, messages: &[Msg], args: &Value) -> Result<(), String> {

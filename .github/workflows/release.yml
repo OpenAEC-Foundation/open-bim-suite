@@ -291,6 +291,8 @@ jobs:
           tar -xzf dist/open-bim-headless_*.tar.gz
           packaging/linux/headless-api-test.sh open-bim-headless_*/open-bim-headless
           packaging/linux/suite-cli-test.sh open-bim-headless_*/suite-cli
+      - name: The command line, the MCP server and the API, as every OpenAEC tool has them
+        run: python3 openaec/check/check_tool.py open-bim-headless_*/suite-cli --commands-only
       - name: The image of the service, as a service runs it
         run: |
           arch=$(dpkg --print-architecture)

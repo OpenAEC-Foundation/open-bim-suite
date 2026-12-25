@@ -41,7 +41,6 @@ use crate::app::Message;
 use crate::export::source::sha256_hex;
 use crate::mcp::{self, Reply};
 use crate::product::{Edition, Product};
-use crate::remote::client::Viewer;
 use crate::shell::{Msg, Studio};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::{clipboard, widget};
@@ -55,7 +54,7 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// Finds where the view under its tabs lies.
@@ -83,18 +82,11 @@ enum Event {
 }
 
 /// Where commands go.
-#[derive(Clone)]
-enum To {
-    /// The app without a window, in this process.
-    Here(stream::UnboundedSender<Event>),
-    /// The app the user has open.
-    OpenApp(Arc<Mutex<Viewer>>),
-}
-
 /// Sends commands to the app and waits for their answers.
 #[derive(Clone)]
 pub(super) struct Line {
-    to: To,
+    /// To the app without a window, in this process.
+    to: stream::UnboundedSender<Event>,
     /// How many commands asked for under `/v1` are being done.
     busy: Arc<AtomicUsize>,
 }
@@ -119,15 +111,8 @@ impl Line {
         (before < AT_ONCE).then_some(place)
     }
 
-    pub(super) fn to_open_app(viewer: Arc<Mutex<Viewer>>) -> Self {
-        Self { to: To::OpenApp(viewer), busy: Arc::default() }
-    }
-
     pub(super) fn call(&self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
-        let events = match &self.to {
-            To::Here(events) => events,
-            To::OpenApp(viewer) => return viewer.lock().unwrap_or_else(|e| e.into_inner()).call(cmd, args, timeout),
-        };
+        let events = &self.to;
         let (call, answer) = RemoteCall::new(cmd, args.clone());
         events.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
         answer.recv_timeout(timeout).unwrap_or_else(|e| match e {
@@ -181,7 +166,7 @@ impl Runner {
         };
         runner.studio.app.viewport_size = runner.studio.viewport_in(size.width, size.height);
         runner.update(Msg::Sized(size));
-        Ok((runner, Line { to: To::Here(sender), busy: Arc::default() }))
+        Ok((runner, Line { to: sender, busy: Arc::default() }))
     }
 
     fn update(&mut self, message: Msg) {
@@ -675,28 +660,6 @@ pub(super) fn in_memory(file: Option<PathBuf>) -> Result<(Runner, Line), String>
     let mut app = studio(Product::Modeller, None);
     app.app.pending_open = file;
     Runner::new(app, Size::new(1600.0, 1000.0))
-}
-
-/// The API of the app the user has open, on this computer only.
-pub(super) fn serve_open_app(line: Line, port: u16) -> Result<(), String> {
-    let hash = std::env::var("API_KEY_SHA256").ok().filter(|t| !t.trim().is_empty());
-    std::env::remove_var("API_KEY_SHA256");
-    let made = hash.is_none().then(crate::remote::new_token);
-    let host = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let config = match hash {
-        Some(hash) => mcp::HttpConfig::of_hash(host, port, &hash, sha256_hex).map_err(|e| format!("API_KEY_SHA256: {e}"))?,
-        None => mcp::HttpConfig::new(host, port, made.clone().unwrap_or_default())?.hashed(sha256_hex),
-    };
-    let port = listen(config, line)?;
-    let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(host, port)) });
-    if let Some(key) = made {
-        started["key"] = json!(key);
-    }
-    println!("{started}");
-    // (the requests are answered on threads of their own)
-    loop {
-        std::thread::park();
-    }
 }
 
 /// Answers the requests that come in for `line`; the port they come in at.

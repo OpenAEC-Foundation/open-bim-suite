@@ -20,6 +20,8 @@ mod ribbon_data;
 #[cfg(test)]
 mod tests;
 mod ui_control;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ui_control::every_button;
 mod update;
 pub(crate) mod view;
 
@@ -345,6 +347,9 @@ pub struct Studio {
     /// What the user chose about AI agents, as it was read last.
     #[cfg(not(target_arch = "wasm32"))]
     agents: crate::remote::choice::Choice,
+    /// The sentence that connects an assistant, as the settings show it.
+    #[cfg(not(target_arch = "wasm32"))]
+    agents_sentence: String,
     update: Option<Available>,
     maximized: bool,
     last_title_press: Option<Instant>,
@@ -480,6 +485,8 @@ impl Studio {
             settings_page: SettingsPage::General,
             #[cfg(not(target_arch = "wasm32"))]
             agents: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            agents_sentence: String::new(),
             update: None,
             maximized: false,
             last_title_press: None,

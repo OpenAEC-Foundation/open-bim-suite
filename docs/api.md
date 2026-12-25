@@ -71,11 +71,11 @@ calculates and reads: what it makes is in its answer or under `/files`, and nowh
 | --- | --- |
 | `file.new`, `file.open`, `file.save` | A new project, a file opened (IFC, IFCX and the other formats the suite reads), the project saved as IFCX or IFC. This is also how a file becomes one of another format. |
 | `document.inspect` | What is open: layers, elements, sizes. |
-| `find_elements`, `get_element` | Elements by class or property, and all there is to say of one. |
-| `validate_ifc` | An IFC held against an IDS, a rule set and the built-in checks, with a report in HTML, PDF, CSV, JSON or XLSX. |
-| `collab_check`, `collab_clashes`, `collab_takeoff` | The checks, the clash tests and the quantities of the open model. |
+| `element.find`, `element.get` | Elements by class or property, and all there is to say of one. |
+| `ifc.validate` | An IFC held against an IDS, a rule set and the built-in checks, with a report in HTML, PDF, CSV, JSON or XLSX. |
+| `check.run`, `clash.manage`, `takeoff.make` | The checks, the clash tests and the quantities of the open model. |
 | `model.add`, `model.change`, `model.list` and the other `model.*` | Making and changing a model. |
-| `drawings`, `export_sheets` | Views on sheets, and the sheets as PDF, DXF or DWG. |
+| `drawing.manage`, `sheet.export` | Views on sheets, and the sheets as PDF, DXF or DWG. |
 | `document.preview` | A picture of the project: the drawing or sheet that is open, else the model; this one needs a graphics adapter. |
 
 `GET /v1/tools` has them all, with their input. Over MCP, `suite_command_search` finds them: without

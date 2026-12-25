@@ -3925,6 +3925,11 @@
     "Highest speed [m/s]": "En yüksek hız [m/s]",
     "Size by speed": "Hıza göre boyut",
     "Sleeves": "Geçişler",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Yapılacak bir şey yok: bu hatlar hiçbir duvardan veya döşemeden doğrudan geçmiyor ya da orada zaten bir açıklık var."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Yapılacak bir şey yok: bu hatlar hiçbir duvardan veya döşemeden doğrudan geçmiyor ya da orada zaten bir açıklık var.",
+    "An AI agent is connected through suite-cli": "Bir yapay zekâ ajanı suite-cli üzerinden bağlı",
+    "Ready for an AI agent through suite-cli": "suite-cli üzerinden bir yapay zekâ ajanı için hazır",
+    "An AI assistant, such as Claude, can work in the suite. You see what it does and take it back with Ctrl+Z. Give it this sentence; it connects itself.": "Claude gibi bir yapay zekâ asistanı pakette çalışabilir. Ne yaptığını görür, Ctrl+Z ile geri alırsınız. Ona bu cümleyi verin; kendini bağlar.",
+    "Connect yourself to Open BIM Suite. Run this:": "Kendini Open BIM Suite'e bağla. Şunu çalıştır:",
+    "Sentence for your assistant": "Asistanınız için cümle"
   }
 }

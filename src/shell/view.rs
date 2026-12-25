@@ -213,10 +213,10 @@ impl Studio {
         let c = look.color;
         let status = if self.app.remote.enabled { link_status() } else { LinkStatus::Off };
         #[cfg(not(target_arch = "wasm32"))]
-        let status = if self.agents.agents.allow { status } else { LinkStatus::Off };
+        let status = if self.agents.settings.allow { status } else { LinkStatus::Off };
         let (color, label, tip) = match status {
-            LinkStatus::Connected => (iced::Color::from_rgb8(0x2e, 0xa0, 0x43), l.text("MCP verbonden", "MCP connected"), l.text("Een AI-agent is verbonden via open-3d-viewer-mcp", "An AI agent is connected through open-3d-viewer-mcp")),
-            LinkStatus::Ready => (iced::Color::from_rgb8(0xd2, 0x99, 0x22), l.text("MCP beschikbaar", "MCP available"), l.text("Klaar voor een AI-agent via open-3d-viewer-mcp", "Ready for an AI agent through open-3d-viewer-mcp")),
+            LinkStatus::Connected => (iced::Color::from_rgb8(0x2e, 0xa0, 0x43), l.text("MCP verbonden", "MCP connected"), l.text("Een AI-agent is verbonden via suite-cli", "An AI agent is connected through suite-cli")),
+            LinkStatus::Ready => (iced::Color::from_rgb8(0xd2, 0x99, 0x22), l.text("MCP beschikbaar", "MCP available"), l.text("Klaar voor een AI-agent via suite-cli", "Ready for an AI agent through suite-cli")),
             LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("AI-agents mogen deze app niet gebruiken: zie Instellingen, Verbinden met AI (of gestart met --no-remote of O3V_REMOTE=0)", "AI agents may not use this app: see Settings, Connect with AI (or started with --no-remote or O3V_REMOTE=0)")),
         };
         let dot = container(Space::new().width(8).height(8)).style(move |_| container::Style {

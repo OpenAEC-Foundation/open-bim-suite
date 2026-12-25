@@ -3925,6 +3925,11 @@
     "Highest speed [m/s]": "Velocidad máxima [m/s]",
     "Size by speed": "Tamaño según la velocidad",
     "Sleeves": "Pasamuros",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada que hacer: estos conductos no atraviesan ningún muro ni forjado, o ya hay un hueco."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada que hacer: estos conductos no atraviesan ningún muro ni forjado, o ya hay un hueco.",
+    "An AI agent is connected through suite-cli": "Un agente de IA está conectado mediante suite-cli",
+    "Ready for an AI agent through suite-cli": "Listo para un agente de IA mediante suite-cli",
+    "An AI assistant, such as Claude, can work in the suite. You see what it does and take it back with Ctrl+Z. Give it this sentence; it connects itself.": "Un asistente de IA, como Claude, puede trabajar en la suite. Ves lo que hace y lo deshaces con Ctrl+Z. Dale esta frase; se conecta solo.",
+    "Connect yourself to Open BIM Suite. Run this:": "Conéctate a Open BIM Suite. Ejecuta esto:",
+    "Sentence for your assistant": "Frase para tu asistente"
   }
 }

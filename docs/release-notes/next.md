@@ -67,4 +67,11 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
   line.
 - The user chooses what an agent may do. An agent can try a list of modelling commands without
   changing anything, press any button by its name and ask for a picture of the project.
+- **Everything is a command with one fixed name** (`file.open`, `model.add`, `clash.manage`), every
+  button of the window included. `suite-cli` is now the command line every OpenAEC tool has:
+  `commands`, `run`, `send`, `connect`, `mcp` and `serve`. An assistant connects itself with the
+  sentence under *Connect with AI*, and sees two tools, `suite_command_search` and
+  `suite_command_run`. The names commands had before still work in `open-bim-headless`.
+  With no folder chosen an assistant now opens from and saves to the folder Documents only; the
+  choice is kept in `OpenAEC/suite/agents.json`, so one made before has to be made again.
 - The settings say which graphics card draws, and whether a faster one is left unused.
