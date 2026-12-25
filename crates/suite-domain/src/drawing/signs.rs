@@ -62,10 +62,22 @@ fn number(v: &Value, or: f64) -> f64 {
     v.as_f64().filter(|n| n.is_finite()).unwrap_or(or)
 }
 
-/// How wide `text` is in `family`, to the em: by the typeface where it is installed.
+/// How wide `text` is in `family`, to the em. The typeface of the signs is measured as it is
+/// drawn: by its own file where it is installed, else by the app's own font. Of another family it
+/// is an estimate.
 pub fn em_width(text: &str, family: &str, bold: bool, italic: bool) -> f64 {
-    let face = if family == FAMILY { crate::typeface::segoe_ui_of(bold, italic) } else { None }.and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok());
-    let Some(face) = face else { return text.chars().count() as f64 * 0.54 };
+    let bytes = (family == FAMILY).then(|| crate::typeface::segoe_ui_of(bold, italic).unwrap_or_else(|| own_font(bold)));
+    width_in(bytes, text)
+}
+
+/// The file of the app's own font that stands in for a typeface the system lacks.
+fn own_font(bold: bool) -> &'static [u8] {
+    openaec_ui::fonts::FILES[if bold { 2 } else { 1 }]
+}
+
+/// How wide `text` is in the font of a file, to the em; an estimate without one.
+fn width_in(bytes: Option<&[u8]>, text: &str) -> f64 {
+    let Some(face) = bytes.and_then(|bytes| ttf_parser::Face::parse(bytes, 0).ok()) else { return text.chars().count() as f64 * 0.54 };
     let units = f64::from(face.units_per_em());
     text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0.54, |a| f64::from(a) / units)).sum()
 }

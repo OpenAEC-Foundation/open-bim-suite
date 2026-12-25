@@ -113,7 +113,8 @@ mod tests {
                 let points = match op {
                     Op::Line(a, b, ..) => vec![a, b],
                     Op::Area(points, _) | Op::Mask(points) => points,
-                    Op::Text(t) => vec![t.at, [t.at[0] + em_width(&t.text, FAMILY, t.bold, t.italic) * t.height, t.at[1]]],
+                    // (in the typeface of the signs, and in the one that stands in for it)
+                    Op::Text(t) => [em_width(&t.text, FAMILY, t.bold, t.italic), width_in(Some(own_font(t.bold)), &t.text)].into_iter().map(|wide| [t.at[0] + wide * t.height, t.at[1]]).chain([t.at]).collect(),
                 };
                 assert!(points.iter().all(|p| p[0] >= lo[0] && p[1] >= lo[1] && p[0] <= hi[0] && p[1] <= hi[1]), "{sign}");
             }
