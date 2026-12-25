@@ -9963,6 +9963,24 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_pile_plan_without_grids_gives_the_places_of_its_piles_and_the_whole() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (x, y) in [(0.0, 0.0), (2.0, 0.0), (5.0, 0.0), (0.0, 3.0), (5.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        app.show_modelled();
+        let level = app.document.levels()[0].path.clone();
+        app.new_plan_of(&level, crate::document::PlanKind::StructuralUp, "Pile plan");
+        let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::StructuralUp).map(|p| Arc::from(p.path.as_str())).unwrap();
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        let mut lengths: Vec<i64> = app.document.plan(&plan).unwrap().dimensions.iter().flat_map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>()).collect();
+        lengths.sort();
+        assert_eq!(lengths, [2000, 3000, 3000, 5000], "between the piles, the depth and the whole width");
+    }
+
+    #[test]
     fn a_pile_plan_goes_on_a_sheet_with_its_grids_symbols_numbers_and_dimensions() {
         use suite_modeller::placement::PlaceMessage;
         let mut app = modelling();

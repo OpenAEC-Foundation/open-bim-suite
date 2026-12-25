@@ -1558,6 +1558,12 @@ impl App {
                     ys.push((g.a[1] + g.b[1]) as f64 / 2.0);
                 }
             }
+            // without a grid line to measure from, the piles of a pile plan divide the sides
+            if grids.is_empty() {
+                let piles = self.plan_piles(view);
+                xs.extend(piles.iter().map(|p| p.x));
+                ys.extend(piles.iter().map(|p| p.y));
+            }
             (xs, ys)
         } else if let Some(s) = self.document.section(view).filter(|s| s.is_upright()) {
             let (along, _) = s.axes();
