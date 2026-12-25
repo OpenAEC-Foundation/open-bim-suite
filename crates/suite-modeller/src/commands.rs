@@ -629,6 +629,7 @@ pub impl App {
             e.service = s.service.or_else(|| tool.service().and_then(|_| self.tool_service(tool)));
             match tool {
                 ModelTool::Door | ModelTool::Window => e.object_type = s.kind.clone(),
+                ModelTool::Linear(kind) if kind.is_service() => e.service_type = s.kind.clone(),
                 ModelTool::Void => e.void = Some(VoidForm { draft: s.depth, left: s.mirrored, ..Default::default() }),
                 ModelTool::Linear(LinearKind::Pile) => { e.kind_data.pile_mut(); }
                 ModelTool::Linear(kind) if kind.takes_grade() => e.grade = s.grade.clone(),
