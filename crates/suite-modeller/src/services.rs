@@ -108,7 +108,6 @@ pub impl App {
     /// run, an opening round another one or in a framed wall. Where there is room already nothing
     /// is made, so it can be done again after a run was moved. One step to take back.
     fn sleeve_runs(&mut self) {
-        use crate::ext::voids::VoidsExt;
         use crate::voids::CLEARANCE;
         let selected = self.selected_modelled();
         let before = self.modeller.model.clone();
@@ -134,9 +133,10 @@ pub impl App {
     }
 
     /// The sleeve or the opening a run needs at `c`, `clearance` larger all round.
-    fn room_for_run(&mut self, c: &bim_core::crossing::Crossing, clearance: f64) -> Result<ElementId, Refusal> {
+    fn room_for_run(&mut self, c: &bim_core::crossing::Crossing, clearance: f64) -> Result<ElementId, bim_core::Refusal> {
+        use crate::VoidsExt;
         use bim_core::element::PlanarForm;
-        use bim_core::VoidForm;
+        use bim_core::{Refusal, VoidForm};
         let model = &self.modeller.model;
         let host = model.get(c.host).ok_or(Refusal::Missing)?.shape_in_project(&model.grid);
         // (planks and slabs, not the studs of a framed wall)
