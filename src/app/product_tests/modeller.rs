@@ -11076,6 +11076,7 @@ pub mod services_more2 {
     #[test]
     fn runs_get_a_sleeve_or_an_opening_where_they_go_through_a_wall_in_one_step() {
         use suite_modeller::placement::PlaceField;
+        use crate::app::kinds::modeller::element_props::ElementField;
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 2.0, -4.0);
