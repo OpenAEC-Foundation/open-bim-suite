@@ -722,10 +722,11 @@ pub mod panel {
         let _ = app.collab_update(Event::ClashBothSides(0, false));
         let _ = app.collab_update(Event::ClashAmount(0, "400".into()));
         assert!(run(&mut app).is_empty());
-        // the test stands in its editor with its own option
-        let _ = app.collab_update(Event::ShowTests(true));
+        // the test stands in its editor, opened, with its own option
+        let _ = app.collab_update(Event::ShowClashAdvanced(true));
+        let _ = app.collab_update(Event::ClashRuleOpen(Some(0)));
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
-        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.collab_body(look, Language::English));
+        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.clash_advanced(look, Language::English, ""));
         assert!(ui.find("Free before and behind (else one of the two)").is_ok());
     }
 
@@ -2078,7 +2079,9 @@ pub mod checks {
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
     use suite_validator::panel::*;
+    use suite_validator::ShapeChecksExt;
     use bim_validator_core::ValidationStatus;
+    use glam::Vec3;
 
     fn project() -> App {
         let mut app = App::default();

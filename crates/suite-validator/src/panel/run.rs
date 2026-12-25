@@ -732,7 +732,7 @@ pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
 // the displayed geometry. No file-based specification passed in this case.
 pub(super) const FILE_CHECK_ERROR: &str = "IFC-READ";
 
-pub(super) fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
+pub fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
     ValidationReport {
         schema: format.to_owned(),
         model: None,

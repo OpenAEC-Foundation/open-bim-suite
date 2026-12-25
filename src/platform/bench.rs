@@ -920,6 +920,7 @@ mod tests {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
+                through: Default::default(),
                 patterns: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
