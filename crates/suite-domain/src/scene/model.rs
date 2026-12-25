@@ -391,6 +391,9 @@ pub struct ProjectData {
     /// The phases of the elements and of the views (Revit): what a view leaves out or draws in
     /// halftone.
     pub phasing: crate::phasing::Phasing,
+    /// What the elements of an IFCX file say themselves of the phase they are made in and the one
+    /// they go in, by the names of phases or of work ([`crate::document::phases::DRIVING`]).
+    pub phased: HashMap<u64, bim_core::Phased>,
     /// Per view (its path) the elements it leaves out because their family shows none of their
     /// solids as the view looks at them (Revit): a pile in a plan that draws only its symbol.
     pub switched_off: std::collections::HashMap<String, std::collections::HashSet<u64>>,
@@ -1245,6 +1248,7 @@ impl Model {
                     project.walls.insert(*mapped,wall);
                 }
             }
+            project.phased.extend(model.project.phased.iter().filter_map(|(id, said)| Some((*remap.get(id)?, said.clone()))));
             for (id, path) in &model.project.authored_paths {
                 if let Some(mapped) = remap.get(id) {
                     project.authored_paths.insert(*mapped, path.clone());

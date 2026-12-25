@@ -236,6 +236,7 @@ impl App {
             generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs),
         );
         self.document.recognise(&model);
+        self.settle_pile_phases(&model);
         self.layer_bounds = Arc::new(model.layers.iter().map(|layer| {
             let mut b = crate::model::Bounds::empty();
             layer.positions.chunks_exact(3).for_each(|p| b.extend([p[0], p[1], p[2]]));
@@ -367,6 +368,7 @@ impl App {
             self.set_model(model.clone());
             self.document = document;
             self.document.recognise(&model);
+            self.settle_pile_phases(&model);
         } else {
             self.models.pop();
             self.add_model(model);
