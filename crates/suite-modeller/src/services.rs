@@ -352,16 +352,17 @@ pub impl App {
     }
 
     /// The risers a run just drawn needs to the connectors its ends are over or under: a
-    /// vertical run of its profile from each such end to the connector. Taken before the run is
-    /// added, so the connectors are still open.
+    /// vertical run of its profile from each such end to the connector, its width across the run.
+    /// Taken before the run is added, so the connectors are still open.
     fn risers_to_connectors(&self, tool: ModelTool, shape: &Shape) -> Vec<Shape> {
         let (Shape::Linear(run), Some(kind)) = (shape, tool.linear_kind().filter(|k| k.has_risers())) else { return Vec::new() };
         let open = self.open_connectors(tool);
+        let flat = (run.end - run.start).truncate().try_normalize();
         [run.start, run.end]
             .into_iter()
             .filter_map(|end| {
                 let c = open.iter().find(|c| (c.at - end).truncate().length() < ON)?;
-                ((c.at.z - end.z).abs() > 1e-6).then(|| vertical_run(kind, end, c.at, run.profile.clone(), 0.0))
+                ((c.at.z - end.z).abs() > 1e-6).then(|| vertical_run(kind, end, c.at, run.profile.clone(), flat.map_or(0.0, |flat| crate::upright_roll(flat, c.at.z > end.z))))
             })
             .collect()
     }

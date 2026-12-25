@@ -9764,6 +9764,33 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn an_upright_duct_drawn_on_the_end_of_a_level_one_lies_as_that_one_does() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 0.0, 8.0);
+        // both clicks on its end, with a rise: a riser, its width across the run it stands on
+        app.place_message(PlaceMessage::Field(PlaceField::Offset, "1.5".into()));
+        click(&mut app, 0.0, 8.0);
+        let grid = app.modeller.model.grid;
+        let runs: Vec<LinearDef> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) { Shape::Linear(l) => Some(l), _ => None }).collect();
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        let (level, riser) = (&runs[0], &runs[1]);
+        assert!((riser.end - riser.start).truncate().length() < 1e-9 && (riser.end.z - riser.start.z - 1.5).abs() < 1e-9, "{riser:?}");
+        let (across, _) = bim_core::element::linear_axes(riser).unwrap();
+        let (lying, _) = bim_core::element::linear_axes(level).unwrap();
+        assert!(across.x.cross(lying.x).length() < 1e-9, "the widths lie the same way: {:?} {:?}", across.x, lying.x);
+        // so the bend between them is one body that does not twist
+        let bends: Vec<_> = app.modeller.model.iter().filter(|e| e.class() == "IfcDuctFitting").map(|e| e.id).collect();
+        assert_eq!(bends.len(), 1);
+        assert_eq!(app.modeller.model.evaluate(bends[0]).unwrap().len(), 1);
+        // one step to take back
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.iter().filter(|e| e.linear_kind().is_some()).count(), 1);
+    }
+
+    #[test]
     fn a_duct_drawn_on_at_another_height_gets_a_riser_and_at_another_size_a_transition() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         let mut app = modelling();

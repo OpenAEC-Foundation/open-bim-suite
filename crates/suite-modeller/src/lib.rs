@@ -1068,6 +1068,7 @@ pub impl App {
         let (a, b) = (self.modeller.points[0], *self.modeller.points.last().unwrap());
         let heading = (b - a).truncate().try_normalize().map(|d| d.y.atan2(d.x).to_degrees());
         let mut shape = self.shape_for(tool, a, b);
+        self.turn_upright(tool, &mut shape);
         let reduced = self.keep_side_flush(tool, &mut shape);
         // a wall on a face or a run on its side, chained: the last one's end goes to where the
         // axes cross
@@ -1170,10 +1171,26 @@ pub impl App {
         }
         let (from, along, profile) = found?;
         let flat = along.truncate().try_normalize().or_else(|| (run.end - run.start).truncate().try_normalize())?;
-        // across the run it comes from: the riser's own x, by its roll (see `linear_axes`)
-        let across = DVec2::new(-flat.y, flat.x);
-        let roll = if run.start.z > from.z { across.y.atan2(across.x) } else { (-across.y).atan2(across.x) };
-        Some(vertical_run(kind, from, run.start, profile, roll))
+        Some(vertical_run(kind, from, run.start, profile, upright_roll(flat, run.start.z > from.z)))
+    }
+
+    /// An upright run of a service drawn on the end of a level one (both clicks on one point, with
+    /// a rise) turns its profile as that one lies: its width across it, so the bend between them
+    /// does not twist. One that meets no level run stays as it is.
+    fn turn_upright(&self, tool: ModelTool, shape: &mut Shape) {
+        let (Shape::Linear(run), Some(kind)) = (shape, tool.linear_kind().filter(|k| k.has_risers())) else { return };
+        if (run.end - run.start).truncate().length() > 1e-6 || (run.end.z - run.start.z).abs() < 1e-6 || run.roll != 0.0 {
+            return;
+        }
+        let grid = self.modeller.model.grid;
+        for e in self.modeller.model.iter().filter(|e| e.linear_kind() == Some(kind)) {
+            let Shape::Linear(l) = e.shape_in_project(&grid) else { continue };
+            let Some(flat) = (l.end - l.start).truncate().try_normalize() else { continue };
+            if [l.start, l.end].into_iter().any(|end| end.distance(run.start) < 1e-3 || end.distance(run.end) < 1e-3) {
+                run.roll = upright_roll(flat, run.end.z > run.start.z);
+                return;
+            }
+        }
     }
 
     /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.
@@ -1722,6 +1739,14 @@ pub(crate) fn run_profile(series: Option<&bim_library::service::ServiceType>, ki
 /// A run of `kind` and `profile` between two points, turned `roll` about its axis: what a riser
 /// between two runs and a branch to a connector are, for any kind that has them
 /// (`LinearKind::has_risers`).
+/// The roll of an upright run of a service that meets a level one running along `flat` (in plan):
+/// across that run lies the upright one's own x, by its roll (see `linear_axes`). `up`: its axis
+/// points up.
+pub(crate) fn upright_roll(flat: DVec2, up: bool) -> f64 {
+    let across = DVec2::new(-flat.y, flat.x);
+    if up { across.y.atan2(across.x) } else { (-across.y).atan2(across.x) }
+}
+
 pub(crate) fn vertical_run(kind: bim_core::LinearKind, from: DVec3, to: DVec3, profile: ProfileDef, roll: f64) -> Shape {
     Shape::Linear(LinearDef { start: from, end: to, profile, roll, role: kind.service_role() })
 }
