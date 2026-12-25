@@ -822,9 +822,11 @@ mod tests {
         assert!(v1["paths"]["/v1/tools/file.open"]["post"]["requestBody"].is_object() && v1["paths"]["/v1/health"].is_object());
         let description = openapi();
         let paths = description["paths"].as_object().unwrap();
-        for id in ["model.add", "file.new", "file.open", "file.save", "drawings", "export_sheets", "edit.undo"] {
+        for id in ["model.add", "file.new", "file.open", "file.save", "drawing.manage", "sheet.export", "edit.undo"] {
             assert!(paths.contains_key(&format!("/api/{id}")) && mcp::is_command(id), "{id}");
         }
+        // the names commands had before are still taken
+        assert!(mcp::is_command("drawings") && mcp::is_command("export_sheets"));
         assert!(!mcp::is_command("model.nothing") && !mcp::is_command("command_run"));
     }
 

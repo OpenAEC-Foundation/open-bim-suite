@@ -192,10 +192,11 @@ pub mod panel {
         app.section_on = false;
         app.section = None;
         app.collab_show_viewpoint(&saved);
-        // the issue shows the clash in the cut at it, which lies within the box of both elements
+        // the issue shows the clash in the cut at it: around the block, its side towards the camera
+        // through the clash, and not along the 4 m wall as the box of both elements is
         let restored = app.section.unwrap();
-        let within = restored.min.cmpge(section.min - Vec3::splat(0.001)).all() && restored.max.cmple(section.max + Vec3::splat(0.001)).all();
-        assert!(app.section_on && within && (restored.max - restored.min).x < (section.max - section.min).x, "{restored:?} in {section:?}");
+        assert!(app.section_on && (restored.max - restored.min).x < 2.0 && (section.max - section.min).x > 4.0, "{restored:?} in {section:?}");
+        assert!([restored.min.x, restored.max.x].contains(&1.15) || [restored.min.y, restored.max.y].contains(&0.1), "{restored:?}");
     }
 
     #[test]

@@ -233,8 +233,13 @@ pub fn plain(id: &str) -> Option<&'static str> {
     NAMES.iter().find(|(name, _)| *name == id).map(|(_, plain)| *plain)
 }
 
-/// The fixed name of a button as a command: `file.save-as` is `file.saveAs`.
+/// The fixed name of a button as a command: `file.save-as` is `file.saveAs`. A name begins with a
+/// letter: `view.3d` is `view.view3d`.
 pub fn of_button(id: &str) -> String {
+    let id = match id.split_once('.') {
+        Some((group, name)) if name.starts_with(|c: char| c.is_ascii_digit()) => format!("{group}.{group}{name}"),
+        _ => id.to_string(),
+    };
     let mut out = String::with_capacity(id.len());
     let mut up = false;
     for c in id.chars() {
@@ -426,6 +431,7 @@ mod tests {
             assert!(all.iter().any(|c| c.id == of_button(b.id)), "{}", b.id);
         }
         assert_eq!((of_button("file.save-as"), button("file.saveAs"), button("file.save"), button("view.wireframe")), ("file.saveAs".to_string(), Some("file.save-as"), None, Some("view.wireframe")));
+        assert_eq!((of_button("view.3d"), button("view.view3d")), ("view.view3d".to_string(), Some("view.3d")));
         let named = |text: &str| {
             let (group, name) = text.split_once('.').unwrap_or_default();
             let lower = |c: char| c.is_ascii_lowercase();

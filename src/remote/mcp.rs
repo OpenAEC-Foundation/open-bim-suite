@@ -1517,7 +1517,7 @@ mod tests {
         let all = list_commands(&json!({}));
         assert!(all.get("commands").is_none(), "only the names, unasked");
         let all = all["names"].as_array().unwrap();
-        assert_eq!(all.len(), tools().len() - 1 + model_commands().len());
+        assert_eq!(all.len(), tools().len() + model_commands().len());
         assert!(all.iter().all(|c| { let n = c.as_str().unwrap(); n.starts_with("model.") || plain_command(n).is_some() }));
         assert_eq!((plain_command("document.preview").as_deref(), all.iter().any(|c| c == "document.preview")), (Some("preview"), true));
         // what a client is shown before it does anything stays small
