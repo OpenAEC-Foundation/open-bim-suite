@@ -266,6 +266,10 @@ impl Studio {
                 .icon(small("panel.model-tree"), large("panel.model-tree"))
                 .toggle(app.ifc.shown)
                 .enabled(loaded),
+            // (its button opens the list of models, each shown or not)
+            Command::new("view.models", l.text("Modellen", "Models"), Msg::RibbonFold(Some("view.models")))
+                .icon(small("object.show"), large("object.show"))
+                .enabled(app.models.len() > 1),
             Command::new("view.explode", l.text("Uit elkaar", "Explode"), go(Message::ToggleExplode))
                 .icon(small("transform.explode"), large("transform.explode"))
                 .toggle(app.explode_on)
@@ -951,6 +955,9 @@ impl Studio {
         for planned in PLANNED {
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             let (message, ready, mode) = (planned.event(&app.collab).map(|e| go(Message::Collab(e))), planned.enabled(&app.collab), planned.mode(&app.collab));
+            // optimizing works on a model of IFC on disk: the one open or the one picked
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            let ready = ready && (planned.id != "collaborate.optimize" || app.optimizer_source().is_some());
             #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
             let (message, ready, mode): (Option<Msg>, bool, Option<bool>) = (None, false, None);
             let mut command = Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some() && ready).detail(planned.detail(l));

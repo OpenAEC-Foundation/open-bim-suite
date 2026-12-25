@@ -244,6 +244,23 @@ impl Document {
         sheet.title = format!("{} {}", sheet.number, sheet.name);
     }
 
+    /// Gives every sheet the date, phase, status and names of the one at `path`; one it has not
+    /// filled in stays as it is on the others.
+    pub fn share_title_values(&mut self, path: &str) {
+        let Some(from) = self.sheet(path) else { return };
+        let values: Vec<(Field, String)> = [Field::Date, Field::Phase, Field::Status, Field::DrawnBy, Field::CheckedBy]
+            .into_iter()
+            .map(|field| (field, self.title_value(from, field).to_string()))
+            .filter(|(_, value)| !value.is_empty())
+            .collect();
+        let others: Vec<String> = self.sheets.iter().filter(|s| s.path != path).map(|s| s.path.clone()).collect();
+        for other in &others {
+            for (field, value) in &values {
+                self.set_title_value(other, *field, value.clone());
+            }
+        }
+    }
+
     /// Makes an empty A3 sheet numbered after the last (`A01`, `A02`, ..) and named `name`, and
     /// gives its path.
     pub fn add_sheet(&mut self, name: &str) -> String {

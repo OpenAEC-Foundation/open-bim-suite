@@ -50,7 +50,11 @@ pub impl App {
     fn collab_check_many(&mut self, rules: Option<&str>, ids: &[PathBuf], outputs: &[PathBuf], issues: Option<&std::path::Path>, overwrite: bool) -> Result<(Vec<String>, usize), String> {
         self.collab.refresh();
         if let Some(name) = rules {
-            let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
+            let asked = name.to_lowercase();
+            let named = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&asked));
+            // (Basic check was the same as Model quality and is gone: who still names it gets that)
+            let basic = || "basic check".starts_with(asked.trim()).then(|| self.collab.rule_sets.iter().position(|r| r.model_checks)).flatten();
+            let k = named.or_else(basic).ok_or_else(|| {
                 format!("no rule set named {name}; there are: {}", self.collab.rule_sets.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))
             })?;
             let _ = self.collab_update(Event::RuleSet(k));
@@ -129,12 +133,19 @@ pub impl App {
         match run {
             Some("check") => {
                 self.collab_keep_checked();
-                let rules = self.collab.rules().cloned().ok_or("no rule set")?;
+                // (with an IDS file given: that and the rule set, taken together)
+                let rules = self.collab.check_rules().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
-                let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
+                let files = files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect();
+                let drawn = self.collab.element_tests();
+                // a set of only checks on the elements as drawn asks nothing of the file itself
+                let asks = drawn.is_empty() || !rules.ids.is_empty() || rules.own_ids().is_some() || rules.model_checks || rules.ils || rules.rooms.on;
+                let mut checked: Vec<Checked> = if asks { check_files(files, &rules, &cancel) } else { Vec::new() };
+                self.element_checks(drawn).add_to(&mut checked, &cancel);
                 self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
+                self.collab.checked_sets = self.collab.check_set_places();
                 self.collab.checked = checked;
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
                 self.collab.open_spec = failed.map(|s| (0, s));
@@ -142,17 +153,21 @@ pub impl App {
             }
             Some(what @ ("clash" | "clash-isolate")) => {
                 self.collab.isolate = what == "clash-isolate";
-                let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                self.collab.on_click = if self.collab.isolate { OnClick::Isolate } else { OnClick::default() };
+                let model = self.model.clone().ok_or("no model")?;
+                let models = self.clash_models();
                 if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
                     return Err(shortage_words(short, Language::English));
                 }
                 let started = Instant::now();
                 self.collab_remember();
                 self.collab.partial_run = false;
-                let mut tests = rules.clash_rules();
-                tests.extend(self.class_clash_tests(&rules));
-                let mut rows = run_clashes_kept(&model, &models, &tests, &AtomicBool::new(false), self.collab.most_clashes(), &self.collab.clash_kept);
+                let tests = self.clash_plan(true);
+                let mut told = HashMap::new();
+                let mut rows = run_clashes_among(&model, &models, &self.clash_left_models(), &tests, &AtomicBool::new(false), self.collab.most_clashes(), &self.collab.clash_kept, &mut told);
+                self.collab.clash_told = Arc::new(std::sync::Mutex::new(told));
+                self.collab.clashes_aside.clear();
+                self.collab.open_test = None;
                 self.collab_take_clashes(&mut rows);
                 // the clash picked in the run before is no longer there, nor its marker
                 self.collab.clash = None;
@@ -162,7 +177,6 @@ pub impl App {
                 let mut regrouped = std::mem::take(&mut self.collab.clashes);
                 self.group_rows(&mut regrouped, by);
                 self.collab.clashes = regrouped;
-                self.collab.show_tests = self.collab.clashes.is_empty();
                 eprintln!("{} clashes in {:.2} s", self.collab.clashes.len(), started.elapsed().as_secs_f32());
                 self.collab.tab = Tab::Clashes;
                 if !self.collab.clashes.is_empty() {
@@ -441,7 +455,7 @@ pub impl App {
                 "load_ids" => {
                     let _ = self.collab_handle(Event::Opened(File::Ids, Some(text("path").map(PathBuf::from).ok_or("give the .ids path")?)));
                     if let Some((Tone::Error, e)) = &self.collab.notice { return Err(e.clone()); }
-                    Ok(json!({ "ids": self.collab.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
+                    Ok(json!({ "ids": self.collab.check_rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
                 }
                 "set" => {
                     if let Some(on) = a.get("model_checks").and_then(|v| v.as_bool()) {
@@ -491,7 +505,7 @@ pub impl App {
                         *by_rule.entry(c.rule.as_str()).or_default() += 1;
                     }
                     // at the most kept, the tests after it did not run
-                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= self.collab.most_clashes(), "limit": self.collab.most_clashes(), "seconds": started.elapsed().as_secs_f32() }))
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.clash_history().len(), "by_rule": by_rule, "capped": self.collab.clash_told.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.whole), "limit": self.collab.most_clashes(), "seconds": started.elapsed().as_secs_f32() }))
                 }
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;

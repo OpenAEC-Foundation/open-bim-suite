@@ -162,7 +162,10 @@ impl<S> Cut<S> {
     /// Faces that are hatched alike and meet read as one: the lines between them go.
     pub fn join_alike(&mut self) {
         let looks: Vec<_> = self.fills.iter().map(|f| f.look).collect();
-        join(self, &|a, b| looks[a] == looks[b]);
+        let same = |a: usize, b: usize| looks[a] == looks[b];
+        // (first where they overlap: the sides joined below lie on each other)
+        drop_inside(self, &same);
+        join(self, &same);
     }
 
     /// Draws the faces that `of` picks without their voids smaller than `small` (metres of the
@@ -1502,6 +1505,83 @@ impl Near {
     }
 }
 
+/// Whether `q` lies in the face with these outlines, one within another being a hole.
+fn in_face(loops: &[Vec<[f32; 2]>], q: [f32; 2]) -> bool {
+    let mut inside = false;
+    for l in loops {
+        for k in 0..l.len() {
+            let (a, b) = (l[k], l[(k + 1) % l.len()]);
+            if (a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Leaves out the lines of the cut that run through another face of the same piece, where two of
+/// them overlap (a floor whose edge reaches into a wall): only the outline of the two together
+/// stays. What lies on a side of the other is for [`join`].
+fn drop_inside<S>(cut: &mut Cut<S>, same: &dyn Fn(usize, usize) -> bool) {
+    let bounds: Vec<Segment> = cut
+        .fills
+        .iter()
+        .map(|f| {
+            f.loops.iter().flatten().fold([[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]], |[lo, hi], p| [[lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]])
+        })
+        .collect();
+    let near = Near::of(bounds.iter());
+    let at = |s: &Segment, t: f32| [s[0][0] + t * (s[1][0] - s[0][0]), s[0][1] + t * (s[1][1] - s[0][1])];
+    let mut gone: Vec<Segment> = Vec::new();
+    for (i, fill) in cut.fills.iter().enumerate() {
+        for l in &fill.loops {
+            for k in 0..l.len() {
+                let side = [l[k], l[(k + 1) % l.len()]];
+                let d = [side[1][0] - side[0][0], side[1][1] - side[0][1]];
+                let length = d[0].hypot(d[1]);
+                if length < MEET {
+                    continue;
+                }
+                for j in near.to(&side) {
+                    let [lo, hi] = bounds[j];
+                    let apart = (0..2).any(|a| side[0][a].max(side[1][a]) <= lo[a] + MEET || side[0][a].min(side[1][a]) >= hi[a] - MEET);
+                    if j == i || apart || !same(i, j) {
+                        continue;
+                    }
+                    // where it goes in and out of the other face
+                    let other = &cut.fills[j].loops;
+                    let mut places = vec![0.0f32, 1.0];
+                    for m in other {
+                        for n in 0..m.len() {
+                            let (a, b) = (m[n], m[(n + 1) % m.len()]);
+                            let e = [b[0] - a[0], b[1] - a[1]];
+                            let across = d[0] * e[1] - d[1] * e[0];
+                            if across.abs() < 1e-9 {
+                                continue;
+                            }
+                            let v = [a[0] - side[0][0], a[1] - side[0][1]];
+                            let (t, u) = ((v[0] * e[1] - v[1] * e[0]) / across, (v[0] * d[1] - v[1] * d[0]) / across);
+                            if (0.0..=1.0).contains(&t) && (-1e-4..=1.0001).contains(&u) {
+                                places.push(t);
+                            }
+                        }
+                    }
+                    places.sort_by(f32::total_cmp);
+                    for w in places.windows(2).filter(|w| (w[1] - w[0]) * length > MEET) {
+                        // well inside: just beside the line on either hand too, so not on a side of it
+                        let q = at(&side, (w[0] + w[1]) / 2.0);
+                        let off = [-d[1] / length * 2.0 * MEET, d[0] / length * 2.0 * MEET];
+                        if in_face(other, [q[0] + off[0], q[1] + off[1]]) && in_face(other, [q[0] - off[0], q[1] - off[1]]) {
+                            gone.push([at(&side, w[0]), at(&side, w[1])]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    leave_out(cut, &gone);
+}
+
 /// Joins the cut faces `same` says are of one piece (two walls of one material that meet): the
 /// lines of the cut where two such faces lie against each other are left out, so they read as one
 /// face. The faces themselves stay apart, each with its hatch.
@@ -1528,9 +1608,15 @@ pub fn join<S>(cut: &mut Cut<S>, same: &dyn Fn(usize, usize) -> bool) {
             }
         }
     }
+    leave_out(cut, &met);
+}
+
+/// Takes the stretches `met` out of the cut lines.
+fn leave_out<S>(cut: &mut Cut<S>, met: &[Segment]) {
     if met.is_empty() {
         return;
     }
+    let at = |s: &Segment, t: f32| [s[0][0] + t * (s[1][0] - s[0][0]), s[0][1] + t * (s[1][1] - s[0][1])];
     let near = Near::of(met.iter());
     // the cut lines, and those of what the view draws faint
     let inked = cut.inked.iter_mut().filter(|i| i.cut).map(|i| &mut i.lines);
@@ -2215,6 +2301,25 @@ mod tests {
         let upright_at = |x: f32| cut.segments.iter().filter(|s| (s[0][0] - x).abs() < 1e-6 && (s[1][0] - x).abs() < 1e-6).count();
         assert_eq!((upright_at(0.0), upright_at(1.0), upright_at(2.0), upright_at(3.0)), (1, 0, 2, 1));
         assert_eq!(cut.segments.len(), 10);
+    }
+
+    #[test]
+    fn faces_of_one_piece_that_overlap_keep_the_outline_of_the_two_together() {
+        // a floor whose edge reaches 42 mm into a wall, and a face of something else over both
+        let face = |x0: f32, y0: f32, x1: f32, y1: f32| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let of = |loops: Vec<[f32; 2]>, look| Fill { loops: vec![loops], look, ..Fill::default() };
+        let fills = vec![of(face(0.0, 0.0, 0.2, 3.0), None), of(face(0.158, 0.5, 4.0, 0.7), None), of(face(0.1, 0.6, 0.15, 2.0), Some(([1; 3], [1; 3])))];
+        let segments: Vec<Segment> = fills.iter().flat_map(|f| (0..4).map(|k| [f.loops[0][k], f.loops[0][(k + 1) % 4]]).collect::<Vec<_>>()).collect();
+        let mut cut = Cut { segments, fills, ..Cut::default() };
+        cut.join_alike();
+        let mid = |s: &Segment| [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
+        // nothing of the wall and the floor runs through the other
+        assert!(cut.segments.iter().map(mid).all(|m| !(0.157..0.201).contains(&m[0]) || !(0.499..0.701).contains(&m[1])), "{:?}", cut.segments);
+        // the wall's face is open where the floor meets it, over the floor's thickness
+        let face: f32 = cut.segments.iter().filter(|s| (s[0][0] - 0.2).abs() < 1e-5 && (s[1][0] - 0.2).abs() < 1e-5).map(|s| (s[0][1] - s[1][1]).abs()).sum();
+        assert!((face - 2.8).abs() < 1e-3, "{face}");
+        // the other face keeps its four sides
+        assert_eq!(cut.segments.iter().filter(|s| s.iter().all(|p| (0.099..0.151).contains(&p[0]))).count(), 4);
     }
 
     /// A view along the ground sees the box beside, and not the one behind; a box round part of the

@@ -1,6 +1,15 @@
 use crate::app::ext::*;
 use super::*;
 
+/// What an event of the window means for the splitter that is being pulled.
+pub(super) fn splitter_pulled(event: &iced::Event) -> Option<Msg> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::SplitterMove(*position)),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Msg::SplitterRelease),
+        _ => None,
+    }
+}
+
 impl Studio {
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
         // Camera motion leaves the command set intact. Invalidate on any
@@ -40,7 +49,14 @@ impl Studio {
         if matches!(message, Msg::App(Message::TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage::Edit))) && self.app.type_edit_opens() {
             self.set_product(Product::Library);
         }
+        // issues made of checks or clashes are worked through in the Collaborator: it opens on them
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let making_issues = matches!(message, Msg::App(Message::Collab(crate::app::collab::Event::IssuesFromChecks | crate::app::collab::Event::IssuesFromClashes)));
         let task = self.handle(message);
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if making_issues && self.app.collab.tab == crate::app::kinds::validator::state::Tab::Issues {
+            self.set_product(Product::Collaborator);
+        }
         if moving && self.app.camera.ortho != ortho {
             self.panels_made = self.panels_made.wrapping_add(1);
             *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
@@ -139,7 +155,7 @@ impl Studio {
                 // Commands with feedback in the explorer also work when it was hidden.
                 let show_explorer = matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_));
                 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-                let show_explorer = show_explorer || (self.product() == Product::Validator && matches!(
+                let show_explorer = show_explorer || (self.product().of_the_validator() && matches!(
                     message,
                     Message::Collab(crate::app::collab::Event::Check | crate::app::collab::Event::Clash
                         | crate::app::collab::Event::Opened(..) | crate::app::collab::Event::Export(_))
@@ -263,6 +279,7 @@ impl Studio {
             Msg::Product(product) => {
                 // a choice closes the menu of the switch
                 self.product_menu = false;
+                self.tool_menu = false;
                 self.set_product(product);
                 // Geotechniek Studio's page is its web version on this computer: it is started
                 // from its repository when it does not run yet
@@ -298,11 +315,6 @@ impl Studio {
                 self.ribbon_folded = self.compact() && !self.backstage && same && !self.ribbon_folded;
                 self.ribbon_tab = tab;
                 self.backstage = false;
-                // the BCF tab works on the issues: they are what the pane shows
-                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-                if self.product() == Product::Validator && self.ribbon_page() == RibbonPage::Bcf {
-                    self.app.collab.tab = crate::app::kinds::validator::state::Tab::Issues;
-                }
             }
             Msg::Backstage(open) => {
                 self.backstage = open;
@@ -879,6 +891,7 @@ impl Studio {
             Msg::ToolStarted(Err(e)) => self.app.status = Status::Error(e),
             Msg::PlannerPointer(at) => self.planner_pointer = at,
             Msg::ProductMenu(open) => self.product_menu = open,
+            Msg::ToolMenu(open) => (self.tool_menu, self.product_menu) = (open, open),
             Msg::PlannerWindow => {}
             Msg::PlannerPress => {
                 #[cfg(all(feature = "planner", windows))]
@@ -935,11 +948,7 @@ impl Studio {
             (None, None) => Subscription::none(),
         };
         let drag = if self.drag.is_some() {
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::SplitterMove(position)),
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Msg::SplitterRelease),
-                _ => None,
-            })
+            iced::event::listen_with(|event, _, _| splitter_pulled(&event))
         } else {
             Subscription::none()
         };

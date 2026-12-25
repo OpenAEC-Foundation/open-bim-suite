@@ -47,35 +47,115 @@ pub impl App {
         }
     }
 
-    /// Keep the building in frame and look for an exterior view onto the finding.
+    /// Shows the element of a finding as the panel's choice for a click asks: only selected,
+    /// the camera close on it, alone, or in a section box.
+    fn collab_show_finding(&mut self, model: &Model, id: u64) {
+        if self.collab.isolate {
+            self.show_all_elements();
+        }
+        self.collab.pointed = vec![(id, false)];
+        self.collab_select([id]);
+        match self.collab.on_click {
+            OnClick::Nothing => {}
+            OnClick::Isolate => {
+                self.isolate_selection();
+                self.collab_frame_finding(model, id);
+            }
+            OnClick::Zoom | OnClick::Box => self.collab_frame_finding(model, id),
+        }
+    }
+
+    /// Close on the finding: room around its element, as much as the element is large (a door
+    /// shows its wall and floor, a wall the rooms beside it), the camera on that from outside
+    /// the building, on a side the element shows from. With the section box chosen a box cuts
+    /// there: the automatic one, as a clash's, which the next pick takes away.
     fn collab_frame_finding(&mut self, model: &Model, id: u64) {
         let Some(bounds) = self.selection_bounds() else { return };
-        let mut view = self.fitted(self.camera);
+        let (lo, hi) = (Vec3::from_array(bounds.min), Vec3::from_array(bounds.max));
+        let margin = Vec3::splat(((hi - lo).length() * 0.5 * FINDING_ROOM).clamp(FINDING_ROOM_MIN, FINDING_ROOM_MAX));
+        let cut = crate::section::SectionBox::around(&crate::model::Bounds { min: (lo - margin).to_array(), max: (hi + margin).to_array() });
+        if self.collab.on_click == OnClick::Box {
+            self.section = Some(cut);
+            self.section_on = true;
+            self.collab.clash_cut = Some(cut);
+        }
+        let mut view = self.camera;
+        view.fit(&cut.world_bounds(), self.aspect());
+        let full = self.fitted(self.camera);
         let centre = Vec3::from_array(bounds.center());
-        let outward = centre - view.target;
-        if outward.truncate().length() > view.scene_radius * 0.001 {
+        let outward = centre - full.target;
+        if outward.truncate().length() > full.scene_radius * 0.001 {
             view.yaw = outward.y.atan2(outward.x);
         }
         view.pitch = 20_f32.to_radians();
         let fallback = view;
-        // A point on a real face also works for hollow and L-shaped elements.
-        let Some(&(layer, first, _)) = self.selection.first() else { return };
-        let mesh = &model.layers[layer];
-        let Some(face) = mesh.indices.get(first as usize..first as usize + 3) else { return };
+        // points on its real faces, spread by area: a door leaf counts for more than its handle,
+        // though that has more triangles. Each with the way its face looks
+        const SAMPLES: usize = 24;
         let matrix = self.model_matrix();
-        let sample = face.iter().map(|&i| {
-            let at = 3 * i as usize;
-            matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, i)
-        }).sum::<Vec3>() / 3.0;
-        let mut chosen = fallback;
-        for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
-            view.yaw = fallback.yaw + angle.to_radians();
-            let projection = view.view_proj(self.aspect());
-            let point = projection.project_point3(sample);
-            let (_, _, hit) = self.cast_from_view(model, projection, point.x, point.y);
-            if hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id)) {
-                chosen = view;
-                break;
+        let mut faces: Vec<([Vec3; 3], f32)> = Vec::new();
+        let mut area = 0.0;
+        for &(layer, first, count) in &self.selection {
+            let mesh = &model.layers[layer];
+            for face in mesh.indices.get(first as usize..(first + count) as usize).unwrap_or_default().chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| {
+                    let at = 3 * face[k] as usize;
+                    matrix.transform_point3(Vec3::from_slice(&mesh.positions[at..at + 3])) + self.explode_offset(layer, face[k])
+                });
+                area += (b - a).cross(c - a).length() * 0.5;
+                faces.push(([a, b, c], area));
+            }
+        }
+        let samples: Vec<(Vec3, Vec3)> = (0..SAMPLES).filter_map(|k| {
+            let upto = area * (k as f32 + 0.5) / SAMPLES as f32;
+            let ([a, b, c], _) = *faces.get(faces.partition_point(|f| f.1 < upto))?;
+            // somewhere else on the face each time: a wall is only a few large ones
+            let (mut u, mut v) = ((k as f32 * 0.754_877_7 + 0.33).fract(), (k as f32 * 0.569_840_3 + 0.33).fract());
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            Some((a + (b - a) * u + (c - a) * v, (b - a).cross(c - a).normalize_or_zero()))
+        }).collect();
+        // how much of the element shows from a view: its points that nothing stands before, each
+        // for as much as its face is turned to the eye. `best`: a view that cannot do better with
+        // nothing before it is not looked into
+        let shows = |app: &mut App, view: &crate::viewport::camera::Camera, best: f32| -> f32 {
+            let eye = view.eye();
+            let worth = |(p, n): &(Vec3, Vec3)| 0.15 + 0.85 * n.dot((*p - eye).normalize_or_zero()).abs();
+            if samples.iter().map(worth).sum::<f32>() <= best {
+                return 0.0;
+            }
+            let projection = view.view_proj(app.aspect());
+            samples.iter().filter(|(p, _)| {
+                let clip = projection * p.extend(1.0);
+                let at = clip.truncate() / clip.w;
+                clip.w > 0.0 && at.x.abs() <= 1.0 && at.y.abs() <= 1.0 && (0.0..=1.0).contains(&at.z) && {
+                    let (_, _, hit) = app.cast_from_view(model, projection, at.x, at.y);
+                    hit.is_some_and(|(l, t, _)| model.layers[l].element_at(t) == Some(id))
+                }
+            }).map(worth).sum()
+        };
+        // the distance stays, the place to look from is where most shows: all round, from low to
+        // high and from below, then a little beside the best of those. From outside and slightly
+        // above goes first, and wins where another is hardly better
+        let (mut chosen, mut most) = (fallback, 0.0_f32);
+        let mut look_from = |app: &mut App, yaw: f32, pitch: f32, chosen: &mut crate::viewport::camera::Camera, most: &mut f32| {
+            view.yaw = yaw;
+            view.pitch = pitch.clamp(-1.4, 1.4);
+            let seen = shows(app, &view, *most * 1.05);
+            if seen > *most * 1.05 {
+                (*chosen, *most) = (view, seen);
+            }
+        };
+        for pitch in [20_f32, 45., 5., 70., -25.] {
+            for angle in [0_f32, 45., -45., 90., -90., 135., -135., 180.] {
+                look_from(self, fallback.yaw + angle.to_radians(), pitch.to_radians(), &mut chosen, &mut most);
+            }
+        }
+        let near = chosen;
+        if most > 0.0 {
+            for (angle, pitch) in [(22.5_f32, 0.0_f32), (-22.5, 0.0), (0.0, 12.0), (0.0, -12.0), (22.5, 12.0), (-22.5, 12.0)] {
+                look_from(self, near.yaw + angle.to_radians(), near.pitch + pitch.to_radians(), &mut chosen, &mut most);
             }
         }
         self.anim = Some((self.camera, chosen, Instant::now()));
@@ -105,6 +185,7 @@ pub impl App {
             Side { label: l.text("Alles", "Everything").to_string(), selector: Selector::default() },
             Side { label: l.text("Constructie", "Structure").to_string(), selector: Selector::classes(&crate::collab::rules::STRUCTURE) },
             Side { label: l.text("Installaties", "Services").to_string(), selector: Selector::classes(&crate::collab::rules::SERVICES) },
+            Side { label: l.text("Bouwkundig", "Architecture").to_string(), selector: Selector::classes(&crate::collab::rules::ARCHITECTURE) },
         ];
         if let Some(model) = &self.model {
             if self.models.len() > 1 {
@@ -162,11 +243,9 @@ pub impl App {
         self.collab_nearest().into_iter().map(|[p, q]| (matrix.transform_point3((p + q) * 0.5), format!("{} mm", (p.distance(q) * 1000.0).round()))).collect()
     }
 
-    /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
-    /// first red and the second blue, and a cross where they clash.
+    /// The lines the 3D view draws for the clash picked: a cross where its elements clash, and
+    /// the gap between them. (The edges of the elements: `App::pointed_edges`.)
     fn collab_marks_impl(&self) -> Vec<crate::views3d::Colored> {
-        const FIRST: [u8; 4] = [214, 40, 40, 255];
-        const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
         const ROUTE: [u8; 4] = [20, 150, 60, 255];
         const NEAREST: [u8; 4] = [200, 30, 200, 255];
@@ -182,14 +261,6 @@ pub impl App {
         // clashes on clearance: the line across the gap, between the two nearest points
         lines.extend(self.collab_nearest().into_iter().map(|[p, q]| ([world(p), world(q)], NEAREST)));
         let Some(clash) = self.collab.clash.and_then(|k| self.collab.clashes.get(k)) else { return lines };
-        for (id, color) in [(clash.a, FIRST), (clash.b, SECOND)] {
-            let Some(bounds) = model.element_bounds(id) else { continue };
-            let (lo, hi) = (Vec3::from_array(bounds.min), Vec3::from_array(bounds.max));
-            let corner = |i: usize| Vec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
-            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-                lines.push(([world(corner(a)), world(corner(b))], color));
-            }
-        }
         let at = Vec3::from_array(clash.at);
         let reach = model.element_bounds(clash.a).map_or(0.3, |b| (b.radius() * 0.08).clamp(0.08, 0.5));
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
@@ -421,14 +492,43 @@ pub impl App {
         Some((cut, from.y.atan2(from.x), pitch))
     }
 
+    /// Selects the two elements of a clash, to be drawn wholly in their own colours.
+    fn collab_pick_pair(&mut self, row: &ClashRow) {
+        self.collab.pointed = if row.a == row.b { vec![(row.a, false)] } else { vec![(row.a, false), (row.b, true)] };
+        self.collab_go_to([row.a, row.b]);
+    }
+
+    /// The section box around the two whole elements of a clash, and what the camera shows of
+    /// it: all, but of an element far larger than the other (a floor a pipe goes through) the
+    /// part around the clash, or the clash would be too small to see.
+    fn collab_clash_whole(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, crate::model::Bounds)> {
+        let model = self.model.as_ref()?;
+        let matrix = self.model_matrix();
+        let at = matrix.transform_point3(Vec3::from_array(row.at));
+        let (mut lo, mut hi, mut small) = (at, at, f32::MAX);
+        for bounds in [row.a, row.b].into_iter().filter_map(|id| model.element_bounds(id)) {
+            let bounds = crate::viewport::render::transform_bounds(&bounds, &matrix);
+            lo = lo.min(Vec3::from_array(bounds.min));
+            hi = hi.max(Vec3::from_array(bounds.max));
+            small = small.min(bounds.radius());
+        }
+        if small == f32::MAX {
+            return None;
+        }
+        let room = Vec3::splat(0.3);
+        let cut = crate::section::SectionBox::around(&crate::model::Bounds { min: (lo - room).to_array(), max: (hi + room).to_array() });
+        let near = Vec3::splat((3.0 * small).max(2.0));
+        Some((cut, crate::model::Bounds { min: lo.max(at - near).to_array(), max: hi.min(at + near).to_array() }))
+    }
+
     /// Open the local section directly, even when the previous view had clipping switched off.
     fn collab_look_at_clash(&mut self, row: &ClashRow) {
-        let Some((cut, yaw, pitch)) = self.collab_clash_cut(row) else { return };
+        let (Some((_, yaw, pitch)), Some((cut, seen))) = (self.collab_clash_cut(row), self.collab_clash_whole(row)) else { return };
         self.collab.clash_cut = Some(cut);
         self.section = Some(cut);
         self.section_on = true;
         let mut to = self.camera;
-        to.fit(&crate::model::Bounds { min: cut.min.to_array(), max: cut.max.to_array() }, self.aspect());
+        to.fit(&seen, self.aspect());
         (to.yaw, to.pitch) = (yaw, pitch);
         self.anim = Some((self.camera, to, Instant::now()));
     }

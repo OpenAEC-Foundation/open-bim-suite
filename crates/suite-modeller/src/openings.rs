@@ -282,7 +282,7 @@ pub impl App {
         let level = model.get(hit.host).and_then(|h| h.level.clone());
         let word = crate::placement::cast_in_label(s.cast_in, crate::app::generated_language());
         let number = model.iter().filter(|e| e.cast_in.as_ref().is_some_and(|c| c.kind == s.cast_in)).count() + 1;
-        model.recess_at(&model.grid, s.cast_in, size, s.neck, hit, &format!("{word} {number}"), level)
+        model.recess_at(&model.grid, s.cast_in, size, s.neck, hit, &model.free_name(word, number), level)
     }
 
     fn place_recess_on(&mut self, hit: FaceHit) {
@@ -316,7 +316,7 @@ pub impl App {
             let word = crate::placement::cast_in_label(s.cast_in, crate::app::generated_language());
             let designation = element.cast_in.as_ref().map(|c| c.designation.clone()).unwrap_or_default();
             let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
-            element.name = format!("{word} {designation} {number}");
+            element.name = self.modeller.model.free_name(&format!("{word} {designation}"), number);
             self.modeller.model.add(element)
         });
         match result {

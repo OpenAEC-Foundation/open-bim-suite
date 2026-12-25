@@ -590,7 +590,7 @@ pub impl App {
                 parts = parts.push(framed);
             }
         }
-        let act = |label: &'static str, message: SystemMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
+        let act = |label: &'static str, message: SystemMessage| a11y::named(button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message), Aria::Button, label);
         let more = row![
             act(if lies { l.text("+ Laag boven", "+ Layer above") } else { l.text("+ Laag buiten", "+ Layer outside") }, SystemMessage::AddLayer(true)),
             act(if lies { l.text("+ Laag onder", "+ Layer below") } else { l.text("+ Laag binnen", "+ Layer inside") }, SystemMessage::AddLayer(false)),

@@ -19,7 +19,7 @@ pub struct Options {
 
 pub(super) type Handler<'a, M> = Box<dyn Fn(Rectangle, &mut dyn Operation) -> Option<M> + 'a>;
 
-pub(crate) fn attach<'a, T, M, L>(
+pub fn attach<'a, T, M, L>(
     content: impl Into<Element<'a, M>>,
     label: String,
     hint: Option<String>,

@@ -275,6 +275,8 @@ pub enum Msg {
     Update,
     /// The menu of the product switch opened or closed: a web frame would cover it.
     ProductMenu(bool),
+    /// The list of tools of the product switch opened or closed.
+    ToolMenu(bool),
     /// The Planner's web frame loads its page again.
     PlannerReload,
     /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
@@ -315,6 +317,8 @@ pub struct Studio {
     /// Goes up with everything but a view that moves: the side panels are made again when it
     /// did, and stay as they are while the camera turns, pans or zooms.
     panels_made: u64,
+    /// The view is made to be read (its controls and texts listed), not to be shown.
+    reading: std::cell::Cell<bool>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
     movement_keys: Vec<(char, KeyPress, Instant)>,
@@ -380,6 +384,8 @@ pub struct Studio {
     planner_pointer: Option<iced::Point>,
     /// The menu of the product switch is open: the web frame hides, so the menu shows.
     product_menu: bool,
+    /// The list of tools is open.
+    tool_menu: bool,
     /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
     compact_panel: Option<Side>,
     ribbon_folded: bool,
@@ -464,6 +470,7 @@ impl Studio {
             app,
             commands_kept: std::sync::Mutex::new(None),
             panels_made: 0,
+            reading: std::cell::Cell::new(false),
             project: 0,
             parked: Vec::new(),
             tabs: vec![0],
@@ -505,6 +512,7 @@ impl Studio {
             embedded: false,
             planner_pointer: None,
             product_menu: false,
+            tool_menu: false,
             compact_panel: None,
             ribbon_folded: false,
             ribbon_open: None,
@@ -603,9 +611,10 @@ impl Studio {
         Look::new(self.prefs.theme(), self.prefs.workspace(), self.prefs.statusbar()).with_text_size(self.prefs.text_size())
     }
 
-    /// The width of the left panel: the Validator's lists need more than the explorer's tree.
+    /// The width of the left panel: the lists of the Validator, Take-off and the Collaborator need
+    /// more than the explorer's tree.
     fn left_width(&self) -> f32 {
-        if self.product() == Product::Validator { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
+        if self.product().of_the_validator() { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
     }
 
     fn l(&self) -> Language {

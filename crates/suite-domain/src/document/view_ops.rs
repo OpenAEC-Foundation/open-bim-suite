@@ -769,15 +769,15 @@ impl Document {
         true
     }
 
-    /// Sets how far a view looks: a floor plan below its level (at least 0, and its cut stays
-    /// above that), a ceiling plan up from its cut, a section or elevation beyond its line (both
-    /// more than 0); false when it does not change.
+    /// Sets how far a view looks: a floor plan below its level (less than 0: down to a height
+    /// over it, so that the floor stays out; its cut stays above that), a ceiling plan up from its
+    /// cut, a section or elevation beyond its line (both more than 0); false when it does not change.
     pub fn set_view_depth(&mut self, path: &str, depth: f64) -> bool {
         if !depth.is_finite() {
             return false;
         }
         let own = if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
-            if if p.kind.looks_up() { depth <= 0.0 } else { depth < 0.0 || p.cut <= -depth } {
+            if if p.kind.looks_up() { depth <= 0.0 } else { p.cut <= -depth } {
                 return false;
             }
             &mut p.depth

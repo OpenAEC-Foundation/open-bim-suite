@@ -106,11 +106,11 @@ def audit(tool, model, output, validator_only=False):
         selected = next(c for c in view()["controls"] if c["name"] == name and c["role"] == "ComboBox")
         assert selected["selected_index"] == index, selected
 
-    select("Rule set", 1)
-    select("Rule set", 0)
     press("Load IDS", file_path=str(ROOT / "assets/ids/NL_BIM_Basis_ILS_v2.ids"))
+    press("Advanced", "Link")
     press("Add rule")
-    scan("Validator / IDS")
+    scan("Validator / advanced checks")
+    press("Done")
     press("Check model")
     wait_check()
     scan("Validator / results")
@@ -119,7 +119,12 @@ def audit(tool, model, output, validator_only=False):
     press("Sharing and house style")
     scan("Validator / issues")
     press("Clashes", "Tab")
+    press("Advanced", "Link")
+    select("Rule set", 1)
+    select("Rule set", 0)
     press("Add discipline")
+    scan("Validator / advanced clash tests")
+    press("Done")
     scan("Validator / clashes")
     press("Find clashes")
     wait_check()
@@ -168,7 +173,7 @@ def audit(tool, model, output, validator_only=False):
     wait_check()
     scan("Validator / decisions")
     menus = {r["name"] for r in results if r["role"] == "ComboBox" and r["state"] == "ok"}
-    expected = {"Rule set", "Status", "Priority", "Assign to", "First group",
+    expected = {"Status", "Priority", "Assign to", "First group",
                 "Second group", "For", "Group clashes", "Discipline", "Old", "New",
                 "Colour", "Elements", "Property", "Tolerance", "Severity", "Colour by",
                 "Filter by", "Group by", "Visibility", "Transparency", "Other elements",

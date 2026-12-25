@@ -52,15 +52,16 @@ pub mod panel {
     }
 
     #[test]
-    fn finding_frames_the_building_from_a_visible_side() {
+    fn finding_closes_on_its_box_from_a_visible_side() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let model = app.model.clone().unwrap();
         let before = app.fitted(app.camera);
         let _ = app.collab_update(Event::Finding(0, 2));
         let (_, camera, _) = app.anim.expect("finding starts a camera move");
-        assert_eq!(camera.target, before.target);
-        assert_eq!(camera.distance, before.distance);
+        let cut = app.collab.clash_cut.expect("a box around the finding");
+        assert_eq!(camera.target, Vec3::from_array(cut.world_bounds().center()));
+        assert!(camera.distance < before.distance);
         assert!(app.hidden.is_empty());
         let mesh = &model.layers[0];
         let sample = mesh.indices[36..39].iter().map(|&i| {
@@ -92,7 +93,7 @@ pub mod panel {
         assert!(app.collab_check_to(None, None, &dir.join("check.html"), None).is_ok());
         assert!(std::fs::read_to_string(dir.join("check.html")).unwrap().contains("<html"));
         assert!(app.collab_check_to(None, None, &dir.join("check.doc"), None).is_err());
-        assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Basic check"));
+        assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Model quality"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -141,8 +142,8 @@ pub mod panel {
         let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
         assert_eq!(app.collab.clash, Some(0));
         let section = app.section.expect("a section box");
-        assert!(section.max.x - section.min.x < 2.0, "around the block, not along the 4 m wall: {section:?}");
-        assert!([section.min.x, section.max.x].contains(&1.15) || [section.min.y, section.max.y].contains(&0.1), "its side towards the camera through the clash: {section:?}");
+        // the box holds both elements whole: the 4 m wall and the block through it
+        assert!(section.min.x < 0.0 && section.max.x > 4.0 && section.min.y < -1.0 && section.max.y > 1.0, "{section:?}");
         assert!(app.section_on);
         // the issue made of it gets a picture of the clash, and the view comes back
         let selected = app.sel.items().to_vec();
@@ -212,7 +213,15 @@ pub mod panel {
         assert_eq!((app.collab.open_group, app.collab.clash), (Some(group), None));
         assert_eq!(app.sel.len(), 2);
         let section = app.section.expect("the box around the clash");
-        assert!(app.section_on && section.max.x - section.min.x < 2.0, "{section:?}");
+        // both whole elements lie in it, each in its own colour in place of the selection's
+        let both = app.selection_bounds().unwrap();
+        assert!(app.section_on && section.contains(Vec3::from_array(both.min)) && section.contains(Vec3::from_array(both.max)), "{section:?}");
+        assert_eq!(app.collab.pointed, [(1, false), (2, true)]);
+        // and their edges are drawn through everything, the first red and the second blue
+        for color in [[214, 40, 40, 255], [30, 100, 220, 255]] {
+            assert!(app.through_lines.iter().any(|(_, c)| *c == color));
+        }
+        assert_eq!(app.unit_looks.iter().filter(|look| look[0] > 0.0).count(), 2);
     }
 
     #[test]
@@ -503,7 +512,7 @@ pub mod panel {
     }
 
     #[test]
-    fn a_column_of_the_matrix_is_picked_moved_and_widened_and_follows_a_rename() {
+    fn the_columns_of_the_matrix_keep_the_order_and_the_width_they_are_given() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::RuleSet(3));
@@ -537,33 +546,54 @@ pub mod panel {
         assert_eq!(names(&app), moved);
         let _ = app.collab_update(Event::MatrixColumnSize(n - 1, 71.6));
         assert_eq!((app.collab.rules().unwrap().matrix_layout()[0].1, app.collab.matrix_column_width.as_str()), (72.0, "72"));
-        // the pairs ticked stay with their disciplines, whatever the columns do
+    }
+
+    #[test]
+    fn a_pair_of_disciplines_is_ticked_and_follows_a_rename() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::RuleSet(3));
+        let names = |app: &App| app.collab.rules().unwrap().disciplines.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+        let before = names(&app);
+        let n = before.len();
+        assert!(n >= 2, "{before:?}");
+        // the pairs ticked stay with their disciplines
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
         assert_eq!(app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]), !ticked);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
-        // a rename takes the column with it; removing the discipline takes it away
+        // a rename takes its pairs with it; removing the discipline takes it away
         let _ = app.collab_update(Event::DisciplineName(n - 1, "Gevel".into()));
-        assert_eq!(names(&app)[0], "Gevel");
+        assert_eq!(names(&app)[n - 1], "Gevel");
         assert_eq!(app.collab.rules().unwrap().in_matrix("Gevel", &before[0]), ticked);
-        assert_eq!(app.collab.rules().unwrap().matrix_columns[0].discipline, "Gevel");
         let _ = app.collab_update(Event::RemoveDiscipline(n - 1));
         assert_eq!(names(&app), before[..n - 1].to_vec());
-        assert!(app.collab.matrix_column.is_none() && app.collab.rules().unwrap().matrix_columns.iter().all(|c| c.discipline != "Gevel"));
-        // the panel draws the matrix with the controls of the column picked, in the interface language
+        // one's own: a new discipline is called after the elements it gets, until it is named
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
-        let _ = app.collab_update(Event::ShowTests(true));
+        let _ = app.collab_update(Event::ShowClashAdvanced(true));
+        let _ = app.collab_update(Event::AddDiscipline);
+        let pipes = app.collab.sides.iter().find(|s| s.label == "Class: IfcPipeSegment").unwrap().clone();
+        let _ = app.collab_update(Event::DisciplineSide(0, pipes.clone()));
+        assert_eq!(names(&app), ["IfcPipeSegment"]);
+        let _ = app.collab_update(Event::DisciplineName(0, "Pipes".into()));
+        let _ = app.collab_update(Event::DisciplineSide(0, pipes));
+        assert_eq!(names(&app), ["Pipes"]);
+        // the pop-up shows them in the interface language, once unfolded
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
-        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok();
-        assert!(!drawn(&app, Language::English, "Move left"), "nothing picked");
-        let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
-        assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
-        assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.clash_advanced(look, l, "")).find(wording).is_ok();
+        assert!(!drawn(&app, Language::English, "Add discipline"), "folded");
+        let _ = app.collab_update(Event::ClashMatrixOpen(true));
+        assert!(drawn(&app, Language::English, "Add discipline") && !drawn(&app, Language::English, "What to compare"), "one alone");
+        // the next is one of the usual ones, and there is something to compare
+        let _ = app.collab_update(Event::AddDiscipline);
+        assert_eq!(names(&app).len(), 2);
+        assert!(drawn(&app, Language::English, "What to compare") && drawn(&app, Language::English, "Allowed overlap"));
+        assert!(drawn(&app, Language::Dutch, "Wat vergelijken") && drawn(&app, Language::Dutch, "Discipline toevoegen"));
     }
 
     #[test]
-    fn the_list_of_models_scrolls_over_the_tabs_and_its_edge_is_dragged_and_let_back() {
+    fn the_list_of_models_to_tick_scrolls_and_its_edge_is_dragged_and_let_back() {
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
@@ -573,24 +603,23 @@ pub mod panel {
             crate::app::ModelEntry::new(Arc::new(model), 0)
         };
         app.models = (1..=9).map(|k| entry(&format!("model-{k}.ifc"))).collect();
-        // where the tab of the issues comes in a panel so high
-        let tab = |app: &App, height: f32| {
-            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, height), app.collab_body(look, Language::English));
-            ui.find("Issues").expect("the tab is in view").bounds().y
+        // where the buttons under the list come in the panel
+        let under = |app: &App| {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1400.0), app.collab_body(look, Language::English));
+            ui.find("Load IDS").expect("the buttons are in view").bounds().y
         };
-        let usual = tab(&app, 900.0);
-        assert!(usual < 220.0, "nine models take the room of six: {usual}");
+        let usual = under(&app);
+        // nine models take the room of a few: the list scrolls
         let _ = app.collab_update(Event::ModelsHeight(Some(300.0)));
-        assert!((tab(&app, 900.0) - usual - (300.0 - 128.0)).abs() < 2.0);
-        // in a low window the tabs keep their room
-        assert!(tab(&app, 300.0) < 260.0);
+        assert!((under(&app) - usual - (300.0 - 140.0)).abs() < 2.0, "{} {usual}", under(&app));
         let _ = app.collab_update(Event::ModelsHeight(Some(-40.0)));
         assert_eq!(app.collab.models_height, Some(suite_validator::panel::grip::LEAST_HEIGHT));
+        assert!(under(&app) < usual);
         let _ = app.collab_update(Event::ModelsHeight(None));
-        assert!((tab(&app, 900.0) - usual).abs() < 0.5, "back as it was");
+        assert!((under(&app) - usual).abs() < 0.5, "back as it was");
         // with a few models the list is as high as they need
         app.models.truncate(2);
-        assert!(tab(&app, 900.0) < usual);
+        assert!(under(&app) < usual);
     }
 
     #[test]
@@ -636,7 +665,7 @@ pub mod panel {
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
         // the sides: everything, the two groups, the layer and the two classes
         let labels: Vec<String> = app.collab.sides.iter().map(|s| s.to_string()).collect();
-        assert_eq!(labels, ["Everything", "Structure", "Services", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
+        assert_eq!(labels, ["Everything", "Structure", "Services", "Architecture", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
         let pipes = app.collab.sides[4].clone();
         let _ = app.collab_update(Event::ClashSide(0, true, pipes));
         let rule = app.collab.rules().unwrap().clashes[0].clone();
@@ -706,10 +735,11 @@ pub mod panel {
         let _ = app.collab_update(Event::ClashBothSides(0, false));
         let _ = app.collab_update(Event::ClashAmount(0, "400".into()));
         assert!(run(&mut app).is_empty());
-        // the test stands in its editor with its own option
-        let _ = app.collab_update(Event::ShowTests(true));
+        // the test stands in its editor, opened, with its own option
+        let _ = app.collab_update(Event::EditClashSet(app.collab.rule_set));
+        let _ = app.collab_update(Event::ClashRuleOpen(Some(0)));
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
-        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.collab_body(look, Language::English));
+        let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.clash_advanced(look, Language::English, ""));
         assert!(ui.find("Free before and behind (else one of the two)").is_ok());
     }
 
@@ -2062,7 +2092,9 @@ pub mod checks {
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
     use suite_validator::panel::*;
+    use suite_validator::ShapeChecksExt;
     use bim_validator_core::ValidationStatus;
+    use glam::Vec3;
 
     fn project() -> App {
         let mut app = App::default();
@@ -2091,7 +2123,10 @@ pub mod checks {
             let _ = app.collab_update(event);
         }
         assert!(!app.collab.running && app.collab.notice.is_some());
+        // the rule is finished in the pop-up of one's own checks; closed, that check is ticked
+        let _ = app.collab_update(Event::ShowAdvanced(true));
         let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
+        let _ = app.collab_update(Event::ShowAdvanced(false));
         let _ = app.collab_update(Event::Check);
         assert!(app.collab.checking && app.collab.notice.is_none());
         let run = app.collab.run;
@@ -2107,24 +2142,87 @@ pub mod checks {
     }
 
     #[test]
-    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
+    fn a_model_left_out_takes_its_results_along_and_brings_them_back() {
         let mut app = project();
-        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
-        app.section = Some(cut);
-        app.section_on = true;
-        app.collab.clash_cut = Some(cut);
+        // alone it is always checked
+        let _ = app.collab_update(Event::CheckModel(0, false));
+        assert!(app.checks_model(0));
+        let mut steel = two_blocks();
+        steel.path = "steel.ifc".into();
+        app.models.push(crate::app::ModelEntry::new(Arc::new(steel), 1));
+        assert!(!app.checks_model(0) && app.checks_model(1));
+        let _ = app.collab_update(Event::CheckModel(0, true));
+        app.collab.checked = (0..2).map(|model| Checked { model, name: format!("{model}.ifc"), report: Err("x".into()) }).collect();
+        let places = |app: &App| app.collab.checked.iter().map(|c| c.model).collect::<Vec<_>>();
+        let _ = app.collab_update(Event::CheckModel(0, false));
+        assert_eq!(places(&app), [1]);
+        let _ = app.collab_update(Event::CheckModel(0, true));
+        assert_eq!(places(&app), [0, 1]);
+    }
+
+    #[test]
+    fn own_checks_are_kept_or_dropped_and_every_tick_comes_off() {
+        let mut app = project();
+        // closed with the cross: nothing kept, nothing ticked
+        for event in [Event::ShowAdvanced(true), Event::Rooms(true), Event::DropAdvanced] {
+            let _ = app.collab_update(event);
+        }
+        assert!(!app.collab.show_advanced && !app.collab.custom_rules().unwrap().rooms.on);
+        assert_eq!(app.collab.check_set_places(), [0]);
+        // kept: ticked with the others, and it can be unticked, as can the last one
+        for event in [Event::ShowAdvanced(true), Event::Rooms(true), Event::ShowAdvanced(false)] {
+            let _ = app.collab_update(event);
+        }
+        let own = app.collab.custom_set.unwrap();
+        assert_eq!(app.collab.check_set_places(), [0, own]);
+        let _ = app.collab_update(Event::CheckSet(own, false));
+        assert_eq!(app.collab.check_set_places(), [0]);
+        let _ = app.collab_update(Event::CheckSet(0, false));
+        assert!(app.collab.check_set_places().is_empty());
+    }
+
+    #[test]
+    fn issues_of_the_same_findings_are_made_once() {
+        let mut app = project();
+        let mut report = partial_report("no file", "IFC4", Language::English);
+        report.specifications[0].status = ValidationStatus::Failed;
+        app.collab.checked = vec![Checked { model: 0, name: "house.ifc".into(), report: Ok(Arc::new(report)) }];
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!((app.collab.issues.topics.len(), app.collab.tab), (1, Tab::Issues));
+        // again: none made, and the checks stay in view
+        app.collab.tab = Tab::Checks;
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!((app.collab.issues.topics.len(), app.collab.tab), (1, Tab::Checks));
+        // the first one closed while the rule still fails: a new one
+        app.collab.issues.topics[0].status = "Closed".into();
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+    }
+
+    #[test]
+    fn a_finding_gets_a_box_with_room_around_it_and_the_camera_on_that_box() {
+        let mut app = project();
+        let full = app.fitted(app.camera).distance;
+        let _ = app.collab_update(Event::Finding(0, 2));
+        let cut = app.collab.clash_cut.expect("the finding's own box");
+        assert!(app.section_on && app.section == Some(cut));
+        let element = app.selection_bounds().unwrap();
+        // room around the element on every side, not just the element
+        assert!(cut.contains(Vec3::from_array(element.min) - Vec3::splat(0.4)));
+        assert!(cut.contains(Vec3::from_array(element.max) + Vec3::splat(0.4)));
+        let close = app.anim.unwrap().1.distance;
+        assert!(close < full);
+        // isolated or not, the box stays in frame
+        let _ = app.collab_update(Event::Isolate(true));
+        assert_eq!(app.anim.unwrap().1.distance, close);
+        let _ = app.collab_update(Event::Isolate(false));
+        assert_eq!(app.anim.unwrap().1.distance, close);
+        // only zooming in: the box gone, and the next finding closes on it without one
+        let _ = app.collab_update(Event::OnClick(OnClick::Zoom));
+        assert!(!app.section_on && app.collab.clash_cut.is_none());
         let _ = app.collab_update(Event::Finding(0, 2));
         assert!(!app.section_on);
-        let full = app.anim.unwrap().1.distance;
-        let _ = app.collab_update(Event::Isolate(true));
-        assert!(app.anim.unwrap().1.distance < full);
-        let _ = app.collab_update(Event::Isolate(false));
-        assert_eq!(app.anim.unwrap().1.distance, full);
-        app.collab.clash_cut = Some(cut);
-        app.section.as_mut().unwrap().max.x += 1.;
-        app.section_on = true;
-        let _ = app.collab_update(Event::Finding(0, 1));
-        assert!(app.section_on);
+        assert_eq!(app.anim.unwrap().1.distance, close);
     }
 
     #[test]
@@ -2185,5 +2283,44 @@ pub mod checks {
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::Checked(run, vec![]));
         assert!(!app.collab.running && app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn an_own_rules_class_and_property_are_picked_from_lists() {
+        use crate::collab::bsdd::{Class, Property};
+        let mut app = project();
+        for event in [Event::ShowAdvanced(true), Event::AddInfoRule, Event::InfoPick(Some((0, 1)))] {
+            let _ = app.collab_update(event);
+        }
+        // the model's classes counted; bSDD only when asked for, then once
+        assert_eq!(app.collab.info_pick, Some((0, 1)));
+        assert_eq!(app.collab.info_classes, [("IfcPipeSegment".to_string(), 1), ("IfcWall".to_string(), 1)]);
+        assert!(app.collab.bsdd_asking.is_empty());
+        let _ = app.collab_update(Event::InfoBsdd);
+        assert!(app.collab.info_bsdd && app.collab.bsdd_asking.contains(""));
+        let _ = app.collab_update(Event::BsddClasses(Ok(vec![Class { code: "IfcWall".into(), name: "Wall".into() }])));
+        assert!(app.collab.bsdd_asking.is_empty() && matches!(app.collab.bsdd_classes, Some(Ok(_))));
+        let _ = app.collab_update(Event::InfoSearch("pipe".into()));
+        let _ = app.collab_update(Event::InfoClass(0, " IfcPipeSegment ".into()));
+        assert_eq!(app.collab.info_pick, None);
+        // a class picked asks nothing: its set and property pickers ask when they open
+        assert!(app.collab.info_search.is_empty() && app.collab.bsdd_asking.is_empty());
+        let rule = || app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!(rule().class, "IfcPipeSegment");
+        let p = Property { set: "Pset_PipeSegmentTypeCommon".into(), code: "NominalDiameter".into(), name: "Nominal Diameter".into() };
+        let _ = app.collab_update(Event::BsddProperties("ifcpipesegment".into(), Ok(vec![p.clone()])));
+        let _ = app.collab_update(Event::InfoPick(Some((0, 3))));
+        // known already: not asked again
+        assert!(app.collab.bsdd_asking.is_empty());
+        let _ = app.collab_update(Event::InfoProperty(0, p));
+        let rule = app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!((rule.set.as_str(), rule.property.as_str(), rule.name.as_str()), ("Pset_PipeSegmentTypeCommon", "NominalDiameter", "IfcPipeSegment · Nominal Diameter"));
+        // a property typed keeps the rule's set
+        let _ = app.collab_update(Event::InfoProperty(0, Property { set: String::new(), code: "Diameter".into(), name: String::new() }));
+        let rule = app.collab.custom_rules().unwrap().info_rules[0].clone();
+        assert_eq!((rule.set.as_str(), rule.property.as_str()), ("Pset_PipeSegmentTypeCommon", "Diameter"));
+        let _ = app.collab_update(Event::InfoPick(Some((0, 1))));
+        let _ = app.collab_update(Event::RemoveInfoRule(0));
+        assert_eq!(app.collab.info_pick, None);
     }
 }

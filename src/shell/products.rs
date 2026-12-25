@@ -52,6 +52,19 @@ impl Studio {
         if product != Product::Modeller && self.app.measure.tool == Some(crate::measure::Tool::Dimension) {
             self.app.measure.toggle(crate::measure::Tool::Dimension);
         }
+        // the Validator, Take-off and the Collaborator share one panel state: each opens on a tab
+        // of its own, and the Validator on its checks
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        {
+            use crate::app::kinds::validator::state::Tab;
+            let tab = &mut self.app.collab.tab;
+            match product {
+                Product::Validator if matches!(*tab, Tab::Issues | Tab::Packages | Tab::Takeoff) => *tab = Tab::Checks,
+                Product::Takeoff => *tab = Tab::Takeoff,
+                Product::Collaborator if !matches!(*tab, Tab::Issues | Tab::Packages) => *tab = Tab::Issues,
+                _ => {}
+            }
+        }
         self.prefs.product = product;
         self.app.modeller.in_modeller = product == Product::Modeller;
         self.backstage = false;

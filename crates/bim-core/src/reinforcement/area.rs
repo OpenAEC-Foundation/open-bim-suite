@@ -232,18 +232,18 @@ impl PlateBars<'_> {
     }
 
     /// The starters and head hairpins of a wall: see [`Nets::bent`].
-    pub fn bent(&self, def: &PlanarDef, openings: &[Opening], footing: Option<&Footing>) -> Result<Vec<BentBar>, Refusal> {
-        self.nets.map_or(Ok(Vec::new()), |n| n.bent(def, openings, self.extras, footing, &self.cover))
+    pub fn bent(&self, def: &PlanarDef, openings: &[Opening], footings: &[Footing]) -> Result<Vec<BentBar>, Refusal> {
+        self.nets.map_or(Ok(Vec::new()), |n| n.bent(def, openings, self.extras, footings, &self.cover))
     }
 
     /// The centre lines of those: see [`Nets::bent_lines`].
-    pub fn bent_lines(&self, def: &PlanarDef, openings: &[Opening], footing: Option<&Footing>) -> Result<Vec<BarLine>, Refusal> {
-        self.nets.map_or(Ok(Vec::new()), |n| n.bent_lines(def, openings, self.extras, footing, &self.cover))
+    pub fn bent_lines(&self, def: &PlanarDef, openings: &[Opening], footings: &[Footing]) -> Result<Vec<BarLine>, Refusal> {
+        self.nets.map_or(Ok(Vec::new()), |n| n.bent_lines(def, openings, self.extras, footings, &self.cover))
     }
 
     /// As round rods: see [`Nets::bent_solids`].
-    pub fn bent_solids(&self, def: &PlanarDef, openings: &[Opening], footing: Option<&Footing>) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
-        self.nets.map_or(Ok(Vec::new()), |n| n.bent_solids(def, openings, self.extras, footing, &self.cover))
+    pub fn bent_solids(&self, def: &PlanarDef, openings: &[Opening], footings: &[Footing]) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
+        self.nets.map_or(Ok(Vec::new()), |n| n.bent_solids(def, openings, self.extras, footings, &self.cover))
     }
 }
 

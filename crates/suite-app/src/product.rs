@@ -1,5 +1,5 @@
 //! The products built from this code base: the Viewer, IFCX, the Modeller, the BIM Validator,
-//! Pointcloud, Structural Analysis, Docs and Library (see `docs/architecture/products.md`).
+//! Take-off, the Collaborator, Pointcloud, Structural Analysis, Docs and Library (see `docs/architecture/products.md`).
 //!
 //! They share one `App` and one window. The switch at the top right of the window moves between
 //! them; each shows its own ribbon, panels and start screen over the same open project.
@@ -18,10 +18,18 @@ pub enum Product {
     Viewer,
     /// Make a BIM model from the base elements of `bim-core`.
     Modeller,
-    /// Check models together and agree on issues. Its name was the Collaborator: preferences
-    /// saved then still read.
+    /// Check the quality of models: checks, clashes, versions compared, colours and
+    /// classification. Its name was the Collaborator: preferences saved then still read, and still
+    /// open the Validator.
     #[serde(alias = "collaborator")]
     Validator,
+    /// Take-offs of the models: the elements' information and quantities in tables. It was a tab
+    /// of the Validator and shares its state.
+    Takeoff,
+    /// Working with the other parties: the BCF issues and the work packages. They were tabs of the
+    /// Validator and share its state. Its key is not `collaborator`: that was the Validator's.
+    #[serde(rename = "collaborate")]
+    Collaborator,
     /// Open point clouds and make meshes of them.
     Pointcloud,
     /// Look at structural analysis models: their loads and their results.
@@ -66,6 +74,31 @@ pub enum Product {
     Platform,
 }
 
+/// The parts the switch lists the products in, by who works with them or what for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Bim,
+    Design,
+    Calculation,
+    Contractor,
+}
+
+impl Section {
+    /// In the order of the switch.
+    pub const ALL: [Section; 5] = [Section::General, Section::Bim, Section::Design, Section::Calculation, Section::Contractor];
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            Section::General => l.text("Algemeen", "General"),
+            Section::Bim => "BIM",
+            Section::Design => l.text("Ontwerpen", "Design"),
+            Section::Calculation => l.text("Berekenen", "Calculation"),
+            Section::Contractor => l.text("Aannemer", "Contractor"),
+        }
+    }
+}
+
 impl std::fmt::Display for Product {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.label())
@@ -73,7 +106,7 @@ impl std::fmt::Display for Product {
 }
 
 impl Product {
-    pub const ALL: [Product; 19] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Calc, Product::Fem, Product::CalcSheet, Product::Energy, Product::PilePlan, Product::Pdf, Product::Platform];
+    pub const ALL: [Product; 21] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Takeoff, Product::Collaborator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Calc, Product::Fem, Product::CalcSheet, Product::Energy, Product::PilePlan, Product::Pdf, Product::Platform];
 
     /// Its key on the command line, in the preferences and in a web address (`?product=`).
     pub fn key(self) -> &'static str {
@@ -81,6 +114,9 @@ impl Product {
             Product::Viewer => "viewer",
             Product::Modeller => "modeller",
             Product::Validator => "validator",
+            Product::Takeoff => "takeoff",
+            // not `collaborator`: that is the Validator's earlier name
+            Product::Collaborator => "collaborate",
             Product::Pointcloud => "pointcloud",
             Product::Analysis => "analysis",
             Product::Docs => "docs",
@@ -107,6 +143,8 @@ impl Product {
             "modeller" | "modeler" => Some(Product::Modeller),
             // its name before it was the Validator, as preferences and links may still say
             "validator" | "bim-validator" | "collaborator" | "bim-collaborator" => Some(Product::Validator),
+            "takeoff" | "take-off" | "quantities" | "staat" => Some(Product::Takeoff),
+            "collaborate" | "issues" | "bcf" | "samenwerken" => Some(Product::Collaborator),
             "pointcloud" | "point-cloud" => Some(Product::Pointcloud),
             "analysis" | "structural-analysis" => Some(Product::Analysis),
             "docs" | "documents" => Some(Product::Docs),
@@ -134,6 +172,8 @@ impl Product {
             Product::Viewer => "View",
             Product::Modeller => "Modeller",
             Product::Validator => "Validator",
+            Product::Takeoff => "Take-off",
+            Product::Collaborator => "Collaborator",
             Product::Pointcloud => "PointCloud",
             Product::Analysis => "Struct",
             Product::Docs => "Docs",
@@ -153,12 +193,25 @@ impl Product {
         }
     }
 
+    /// The part of the switch it stands in.
+    pub fn section(self) -> Section {
+        match self {
+            Product::Viewer | Product::Docs | Product::Library | Product::Pdf | Product::Platform => Section::General,
+            Product::Validator | Product::Collaborator | Product::Ifcx => Section::Bim,
+            Product::Modeller | Product::Pointcloud | Product::Gis => Section::Design,
+            Product::Analysis | Product::Fem | Product::CalcSheet | Product::Geotechnics | Product::PilePlan | Product::Energy => Section::Calculation,
+            Product::Takeoff | Product::Calc | Product::Planner | Product::Fm => Section::Contractor,
+        }
+    }
+
     /// Its name in full, in the list of commands: a product name, the same in every language.
     pub fn full_name(self) -> &'static str {
         match self {
             Product::Viewer => "Viewer",
             Product::Modeller => "Modeller",
             Product::Validator => "BIM Validator",
+            Product::Takeoff => "Take-off",
+            Product::Collaborator => "BIM Collaborator",
             Product::Pointcloud => "Pointcloud",
             Product::Analysis => "Structural Analysis",
             Product::Docs => "Docs",
@@ -184,7 +237,7 @@ impl Product {
         match self {
             Product::Modeller => Some("(alpha, not usable)"),
             Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
-            Product::Viewer | Product::Validator | Product::Ifcx => None,
+            Product::Viewer | Product::Validator | Product::Takeoff | Product::Collaborator | Product::Ifcx => None,
         }
     }
 
@@ -193,7 +246,9 @@ impl Product {
         match self {
             Product::Viewer => l.text("Modellen openen, bekijken, meten en doorsnijden", "Open, view, measure and cut models"),
             Product::Modeller => l.text("Een BIM-model maken uit wanden, vloeren, kolommen en balken", "Make a BIM model from walls, slabs, columns and beams"),
-            Product::Validator => l.text("Modellen samen controleren en issues afspreken", "Check models together and agree on issues"),
+            Product::Validator => l.text("Modellen controleren: regels, clashes, versies vergelijken, kleuren en classificatie", "Check models: rules, clashes, versions compared, colours and classification"),
+            Product::Takeoff => l.text("Staten van de modellen: de informatie en hoeveelheden van de elementen in tabellen", "Take-offs of the models: the elements' information and quantities in tables"),
+            Product::Collaborator => l.text("Samenwerken met de andere partijen: BCF-issues en werkpakketten", "Work with the other parties: BCF issues and work packages"),
             Product::Pointcloud => l.text("Puntenwolken openen en er meshes van maken", "Open point clouds and make meshes of them"),
             Product::Analysis => l.text("Rekenmodellen bekijken: belastingen en rekenresultaten", "Look at structural analysis models: loads and results"),
             Product::Docs => l.text("De documenten van het project: status, versies en koppelingen met het model", "The documents of the project: status, revisions and links to the model"),
@@ -219,6 +274,8 @@ impl Product {
             Product::Viewer => "product.viewer",
             Product::Modeller => "product.modeller",
             Product::Validator => "product.validator",
+            Product::Takeoff => "product.takeoff",
+            Product::Collaborator => "product.collaborator",
             Product::Pointcloud => "product.pointcloud",
             Product::Analysis => "product.analysis",
             Product::Docs => "product.docs",
@@ -243,7 +300,10 @@ impl Product {
         match self {
             Product::Viewer => &[RibbonPage::Home],
             Product::Modeller => &[RibbonPage::Model, RibbonPage::Draw, RibbonPage::Project, RibbonPage::View, RibbonPage::Mep, RibbonPage::Free],
-            Product::Validator => &[RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View],
+            Product::Validator => &[RibbonPage::Collaborate, RibbonPage::View],
+            Product::Takeoff => &[RibbonPage::Takeoff, RibbonPage::View],
+            // the issues are BCF: the tab of the commands on them
+            Product::Collaborator => &[RibbonPage::Bcf, RibbonPage::View],
             Product::Pointcloud => &[RibbonPage::Cloud, RibbonPage::View],
             Product::Analysis => &[RibbonPage::Analysis, RibbonPage::View],
             Product::Docs => &[RibbonPage::Docs, RibbonPage::View],
@@ -271,6 +331,8 @@ impl Product {
             Product::Viewer => "Open BIM Suite",
             Product::Modeller => "Open BIM Modeller",
             Product::Validator => "Open BIM Validator",
+            Product::Takeoff => "Open BIM Take-off",
+            Product::Collaborator => "Open BIM Collaborator",
             Product::Pointcloud => "Open BIM Pointcloud",
             Product::Analysis => "Open BIM Structural Analysis",
             Product::Docs => "Open BIM Docs",
@@ -296,6 +358,8 @@ impl Product {
             Product::Viewer => "open-3d-viewer",
             Product::Modeller => "open-bim-modeller",
             Product::Validator => "open-bim-validator",
+            Product::Takeoff => "open-bim-takeoff",
+            Product::Collaborator => "open-bim-collaborator",
             Product::Pointcloud => "open-bim-pointcloud",
             Product::Analysis => "open-bim-analysis",
             Product::Docs => "open-bim-docs",
@@ -321,6 +385,8 @@ impl Product {
             Product::Viewer => cfg!(feature = "viewer"),
             Product::Modeller => cfg!(feature = "modeller"),
             Product::Validator => cfg!(feature = "validator"),
+            // parts of the Validator's panel: where the build holds that
+            Product::Takeoff | Product::Collaborator => cfg!(all(feature = "validator", not(target_arch = "wasm32"))),
             Product::Pointcloud => cfg!(feature = "pointcloud"),
             // part of the viewer: it only looks
             Product::Analysis => cfg!(feature = "viewer"),
@@ -354,6 +420,12 @@ impl Product {
         matches!(self, Product::Viewer | Product::Platform)
     }
 
+    /// Whether it shows a part of the Validator's panel, over the one state the three share: the
+    /// Validator, Take-off and the Collaborator.
+    pub fn of_the_validator(self) -> bool {
+        matches!(self, Product::Validator | Product::Takeoff | Product::Collaborator)
+    }
+
     /// Its place in [`Product::ALL`].
     pub fn index(self) -> usize {
         Product::ALL.iter().position(|&p| p == self).unwrap_or(0)
@@ -377,6 +449,8 @@ impl Edition {
     pub fn products(self) -> Vec<Product> {
         match self {
             Edition::Studio => Product::ALL.into_iter().filter(|p| p.built()).collect(),
+            // the Validator alone keeps the take-offs and the issues that were its tabs
+            Edition::Only(Product::Validator) => [Product::Validator, Product::Takeoff, Product::Collaborator].into_iter().filter(|p| *p == Product::Validator || p.built()).collect(),
             Edition::Only(p) => vec![p],
         }
     }
@@ -421,8 +495,10 @@ pub enum RibbonPage {
     View,
     /// The Validator's models, checks, clashes and rule sets.
     Collaborate,
-    /// The Validator's BCF issues: taking them in, sending them out and managing them.
+    /// The Collaborator's BCF issues: taking them in, sending them out and managing them.
     Bcf,
+    /// Take-off's models and the rule set that keeps its take-offs.
+    Takeoff,
     /// The Modeller's IFCX worksheet: the whole project as its IFCX file has it, in place of the
     /// views.
     Ifcx,
@@ -479,8 +555,10 @@ impl RibbonPage {
             RibbonPage::Project => l.text("Project", "Project"),
             RibbonPage::Draw => l.text("Tekenen", "Draw"),
             RibbonPage::View => l.text("Beeld", "View"),
-            RibbonPage::Collaborate => l.text("Samenwerken", "Collaborate"),
+            // the Validator's tab: working together is the Collaborator's now
+            RibbonPage::Collaborate => l.text("Controleren", "Validate"),
             RibbonPage::Bcf => "BCF",
+            RibbonPage::Takeoff => l.text("Staten", "Take-off"),
             RibbonPage::Ifcx => "IFCX",
             RibbonPage::Cloud => l.text("Puntenwolk", "Point cloud"),
             RibbonPage::Analysis => l.text("Rekenmodel", "Analysis"),
@@ -506,7 +584,7 @@ impl RibbonPage {
     }
 }
 
-/// A command of the Validator's ribbon.
+/// A command of the ribbon of the Validator or the Collaborator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Planned {
     pub id: &'static str,
@@ -522,9 +600,9 @@ pub fn current_command_id(id: &str) -> &str {
     MOVED_TO_BCF.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new)
 }
 
-/// The Validator's commands, by ribbon group: issues (BCF), checks (IDS and the built-in
-/// ones), clashes and the rule set that holds them.
-pub const PLANNED: [Planned; 20] = [
+/// The commands of the Validator and the Collaborator, by ribbon group: issues (BCF, the
+/// Collaborator's), checks (IDS and the built-in ones), clashes and the rule set that holds them.
+pub const PLANNED: [Planned; 21] = [
     Planned { id: "bcf.issue", icon: "git.issue" },
     Planned { id: "bcf.open", icon: "bcf.import" },
     Planned { id: "bcf.save", icon: "bcf.export" },
@@ -542,6 +620,7 @@ pub const PLANNED: [Planned; 20] = [
     Planned { id: "collaborate.check", icon: "validation.workspace" },
     Planned { id: "collaborate.ids", icon: "validation.select-specification" },
     Planned { id: "collaborate.report", icon: "export.ifc-report" },
+    Planned { id: "collaborate.optimize", icon: "file.save-as" },
     Planned { id: "collaborate.clash", icon: "ifc.compare-files" },
     Planned { id: "collaborate.rules-open", icon: "validation.select-specification" },
     Planned { id: "collaborate.rules-save", icon: "file.save-as" },
@@ -567,6 +646,7 @@ impl Planned {
             "collaborate.ids" => l.text("IDS laden", "Load IDS"),
             "collaborate.check" => l.text("Model controleren", "Check model"),
             "collaborate.report" => l.text("Rapport opslaan", "Save report"),
+            "collaborate.optimize" => l.text("IFC optimaliseren", "Optimize IFC"),
             "collaborate.clash" => l.text("Clashes zoeken", "Find clashes"),
             "collaborate.rules-open" => l.text("Regelset openen", "Open rule set"),
             _ => l.text("Regelset opslaan", "Save rule set"),
@@ -593,6 +673,7 @@ impl Planned {
             "collaborate.ids" => l.text("Een IDS toevoegen aan de regelset", "Add an IDS to the rule set"),
             "collaborate.check" => l.text("De IFC-modellen controleren op de regelset", "Check the IFC models on the rule set"),
             "collaborate.report" => l.text("Het resultaat van de controle opslaan als HTML-rapport", "Save what the check found as an HTML report"),
+            "collaborate.optimize" => l.text("Een compacte kopie van het IFC-bestand opslaan: dezelfde inhoud, zonder overbodige witruimte. Werkt op het enige of het gekozen model", "Save a compact copy of the IFC file: the same content, without needless white space. Works on the one model or the one picked"),
             "collaborate.clash" => l.text("De clashtests van de regelset uitvoeren op de geopende modellen", "Run the clash tests of the rule set on the open models"),
             "collaborate.rules-open" => l.text("Een regelset openen: controles en clashtests in één bestand", "Open a rule set: checks and clash tests in one file"),
             _ => l.text("De regelset opslaan om te delen met het project", "Save the rule set to share with the project"),
@@ -621,6 +702,7 @@ impl Planned {
             "collaborate.ids" => Event::Open(File::Ids),
             "collaborate.check" => Event::Check,
             "collaborate.report" => Event::Export(Report::Html),
+            "collaborate.optimize" => Event::Optimize,
             "collaborate.clash" => Event::Clash,
             "collaborate.rules-open" => Event::Open(File::Rules),
             "collaborate.rules-save" => Event::SaveRules,
@@ -718,8 +800,8 @@ mod tests {
         assert_eq!(Product::parse("modeler"), Some(Product::Modeller));
         assert_eq!(Product::parse("editor"), None);
         // the switch: short names, and the four in alpha are the grey ones
-        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Calc", "FEM", "CalcSheet", "Energy", "Pile Plan", "PDF", "Platform"]);
-        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]);
+        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "Take-off", "Collaborator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Calc", "FEM", "CalcSheet", "Energy", "Pile Plan", "PDF", "Platform"]);
+        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]
@@ -730,10 +812,12 @@ mod tests {
         names.dedup();
         ids.sort();
         ids.dedup();
-        assert_eq!((names.len(), ids.len()), (19, 19));
+        assert_eq!((names.len(), ids.len()), (21, 21));
         // the Studio is what was released as the viewer: same name, same installer id
         assert_eq!((Edition::Studio.name(), Edition::Studio.app_id()), ("Open BIM Suite", "open-3d-viewer"));
         assert_eq!(Edition::Only(Product::Modeller).products(), vec![Product::Modeller]);
+        // the Validator alone keeps what were its tabs, and opens on its own
+        assert_eq!(Edition::Only(Product::Validator).products()[0], Product::Validator);
     }
 
     #[test]
@@ -749,7 +833,10 @@ mod tests {
     fn the_viewer_has_no_modelling_and_the_modeller_starts_with_it() {
         assert!(!Product::Viewer.pages().contains(&RibbonPage::Model));
         assert_eq!(Product::Modeller.pages()[0], RibbonPage::Model);
-        assert_eq!(Product::Validator.pages()[0], RibbonPage::Collaborate);
+        assert_eq!(Product::Validator.pages(), [RibbonPage::Collaborate, RibbonPage::View]);
+        // the issues went to the Collaborator, the take-offs to Take-off
+        assert_eq!(Product::Collaborator.pages(), [RibbonPage::Bcf, RibbonPage::View]);
+        assert_eq!(Product::Takeoff.pages()[0], RibbonPage::Takeoff);
         assert_eq!(Product::Pointcloud.pages()[0], RibbonPage::Cloud);
         assert_eq!(Product::Docs.pages(), [RibbonPage::Docs, RibbonPage::View]);
         // the Planner is a web page: its one tab is its own
@@ -774,6 +861,9 @@ mod tests {
         // the Validator under its earlier name, in preferences and on the command line
         assert_eq!(serde_json::from_str::<Product>("\"collaborator\"").unwrap(), Product::Validator);
         assert_eq!(Product::parse("collaborator"), Some(Product::Validator));
+        // the Collaborator split off it has a key of its own
+        assert_eq!(serde_json::to_string(&Product::Collaborator).unwrap(), "\"collaborate\"");
+        assert_eq!(Product::parse("take-off"), Some(Product::Takeoff));
     }
 
     #[test]

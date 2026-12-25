@@ -20,6 +20,9 @@ pub enum Field {
     Hatched,
     /// Parts that touch are drawn as one.
     OnePiece,
+    /// The reinforcing bars it cuts and those just beyond; whether a view that does not say so
+    /// shows them (a section does, a plan does not).
+    Bars(bool),
     /// The view says itself how its grid lines and levels look.
     Own,
     /// The grid line or level of this name is drawn on it.
@@ -163,6 +166,7 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::Solid => hex(&style["solid"]),
         Field::Hatched => flag(style["hatched"] != false),
         Field::OnePiece => flag(style["one_piece"] == true),
+        Field::Bars(usual) => flag(style["bars"].as_bool().unwrap_or(*usual)),
         Field::Own => flag(look.is_object()),
         Field::Shows(name) => flag(look["show"].as_array().is_none_or(|all| all.iter().any(|n| n.as_str() == Some(name)))),
         Field::Heads => look["grid"]["heads"].as_str().unwrap_or("high").to_string(),
@@ -216,6 +220,7 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
         Field::Solid => (&["drawingStyle", "solid"], colour()?),
         Field::Hatched => (&["drawingStyle", "hatched"], on.into()),
         Field::OnePiece => (&["drawingStyle", "one_piece"], on.into()),
+        Field::Bars(_) => (&["drawingStyle", "bars"], on.into()),
         Field::Own if on == own => return Some(shown.clone()),
         Field::Own => (&["look"], if on { json!({"grid": {"heads": "high"}}) } else { Value::Null }),
         Field::Shows(_) | Field::Heads | Field::GridColour | Field::LevelColour if !own => return None,

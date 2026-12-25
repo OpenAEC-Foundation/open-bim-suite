@@ -221,6 +221,7 @@ impl App {
         let mut flags = vec![
             flag(l.text("Arcering", "Hatch").to_string(), Field::Hatched),
             flag(l.text("Eén geheel", "One piece").to_string(), Field::OnePiece),
+            flag(l.text("Wapening", "Reinforcement").to_string(), Field::Bars(!is_plan)),
         ];
         if isometric {
             flags.push(flag(l.text("Vlakken in toon", "Shaded faces").to_string(), Field::Shade));

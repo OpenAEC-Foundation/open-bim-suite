@@ -66,13 +66,15 @@ pub impl App {
 
     fn collab_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
-        if self.collab.rule_sets.is_empty() {
-            self.collab.rule_sets = RuleSet::built_in(l == Language::Dutch);
-        }
+        self.collab.bring_built_in();
         // a file dialog answered: its notice goes
         if matches!(event, Event::Opened(..) | Event::SaveSelectionTo(_) | Event::SaveIssuesTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..) | Event::OptimizeTo(_)) && self.collab.dialog_open {
             self.collab.dialog_open = false;
             self.collab.notice = None;
+        }
+        // a report format chosen: its list closes
+        if matches!(event, Event::Export(_)) {
+            self.collab.export_open = false;
         }
         if self.collab.running && matches!(event, Event::Export(_) | Event::ExportTo(_, Some(_))) {
             self.collab_note(Tone::Info, l.text("Wacht tot de lopende taak klaar is.", "Wait for the current task to finish."));
@@ -106,11 +108,24 @@ pub impl App {
         self.collab.finding_group = None;
     }
 
+    /// The advanced clash settings begin on the rule set they change: its only test open, its
+    /// matrix shown when it has one.
+    fn show_clash_set(&mut self) {
+        let set = self.collab.rule_sets.get(self.collab.clash_edit);
+        let matrix = set.is_some_and(|r| !r.matrix.is_empty());
+        let mut tests = set.into_iter().flat_map(|r| r.clashes.iter().enumerate()).filter(|(_, r)| is_clash(r)).map(|(k, _)| k);
+        let one = tests.next().filter(|_| tests.next().is_none());
+        self.collab.clash_rule_open = one;
+        self.collab.clash_rule_more = false;
+        self.collab.clash_matrix_open = matrix;
+    }
+
     fn collab_dispatch(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
-            | Event::RoomAmount(..) | Event::RemoveIds(_) | Event::AddInfoRule
-            | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..))
+            | Event::RoomAmount(..) | Event::AddInfoRule
+            | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..)
+            | Event::InfoClass(..) | Event::InfoProperty(..) | Event::InfoCondition(..))
         {
             self.collab.discard_checks();
         }
@@ -132,7 +147,12 @@ pub impl App {
                     self.collab_note(Tone::Info, l.text("Controle gestopt.", "Check stopped."));
                     return Task::none();
                 }
-                self.collab.clashing = false;
+                if self.collab.clashing {
+                    // what was found before went when it began: nothing to show
+                    self.collab.clashing = false;
+                    self.collab.clash_ran = None;
+                    self.collab_note(Tone::Info, l.text("Zoeken gestopt.", "Search stopped."));
+                }
                 self.collab.cancel.store(true, Ordering::Relaxed);
                 self.collab.run += 1;
                 self.collab.running = false;
@@ -189,22 +209,54 @@ pub impl App {
                 match info {
                     Err(e) => self.collab_note(Tone::Error, format!("{} · {name} · {e}", l.text("IDS niet geladen", "IDS not loaded"))),
                     Ok((title, count)) => {
-                        let duplicate = self.collab.rules().is_some_and(|r| r.ids.contains(&path));
-                        if !duplicate {
-                            self.collab.discard_checks();
-                            if let Some(rules) = self.collab.rules_mut() { rules.ids.push(path); }
+                        // the file is a check of its own in the list, under its name and ticked;
+                        // checking with it waits for the button
+                        let was = self.collab.loaded_ids.iter().copied().find(|&k| self.collab.rule_sets.get(k).is_some_and(|r| r.ids.contains(&path)));
+                        let duplicate = was.is_some();
+                        let mut ticked = self.collab.check_set_places();
+                        let place = was.unwrap_or_else(|| {
+                            self.collab.rule_sets.push(RuleSet {
+                                name: name.clone(),
+                                description: format!("{title} · {count} {}", l.text("specificaties", "specifications")),
+                                ids: vec![path],
+                                model_checks: false,
+                                ..RuleSet::default()
+                            });
+                            self.collab.loaded_ids.push(self.collab.rule_sets.len() - 1);
+                            self.collab.rule_sets.len() - 1
+                        });
+                        if !ticked.contains(&place) {
+                            ticked.push(place);
+                            ticked.sort_unstable();
                         }
+                        (self.collab.check_sets, self.collab.check_sets_ticked) = (ticked, true);
                         let action = if duplicate { l.text("IDS al geladen", "IDS already loaded") } else { l.text("IDS geladen", "IDS loaded") };
                         self.collab_note(Tone::Info, format!("{action} · {title} · {count} {}", l.text("specificaties", "specifications")));
                     }
                 }
             }
             Event::Opened(File::Rules, Some(path)) => match RuleSet::read(&path) {
+                Ok(set) if self.collab.show_clash_advanced => {
+                    // opened from the clash settings: there it is shown, to change, and ticked
+                    self.collab.rule_sets.push(set);
+                    let k = self.collab.rule_sets.len() - 1;
+                    (self.collab.clash_edit, self.collab.rule_set) = (k, k);
+                    self.collab.clash_sets.push(k);
+                    self.collab.classify.picked = 0;
+                    self.classes_changed();
+                }
                 Ok(set) => {
                     self.collab.discard_checks();
                     self.collab.rule_sets.push(set);
                     self.collab.tab = Tab::Checks;
                     self.collab.rule_set = self.collab.rule_sets.len() - 1;
+                    // among the checks ticked by hand it counts too
+                    if self.collab.check_sets_ticked {
+                        self.collab.check_sets.push(self.collab.rule_set);
+                    }
+                    if self.collab.clash_sets_ticked {
+                        self.collab.clash_sets.push(self.collab.rule_set);
+                    }
                     self.collab.classify.picked = 0;
                     self.classes_changed();
                 }
@@ -286,13 +338,14 @@ pub impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::SaveRules => {
-                let name = self.collab.rules().map(|r| r.name.clone()).unwrap_or_default();
+                // (no signs a file name cannot have)
+                let name: String = self.collab.rules_to_save().map(|r| r.name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) { '-' } else { c }).collect()).unwrap_or_default();
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter("Rule set", &["json"]).set_file_name(format!("{name}.rules.json")), true, |path| Message::Collab(Event::SaveRulesTo(path)));
             }
             Event::SaveRulesTo(Some(path)) => {
                 // the decisions on the clashes as they are now go with the file
                 self.collab_remember();
-                if let Some(Err(e)) = self.collab.rules().map(|r| r.write(&path)) {
+                if let Some(Err(e)) = self.collab.rules_to_save().map(|r| r.write(&path)) {
                     self.collab_note(Tone::Error, e);
                 } else {
                     self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display()));
@@ -462,7 +515,7 @@ pub impl App {
                 }
             }
             Event::ShowAccepted(on) => self.collab.show_accepted = on,
-            // a clash picked: the box around where it clashes, not around its two whole elements
+            // a clash picked: the box around its two whole elements, the camera on the clash
             Event::SectionAround => match self.collab.clash.and_then(|k| self.collab.clashes.get(k).cloned()) {
                 Some(row) => {
                     self.collab_look_at_clash(&row);
@@ -495,16 +548,26 @@ pub impl App {
                 }
             }
             Event::ExportIssues => return self.collab_handle(Event::Export(Report::IssuesHtml)),
-            Event::Isolate(on) => {
-                self.collab.isolate = on;
-                // what is selected alone, or everything again
-                self.show_all_elements();
-                if on {
-                    self.isolate_selection();
-                    if self.collab.tab == Tab::Checks { self.collab_frame_selection(); }
-                } else if self.collab.tab == Tab::Checks && self.has_selection() {
-                    let full = self.fitted(self.camera);
-                    self.anim = Some((self.camera, full, Instant::now()));
+            Event::Isolate(on) => return self.collab_handle(Event::OnClick(if on { OnClick::Isolate } else { OnClick::default() })),
+            Event::OnClick(choice) => {
+                let was_alone = self.collab.isolate;
+                self.collab.on_click = choice;
+                self.collab.isolate = choice == OnClick::Isolate;
+                // the automatic box of a finding goes with any other choice, unless moved by hand
+                if choice != OnClick::Box && self.collab.clash.is_none() {
+                    if let Some(cut) = self.collab.clash_cut.take() {
+                        if self.section == Some(cut) { self.section_on = false; }
+                    }
+                }
+                if was_alone {
+                    self.show_all_elements();
+                }
+                // the finding picked shows at once as the new choice asks
+                let picked = match self.sel.items() { [Pickable::Element(id)] => Some(*id), _ => None };
+                match (self.model.clone(), picked) {
+                    (Some(model), Some(id)) if self.collab.tab == Tab::Checks && self.collab.clash.is_none() => self.collab_show_finding(&model, id),
+                    _ if self.collab.isolate => self.isolate_selection(),
+                    _ => {}
                 }
             }
             Event::Step(by) if self.collab.grouping != Grouping::Off && self.collab.clash.is_none() => {
@@ -554,29 +617,36 @@ pub impl App {
             }
             Event::RuleSet(k) => {
                 if k < self.collab.rule_sets.len() {
-                    if k != self.collab.rule_set { self.collab.discard_checks(); }
+                    if self.collab.show_clash_advanced {
+                        // the one to change there; what is ticked stays as it is
+                        self.collab.clash_edit = k;
+                    } else {
+                        if k != self.collab.rule_set { self.collab.discard_checks(); }
+                        self.collab.clash_sets_ticked = false;
+                    }
                     self.collab.rule_set = k;
                     self.collab.classify.picked = 0;
                     self.classes_changed();
                 }
             }
+            // (in the advanced checks: of the rule set they change)
             Event::ModelChecks(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
+                let set = if self.collab.show_advanced { Some(self.collab.custom_mut()) } else { self.collab.rules_mut() };
+                if let Some(rules) = set {
                     rules.model_checks = on;
                 }
             }
             Event::Ils(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
+                let set = if self.collab.show_advanced { Some(self.collab.custom_mut()) } else { self.collab.rules_mut() };
+                if let Some(rules) = set {
                     rules.ils = on;
                 }
             }
             Event::Rooms(on) => {
-                if let Some(rules) = self.collab.rules_mut() {
-                    rules.rooms.on = on;
-                }
+                self.collab.custom_mut().rooms.on = on;
             }
             Event::RoomAmount(k, typed) => {
-                if let (Some(rules), Ok(v)) = (self.collab.rules_mut(), typed.trim().replace(',', ".").parse::<f32>()) {
+                if let (Some(rules), Ok(v)) = (Some(self.collab.custom_mut()), typed.trim().replace(',', ".").parse::<f32>()) {
                     if v.is_finite() && (0.0..=100000.0).contains(&v) {
                         let r = &mut rules.rooms;
                         *[&mut r.room_height, &mut r.door_width, &mut r.door_height, &mut r.escape_distance, &mut r.threshold, &mut r.ramp_run, &mut r.turning_circle, &mut r.door_space, &mut r.compartment_area][k.min(8)] = v;
@@ -584,28 +654,40 @@ pub impl App {
                 }
             }
             Event::RemoveIds(k) => {
-                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.ids.len()) {
-                    rules.ids.remove(k);
+                // emptied, it is no longer in the list (the places of the others stay)
+                self.collab.loaded_ids.retain(|&i| i != k);
+                self.collab.check_sets.retain(|&i| i != k);
+                if let Some(set) = self.collab.rule_sets.get_mut(k) {
+                    set.ids.clear();
                 }
             }
             Event::ShowCheckSettings(show) => self.collab.show_check_settings = show,
             Event::Check => {
                 self.collab.tab = Tab::Checks;
                 if self.collab.running { return Task::none(); }
-                let Some(rules) = self.collab.rules().cloned() else { return Task::none() };
+                let Some(rules) = self.collab.check_rules() else {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één controle aan.", "Tick at least one check."));
+                    return Task::none();
+                };
+                self.collab.check_sets_open = false;
                 let files: Vec<(usize, String, PathBuf)> = self
                     .models
                     .iter()
                     .enumerate()
-                    .filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
+                    .filter(|&(k, e)| self.checks_model(k) && e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
                     .map(|(k, e)| (k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone()))
                     .collect();
+                if !self.models.is_empty() && !(0..self.models.len()).any(|k| self.checks_model(k)) {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één model aan om te controleren.", "Tick at least one model to check."));
+                    return Task::none();
+                }
                 self.collab.discard_checks();
                 if self.model.is_none() {
                     self.collab_note(Tone::Warning, l.text("Open een model om het te controleren.", "Open a model to check it."));
                     return Task::none();
                 }
-                if rules.ids.is_empty() && rules.own_ids().is_none() && !rules.model_checks && !rules.ils && !rules.rooms.on {
+                let tests = self.collab.element_tests();
+                if rules.ids.is_empty() && rules.own_ids().is_none() && !rules.model_checks && !rules.ils && !rules.rooms.on && tests.is_empty() {
                     self.collab_note(Tone::Warning, l.text(
                         "Kies een controle, laad een IDS of vul bij een eigen regel de IFC-klasse en eigenschap in.",
                         "Select a check, load an IDS or enter an IFC class and property for a custom rule.",
@@ -614,7 +696,7 @@ pub impl App {
                 }
                 // a model that is no IFC file is checked as it is drawn: its rooms and the places
                 // of its elements; the IDS and the checks of the file itself need the IFC
-                if files.is_empty() && !rules.rooms.on && !rules.model_checks {
+                if files.is_empty() && !rules.rooms.on && !rules.model_checks && tests.is_empty() {
                     self.collab_note(Tone::Warning, l.text("Open een IFC-model voor deze controles: ze lezen het IFC-bestand zelf.", "Open an IFC model for these checks: they read the IFC file itself."));
                     return Task::none();
                 }
@@ -623,21 +705,62 @@ pub impl App {
                 self.collab.running = true;
                 self.collab_keep_checked();
                 self.collab.checked.clear();
+                self.collab.checked_sets = self.collab.check_set_places();
                 self.collab.open_spec = None;
                 self.collab.checking = true;
                 self.collab.notice = None;
                 let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
+                let Some((base, rooms)) = self.collab.check_plan() else { return Task::none() };
+                let drawn = self.element_checks(tests);
                 return job(move || {
-                    Event::Checked(run, check_files(files, &rules, &cancel))
+                    // what has no measures once; then each set's room checks of the file (doors,
+                    // thresholds, ramps) with its own measures, their findings named after it
+                    let asks = !base.ids.is_empty() || base.own_ids().is_some() || base.model_checks || base.ils;
+                    let mut checked = if asks { check_files(files.clone(), &base, &cancel) } else { Vec::new() };
+                    for set in &rooms {
+                        let more = check_files(files.clone(), set, &cancel);
+                        if checked.is_empty() {
+                            checked = more.into_iter().map(|c| named_rooms(c, &set.name, 0)).collect();
+                            continue;
+                        }
+                        for (into, from) in checked.iter_mut().zip(more) {
+                            if let (Ok(into), Ok(from)) = (&mut into.report, from.report) {
+                                let into = Arc::make_mut(into);
+                                let start = into.specifications.len();
+                                into.specifications.extend(from.specifications.iter().cloned());
+                                name_rooms(&mut into.specifications[start..], &set.name);
+                            }
+                        }
+                    }
+                    drawn.add_to(&mut checked, &cancel);
+                    Event::Checked(run, checked)
                 });
             }
             Event::Checked(run, mut checked) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.checking = false;
-                    // the checks that need the rooms' shapes, on the model as it is drawn
-                    if let Some(rules) = self.collab.rules().cloned() {
-                        self.prepare_check_results(&mut checked, &rules);
+                    // the checks that need the rooms' shapes, on the model as it is drawn: the first
+                    // set's with the places of the elements, then each other set's, each named
+                    // (by the ticks the check began with, which may have changed since)
+                    let ticked = (std::mem::replace(&mut self.collab.check_sets, self.collab.checked_sets.clone()), std::mem::replace(&mut self.collab.check_sets_ticked, true));
+                    let plan = self.collab.check_plan();
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = ticked;
+                    if let Some((base, rooms)) = plan {
+                        let mut first = base.clone();
+                        if let Some(set) = rooms.first() {
+                            first.rooms = set.rooms.clone();
+                        }
+                        let before = spec_counts(&checked);
+                        self.prepare_check_results(&mut checked, &first);
+                        if let Some(set) = rooms.first() {
+                            name_new_rooms(&mut checked, &before, &set.name);
+                        }
+                        for set in rooms.iter().skip(1) {
+                            let before = spec_counts(&checked);
+                            self.room_shape_checks(&mut checked, &set.rooms);
+                            name_new_rooms(&mut checked, &before, &set.name);
+                        }
                     }
                     if checked.is_empty() {
                         self.collab_note(Tone::Warning, l.text("Geen controleerbare modellen. Open een IFC-bestand.", "No models to check. Open an IFC file."));
@@ -671,12 +794,7 @@ pub impl App {
                         self.collab.notice = None;
                         // a room's walk to its way out is drawn with it
                         self.collab.route_shown = self.collab.routes.contains_key(&id).then_some(id);
-                        if self.collab.isolate {
-                            self.collab_go_to([id]);
-                        } else {
-                            self.collab_select([id]);
-                            self.collab_frame_finding(&model, id);
-                        }
+                        self.collab_show_finding(&model, id);
                         self.refresh_overlay();
                         return view;
                     }
@@ -685,7 +803,10 @@ pub impl App {
             }
             Event::IssuesFromChecks => {
                 let author = self.collab.author.clone();
-                let mut made = 0;
+                let (mut made, mut there) = (0, 0);
+                // the issues from before this press: one still open of the same rule on the same
+                // elements is not made again
+                let before = self.collab.issues.topics.len();
                 for c in &self.collab.checked {
                     let Ok(report) = &c.report else { continue };
                     for spec in report.specifications.iter().filter(|s| s.status == ValidationStatus::Failed) {
@@ -700,14 +821,28 @@ pub impl App {
                         topic.description = format!("{} {}\n{}", spec.failed_count, l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
                         let mut view = Viewpoint::new();
                         view.selection = failed.iter().filter_map(|f| f.global_id.clone()).take(2000).collect();
+                        let same = |t: &Topic| t.title == topic.title && !closed(&t.status) && t.viewpoints.first().is_some_and(|v| v.selection == view.selection);
+                        if self.collab.issues.topics[..before].iter().any(same) {
+                            there += 1;
+                            continue;
+                        }
                         topic.viewpoints.push(view);
                         self.collab.issues.topics.push(topic);
                         made += 1;
                     }
                 }
+                // nothing new: said here, and the checks stay in view
+                if made == 0 && there > 0 {
+                    self.collab_note(Tone::Info, format!("{} ({there})", l.text("Deze issues zijn al gemaakt. Je vindt ze in de Collaborator.", "These issues were already made. You find them in the Collaborator.")));
+                    return Task::none();
+                }
                 self.collab.issues_changed |= made > 0;
                 self.collab.tab = Tab::Issues;
-                self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
+                let mut said = format!("{made} {}", l.text("issues gemaakt", "issues made"));
+                if there > 0 {
+                    said += &format!(" · {there} {}", l.text("bestonden al", "were there already"));
+                }
+                self.collab_note(Tone::Success, said);
             }
             Event::Optimize => {
                 return ask_file(|| rfd::AsyncFileDialog::new()
@@ -728,8 +863,8 @@ pub impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::Export(kind) => {
-                let (name, extension) = kind.destination();
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(format!("{name}.{extension}")), true, move |path| Message::Collab(Event::ExportTo(kind, path)));
+                let (name, extension) = (self.report_file_name(kind, l), kind.destination().1);
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(name.clone()), true, move |path| Message::Collab(Event::ExportTo(kind, path)));
             }
             Event::ExportTo(kind, Some(path)) => {
                 let body: Vec<u8> = match kind {
@@ -867,16 +1002,30 @@ pub impl App {
                 }
             }
             Event::ClashFoundBy(k, first, typed) => {
+                let rename = self.collab.rules().and_then(|r| r.clashes.get(k)).is_some_and(|r| self.collab.nobody_named(r));
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     let side = if first { &mut rule.a } else { &mut rule.b };
                     side.found_by = typed;
-                    let everything = l.text("alles", "everything");
-                    if !rule.name.is_empty() {
-                        rule.name = format!("{} × {}", rule.a.summary(everything), rule.b.summary(everything));
+                    if rename {
+                        rule.name = auto_name(rule, l);
+                    }
+                }
+            }
+            Event::ClashName(k, typed) => {
+                // the tests that take what this one found keep taking it
+                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.clashes.len()) {
+                    let old = std::mem::replace(&mut rules.clashes[k].name, typed.clone());
+                    for rule in rules.clashes.iter_mut().skip(k + 1).filter(|_| !old.trim().is_empty()) {
+                        for side in [&mut rule.a, &mut rule.b] {
+                            if side.found_by == old {
+                                side.found_by = typed.clone();
+                            }
+                        }
                     }
                 }
             }
             Event::ClashSide(k, first, side) => {
+                let rename = self.collab.rules().and_then(|r| r.clashes.get(k)).is_some_and(|r| self.collab.nobody_named(r));
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     // what an earlier test found stays the source of the side
                     if first {
@@ -885,32 +1034,28 @@ pub impl App {
                         rule.b = Selector { found_by: std::mem::take(&mut rule.b.found_by), ..side.selector };
                     }
                 }
-                // the test is named after what it takes
-                let everything = l.text("alles", "everything");
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
-                    rule.name = if rule.within() && rule.a.is_all() {
-                        l.text("Alle elementen onderling", "All elements with each other").to_string()
-                    } else {
-                        format!("{} × {}", rule.a.summary(everything), rule.b.summary(everything))
-                    };
+                // the test is named after what it takes, unless someone gave it a name
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)).filter(|_| rename) {
+                    rule.name = auto_name(rule, l);
                 }
             }
             Event::ClashSelection => {
-                if self.collab.checking { return Task::none(); }
-                let Some(model) = self.model.clone() else { return Task::none() };
+                if self.collab.checking || self.model.is_none() { return Task::none(); }
                 let ids: Vec<u64> = self.sel.items().iter().filter_map(|item| if let Pickable::Element(id) = item { Some(*id) } else { None }).collect();
                 if ids.is_empty() {
                     self.collab_note(Tone::Warning, l.text("Selecteer eerst de elementen die je wilt clashen.", "Select the elements to clash first."));
                     return Task::none();
                 }
-                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                if let Some(short) = self.model.as_ref().and_then(|model| clash_shortage(model, &self.collab.clash_kept)) {
                     self.collab_note(Tone::Error, shortage_words(short, l));
                     return Task::none();
                 }
-                // as the first test of the rule set asks, against everything else
+                // as the first test ticked asks, against everything else
                 let mut ids = ids;
                 ids.sort_unstable();
-                let like = self.collab.rules().and_then(|r| r.clashes.first().cloned()).unwrap_or_default();
+                let places = self.collab.clash_set_places();
+                let first = |on: bool| places.iter().find_map(|&k| self.collab.rule_sets[k].clashes.iter().find(|r| is_clash(r) && (r.on || !on)).map(|r| (k, r.clone())));
+                let (set, like) = first(true).or_else(|| first(false)).unwrap_or((self.collab.rule_set, ClashRule::default()));
                 let rule = ClashRule {
                     name: format!("{} ({})", l.text("Selectie tegen de rest", "Selection against the rest"), ids.len()),
                     a: Selector { only: ids.clone(), ..Selector::default() },
@@ -918,73 +1063,79 @@ pub impl App {
                     on: true,
                     ..like
                 };
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
-                self.collab.tab = Tab::Clashes;
                 self.collab_remember();
                 self.collab.partial_run = true;
-                self.collab.cancel = Arc::new(AtomicBool::new(false));
-                self.collab.run += 1;
-                self.collab.running = true;
-                self.collab.clashing = true;
-                self.collab.clashes.clear();
-                self.collab.clash = None;
-                self.collab.notice = None;
-                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &[rule], &cancel, most, &kept)).unwrap_or_default()));
+                // (the clashes of a few elements compare with no run before)
+                self.collab.compared = false;
+                self.collab.resolved.clear();
+                self.collab.clashed_sets = if places.is_empty() { vec![set] } else { places };
+                self.collab.clash_tests = vec![(rule.name.clone(), set, rule.name.clone())];
+                self.collab.clash_ran = Some(self.clash_asked());
+                self.note_clash_left();
+                return self.clash_job(vec![rule]);
             }
             Event::AddClashRule => {
                 let name = l.text("Alle elementen onderling", "All elements with each other").to_string();
+                let mut added = None;
                 if let Some(rules) = self.collab.rules_mut() {
                     rules.clashes.push(ClashRule { name, ..ClashRule::default() });
+                    added = Some(rules.clashes.len() - 1);
                 }
+                // open, to say what it looks for
+                (self.collab.clash_rule_open, self.collab.clash_rule_more) = (added, false);
             }
             Event::RemoveClashRule(k) => {
                 if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.clashes.len()) {
                     rules.clashes.remove(k);
+                    (self.collab.clash_rule_open, self.collab.clash_rule_more) = (None, false);
                 }
             }
+            Event::RemoveAllClashRules => {
+                // those the panel shows here; the tests that are checks stay
+                if let Some(rules) = self.collab.rules_mut() {
+                    rules.clashes.retain(|r| !is_clash(r));
+                }
+                (self.collab.clash_rule_open, self.collab.clash_rule_more) = (None, false);
+            }
+            Event::ClashRuleOpen(k) => (self.collab.clash_rule_open, self.collab.clash_rule_more) = (k, false),
+            Event::ClashRuleMore(on) => self.collab.clash_rule_more = on,
+            Event::ClashMatrixOpen(on) => self.collab.clash_matrix_open = on,
             Event::Clash => {
                 if self.collab.checking { return Task::none(); }
-                let (Some(model), Some(rules)) = (self.model.clone(), self.collab.rules().cloned()) else {
+                if self.model.is_none() {
                     self.collab_note(Tone::Warning, l.text("Open eerst een model.", "Open a model first."));
                     return Task::none();
-                };
+                }
                 self.collab.tab = Tab::Clashes;
-                // the rule set's own tests, and those of its matrix of classes
-                let mut tests = rules.clash_rules();
-                tests.extend(self.class_clash_tests(&rules));
-                if tests.is_empty() {
-                    self.collab_note(Tone::Warning, l.text("De regelset heeft geen clashtest die aan staat.", "The rule set has no clash test switched on."));
+                let asked = self.clash_asked();
+                if asked.tests.is_empty() && asked.pairs.is_empty() {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één clashtest aan.", "Tick at least one clash test."));
                     return Task::none();
                 }
-                if let Some(short) = clash_shortage(&model, &self.collab.clash_kept) {
+                if asked.models.is_empty() {
+                    self.collab_note(Tone::Warning, l.text("Vink minstens één model aan.", "Tick at least one model."));
+                    return Task::none();
+                }
+                if let Some(short) = self.model.as_ref().and_then(|model| clash_shortage(model, &self.collab.clash_kept)) {
                     self.collab_note(Tone::Error, shortage_words(short, l));
                     return Task::none();
                 }
-                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                // the clashes as they are now are remembered as the tests they were found by
                 self.collab_remember();
                 self.collab.partial_run = false;
-                self.collab.cancel = Arc::new(AtomicBool::new(false));
-                self.collab.run += 1;
-                self.collab.running = true;
-                self.collab.clashing = true;
-                self.collab.clashes.clear();
-                self.collab.clash = None;
-                self.collab.notice = None;
-                let (run, cancel, most, kept) = (self.collab.run, self.collab.cancel.clone(), self.collab.most_clashes(), self.collab.clash_kept.clone());
-                return job(move || Event::Clashed(run, std::panic::catch_unwind(|| run_clashes_kept(&model, &models, &tests, &cancel, most, &kept)).unwrap_or_default()));
+                let tests = self.clash_plan(false);
+                return self.clash_job(tests);
             }
             Event::Clashed(run, mut rows) => {
                 if run == self.collab.run {
                     self.collab.running = false;
                     self.collab.clashing = false;
-                    let most = self.collab.most_clashes();
-                    if rows.len() >= most {
-                        self.collab_note(Tone::Warning, format!("{} {most} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger of verhoog het maximum onder de tests.", "clashes are kept: make the test narrower or raise the maximum under the tests.")));
+                    if self.collab.clash_told.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.whole) {
+                        let most = self.collab.most_clashes();
+                        self.collab_note(Tone::Warning, format!("{} {most} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes per test zijn bewaard: maak de test strenger of verhoog het maximum onder de tests.", "clashes of a test are kept: make it narrower or raise the maximum under the tests.")));
                     }
                     self.collab_take_clashes(&mut rows);
                     self.group_rows(&mut rows, self.collab.grouping);
-                    self.collab.show_tests = rows.is_empty();
                     self.collab.clashes = rows;
                     self.collab.open_group = None;
                     if !self.collab.clashes.is_empty() && !self.collab.cancel.load(Ordering::Relaxed) {
@@ -998,30 +1149,11 @@ pub impl App {
                 let view = self.select_tab(0);
                 self.collab.clash = Some(k);
                 self.collab.open_group = Some(row.group);
-                self.collab_go_to([row.a, row.b]);
+                self.clash_list_open(row.group, Some(k));
+                self.collab_pick_pair(&row);
                 self.collab_look_at_clash(&row);
                 self.refresh_overlay();
-                // once the view has turned to it: a picture for its tile in the list
-                if self.collab.clash_tiles.contains_key(&row.key) {
-                    return view;
-                }
-                let key = row.key.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(700)) }, |_| ());
-                #[cfg(target_arch = "wasm32")]
-                let wait = Task::done(());
-                let tile = wait.then(|_| suite_app::app::window_picture()).map(move |shot| Message::Collab(Event::ClashTile(key.clone(), Arc::new(shot))));
-                return Task::batch([view, tile]);
-            }
-            Event::ClashTile(key, shot) => {
-                // only of the clash still looked at, the view at rest
-                let current = self.collab.clash.and_then(|k| self.collab.clashes.get(k)).is_some_and(|c| c.key == key);
-                if current && self.anim.is_none() {
-                    if let Some(picture) = self.viewport_png(&shot).and_then(|png| image::load_from_memory(&png).ok()) {
-                        let small = picture.thumbnail(480, 360).to_rgba8();
-                        self.collab.clash_tiles.insert(key, iced::widget::image::Handle::from_rgba(small.width(), small.height(), small.into_raw()));
-                    }
-                }
+                return Task::batch([view, super::clash_view::show_picked()]);
             }
             Event::IssueFromClash(k) => {
                 let Some(row) = self.collab.clashes.get(k).cloned() else { return Task::none() };
@@ -1086,34 +1218,231 @@ pub impl App {
                 }
                 return self.report_next();
             }
-            Event::ShowTests(on) => self.collab.show_tests = on,
+            Event::ShowClashAdvanced(true) => {
+                // one's own set, as in the advanced checks: there to add tests to; what is ticked
+                // stays ticked
+                let (checks, clashes) = (self.collab.check_set_places(), self.collab.clash_set_places());
+                self.collab.clash_before = Some(crate::app::kinds::validator::collab::ClashBefore {
+                    rule_sets: self.collab.rule_sets.clone(),
+                    rule_set: self.collab.rule_set,
+                    check_sets: (self.collab.check_sets.clone(), self.collab.check_sets_ticked),
+                    clash_sets: (self.collab.clash_sets.clone(), self.collab.clash_sets_ticked),
+                });
+                (self.collab.check_sets, self.collab.check_sets_ticked) = (checks, true);
+                (self.collab.clash_sets, self.collab.clash_sets_ticked) = (clashes, true);
+                self.collab.clash_edit = self.collab.custom();
+                self.collab.clash_sets_open = false;
+                self.collab.show_clash_advanced = true;
+                self.show_clash_set();
+            }
+            Event::EditClashSet(k) => {
+                if k < self.collab.rule_sets.len() {
+                    let task = self.collab_handle(Event::ShowClashAdvanced(true));
+                    self.collab.clash_edit = k;
+                    self.show_clash_set();
+                    return task;
+                }
+            }
+            Event::ShowClashAdvanced(false) => {
+                self.collab.show_clash_advanced = false;
+                let Some(before) = self.collab.clash_before.take() else { return Task::none() };
+                // a rule set whose tests were changed is ticked, as one's own checks are
+                let tests = |r: &RuleSet| (r.clashes.clone(), r.disciplines.clone(), r.matrix.clone(), r.matrix_tolerance_mm, r.matrix_between_models);
+                for (k, set) in self.collab.rule_sets.iter().enumerate() {
+                    if asks_clashes(set) && !self.collab.clash_sets.contains(&k) && before.rule_sets.get(k).map(tests) != Some(tests(set)) {
+                        self.collab.clash_sets.push(k);
+                    }
+                }
+                self.collab.clash_sets.sort_unstable();
+                // nothing else ticked than before: it follows the rule set in use as it did
+                if self.collab.rule_set == before.rule_set {
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = before.check_sets;
+                    if !before.clash_sets.1 && self.collab.clash_sets == [before.rule_set] {
+                        (self.collab.clash_sets, self.collab.clash_sets_ticked) = before.clash_sets;
+                    }
+                }
+            }
+            Event::DropClashAdvanced => {
+                self.collab.show_clash_advanced = false;
+                let Some(before) = self.collab.clash_before.take() else { return Task::none() };
+                // (what a run found meanwhile is not a setting: it stays)
+                let now = std::mem::replace(&mut self.collab.rule_sets, before.rule_sets);
+                for (set, was) in self.collab.rule_sets.iter_mut().zip(now) {
+                    (set.clash_memory, set.clash_runs) = (was.clash_memory, was.clash_runs);
+                }
+                let count = self.collab.rule_sets.len();
+                self.collab.custom_set = self.collab.custom_set.filter(|&k| k < count);
+                self.collab.rule_set = before.rule_set;
+                (self.collab.check_sets, self.collab.check_sets_ticked) = before.check_sets;
+                (self.collab.clash_sets, self.collab.clash_sets_ticked) = before.clash_sets;
+                self.classes_changed();
+            }
+            Event::ClashSet(k, on) => {
+                let mut ticked = self.collab.clash_set_places();
+                ticked.retain(|&t| t != k);
+                if on {
+                    ticked.push(k);
+                    ticked.sort_unstable();
+                    // ticked with none of its tests on, it would look for nothing
+                    if let Some(set) = self.collab.rule_sets.get_mut(k) {
+                        if !set.clash_rules().iter().any(is_clash) && !set.class_matrix.iter().any(|p| p.on) {
+                            set.clashes.iter_mut().filter(|r| is_clash(r)).for_each(|r| r.on = true);
+                            set.class_matrix.iter_mut().for_each(|p| p.on = true);
+                        }
+                    }
+                }
+                self.collab.clash_sets = ticked;
+                self.collab.clash_sets_ticked = true;
+            }
+            Event::ClashSetsOpen(on) => self.collab.clash_sets_open = on,
+            Event::ClashTestOn(set, n, on) => {
+                if let Some(set) = self.collab.rule_sets.get_mut(set) {
+                    let own = set.clashes.len();
+                    if let Some(rule) = set.clashes.get_mut(n) {
+                        rule.on = on;
+                    } else if let Some(pair) = set.class_matrix.get_mut(n - own) {
+                        pair.on = on;
+                    }
+                }
+            }
+            Event::ClashModel(k, on) => {
+                let Some(path) = self.models.get(k).map(|e| e.model.path.clone()) else { return Task::none() };
+                if on {
+                    self.collab.unclashed_models.remove(&path);
+                } else {
+                    self.collab.unclashed_models.insert(path);
+                }
+                // its clashes go with it, out of the counts, the reports and the issues too, and
+                // come back with it
+                let mut all = std::mem::take(&mut self.collab.clashes);
+                all.append(&mut self.collab.clashes_aside);
+                let left = self.clash_left_ids();
+                let (aside, mut shown): (Vec<ClashRow>, Vec<ClashRow>) = all.into_iter().partition(|c| left.contains(&c.a) || left.contains(&c.b));
+                self.group_rows(&mut shown, self.collab.grouping);
+                (self.collab.clashes, self.collab.clashes_aside) = (shown, aside);
+                (self.collab.clash, self.collab.open_group) = (None, None);
+                (self.collab.clash_page, self.collab.clash_group_page) = (0, 0);
+                self.refresh_overlay();
+            }
+            Event::OpenTest(test) => {
+                self.collab.open_test = test;
+                (self.collab.clash, self.collab.open_group) = (None, None);
+                (self.collab.clash_page, self.collab.clash_group_page) = (0, 0);
+                self.refresh_overlay();
+            }
+            Event::ResultsClashSet(k, on) => {
+                if on {
+                    self.collab.folded_clash_sets.remove(&k);
+                } else {
+                    self.collab.folded_clash_sets.insert(k);
+                }
+            }
+            Event::ClashPage(k) => self.collab.clash_page = k,
+            Event::ClashGroupPage(k) => self.collab.clash_group_page = k,
+            Event::ShowRuns(on) => self.collab.show_runs = on,
+            Event::ShowAdvanced(on) => {
+                // the pop-up changes one's own set; closed, that set counts among the checks
+                // when it asks anything
+                self.collab.show_advanced = on;
+                self.collab.check_sets_open = false;
+                self.collab.info_pick = None;
+                if on {
+                    self.collab.custom_before = Some((self.collab.custom_rules().cloned(), self.collab.check_sets.clone(), self.collab.check_sets_ticked));
+                    self.collab.custom();
+                } else {
+                    self.collab.custom_before = None;
+                    self.collab.tick_custom();
+                }
+            }
+            Event::DropAdvanced => {
+                self.collab.show_advanced = false;
+                self.collab.info_pick = None;
+                if let Some((set, sets, ticked)) = self.collab.custom_before.take() {
+                    match set {
+                        Some(set) => *self.collab.custom_mut() = set,
+                        // it was not there yet: empty again
+                        None => {
+                            let own = self.collab.custom_mut();
+                            *own = RuleSet { name: std::mem::take(&mut own.name), description: std::mem::take(&mut own.description), model_checks: false, ..RuleSet::default() };
+                        }
+                    }
+                    (self.collab.check_sets, self.collab.check_sets_ticked) = (sets, ticked);
+                }
+            }
+            Event::CheckSet(k, on) => {
+                // the first tick starts from what was checked: the rule set in use
+                let mut ticked = self.collab.check_set_places();
+                ticked.retain(|&t| t != k);
+                if on {
+                    ticked.push(k);
+                    ticked.sort_unstable();
+                }
+                self.collab.check_sets = ticked;
+                self.collab.check_sets_ticked = true;
+            }
+            Event::CheckSetsOpen(on) => self.collab.check_sets_open = on,
+            Event::CheckModel(k, on) => {
+                let Some(path) = self.models.get(k).map(|e| e.model.path.clone()) else { return Task::none() };
+                if on {
+                    self.collab.unchecked_models.remove(&path);
+                } else {
+                    self.collab.unchecked_models.insert(path);
+                }
+                // its results go with it, out of the counts, the reports and the issues too, and
+                // come back with it
+                let mut all = std::mem::take(&mut self.collab.checked);
+                all.append(&mut self.collab.checked_aside);
+                all.sort_by_key(|c| c.model);
+                let (shown, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(|c| self.checks_model(c.model));
+                (self.collab.checked, self.collab.checked_aside) = (shown, aside);
+                // the rule open was named by its place in that list
+                self.collab.open_spec = None;
+                self.collab.finding_group = None;
+                self.collab.finding_page = 0;
+            }
+            Event::ResultsModel(k, on) => {
+                if on {
+                    self.collab.folded_results.remove(&k);
+                } else {
+                    self.collab.folded_results.insert(k);
+                }
+            }
+            Event::RemoveAllInfoRules => {
+                self.collab.info_pick = None;
+                self.collab.custom_mut().info_rules.clear();
+            }
+            Event::ExportOpen(on) => self.collab.export_open = on,
+            Event::ResultsFull(on) => self.collab.results_full = on,
             Event::ShowResolved(on) => self.collab.show_resolved = on,
             Event::AddInfoRule => {
-                if let Some(rules) = self.collab.rules_mut() {
+                if let Some(rules) = Some(self.collab.custom_mut()) {
                     rules.info_rules.push(crate::collab::rules::InfoRule::default());
                 }
             }
             Event::Bsdd(k) => {
-                let Some(class) = self.collab.rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) else { return Task::none() };
+                let Some(class) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) else { return Task::none() };
                 self.collab.running = true;
+                let dutch = l == Language::Dutch;
                 return job(move || {
-                    let found = crate::collab::bsdd::class_properties(&class);
+                    let found = crate::collab::bsdd::class_properties(&class, dutch);
                     Event::BsddGave(class, found)
                 });
             }
             Event::BsddGave(class, found) => {
                 self.collab.running = false;
                 match found {
-                    Err(e) => self.collab_note(Tone::Error, format!("bSDD: {e}")),
+                    Err(e) => self.collab_note(Tone::Error, e.clone()),
                     Ok(properties) => {
+                        // kept for the property picker too
+                        self.collab.bsdd_properties.insert(class.trim().to_ascii_lowercase(), Ok(properties.clone()));
                         // a rule for each property the rule set has none for yet, switched off:
                         // the project ticks the ones it asks
                         let mut added = 0;
-                        if let Some(rules) = self.collab.rules_mut() {
+                        if let Some(rules) = Some(self.collab.custom_mut()) {
                             for p in properties {
                                 let has = rules.info_rules.iter().any(|r| r.class.eq_ignore_ascii_case(&class) && r.property == p.code);
                                 if !has {
-                                    rules.info_rules.push(crate::collab::rules::InfoRule { name: format!("{} · {}", class.trim(), p.name), class: class.trim().to_string(), set: p.set, property: p.code, value: String::new(), on: false });
+                                    rules.info_rules.push(crate::collab::rules::InfoRule { name: format!("{} · {}", class.trim(), p.name), class: class.trim().to_string(), set: p.set, property: p.code, value: String::new(), on: false, ..Default::default() });
                                     added += 1;
                                 }
                             }
@@ -1122,24 +1451,123 @@ pub impl App {
                     }
                 }
             }
+            Event::InfoPick(pick) => {
+                // one picker open at a time; its search starts empty and has the keys
+                self.collab.info_pick = pick;
+                self.collab.info_search.clear();
+                let Some((k, n)) = pick else { return Task::none() };
+                let mut tasks = vec![iced::widget::operation::focus(super::view::INFO_SEARCH)];
+                if n == 1 {
+                    // the classes of the open model with how many of each, counted once here
+                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+                    for props in self.model.iter().flat_map(|m| m.props.values()) {
+                        if let Some(class) = field(props, "IfcType") {
+                            *counts.entry(class.to_string()).or_default() += 1;
+                        }
+                    }
+                    self.collab.info_classes = counts.into_iter().collect();
+                    // bSDD only when asked for in the list (it limits how often it answers)
+                    self.collab.info_bsdd = false;
+                } else if n == 2 || n == 3 {
+                    // the set and property pickers are bSDD's lists: asked when one opens
+                    if let Some(class) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) {
+                        tasks.extend(ask_properties(&mut self.collab, &class, true));
+                    }
+                }
+                return Task::batch(tasks);
+            }
+            Event::InfoBsdd => {
+                self.collab.info_bsdd = true;
+                // the dictionary's classes are asked once; again only when that failed
+                if !matches!(self.collab.bsdd_classes, Some(Ok(_))) && self.collab.bsdd_asking.insert(String::new()) {
+                    let dutch = l == Language::Dutch;
+                    return job(move || Event::BsddClasses(crate::collab::bsdd::classes(dutch)));
+                }
+            }
+            Event::InfoSearch(typed) => self.collab.info_search = typed,
+            Event::InfoClass(k, typed) => {
+                let class = typed.trim().to_string();
+                if class.is_empty() {
+                    return Task::none();
+                }
+                self.collab.info_pick = None;
+                self.collab.info_search.clear();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    rule.class = class;
+                }
+            }
+            Event::InfoProperty(k, p) => {
+                self.collab.info_pick = None;
+                self.collab.info_search.clear();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)).filter(|_| !p.code.trim().is_empty()) {
+                    // a property typed has no set: the rule keeps its own
+                    if !p.set.is_empty() {
+                        rule.set = p.set;
+                    }
+                    if rule.name.trim().is_empty() && !p.name.is_empty() {
+                        rule.name = format!("{} · {}", rule.class.trim(), p.name);
+                    }
+                    rule.property = p.code.trim().to_string();
+                }
+            }
+            Event::InfoCondition(k, condition) => {
+                self.collab.info_pick = None;
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    rule.condition = condition;
+                }
+            }
+            Event::BsddClasses(found) => {
+                self.collab.bsdd_asking.remove("");
+                if let Err(e) = &found {
+                    self.collab_note(Tone::Error, e.clone());
+                }
+                self.collab.bsdd_classes = Some(found);
+            }
+            Event::BsddProperties(key, found) => {
+                self.collab.bsdd_asking.remove(&key);
+                // not fatal: the property can still be typed
+                if let Err(e) = &found {
+                    self.collab_note(Tone::Warning, e.clone());
+                }
+                self.collab.bsdd_properties.insert(key, found);
+            }
             Event::RemoveInfoRule(k) => {
-                if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.info_rules.len()) {
+                // the places of the rules shift: no picker stays open on another
+                self.collab.info_pick = None;
+                if let Some(rules) = Some(self.collab.custom_mut()).filter(|r| k < r.info_rules.len()) {
                     rules.info_rules.remove(k);
                 }
             }
             Event::InfoRuleOn(k, on) => {
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.info_rules.get_mut(k)) {
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
                     rule.on = on;
                 }
             }
             Event::InfoRuleField(k, field, typed) => {
-                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.info_rules.get_mut(k)) {
-                    *[&mut rule.name, &mut rule.class, &mut rule.set, &mut rule.property, &mut rule.value][usize::from(field.min(4))] = typed;
+                // a property set picked: its list closes, and a property that is not in that set
+                // (as bSDD has the class) goes, to be picked again from the set
+                let known = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).and_then(|r| self.collab.bsdd_properties.get(&r.class.trim().to_ascii_lowercase())).and_then(|f| f.as_ref().ok()).cloned();
+                if let Some(rule) = Some(self.collab.custom_mut()).and_then(|r| r.info_rules.get_mut(k)) {
+                    *[&mut rule.name, &mut rule.class, &mut rule.set, &mut rule.property, &mut rule.value, &mut rule.upto][usize::from(field.min(5))] = typed;
+                    if field == 2 {
+                        let fits = known.as_ref().is_none_or(|list| list.iter().any(|p| p.set.eq_ignore_ascii_case(&rule.set) && p.code == rule.property));
+                        if !fits {
+                            rule.property.clear();
+                        }
+                    }
+                }
+                if field == 2 {
+                    self.collab.info_pick = None;
+                    self.collab.discard_checks();
                 }
             }
             Event::AutoRerun(on) => {
                 if let Some(rules) = self.collab.rules_mut() {
                     rules.auto_rerun = on;
+                }
+                // the rule sets run together, so one answer for all that are ticked
+                for k in self.collab.clash_set_places() {
+                    self.collab.rule_sets[k].auto_rerun = on;
                 }
             }
             Event::House(..) | Event::HouseLogoIs(_) | Event::HouseLogoOff => {
@@ -1310,8 +1738,11 @@ pub impl App {
                 let opening = self.collab.open_group != Some(g);
                 self.collab.open_group = opening.then_some(g);
                 self.collab.clash = None;
+                if opening {
+                    self.clash_list_open(g, None);
+                }
                 if let Some(row) = self.collab.clashes.iter().find(|c| c.group == g).filter(|_| opening).cloned() {
-                    self.collab_go_to([row.a, row.b]);
+                    self.collab_pick_pair(&row);
                     self.collab_look_at_clash(&row);
                 }
                 self.refresh_overlay();
@@ -1343,15 +1774,23 @@ pub impl App {
                 }
             }
             Event::AddDiscipline => {
+                // the next of the usual ones that is not there yet: structure, services,
+                // architecture; after those one with a name not taken yet
+                let usual = self.collab.sides.iter().filter(|s| !s.selector.is_all() && !s.label.contains(": ")).cloned().collect::<Vec<_>>();
                 if let Some(rules) = self.collab.rules_mut() {
-                    // a name not taken yet
-                    let base = l.text("Discipline", "Discipline");
-                    let name = (1..).map(|n| format!("{base} {n}")).find(|n| !rules.disciplines.iter().any(|d| &d.name == n)).unwrap_or_default();
-                    rules.disciplines.push(crate::collab::rules::Discipline { name, take: Selector::default() });
+                    let free = |name: &str| !rules.disciplines.iter().any(|d| d.name == name);
+                    let next = usual.into_iter().find(|s| free(&s.label)).map_or_else(
+                        || {
+                            let base = l.text("Discipline", "Discipline");
+                            let name = (1..).map(|n| format!("{base} {n}")).find(|n| free(n)).unwrap_or_default();
+                            crate::collab::rules::Discipline { name, take: Selector::default() }
+                        },
+                        |s| crate::collab::rules::Discipline { name: s.label, take: s.selector },
+                    );
+                    rules.disciplines.push(next);
                 }
             }
             Event::RemoveDiscipline(k) => {
-                self.collab.matrix_column = None;
                 if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.disciplines.len()) {
                     let gone = rules.disciplines.remove(k).name;
                     rules.matrix.retain(|pair| !pair.contains(&gone));
@@ -1376,8 +1815,18 @@ pub impl App {
                 }
             }
             Event::DisciplineSide(k, side) => {
+                // a discipline nobody named is called after its elements
+                let called = |s: &Side| s.label.split_once(": ").map_or(s.label.as_str(), |(_, name)| name).to_string();
+                let Some(d) = self.collab.rules().and_then(|r| r.disciplines.get(k)) else { return Task::none() };
+                let numbered = d.name.strip_prefix(l.text("Discipline ", "Discipline ")).is_some_and(|n| n.parse::<u32>().is_ok());
+                let unnamed = d.name.trim().is_empty() || numbered || self.collab.sides.iter().any(|s| s.selector == d.take && called(s) == d.name);
+                let name = called(&side);
+                let whole = side.selector.is_all();
                 if let Some(d) = self.collab.rules_mut().and_then(|r| r.disciplines.get_mut(k)) {
                     d.take = side.selector;
+                }
+                if unnamed && !whole {
+                    return self.collab_handle(Event::DisciplineName(k, name));
                 }
             }
             Event::MatrixAmount(amount) => {
@@ -1430,4 +1879,55 @@ pub impl App {
         }
         Task::none()
     }
+}
+
+/// Asks bSDD for the properties of `class` unless they are known (`again`: known to be there),
+/// or being asked.
+/// Names the room checks among `specs` after the rule set they come from ("Escape and fire ·
+/// Door width"), so the same check with other measures reads apart.
+fn name_rooms(specs: &mut [SpecificationResult], set: &str) {
+    for spec in specs.iter_mut().filter(|s| s.source == bim_validator_core::RuleSource::Rooms) {
+        spec.name = format!("{set} · {}", spec.name);
+    }
+}
+
+/// A file's report with its room checks named after their set, from rule `start` on.
+fn named_rooms(mut checked: Checked, set: &str, start: usize) -> Checked {
+    if let Ok(report) = &mut checked.report {
+        let report = Arc::make_mut(report);
+        let start = start.min(report.specifications.len());
+        name_rooms(&mut report.specifications[start..], set);
+    }
+    checked
+}
+
+/// How many rules each model's report holds, by the model's place.
+fn spec_counts(checked: &[Checked]) -> HashMap<usize, usize> {
+    checked.iter().map(|c| (c.model, c.report.as_ref().map_or(0, |r| r.specifications.len()))).collect()
+}
+
+/// Names the room checks a step added (after the counts `before`) after their set.
+fn name_new_rooms(checked: &mut [Checked], before: &HashMap<usize, usize>, set: &str) {
+    for c in checked.iter_mut() {
+        let start = before.get(&c.model).copied().unwrap_or(0);
+        if let Ok(report) = &mut c.report {
+            let report = Arc::make_mut(report);
+            let start = start.min(report.specifications.len());
+            name_rooms(&mut report.specifications[start..], set);
+        }
+    }
+}
+
+fn ask_properties(state: &mut super::State, class: &str, again: bool) -> Option<Task<Message>> {
+    let key = class.trim().to_ascii_lowercase();
+    let known = state.bsdd_properties.get(&key).is_some_and(|found| found.is_ok() || !again);
+    if key.is_empty() || known || !state.bsdd_asking.insert(key.clone()) {
+        return None;
+    }
+    let class = class.trim().to_string();
+    let dutch = state.language == Language::Dutch;
+    Some(job(move || {
+        let found = crate::collab::bsdd::class_properties(&class, dutch);
+        Event::BsddProperties(key, found)
+    }))
 }

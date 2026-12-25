@@ -11,6 +11,7 @@ pub mod tests {
         Project {
             version: 1,
             rules: None,
+            more_rules: None,
             bcf: String::new(),
             work_packages: Default::default(),
             fm: Default::default(),
@@ -56,6 +57,21 @@ pub mod tests {
             assert_eq!(app.unsaved(), edited);
             assert_eq!(app.recovery_snapshot().is_some(), edited);
         }
+    }
+
+    #[test]
+    fn two_files_opened_are_no_change_until_one_is_made() {
+        let mut app = App::default();
+        let folder = std::env::temp_dir();
+        app.set_model(square(&folder.join("architect.ifc")));
+        let mut second = square(&folder.join("frame.ifc"));
+        std::sync::Arc::get_mut(&mut second).unwrap().project.levels.push(("Upper".into(), 3.0));
+        app.add_model(second);
+        app.keep_model_history();
+        assert!(app.document.levels().iter().any(|l| l.name == "Upper"));
+        assert!(!app.unsaved());
+        app.modeller_insert_grid_for_test();
+        assert!(app.unsaved());
     }
 
     #[test]

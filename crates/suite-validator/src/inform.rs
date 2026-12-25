@@ -831,7 +831,7 @@ pub impl App {
                         w::button(look, l.text("Isoleren", "Isolate"), K::Quiet, D::Compact, None, Some(go(Event::ApplySet(k, 1)))),
                         w::button(look, l.text("Verbergen", "Hide"), K::Quiet, D::Compact, None, Some(go(Event::ApplySet(k, 2)))),
                         Space::new().width(Length::Fill),
-                        w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveSet(k)))),
+                        w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveSet(k)))),
                     ]
                     .spacing(4)
                     .wrap(),
@@ -919,7 +919,7 @@ pub impl App {
                 row![
                     w::body(look, t.name.clone()).width(Length::Fill),
                     w::button(look, l.text("Maken", "Make"), K::Secondary, D::Compact, None, self.model.is_some().then(|| go(Event::RunTakeoff(k)))),
-                    w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveTakeoff(k)))),
+                    w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveTakeoff(k)))),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),

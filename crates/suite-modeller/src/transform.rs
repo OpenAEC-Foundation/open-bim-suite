@@ -624,6 +624,8 @@ pub impl App {
             let Some(p) = self.plane_point(x, y, width, height, z) else { return };
             self.snapped(p, x, y, width, height)
         };
+        // F3 switched every snap off for this click only
+        self.modeller.snaps_off_once = false;
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
@@ -847,7 +849,7 @@ pub impl App {
         let mut made = e.reshaped(&grid, second);
         let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
         let number = self.modeller.model.iter().filter(|o| o.class() == made.class()).count() + 1;
-        made.name = format!("{base} {number}");
+        made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
         let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
@@ -1259,7 +1261,7 @@ pub impl App {
                 // the next number of its name: Wall 3 copied is Wall 4 when there are three
                 let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
                 let number = self.modeller.model.iter().filter(|o| o.class() == changed.class()).count() + 1;
-                changed.name = format!("{base} {number}");
+                changed.name = self.modeller.model.free_name(base, number);
                 // Region members belong to the source wall. A wall copied alone owns none.
                 changed.source = None;
                 changed.reinforcement_areas.clear();

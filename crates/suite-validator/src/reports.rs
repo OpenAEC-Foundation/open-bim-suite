@@ -119,6 +119,22 @@ pub impl App {
         date.get(..10).unwrap_or(&date).to_string()
     }
 
+    /// The name a report's file is offered under: what it is, the model it is of and the day
+    /// (`Report_House_2026-12-23.pdf`).
+    fn report_file_name(&self, report: crate::panel::Report, l: Language) -> String {
+        use crate::panel::Report as R;
+        let what = match report {
+            R::Html | R::Csv | R::Json | R::Pdf | R::Xlsx => l.text("Rapport", "Report"),
+            R::Summary => l.text("Samenvatting", "Summary"),
+            R::ClashesCsv => "Clashes",
+            R::IssuesHtml | R::IssuesPdf => "Issues",
+            R::OwnIds => l.text("Eigen regels", "Own rules"),
+        };
+        // own rules are of no model
+        let models = if matches!(report, R::OwnIds) { Vec::new() } else { self.report_models() };
+        file_name(what, &models, &self.report_date(), report.destination().1)
+    }
+
     /// The names of the open models.
     fn report_models(&self) -> Vec<String> {
         self.models.iter().filter_map(|e| e.model.path.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
@@ -164,7 +180,16 @@ pub impl App {
         let subtitle = project.clone().unwrap_or_else(|| models.join(", "));
         let mut facts = vec![(l.text("Modellen", "Models").to_string(), models.join(", "))];
         if scope == Scope::All {
-            facts.push((l.text("Regelset", "Rule set").to_string(), self.collab.rules().map(|r| r.name.clone()).unwrap_or_default()));
+            // the rule sets the results are of, else the one in use
+            let state = &self.collab;
+            let mut sets: Vec<usize> = if state.checked.is_empty() { Vec::new() } else { state.checked_sets.clone() };
+            if !state.clashes.is_empty() {
+                sets.extend(state.clashed_sets.iter().filter(|k| !sets.contains(k)).copied().collect::<Vec<_>>());
+            }
+            if sets.is_empty() {
+                sets.push(state.rule_set);
+            }
+            facts.push((l.text("Regelset", "Rule set").to_string(), sets.iter().filter_map(|&k| state.rule_sets.get(k)).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")));
             if self.collab.clashes.is_empty() {
                 if let Some(report) = self.collab.checked.iter().filter_map(|c| c.report.as_ref().ok()).find(|r| !r.ids_title.is_empty()) {
                     facts.push(("IDS".to_owned(), report.ids_title.clone()));
@@ -485,5 +510,32 @@ pub impl App {
                 issues,
             ),
         ]
+    }
+}
+
+/// A file name of a few parts: `what`, the first of `models` without its extension (and how many
+/// more there are), and the day. What Windows does not take in a name becomes a dash.
+fn file_name(what: &str, models: &[String], date: &str, extension: &str) -> String {
+    let clean = |s: &str| s.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '-' } else { c }).take(80).collect::<String>().trim().to_string();
+    let model = models.first().map(|first| {
+        let stem = std::path::Path::new(first).file_stem().map_or_else(|| first.clone(), |s| s.to_string_lossy().into_owned());
+        let more = models.len() - 1;
+        if more > 0 { format!("{} +{more}", clean(&stem)) } else { clean(&stem) }
+    });
+    let parts: Vec<String> = [Some(clean(what)), model, Some(clean(date))].into_iter().flatten().filter(|p| !p.is_empty()).collect();
+    format!("{}.{extension}", parts.join("_"))
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::file_name;
+
+    #[test]
+    fn a_report_is_named_after_its_model_and_the_day() {
+        let name = |models: &[&str]| file_name("Report", &models.iter().map(|m| m.to_string()).collect::<Vec<_>>(), "2026-12-23", "pdf");
+        assert_eq!(name(&["House v1.2.ifc"]), "Report_House v1.2_2026-12-23.pdf");
+        assert_eq!(name(&["House.ifc", "Steel.ifc", "Pipes.ifc"]), "Report_House +2_2026-12-23.pdf");
+        assert_eq!(name(&["A: b/c?.ifc"]), "Report_c-_2026-12-23.pdf");
+        assert_eq!(name(&[]), "Report_2026-12-23.pdf");
     }
 }

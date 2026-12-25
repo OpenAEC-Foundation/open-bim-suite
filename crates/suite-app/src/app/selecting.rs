@@ -178,8 +178,48 @@ impl App {
         index.element_unit(scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 })?)
     }
 
+    /// The elements of the clash or the finding picked, while they are what is selected.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn pointed_now(&self) -> &[(u64, bool)] {
+        let (pointed, picked) = (&self.collab.pointed, self.sel.items());
+        let same = pointed.len() == picked.len() && pointed.iter().all(|(id, _)| picked.contains(&Pickable::Element(*id)));
+        if same { pointed } else { &[] }
+    }
+
+    /// Their edges (world), red and of the second of a clash blue: also of an element that is
+    /// not drawn itself, as an opening.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn pointed_edges(&self) -> Vec<crate::views3d::Colored> {
+        let Some(model) = self.model.as_ref() else { return Vec::new() };
+        let matrix = self.model_matrix();
+        let mut lines = Vec::new();
+        for &(id, second) in self.pointed_now() {
+            let color = if second { [30, 100, 220, 255] } else { [214, 40, 40, 255] };
+            for (l, first, count) in model.element_ranges(id) {
+                let layer = &model.layers[l];
+                let mut points: Vec<f32> = Vec::with_capacity(3 * count as usize);
+                for &i in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]) {
+                    points.extend(layer.positions.get(3 * i as usize..3 * i as usize + 3).unwrap_or(&[0.0; 3]));
+                }
+                // (each corner of its own: the edges are found by where the corners lie)
+                let corners: Vec<u32> = (0..points.len() as u32 / 3).collect();
+                let of = &layer.indices[first as usize..];
+                let at = |k: u32| (matrix.transform_point3(Vec3::from_slice(&points[3 * k as usize..])) + self.explode_offset(l, of[k as usize])).to_array();
+                lines.extend(crate::viewport::render::feature_edges(&points, &corners, 25.0).chunks_exact(2).map(|e| ([at(e[0]), at(e[1])], color)));
+            }
+        }
+        lines
+    }
+
     /// The state the renderer gets per unit: the explode offsets and the selected flags.
     pub fn update_units(&mut self) {
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        {
+            let edges = self.pointed_edges();
+            if !(edges.is_empty() && self.through_lines.is_empty()) {
+                self.through_lines = Arc::new(edges);
+            }
+        }
         let Some(index) = self.explode_index.clone() else {
             self.units = Arc::default();
             self.unit_looks = Arc::default();
@@ -269,6 +309,19 @@ impl App {
             // coloured by a property: each element in the colour of its value
             if let Some(painted) = self.painted_looks(index.len(), |u| index.owner(u)) {
                 looks = painted;
+            }
+            // the clash or the finding picked: its elements wholly in a soft red and blue, in
+            // place of the colour of a selection
+            let pointed = self.pointed_now();
+            if !pointed.is_empty() {
+                looks.resize(index.len(), [0.0; 4]);
+                for &(id, second) in pointed {
+                    if let Some(unit) = index.element_unit(id).filter(|&unit| unit < index.len()) {
+                        let [r, g, b] = if second { [0x8B, 0xAE, 0xE8] } else { [0xE6, 0x8E, 0x88] };
+                        looks[unit] = [((r << 16 | g << 8 | b) + 1) as f32, 0.0, 0.0, 0.0];
+                        flags[unit] &= !UNIT_SELECTED;
+                    }
+                }
             }
             // a picture of clashes: their elements red and blue, the rest see-through
             if let Some(shown) = self.clash_looks(index.len(), |u| index.owner(u)) {

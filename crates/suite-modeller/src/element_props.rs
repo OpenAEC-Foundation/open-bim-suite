@@ -1193,7 +1193,17 @@ pub impl App {
         let mut extras = e.extras.clone();
         match extras.get_mut(k) {
             Some(Extra::Bars { top, .. }) => *top = !*top,
-            Some(Extra::Starters { left, .. }) => *left = !*left,
+            Some(Extra::Starters { left, floor, .. }) => {
+                // the other side of the floor; once both had their turn, the next floor the wall meets, if any
+                let floors = self.modeller.model.footings_of(&e);
+                let either = bim_core::reinforcement::footing_at(&floors, *floor).is_none_or(|f| f.inward_left.is_none());
+                if floors.len() < 2 || either && *left {
+                    *left = !*left;
+                } else {
+                    *left = true;
+                    *floor = if usize::from(*floor) + 1 < floors.len() { *floor + 1 } else { 0 };
+                }
+            }
             Some(Extra::Line { form, .. }) => {
                 *form = match form {
                     LineForm::Hairpin => LineForm::Top,
@@ -1218,8 +1228,12 @@ pub impl App {
         self.modeller.refusal = None;
         let mut changed = e.clone();
         changed.nets.get_or_insert_with(Default::default);
-        let left = self.modeller.model.footing_of(&e).and_then(|f| f.inward_left).unwrap_or(true);
-        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3, sort: None } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left, sort: None } });
+        // into the first floor the wall meets that has no starters yet
+        let floors = self.modeller.model.footings_of(&e);
+        let taken = |k: u8| e.extras.iter().any(|x| matches!(x, Extra::Starters { floor, .. } if *floor == k));
+        let floor = (0..floors.len() as u8).find(|k| !taken(*k)).unwrap_or(0);
+        let left = floors.get(usize::from(floor)).and_then(|f| f.inward_left).unwrap_or(true);
+        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3, sort: None } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left, floor, sort: None } });
         match bars_of(&self.modeller.model, &changed) {
             Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
             _ => self.change_element(changed),
@@ -1277,10 +1291,11 @@ pub impl App {
                         .push(field(l.text("Lengte (m)", "Length (m)"), F::ExtraLength(k)))
                         .push(press(l.text("Haarspeld / boven / onder", "Hairpin / top / bottom"), Message::ExtraForm(k)));
                 }
-                Extra::Starters { left, .. } => {
+                Extra::Starters { left, floor, .. } => {
                     // at the edge of a slab there is one side the leg can lie: no choice
-                    let footing = self.modeller.model.footing_of(e);
-                    let left = &bim_core::reinforcement::starter_side(*left, footing.as_ref());
+                    let floors = self.modeller.model.footings_of(e);
+                    let footing = bim_core::reinforcement::footing_at(&floors, *floor);
+                    let left = &bim_core::reinforcement::starter_side(*left, footing);
                     let either = footing.is_none_or(|f| f.inward_left.is_none());
                     rows = rows
                         .push(prop_row(p, format!("{} {n}", l.text("Stekken", "Starters")), if *left { l.text("naar links", "to the left") } else { l.text("naar rechts", "to the right") }.to_string()))
@@ -1288,7 +1303,12 @@ pub impl App {
                         .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
                         .push(field(l.text("Been in wand (m)", "Leg in wall (m)"), F::ExtraLength(k)))
                         .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)));
-                    if either {
+                    if let Some(f) = footing.filter(|_| floors.len() > 1) {
+                        rows = rows.push(prop_row(p, l.text("In vloer op", "Into floor at").to_string(), format!("{:+.3} m", f.top)));
+                    }
+                    if floors.len() > 1 {
+                        rows = rows.push(press(l.text("Andere kant of vloer", "Other side or floor"), Message::ExtraForm(k)));
+                    } else if either {
                         rows = rows.push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
                     }
                 }
@@ -2199,6 +2219,10 @@ pub impl App {
                         .push(add(l.text("Bijleg onder over de lengte", "Extra bars below along it"), MemberExtra::Below))
                         .push(add(l.text("Bijleg boven aan beide einden", "Extra bars on top at both ends"), MemberExtra::EndTops));
                 }
+                if !self.slab_ties().is_empty() {
+                    let label = l.text("Koppelhaarspelden naar de vloer", "Hairpins into the slab");
+                    rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TieToSlab), a11y::Role::Button, label));
+                }
                 if let Some(row) = self.reinforce_type_row(e, p, l) {
                     rows = rows.push(row);
                 }
@@ -2209,7 +2233,7 @@ pub impl App {
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
         if matches!(&shape, Shape::Planar(_)) {
-            rows = rows.push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
+            rows = rows.push(field(l.text("Sterkteklasse", "Grade"), F::Grade)).push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
             let label = match (e.nets.is_some(), e.bar_areas.is_empty()) {
                 (true, true) => l.text("Wapening verwijderen", "Remove reinforcement"),
                 (true, false) => l.text("Basisnet verwijderen", "Remove base net"),
@@ -2243,12 +2267,19 @@ pub impl App {
                     }
                 }
                 if !(holed && n.cages.is_some()) {
+                // the nets of a wall lie on its left and its right, as its covers do
+                let wall = matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }));
+                let [low, high, low_bar, low_spacing, high_bar, high_spacing] = if wall {
+                    [l.text("links", "left"), l.text("rechts", "right"), l.text("Net links Ø (m)", "Left net Ø (m)"), l.text("Net links h.o.h. (m)", "Left net spacing (m)"), l.text("Net rechts Ø (m)", "Right net Ø (m)"), l.text("Net rechts h.o.h. (m)", "Right net spacing (m)")]
+                } else {
+                    [l.text("onder", "bottom"), l.text("boven", "top"), l.text("Ondernet Ø (m)", "Bottom net Ø (m)"), l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), l.text("Bovennet Ø (m)", "Top net Ø (m)"), l.text("Bovennet h.o.h. (m)", "Top net spacing (m)")]
+                };
                 rows = rows
-                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, false, l.text("onder", "bottom"), l.text("boven", "top")))))
-                    .push(field(l.text("Ondernet Ø (m)", "Bottom net Ø (m)"), F::BottomBar))
-                    .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
-                    .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))
-                    .push(field(l.text("Bovennet h.o.h. (m)", "Top net spacing (m)"), F::TopSpacing))
+                    .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, false, low, high))))
+                    .push(field(low_bar, F::BottomBar))
+                    .push(field(low_spacing, F::BottomSpacing))
+                    .push(field(high_bar, F::TopBar))
+                    .push(field(high_spacing, F::TopSpacing))
                     .push(self.wall_bar_buttons(e, p, l))
                     .push(self.extra_rows(e, p, l));
                 }
@@ -2608,6 +2639,16 @@ pub impl App {
                 // the drawings its units are made from in the workshop
                 let draw = a11y::named(button(text(l.text("Elementtekeningen…", "Element drawings…")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawings(l)), a11y::Role::Button, l.text("Elementtekeningen…", "Element drawings…"));
                 rows = rows.push(draw).push(sheets_button(p, l.text("Elementtekeningen op blad", "Element drawings on sheets"), l));
+                // the frame is chosen first: what stands on a sheet is laid out round its title block
+                rows = rows.push(text(l.text("Tekeningkader (alle bladen)", "Drawing frame (all sheets)")).size(12).color(p.text_secondary));
+                let framed = &self.house.framed().key;
+                let frames = self.offered_styles().into_iter().map(|style| {
+                    let on = style.key == *framed;
+                    let name = style.company.name.clone();
+                    let choose = Message::House(crate::app::kinds::library::house::HouseMessage::Frame(style.key));
+                    button(text(name).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(choose).into()
+                });
+                rows = rows.push(iced::widget::Row::with_children(frames).spacing(4).wrap());
                 let set = l.text("Hele tekeningset op bladen", "Whole drawing set on sheets");
                 rows = rows.push(a11y::named(button(text(set).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::FramedSet(l)), a11y::Role::Button, set));
             }

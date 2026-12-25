@@ -1133,6 +1133,28 @@ fn orbit_holds_the_selection_on_screen_and_restores_the_marked_pivot() {
 }
 
 #[test]
+fn with_a_section_box_an_orbit_turns_about_the_point_pressed_on() {
+    let mut app = App::default();
+    app.set_model(two_squares());
+    app.viewport_size = (1000., 800.);
+    app.camera.target = Vec3::new(1.2, 0.1, 0.);
+    app.camera.distance = 6.;
+    // the element selected lies outside the box
+    app.click(Some(Pickable::Element(20)), false);
+    app.section = Some(crate::section::SectionBox::around(&crate::model::Bounds { min: [0., 0., -0.5], max: [1., 1., 0.5] }));
+    app.section_on = true;
+    let pressed = Vec3::new(0.25, 0.75, 0.);
+    let at = app.camera.view_proj(1.25).project_point3(pressed);
+    let grab = |x: f32, y: f32| Message::Navigate(Navigate::Grab { x, y, width: 1000., height: 800., orbit: true });
+    let _ = app.update(grab((at.x + 1.) * 500., (1. - at.y) * 400.));
+    assert!(app.pivot_overlay().unwrap().at.distance(pressed) < 1e-2, "{:?}", app.nav.pivot);
+    let _ = app.update(Message::Navigate(Navigate::Release));
+    // beside the box: about its middle, not about what is cut away
+    let _ = app.update(grab(1., 1.));
+    assert!(app.pivot_overlay().unwrap().at.distance(Vec3::new(0.5, 0.5, 0.)) < 1e-3, "{:?}", app.nav.pivot);
+}
+
+#[test]
 fn the_exploded_view_is_picked_and_framed_where_it_is_drawn() {
     let mut app = App::default();
     app.set_model(two_squares());

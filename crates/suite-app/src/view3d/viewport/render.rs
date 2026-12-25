@@ -166,6 +166,8 @@ pub struct ScenePrimitive {
     /// The lines drawn over the model with their colours (world), solid: the underlays', the
     /// views' in 3D.
     pub overlay: Arc<Vec<crate::views3d::Colored>>,
+    /// Lines (world) seen through everything that stands before them.
+    pub through: Arc<Vec<crate::views3d::Colored>>,
     /// The patterns of the materials on their surfaces, on the units of their elements.
     pub patterns: Arc<crate::surface_pattern::Drawn>,
     /// Filled triangles in their colours, drawn unlit with the model: what a structural analysis
@@ -263,6 +265,8 @@ pub struct ScenePipeline {
     /// As `cap`, leaving no depth: under cut faces that are drawn themselves.
     cap_under: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
+    /// As `lines`, whatever stands before them.
+    through_lines: wgpu::RenderPipeline,
     /// Flat coloured triangles, not cut by the section: the cut faces in their hatches.
     flat: wgpu::RenderPipeline,
     flat_lines: wgpu::RenderPipeline,
@@ -349,6 +353,8 @@ pub struct ScenePipeline {
     /// The lines drawn over the model and what they were built from.
     overlay: Option<(wgpu::Buffer, u32)>,
     overlay_source: Arc<Vec<crate::views3d::Colored>>,
+    through: Option<(wgpu::Buffer, u32)>,
+    through_source: Arc<Vec<crate::views3d::Colored>>,
     patterns: Option<wgpu::Buffer>,
     patterns_source: Arc<crate::surface_pattern::Drawn>,
     /// The pattern lines by where they lie: the layer, the first line, how many, and their box.
@@ -462,7 +468,7 @@ impl ScenePipeline {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &vertex_attributes,
         };
-        let make_pipeline = |label, topology, fs: &str, blend, bias: wgpu::DepthBiasState, depth_write: bool| {
+        let make_compared = |label, topology, fs: &str, blend, bias: wgpu::DepthBiasState, depth_write: bool, depth_compare: wgpu::CompareFunction| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
@@ -476,7 +482,7 @@ impl ScenePipeline {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: depth_write,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    depth_compare,
                     stencil: wgpu::StencilState::default(),
                     bias,
                 }),
@@ -491,6 +497,7 @@ impl ScenePipeline {
                 cache: None,
             })
         };
+        let make_pipeline = |label, topology, fs: &str, blend, bias: wgpu::DepthBiasState, depth_write: bool| make_compared(label, topology, fs, blend, bias, depth_write, wgpu::CompareFunction::LessEqual);
         // The depth of the opaque surfaces once more, without multisampling, for the shadows.
         let shadow_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("o3v.shadow_depth"),
@@ -648,6 +655,15 @@ impl ScenePipeline {
             wgpu::DepthBiasState::default(),
             true,
         );
+        let through_lines = make_compared(
+            "o3v.through_lines",
+            wgpu::PrimitiveTopology::LineList,
+            "fs_line",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthBiasState::default(),
+            false,
+            wgpu::CompareFunction::Always,
+        );
         // The cut faces in their hatches: unlit, and not cut away by the section they stand on.
         let flat = make_pipeline("o3v.flat", wgpu::PrimitiveTopology::TriangleList, "fs_point", None, wgpu::DepthBiasState::default(), true);
         let flat_lines = make_pipeline("o3v.flat_lines", wgpu::PrimitiveTopology::LineList, "fs_point", None, wgpu::DepthBiasState::default(), true);
@@ -794,6 +810,7 @@ impl ScenePipeline {
             cap,
             cap_under,
             lines,
+            through_lines,
             flat,
             flat_lines,
             curves,
@@ -849,6 +866,8 @@ impl ScenePipeline {
             datum: None,
             overlay: None,
             overlay_source: Default::default(),
+            through: None,
+            through_source: Default::default(),
             patterns: None,
             patterns_source: Default::default(),
             pattern_parts: Vec::new(),
@@ -1325,6 +1344,14 @@ impl ScenePipeline {
         }
         self.upload_datum(device, primitive);
         self.upload_overlay(device, primitive);
+        if !Arc::ptr_eq(&primitive.through, &self.through_source) {
+            let vertices = overlay_lines(&primitive.through);
+            self.through = (!vertices.is_empty()).then(|| {
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("o3v.through"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX });
+                (buffer, vertices.len() as u32)
+            });
+            self.through_source = primitive.through.clone();
+        }
         self.upload_patterns(device, primitive);
         self.upload_overlay_faces(device, primitive);
         self.upload_cut_faces(device, primitive);
@@ -1822,6 +1849,12 @@ impl ScenePipeline {
                     pass.set_vertex_buffer(0, grid.slice(..));
                     pass.draw(0..*count, 0..1);
                 }
+            }
+            if let Some((through, count)) = &self.through {
+                pass.set_pipeline(&self.through_lines);
+                pass.set_bind_group(0, &self.world_group, &[]);
+                pass.set_vertex_buffer(0, through.slice(..));
+                pass.draw(0..*count, 0..1);
             }
         }
 

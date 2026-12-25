@@ -361,7 +361,7 @@ pub impl App {
                     w::body(look, name).width(Length::Fill),
                     named(w::button(look, if shown { l.text("Uit", "Off") } else { l.text("Tonen", "Show") }, if shown { K::Secondary } else { K::Quiet }, D::Compact, None, Some(go(Event::Show(Some(k))))), Node::new(Role::Button, format!("{} {}", l.text("Weergave tonen", "Show view"), view.name)).selected(shown)),
                     w::button(look, l.text("Bewerken", "Edit"), K::Quiet, D::Compact, None, state.draft.is_none().then(|| go(Event::Edit(Some(k))))),
-                    w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::Remove(k)))),
+                    w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::Remove(k)))),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -402,7 +402,7 @@ pub impl App {
                     row![
                         w::body(look, format!("{} {}", l.text("Regel", "Rule"), k + 1)).width(Length::Fill),
                         w::secondary(look, format!("{count} {}", l.text("elementen", "elements"))),
-                        w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveRule(k)))),
+                        w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveRule(k)))),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),

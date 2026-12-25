@@ -164,6 +164,16 @@ pub impl App {
         Some(sorted)
     }
 
+    /// The clash tests of the matrix of classes of the rule set at place `k`: read with its own
+    /// classifications, also when another is in use.
+    fn class_clash_tests_of(&mut self, k: usize) -> Vec<ClashRule> {
+        let Some(rules) = self.collab.rule_sets.get(k).filter(|r| r.class_matrix.iter().any(|p| p.on)).cloned() else { return Vec::new() };
+        let (used, edited) = (std::mem::replace(&mut self.collab.rule_set, k), std::mem::replace(&mut self.collab.show_clash_advanced, false));
+        let tests = self.class_clash_tests(&rules);
+        (self.collab.rule_set, self.collab.show_clash_advanced) = (used, edited);
+        tests
+    }
+
     /// The clash tests of the matrix of classes, for the models open: each pair on whose two
     /// sides take elements, as a test of those elements against each other.
     fn class_clash_tests(&self, rules: &RuleSet) -> Vec<ClashRule> {
@@ -617,7 +627,7 @@ pub impl App {
             picks = picks.push(named(button(iced::widget::text(c.name.clone()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(go(Event::Pick(k))), Node::new(Role::Tab, c.name.clone()).selected(on)));
         }
         out = out
-            .push(row![picks.wrap(), Space::new().width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::Remove)))].spacing(4).align_y(Alignment::Center))
+            .push(row![picks.wrap(), Space::new().width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::Remove)))].spacing(4).align_y(Alignment::Center))
             .push(tools)
             .push(row![w::secondary(look, l.text("Naam", "Name")).width(90), container(w::text_field(look, l.text("Naam", "Name"), &classification.name, Some(move |t: String| go(Event::Name(t))), D::Compact, None)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
         let sorted = self.sorted_by(&classification.name).unwrap_or_default();
@@ -705,7 +715,7 @@ pub impl App {
                     },
                     w::button(look, "↑", K::Quiet, D::Compact, None, (c > 0).then(|| go(Event::MoveClass(c, -1)))),
                     w::button(look, "↓", K::Quiet, D::Compact, None, (c + 1 < classification.classes.len()).then(|| go(Event::MoveClass(c, 1)))),
-                    w::button(look, l.text("Klasse weg", "Remove class"), K::Quiet, D::Compact, None, Some(go(Event::RemoveClass(c)))),
+                    w::button(look, l.text("Klasse weg", "Remove class"), K::Danger, D::Compact, None, Some(go(Event::RemoveClass(c)))),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -719,7 +729,7 @@ pub impl App {
                     choice = choice.push(w::secondary(look, rule.take.summary(l.text("alles", "everything"))));
                 }
                 detail = detail.push(
-                    row![w::body(look, format!("{} {}", l.text("Regel", "Rule"), r + 1)).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveRule(c, r))))].spacing(4).align_y(Alignment::Center),
+                    row![w::body(look, format!("{} {}", l.text("Regel", "Rule"), r + 1)).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemoveRule(c, r))))].spacing(4).align_y(Alignment::Center),
                 );
                 detail = detail.push(row![w::secondary(look, l.text("Elementen", "Elements")).width(70), choice].spacing(4).align_y(Alignment::Center));
                 for (k, condition) in rule.conditions.iter().enumerate() {
@@ -805,7 +815,7 @@ pub impl App {
                         named(w::checkbox(look, l.text("Meteen akkoord", "Agreed at once"), pair.accept, Some(move |on| go(Event::PairAccept(k, on)))), Node::new(Role::CheckBox, l.text("Meteen akkoord", "Agreed at once")).checked(pair.accept)),
                         named(w::checkbox(look, l.text("Aan", "On"), pair.on, Some(move |on| go(Event::PairOn(k, on)))), Node::new(Role::CheckBox, l.text("Aan", "On")).checked(pair.on)),
                         Space::new().width(Length::Fill),
-                        w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemovePair(k)))),
+                        w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::RemovePair(k)))),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),

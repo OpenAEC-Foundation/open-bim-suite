@@ -1,5 +1,6 @@
 //! In 3D an orbit keeps the selection steady, then falls back to a marked pivot or the
-//! surface under the pointer. Panning uses the depth under the pointer. The wheel moves
+//! surface under the pointer. With a section box on it turns about the point pressed on: the
+//! middle of what is selected may well be cut away. Panning uses the depth under the pointer. The wheel moves
 //! towards the point under the cursor at a speed that follows how far away it is, not the size of
 //! the model, and still gets through a surface close by.
 //!
@@ -163,8 +164,27 @@ impl App {
         self.selection_bounds().map(|b| Vec3::from_array(b.center()))
     }
 
+    /// What an orbit turns about whatever the pointer is on. Never a point the section box cuts
+    /// away: then the middle of the box.
     pub fn orbit_anchor(&self) -> Option<Vec3> {
-        self.selection_pivot().or(self.nav.marked)
+        let Some(section) = self.active_section() else { return self.selection_pivot().or(self.nav.marked) };
+        let marked = self.nav.marked.filter(|p| section.contains(*p));
+        marked.or_else(|| self.selection_pivot().filter(|p| section.contains(*p))).or_else(|| Some(section.to_world((section.min + section.max) * 0.5)))
+    }
+
+    /// The point (world) the pointer is on with a section box on: the surface shown there or the
+    /// cut through it, else the middle of what the ray crosses of the box. None beside the box.
+    fn section_point(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Vec3> {
+        let section = self.active_section()?;
+        let (origin, dir) = self.camera.ray((2.0 * x / width - 1.0, 1.0 - 2.0 * y / height), width / height);
+        let from = section.to_local(origin);
+        let (near, far) = ray_box(from, section.to_local(origin + dir) - from, section.min, section.max)?;
+        let Some(point) = self.surface_at(x, y, width, height) else { return Some(origin + dir * (near.max(0.0) + far) * 0.5) };
+        // seen from within, the element is cut open there: its cut face lies on the box
+        let model = self.model.clone()?;
+        let (eye, along, hit) = self.cast(&model, x, y, width, height);
+        let inside = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, eye - s, along)).is_some_and(|(_, normal)| normal.dot(along) > 0.0);
+        Some(if inside && self.section_fill && near > 0.0 { origin + dir * near } else { point })
     }
 
     /// Resolve the pivot once per gesture. Panning still uses the depth under the pointer.
@@ -172,7 +192,8 @@ impl App {
         self.anim = None;
         let (width, height) = (width.max(1.0), height.max(1.0));
         if orbit && !self.drawing_view_shown() {
-            if let Some(pivot) = self.orbit_anchor() {
+            let marked = self.nav.marked.filter(|p| self.active_section().is_some_and(|s| s.contains(*p)));
+            if let Some(pivot) = marked.or_else(|| self.section_point(x, y, width, height)).or_else(|| self.orbit_anchor()) {
                 self.nav.pivot = Some(pivot);
                 self.nav.pan = None;
                 self.nav.wheel = None;

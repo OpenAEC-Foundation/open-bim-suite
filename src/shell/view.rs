@@ -67,9 +67,19 @@ impl Studio {
             status,
         ]
         .height(Length::Fill);
-        let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some())];
+        // the Validator's advanced checks and clash tests: a pop-up of the panel, over the whole window
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let advanced = self.dialog.is_none() && self.product().of_the_validator() && (self.app.collab.show_advanced || self.app.collab.show_clash_advanced);
+        #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+        let advanced = false;
+        let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some() || advanced)];
         if let Some(dialog) = self.dialog {
             layers.push(mouse_area(w::overlay(look, self.dialog_card(look, dialog))).into());
+        }
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if advanced {
+            let card = if self.app.collab.show_clash_advanced { self.app.clash_advanced(look, l, small("window.close")) } else { self.app.check_advanced(look, l, small("window.close")) };
+            layers.push(mouse_area(w::overlay(look, card.map(Msg::App))).into());
         }
         // the window has no system frame (the shell draws the title bar), so its edges resize it here
         crate::resize_frame::resize_frame(iced::widget::Stack::with_children(layers), !self.maximized && cfg!(not(target_arch = "wasm32")), Msg::ResizeEdge)
@@ -300,7 +310,7 @@ impl Studio {
         let shown = self.product();
         // its menu opens over the workspace, where a web frame would cover it: the shell hears
         // when it opens and closes, and hides the frame meanwhile
-        let list = a11y::node(container(w::select_telling(look, self.products.as_slice(), Some(shown), Msg::Product, D::Compact, Some((Msg::ProductMenu(true), Msg::ProductMenu(false))))).width(132), Node::new(Role::ComboBox, shown.label()));
+        let list = self.tool_list(look, shown);
         // what the list is, said before it
         let name = iced::widget::text(self.l().text("Actieve tool", "Active tool")).size(look.text.label).color(look.color.text_secondary);
         // the tool beside it: a web tool in the right half of the workspace
@@ -312,6 +322,56 @@ impl Studio {
         let other = a11y::node(container(w::select_telling(look, choices, Some(beside), |b: super::products::Beside| Msg::Beside(b.0), D::Compact, Some((Msg::ProductMenu(true), Msg::ProductMenu(false))))).width(112), Node::new(Role::ComboBox, self.l().text("Ernaast", "Beside")));
         let beside_name = iced::widget::text(self.l().text("Ernaast", "Beside")).size(look.text.label).color(look.color.text_secondary);
         iced::widget::row![name, list, beside_name, other].spacing(6).align_y(iced::Alignment::Center).into()
+    }
+
+    /// The product shown, as a field that opens the list of tools: in sections, by who works
+    /// with them or what for.
+    fn tool_list(&self, look: Look, shown: Product) -> Element<'_, Msg> {
+        use crate::product::Section;
+        use openaec_ui::design::a11y::{self, Node, Role};
+        let (l, c, open) = (self.l(), look.color, self.tool_menu);
+        let small_text = look.text.body;
+        let face = row![
+            iced::widget::text(shown.label()).size(small_text).color(c.text).width(Length::Fill),
+            iced::widget::text(if open { "▴" } else { "▾" }).size(small_text).color(c.text_secondary),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let field = iced::widget::button(face).width(132).padding([3, 8]).on_press(Msg::ToolMenu(!open)).style(move |_, status| {
+            let hovered = matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
+            iced::widget::button::Style {
+                background: Some(c.field.into()),
+                text_color: c.text,
+                border: iced::Border { color: if open { c.focus } else if hovered { c.text } else { c.border_strong }, width: 1.0, radius: 4.0.into() },
+                ..Default::default()
+            }
+        });
+        let mut list = column![].spacing(1);
+        for section in Section::ALL.into_iter().filter(|_| open) {
+            let tools: Vec<Product> = self.products.iter().copied().filter(|p| p.section() == section).collect();
+            if tools.is_empty() {
+                continue;
+            }
+            list = list.push(container(w::mono_label(look, section.label(l))).padding(iced::Padding { top: 8.0, bottom: 2.0, left: 8.0, right: 8.0 }));
+            for tool in tools {
+                let row = iced::widget::button(iced::widget::text(tool.label()).size(small_text))
+                    .width(Length::Fill)
+                    .padding([4, 8])
+                    .style(move |_, status| if tool == shown { palette(look).ribbon_button(true, status) } else { palette(look).row_button(status) })
+                    .on_press(Msg::Product(tool));
+                list = list.push(a11y::node(row, Node::new(Role::MenuItem, tool.label()).selected(tool == shown)));
+            }
+        }
+        // as high as it is; it scrolls only when the window has no room for it
+        let menu = container(iced::widget::scrollable(container(list).padding(iced::Padding { top: 0.0, bottom: 6.0, left: 4.0, right: 4.0 }))).width(210).max_height((self.height - 60.0).max(160.0)).style(move |_| container::Style {
+            background: Some(c.raised.into()),
+            border: iced::Border { color: c.border_strong, width: 1.0, radius: 6.0.into() },
+            shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
+            ..Default::default()
+        });
+        // (named round the list, with its choices, for who works the window without seeing it)
+        let list = openaec_ui::widgets::popover(field.into(), menu.into(), open, Msg::ToolMenu(false));
+        a11y::menu::attach(list, shown.label().to_string(), None, self.products.clone(), Some(shown), std::rc::Rc::new(Msg::Product))
     }
 
     /// The groups of the ribbon tab shown, each its label and its parts, before the user's
@@ -350,6 +410,7 @@ impl Studio {
             vec![
                 (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"]), smalls(&["view.looks"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
+                (l.text("Zichtbaar", "Visible"), vec![large("view.models")]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["object.reveal-hidden", "object.unhide"]), smalls(&["selection.layer", "selection.instances", "selection.instances-view"])]),
@@ -557,8 +618,13 @@ impl Studio {
             // the project's models together, the checks and the clashes; its issues are on the BCF tab
             RibbonPage::Collaborate => vec![
                 (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
-                (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report"])]),
+                (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report", "collaborate.optimize"])]),
                 (l.text("Clashes", "Clashes"), vec![large("collaborate.clash")]),
+                (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
+            ],
+            // Take-off's models, and the rule set that keeps its take-offs
+            RibbonPage::Takeoff => vec![
+                (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
             // the project's BCF issues: what comes in, what goes out and the issues themselves
@@ -668,6 +734,35 @@ impl Studio {
             .zip(icons.iter().zip(&folded))
             .map(|(group, (icons, folded))| {
                 let (label, parts) = group;
+                // the models: a button that opens them as a list, each shown or not; it stays open
+                // to set several
+                if group_key(group) == "view.models" {
+                    let c = look.color;
+                    let open = self.ribbon_open == Some("view.models") && self.app.models.len() > 1;
+                    let mut rows = column![];
+                    for (i, entry) in self.app.models.iter().enumerate().filter(|_| open) {
+                        let (shown, set) = (entry.visible, move |on| Msg::App(Message::ModelVisible(i, on)));
+                        let name = entry.model.path.file_name().map_or_else(|| "3D".to_string(), |n| n.to_string_lossy().into_owned());
+                        rows = rows.push(
+                            iced::widget::button(row![w::checkbox(look, "", shown, Some(set)), iced::widget::text(name).size(look.text.body).color(if shown { c.text } else { c.text_secondary })].spacing(4).align_y(iced::Alignment::Center))
+                                .width(Length::Fill)
+                                .padding([4, 8])
+                                .style(move |_, status| palette(look).row_button(status))
+                                .on_press(set(!shown)),
+                        );
+                    }
+                    let menu = container(iced::widget::scrollable(rows)).padding(4).width(320).max_height(420).style(move |_| container::Style {
+                        background: Some(c.raised.into()),
+                        border: iced::Border { color: c.border_strong, width: 1.0, radius: 6.0.into() },
+                        shadow: iced::Shadow { color: iced::Color { a: 0.18, ..iced::Color::BLACK }, offset: iced::Vector::new(0.0, 3.0), blur_radius: 10.0 },
+                        ..Default::default()
+                    });
+                    let anchor = cm::ribbon_large(look, command("view.models"));
+                    use openaec_ui::design::a11y::{self, Node, Role};
+                    let list = openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None));
+                    let enabled = self.app.models.len() > 1;
+                    return w::ribbon_group(look, label, vec![a11y::node(list, Node::new(Role::Button, command("view.models").label).expanded(open).disabled(!enabled))]);
+                }
                 if *folded {
                     let key = group_key(group);
                     let ids: Vec<&'static str> = parts.iter().flat_map(RibbonPart::ids).collect();
@@ -957,9 +1052,21 @@ impl Studio {
                     "team.add",
                     l.text("Geen modellen geopend", "No models open"),
                     l.text(
-                        "Open de modellen van het project om ze samen te bekijken, te controleren en issues af te spreken.",
-                        "Open the project's models to look at them together, check them and agree on issues.",
+                        "Open de modellen van het project om ze samen te bekijken en te controleren.",
+                        "Open the project's models to look at them together and check them.",
                     ),
+                    open(K::Primary),
+                ),
+                Product::Takeoff => (
+                    "measure.takeoff",
+                    l.text("Geen modellen geopend", "No models open"),
+                    l.text("Open de modellen van het project om er staten van te maken: de informatie en hoeveelheden van de elementen.", "Open the project's models to make take-offs of them: the elements' information and quantities."),
+                    open(K::Primary),
+                ),
+                Product::Collaborator => (
+                    "team.add",
+                    l.text("Geen modellen geopend", "No models open"),
+                    l.text("Open de modellen van het project om er met de andere partijen issues over af te spreken en werkpakketten van te maken.", "Open the project's models to agree on issues with the other parties and make work packages of them."),
                     open(K::Primary),
                 ),
             };
@@ -1057,8 +1164,17 @@ impl Studio {
                     let models: Vec<&str> = self.app.models.iter().map(|m| m.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D")).collect();
                     container(crate::product::collaboration_panel(look, l, models)).padding([4, 8]).width(Length::Fill).height(Length::Fill)
                 };
-                (l.text("Samenwerken", "Collaboration"), body.into())
+                // no title: the panel says itself what it holds
+                ("", body.into())
             }
+            // Take-off and the Collaborator: the parts split off the Validator's panel, over its state
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            Product::Takeoff => ("", container(Self::pane(self.app.takeoff_body(look, l))).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()),
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            Product::Collaborator => ("", container(Self::pane(self.app.collaborator_body(look, l))).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()),
+            // (a build without that panel does not offer them)
+            #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+            Product::Takeoff | Product::Collaborator => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
             // Docs: the folders of the project folder
             Product::Docs => (l.text("Projectmap", "Project folder"), Self::pane(self.app.docs_tree_pane(palette(look), l))),
             // FM: the installations, the sensors and their readings
@@ -1108,6 +1224,10 @@ impl Studio {
     /// What `make` makes, made again only when something other than the camera changed: a panel
     /// of a large model takes longer to make than the model takes to draw.
     fn kept<'a>(&self, make: impl Fn() -> Element<'static, Msg> + 'a) -> Element<'a, Msg> {
+        // what is kept does not tell what its open menu holds, so for reading it is made anew
+        if self.reading.get() {
+            return make();
+        }
         iced::widget::lazy(self.panels_made, move |_| make()).into()
     }
 

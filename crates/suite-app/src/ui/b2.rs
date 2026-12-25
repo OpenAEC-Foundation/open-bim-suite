@@ -59,6 +59,8 @@ icons! {
 
 /// The icons the suite draws itself, one master for both sizes.
 const OWN: &[(&str, &str)] = &[
+    ("panel.grow", include_str!("../../../../assets/icons/panel-grow.svg")),
+    ("panel.shrink", include_str!("../../../../assets/icons/panel-shrink.svg")),
     ("modeller.axis", include_str!("../../../../assets/icons/modeller-axis.svg")),
     ("modeller.level", include_str!("../../../../assets/icons/modeller-level.svg")),
     ("sketch.spline", include_str!("../../../../assets/icons/sketch-spline.svg")),

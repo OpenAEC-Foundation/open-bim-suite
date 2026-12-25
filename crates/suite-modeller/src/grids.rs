@@ -3,8 +3,8 @@
 //!
 //! - **The tool.** Two clicks on the work plane make a grid line; the second is put in line with
 //!   the first when nearly so, as a wall's is. The line names itself (a number when it runs
-//!   north-south, else a letter: see `bim_core::datum`), is picked, and the tool goes off. With
-//!   Curved on in the right pane a third click gives the point its arc goes through (or a number
+//!   north-south, else a letter: see `bim_core::datum`), is picked, and the tool stays on for
+//!   the next one until Esc. With Curved on in the right pane a third click gives the point its arc goes through (or a number
 //!   typed then says how far it bows out). The properties pane says it too, in the field Rise, for
 //!   any grid line: 0 makes it straight. A copy or a series beside a curved one runs about the
 //!   same centre.
@@ -870,6 +870,8 @@ pub impl App {
         let (z, _, _) = self.work_plane();
         let Some(p) = self.plane_point(x, y, width, height, z) else { return };
         let (p, snap) = self.snapped_as(p, x, y, width, height);
+        // F3 switched every snap off for this click only
+        self.modeller.snaps_off_once = false;
         // a point given in metres (see `place_model_point`) is taken as given where no snap
         // moved it: the way through the screen and back costs it its last digits
         let p = match self.modeller.exact.take() {
@@ -924,15 +926,13 @@ pub impl App {
         true
     }
 
-    /// The Grid tool has all its points: the line is made and picked, and the tool goes off.
+    /// The Grid tool has all its points: the line is made and picked, and the tool waits for the next one.
     fn finish_grid(&mut self, course: bim_core::Course) {
         self.modeller.length_typed.clear();
         self.modeller.points.clear();
         match self.add_grid_course(course) {
-            Ok(_) => {
-                self.modeller.grid_tool = false;
-                self.modeller.cursor = None;
-            }
+            // the tool stays on for the next line, until Esc or another tool
+            Ok(_) => self.modeller.cursor = None,
             Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }

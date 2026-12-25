@@ -273,13 +273,20 @@ pub use crate::app::kinds::validator::rules::ClashRun;
 
 pub use crate::app::kinds::validator::rules::InfoRule;
 
+pub use crate::app::kinds::validator::rules::ValueCondition;
+
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// A value with `*` as an XSD pattern: the stars any text, the rest as it is.
 fn star_pattern(value: &str) -> String {
-    value.split('*').map(|part| part.chars().map(|c| if "\\.[]{}()+?|^$-".contains(c) { format!("\\{c}") } else { c.to_string() }).collect::<String>()).collect::<Vec<_>>().join(".*")
+    value.split('*').map(xsd_escape).collect::<Vec<_>>().join(".*")
+}
+
+/// A text as it stands, for a pattern of XML Schema: what a pattern reads otherwise escaped.
+fn xsd_escape(text: &str) -> String {
+    text.chars().map(|c| if "\\.[]{}()+?*|^$-".contains(c) { format!("\\{c}") } else { c.to_string() }).collect()
 }
 
 pub use crate::app::kinds::validator::rules::RuleSet;
@@ -301,10 +308,32 @@ pub impl RuleSet {
         for (k, r) in rules.iter().enumerate() {
             let name = if r.name.trim().is_empty() { format!("{} · {}", r.class.trim(), r.property.trim()) } else { r.name.trim().to_string() };
             let set = if r.set.trim().is_empty() { pattern(".*") } else { simple(r.set.trim()) };
-            let value = match r.value.trim() {
-                "" | "*" => String::new(),
-                v if v.contains('*') => format!("<value>{}</value>", pattern(&star_pattern(v))),
-                v => format!("<value>{}</value>", simple(v)),
+            // the condition as the restriction an IDS has for it
+            let number = |v: &str| v.trim().replace(',', ".");
+            let bound = |facet: &str, v: &str| format!("<xs:{facet} value=\"{}\"/>", xml(&number(v)));
+            let restrict = |inner: String| format!("<value><xs:restriction base=\"xs:double\">{inner}</xs:restriction></value>");
+            let v = r.value.trim();
+            let value = match r.condition {
+                ValueCondition::Exists => String::new(),
+                ValueCondition::Is => match v {
+                    "" | "*" => String::new(),
+                    v if v.contains('*') => format!("<value>{}</value>", pattern(&star_pattern(v))),
+                    v => format!("<value>{}</value>", simple(v)),
+                },
+                ValueCondition::OneOf => {
+                    let each: String = v.split(['|', ';']).map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("<xs:enumeration value=\"{}\"/>", xml(s))).collect();
+                    if each.is_empty() { String::new() } else { format!("<value><xs:restriction base=\"xs:string\">{each}</xs:restriction></value>") }
+                }
+                ValueCondition::Contains if !v.is_empty() => format!("<value>{}</value>", pattern(&format!(".*{}.*", xsd_escape(v)))),
+                ValueCondition::StartsWith if !v.is_empty() => format!("<value>{}</value>", pattern(&format!("{}.*", xsd_escape(v)))),
+                ValueCondition::AtLeast if !v.is_empty() => restrict(bound("minInclusive", v)),
+                ValueCondition::AtMost if !v.is_empty() => restrict(bound("maxInclusive", v)),
+                ValueCondition::Between => {
+                    let (from, upto) = (v, r.upto.trim());
+                    let inner = [(!from.is_empty()).then(|| bound("minInclusive", from)), (!upto.is_empty()).then(|| bound("maxInclusive", upto))].into_iter().flatten().collect::<String>();
+                    if inner.is_empty() { String::new() } else { restrict(inner) }
+                }
+                ValueCondition::Contains | ValueCondition::StartsWith | ValueCondition::AtLeast | ValueCondition::AtMost => String::new(),
             };
             out += &format!(
                 "<specification name=\"{}\" ifcVersion=\"IFC2X3 IFC4 IFC4X3_ADD2\" identifier=\"OWN-{}\"><applicability minOccurs=\"0\" maxOccurs=\"unbounded\"><entity><name>{}</name></entity></applicability><requirements><property cardinality=\"required\"><propertySet>{set}</propertySet><baseName>{}</baseName>{value}</property></requirements></specification>",
@@ -411,26 +440,32 @@ pub impl RuleSet {
         let between = |rule: ClashRule| ClashRule { between_models: true, ..rule };
         vec![
             RuleSet {
-                name: t("Basiscontrole", "Basic check"),
-                description: t("De ingebouwde modelcontroles en dubbele of doorsnijdende elementen.", "The built-in model checks, and elements that are double or cross."),
+                name: t("Modelkwaliteit", "Model quality"),
+                description: t(
+                    "De modelcontroles, en elementen die los hangen of ver van het model liggen.",
+                    "The model checks, and elements that hang loose or lie far from the model.",
+                ),
                 clashes: vec![rule(t("Alle elementen onderling", "All elements with each other"), &[], &[], ClashKind::Hard)],
                 ..RuleSet::default()
             },
             RuleSet {
                 name: t("NL BIM Basis ILS", "NL BIM Basis ILS"),
                 description: t(
-                    "De modelcontroles en de IDS van de BIM basis ILS: bouwlagen, proxy's, NL-SfB, dragend, buiten en materialen.",
-                    "The model checks and the IDS of the BIM basis ILS: storeys, proxies, NL-SfB, load bearing, external and materials.",
+                    "De IDS van de BIM basis ILS: bouwlagen, proxy's, NL-SfB, dragend, buiten en materialen.",
+                    "The IDS of the BIM basis ILS: storeys, proxies, NL-SfB, load bearing, external and materials.",
                 ),
+                // (only what is ticked runs: the model checks are those of Model quality)
+                model_checks: false,
                 ids: vec![builtin_ids("builtin:nl-bim-basis-ils")],
                 ..RuleSet::default()
             },
             RuleSet {
                 name: t("RVB BIM-norm 1.1", "RVB BIM norm 1.1"),
                 description: t(
-                    "De modelcontroles en de IDS van de BIM-norm van het Rijksvastgoedbedrijf: projectgegevens, bouwlagen, classificatie en eigenschappen.",
-                    "The model checks and the IDS of the BIM norm of the Rijksvastgoedbedrijf: project data, storeys, classification and properties.",
+                    "De IDS van de BIM-norm van het Rijksvastgoedbedrijf: projectgegevens, bouwlagen, classificatie en eigenschappen.",
+                    "The IDS of the BIM norm of the Rijksvastgoedbedrijf: project data, storeys, classification and properties.",
                 ),
+                model_checks: false,
                 ids: vec![builtin_ids("builtin:rvb-bim-norm")],
                 ..RuleSet::default()
             },
@@ -443,13 +478,6 @@ pub impl RuleSet {
                     between(rule(t("Constructie onderling", "Structure with itself"), &STRUCTURE, &STRUCTURE, ClashKind::Hard)),
                     between(rule(t("Installaties onderling", "Services with each other"), &SERVICES, &SERVICES, ClashKind::Hard)),
                     ClashRule { on: false, ..rule(t("Vrije ruimte rond installaties", "Clearance around services"), &SERVICES, &STRUCTURE, ClashKind::Clearance) },
-                    // the escape route signs: seen from most of their room
-                    ClashRule {
-                        on: false,
-                        kind: ClashKind::Sight,
-                        sight_names: "*vlucht*, *nooduitgang*, *exit*, *emergency*".into(),
-                        ..rule(t("Vluchtwegaanduiding zichtbaar", "Escape route signs in sight"), &[], &[], ClashKind::Sight)
-                    },
                 ],
                 disciplines: vec![
                     Discipline { name: t("Bouwkundig", "Architecture"), take: Selector::classes(&ARCHITECTURE) },
@@ -474,8 +502,8 @@ pub impl RuleSet {
             RuleSet {
                 name: t("Vluchten en brand", "Escape and fire"),
                 description: t(
-                    "De loopafstand van elk punt van een ruimte naar een uitgang van de bouwlaag, de vloer per brandcompartiment, en deuren en openingen in brandscheidingen. Richtwaarden: stel ze in op wat voor het project geldt.",
-                    "The walk from each point of a room to a way out of its storey, the floor per fire compartment, and doors and openings in fire separations. Guide values: set them to what holds for the project.",
+                    "De loopafstand van elk punt van een ruimte naar een uitgang van de bouwlaag, de vloer per brandcompartiment, deuren en openingen in brandscheidingen, en of vluchtborden te zien zijn. Richtwaarden: stel ze in op wat voor het project geldt.",
+                    "The walk from each point of a room to a way out of its storey, the floor per fire compartment, doors and openings in fire separations, and whether escape route signs are in sight. Guide values: set them to what holds for the project.",
                 ),
                 model_checks: false,
                 rooms: RoomRules { on: true, room_height: 0.0, turning_circle: 0.0, door_space: 0.0, ..RoomRules::default() },
@@ -492,6 +520,7 @@ pub impl RuleSet {
                     "Vrije hoogte van ruimtes, deurmaten, drempels, loopafstand en draaicirkel, met de waarden die voor een nieuwe woning gebruikelijk zijn. Richtwaarden: stel ze in op wat voor het project geldt.",
                     "Free height of rooms, door sizes, thresholds, walk to a way out and turning circle, with the values usual for a new dwelling. Guide values: set them to what holds for the project.",
                 ),
+                model_checks: false,
                 rooms: RoomRules { on: true, compartment_area: 500.0, ..RoomRules::default() },
                 ..RuleSet::default()
             },
@@ -513,13 +542,16 @@ pub impl RuleSet {
                 }],
                 ..RuleSet::default()
             },
+            // the app's own test of the BIM basis ILS, beside the IDS of it: it also reads the
+            // file name and the heights of the storeys, which an IDS cannot
             RuleSet {
-                name: t("Modelkwaliteit", "Model quality"),
+                name: t("BIM basis ILS: profiel", "BIM basis ILS: profile"),
                 description: t(
-                    "De modelcontroles, elementen die los hangen of ver van het model liggen, en dubbele of doorsnijdende elementen binnen elk model.",
-                    "The model checks, elements that hang loose or lie far from the model, and elements that are double or cross within each model.",
+                    "De eigen controle van de app op de BIM basis ILS: bestandsnaam, bouwlagen en hun hoogtes, NL-SfB, materiaal, dragend, buiten, brandwerendheid en proxy's.",
+                    "The app's own test of the BIM basis ILS: file name, storeys and their heights, NL-SfB, material, load bearing, external, fire rating and proxies.",
                 ),
-                clashes: vec![rule(t("Dubbel of doorsnijdend binnen een model", "Double or crossing within a model"), &[], &[], ClashKind::Hard)],
+                model_checks: false,
+                ils: true,
                 ..RuleSet::default()
             },
         ]
@@ -651,6 +683,8 @@ mod tests {
             assert!(text.contains("<specification") && !text.contains("ifcVersion=\"IFC2X3 IFC4\""), "{}", ids.display());
             assert!(!ids_name(ids).is_empty());
         }
+        // only Model quality runs the model checks: what is not ticked stays out
+        assert_eq!(sets.iter().filter(|s| s.model_checks).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Modelkwaliteit"]);
         // a rule set naming one keeps the name as it is, not taken from beside the file
         let folder = std::env::temp_dir().join(format!("o3v-norms-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

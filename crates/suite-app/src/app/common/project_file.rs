@@ -35,6 +35,11 @@ pub struct Project {
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<crate::app::kinds::validator::rules::RuleSet>,
+    /// The other rule sets of the project (one's own checks, IDS files loaded, rule sets opened
+    /// or changed), and which are ticked.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_rules: Option<MoreRules>,
     /// A BCF archive, including the viewpoints and pictures that belong to its topics.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bcf: String,
@@ -58,6 +63,21 @@ pub struct Project {
     /// The cards of the IFC tab's Cards view and where they lie.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<crate::app::common::ifc_cards::Saved>,
+}
+
+/// The rule sets of a project beside the one in use. They are numbered from 1; 0 is the one in
+/// use.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoreRules {
+    pub sets: Vec<crate::app::kinds::validator::rules::RuleSet>,
+    /// One's own (Custom), and those that are an IDS file loaded.
+    pub own: Option<usize>,
+    pub loaded_ids: Vec<usize>,
+    /// The ones ticked to check and to clash; none: not ticked by hand, so the one in use.
+    pub checks: Option<Vec<usize>>,
+    pub clashes: Option<Vec<usize>>,
 }
 
 /// What a project keeps of the rule set in use: the classifications of its elements and the
@@ -278,6 +298,8 @@ impl App {
                 }
                 rules
             }),
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            more_rules: self.more_rules_now(folder),
             bcf: String::new(),
             work_packages,
             fm: self.fm.register.clone(),
@@ -287,6 +309,63 @@ impl App {
             plane: self.plane.map(|p| (p.normal.to_array(), p.offset)),
             cards: self.ifc.board.saved(),
         }
+    }
+
+    /// The rule sets to keep beside the one in use: what was changed, opened, loaded or ticked.
+    /// Nothing when there is only the one in use.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn more_rules_now(&self, folder: &Path) -> Option<MoreRules> {
+        let state = &self.collab;
+        let ticked = |k: usize| (state.check_sets_ticked && state.check_sets.contains(&k)) || (state.clash_sets_ticked && state.clash_sets.contains(&k));
+        // (a loaded IDS file taken out again, or own checks never made, leave an empty rule set)
+        let gone = |k: usize| k >= state.built_in_sets.len() && state.rule_sets[k] == crate::app::kinds::validator::rules::RuleSet { name: state.rule_sets[k].name.clone(), description: state.rule_sets[k].description.clone(), model_checks: false, ..Default::default() };
+        let kept: Vec<usize> = (0..state.rule_sets.len())
+            .filter(|&k| k != state.rule_set && !gone(k) && (ticked(k) || state.built_in_sets.get(k) != Some(&state.rule_sets[k])))
+            .collect();
+        let place = |k: usize| if k == state.rule_set { Some(0) } else { kept.iter().position(|&x| x == k).map(|i| i + 1) };
+        let places = |all: &[usize]| all.iter().filter_map(|&k| place(k)).collect::<Vec<_>>();
+        let more = MoreRules {
+            sets: kept
+                .iter()
+                .map(|&k| {
+                    let mut set = state.rule_sets[k].clone();
+                    for source in &mut set.ids {
+                        *source = PathBuf::from(named(folder, source));
+                    }
+                    set
+                })
+                .collect(),
+            own: state.custom_set.and_then(place),
+            loaded_ids: places(&state.loaded_ids),
+            checks: state.check_sets_ticked.then(|| places(&state.check_sets)),
+            clashes: state.clash_sets_ticked.then(|| places(&state.clash_sets)),
+        };
+        (more != MoreRules::default()).then_some(more)
+    }
+
+    /// Takes in a rule set of a project: where it was already, in the place of the one the app
+    /// comes with under that name while that is unchanged, else as a new one. Returns its place.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn adopt_rule_set(&mut self, folder: &Path, mut set: crate::app::kinds::validator::rules::RuleSet) -> usize {
+        for source in &mut set.ids {
+            *source = resolved(folder, &source.to_string_lossy());
+        }
+        let state = &mut self.collab;
+        // one of the app's own, kept by an earlier version: Model quality was also there as Basic
+        // check, and others ran the model checks along
+        let basic = ["Basiscontrole", "Basic check"].contains(&set.name.as_str());
+        if let Some((_, own)) = state.built_in_sets.iter().enumerate().find(|(k, own)| own.name == set.name || (basic && *k == 0)) {
+            (set.name, set.description, set.model_checks) = (own.name.clone(), own.description.clone(), own.model_checks);
+        }
+        if let Some(k) = state.rule_sets.iter().position(|r| r == &set) {
+            return k;
+        }
+        if let Some(k) = state.rule_sets.iter().enumerate().position(|(k, r)| r.name == set.name && state.built_in_sets.get(k) == Some(r)) {
+            state.rule_sets[k] = set;
+            return k;
+        }
+        state.rule_sets.push(set);
+        state.rule_sets.len() - 1
     }
 
     /// The classifications and the matrix of classes of the rule set in use, to keep in the project.
@@ -497,16 +576,29 @@ impl App {
         }
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         {
-            if let Some(mut rules) = project.rules {
-                for source in &mut rules.ids {
-                    *source = resolved(&folder, &source.to_string_lossy());
-                }
+            if let Some(rules) = project.rules {
                 self.refresh_project_rules();
-                let index = self.collab.rule_sets.iter().position(|r| r == &rules).unwrap_or_else(|| {
-                    self.collab.rule_sets.push(rules);
-                    self.collab.rule_sets.len() - 1
-                });
+                let index = self.adopt_rule_set(&folder, rules);
                 self.collab.rule_set = index;
+                // the others, and what was ticked: the project's own from here on
+                let more = project.more_rules.unwrap_or_default();
+                let mut places = vec![index];
+                for set in more.sets {
+                    let k = self.adopt_rule_set(&folder, set);
+                    places.push(k);
+                }
+                let there = |all: &[usize]| all.iter().filter_map(|&i| places.get(i).copied()).collect::<Vec<_>>();
+                let state = &mut self.collab;
+                if let Some(k) = more.own.and_then(|i| places.get(i).copied()) {
+                    state.custom_set = Some(k);
+                }
+                for k in there(&more.loaded_ids) {
+                    if !state.loaded_ids.contains(&k) {
+                        state.loaded_ids.push(k);
+                    }
+                }
+                (state.check_sets_ticked, state.check_sets) = (more.checks.is_some(), there(&more.checks.unwrap_or_default()));
+                (state.clash_sets_ticked, state.clash_sets) = (more.clashes.is_some(), there(&more.clashes.unwrap_or_default()));
                 self.collab.classify.picked = 0;
                 self.project_classes_changed();
             }
@@ -585,6 +677,8 @@ mod tests {
             version: 1,
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             rules: None,
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            more_rules: None,
             bcf: String::new(),
             work_packages: Default::default(),
             fm: Default::default(),

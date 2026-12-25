@@ -92,6 +92,7 @@ pub impl App {
             structural_shown: self.structural.shown_marks.as_ref(),
             datum: Some(segments),
             overlay: self.overlay_lines.clone(),
+            through: self.through_lines.clone(),
             patterns: self.surface_pattern_lines.clone(),
             faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),
@@ -172,13 +173,9 @@ pub impl App {
                 .align_right(Fill)
                 .align_top(Fill)
         });
-        // a view's tab keeps its box without the handles: its crop is set on the sheet; so does
-        // the box that shows a clash, where they stand in front of what is looked at
-        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        let clash_box = self.collab.clash.is_some() || self.collab.open_group.is_some();
-        #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
-        let clash_box = false;
-        let section = self.active_section().filter(|_| overlay.is_none() && self.shown_view().is_none() && !clean && !clash_box).map(|section| {
+        // a view's tab keeps its box without the handles: its crop is set on the sheet (the box
+        // around a clash or a finding keeps them, to make it larger or smaller by hand)
+        let section = self.active_section().filter(|_| overlay.is_none() && self.shown_view().is_none() && !clean).map(|section| {
             canvas(SectionOverlay { section, view_proj: self.camera.view_proj(self.aspect()) }).width(Fill).height(Fill)
         });
         let plane = self.plane.zip(self.world_bounds()).filter(|_| overlay.is_none() && !self.plane_picking).map(|(plane, world)| {

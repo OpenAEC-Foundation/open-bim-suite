@@ -55,6 +55,20 @@ fn the_letters_of_the_drawing_commands_start_them_on_a_floor_plan_and_do_nothing
     assert!(app.modeller.offset.is_some());
 }
 
+#[test]
+fn esc_puts_a_tool_that_draws_or_labels_on_a_view_away() {
+    let l = Language::English;
+    let (mut app, _) = plan_with_a_rectangle();
+    app.modeller.in_modeller = true;
+    let _ = app.update(Message::ModelKey(ModelKey::Label, l));
+    assert!(app.label_tool.is_some());
+    let _ = app.update(Message::Escape);
+    assert!(app.label_tool.is_none());
+    app.draw_tool = Some(DrawKind::Rectangle);
+    let _ = app.update(Message::Escape);
+    assert!(app.draw_tool.is_none());
+}
+
 /// A new model in the Modeller.
 fn modelling() -> App {
     let mut app = App::default();

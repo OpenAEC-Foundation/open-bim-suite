@@ -150,9 +150,9 @@ pub impl App {
     }
 
     /// The Edit button of a level's row in the Levels tab; none outside the Modeller.
-    fn level_edit_button(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+    fn level_edit_button(&self, path: &str, name: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         self.levels_editable().then(|| {
-            let node = openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, format!("{} {path}", l.text("Bewerken", "Edit")));
+            let node = openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, format!("{} {name}", l.text("Bewerken", "Edit")));
             let icon = iced::widget::svg(iced::widget::svg::Handle::from_memory(openaec_ui::icons::Icon::Rename.bytes()))
                 .width(14).height(14)
                 .style(move |_, _| iced::widget::svg::Style { color: Some(p.text_secondary) });

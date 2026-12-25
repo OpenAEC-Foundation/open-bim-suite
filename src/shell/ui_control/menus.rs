@@ -171,18 +171,22 @@ mod tests {
 
     #[cfg(feature = "validator")]
     #[test]
-    fn selecting_a_rule_set_over_a_loaded_viewport_emits_one_action() {
+    fn selecting_a_kind_of_clash_over_a_loaded_viewport_emits_one_action() {
         let mut app = App::default();
         app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
         app.collab.refresh();
         let mut studio = Studio::new(app);
         studio.products = vec![Product::Viewer, Product::Validator];
         studio.set_product(Product::Validator);
-        studio.app.collab.tab = crate::app::kinds::validator::state::Tab::Checks;
+        studio.app.collab.tab = crate::app::kinds::validator::state::Tab::Clashes;
+        let _ = studio.app.collab_update(crate::app::collab::Event::EditClashSet(0));
+        let _ = studio.app.collab_update(crate::app::collab::Event::ClashRuleOpen(Some(0)));
+        let kind = |studio: &Studio| studio.app.collab.rule_sets[0].clashes[0].kind;
+        let before = kind(&studio);
         let controls = studio.ui_controls();
         let index = controls
             .iter()
-            .position(|f| matches!(f.node.name.as_str(), "Regelset" | "Rule set"))
+            .position(|f| f.node.name.ends_with("Soort regel") || f.node.name.ends_with("Rule kind"))
             .unwrap();
         assert!(
             crate::ui_control::find(&controls, &json!({"index":index, "role":"Button"})).is_err()
@@ -192,11 +196,8 @@ mod tests {
         );
         let (listed, messages) = studio.choose_menu(&controls, index, &json!({})).unwrap();
         assert!(messages.is_empty());
-        let next = if studio.app.collab.rule_set == 0 {
-            1
-        } else {
-            0
-        };
+        // the last kind of the list, which the first test is not
+        let next = listed["options"].as_array().unwrap().len() - 1;
         let label = listed["options"][next].as_str().unwrap();
         let (preview, messages) = studio
             .choose_menu(
@@ -207,7 +208,7 @@ mod tests {
             .unwrap();
         assert!(messages.is_empty());
         assert_eq!(preview["messages"].as_array().unwrap().len(), 1);
-        assert_ne!(studio.app.collab.rule_set, next);
+        assert_eq!(kind(&studio), before);
         let (_, messages) = studio
             .choose_menu(&controls, index, &json!({"option":label}))
             .unwrap();
@@ -215,6 +216,6 @@ mod tests {
         for action in messages {
             let _ = studio.update(action);
         }
-        assert_eq!(studio.app.collab.rule_set, next);
+        assert_ne!(kind(&studio), before);
     }
 }

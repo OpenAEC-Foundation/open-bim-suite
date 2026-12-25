@@ -56,6 +56,8 @@ struct Item {
 struct Kept {
     model: u64,
     models: Vec<(String, std::ops::Range<usize>)>,
+    /// The models, by place, whose elements are not among them.
+    left: Vec<usize>,
     /// None of a project too large to keep them of.
     items: Option<Arc<Vec<Item>>>,
     /// The print of each element: of its model and its shape.
@@ -196,12 +198,13 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
     run_clashes_kept(model, models, rules, cancel, RuleSet::default().clash_limit, &KeptRun::default())
 }
 
-/// The elements of the model as solids, with what earlier runs found: those kept from the run
-/// before when it was on the same model, else made and, when the project is not too large, kept.
-fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: &KeptRun) -> (Arc<Vec<Item>>, Kept) {
+/// The elements of the model as solids, without those of the models at the places `left`, with
+/// what earlier runs found: those kept from the run before when it was on the same models, else
+/// made and, when the project is not too large, kept.
+fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize], kept: &KeptRun) -> (Arc<Vec<Item>>, Kept) {
     let mut slot = kept.lock().unwrap_or_else(|e| e.into_inner());
     let mut before = slot.take().and_then(|k| k.downcast::<Kept>().ok()).map(|k| Kept::clone(&k));
-    let same = before.as_ref().is_some_and(|k| k.model == model.id && k.models == models);
+    let same = before.as_ref().is_some_and(|k| k.model == model.id && k.models == models && k.left == left);
     if let Some((items, same)) = before.as_ref().filter(|_| same).and_then(|k| Some((k.items.clone()?, k.clone()))) {
         *slot = Some(Arc::new(same.clone()));
         return (items, same);
@@ -210,13 +213,13 @@ fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: 
     if let Some(before) = &mut before {
         before.items = None;
     }
-    let items = Arc::new(solid_items(model, models));
+    let items = Arc::new(solid_items(model, models, left));
     let mut now = match before {
         Some(before) if same => before,
         before => {
             let prints = prints(&items, models);
             let past = before.map(|k| k.passed_on(&prints)).unwrap_or_default();
-            Kept { model: model.id, models: models.to_vec(), items: None, prints: Arc::new(prints), found: Default::default(), past: Arc::new(past) }
+            Kept { model: model.id, models: models.to_vec(), left: left.to_vec(), items: None, prints: Arc::new(prints), found: Default::default(), past: Arc::new(past) }
         }
     };
     if items.iter().map(|item| item.solid.triangles.len()).sum::<usize>() <= KEPT_TRIANGLES {
@@ -252,11 +255,16 @@ pub(crate) fn shortage_words(short: crate::memory::Shortage, l: Language) -> Str
     .replace("{free}", &format!("{free:.1}"))
 }
 
-/// The elements of the model that have a mesh, each as one solid.
-fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)]) -> Vec<Item> {
+/// The elements of the model that have a mesh, each as one solid; none of the models at the
+/// places `left`.
+fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
-        let which = models.iter().position(|(_, range)| range.contains(&l)).unwrap_or(0);
+        let which = models.iter().position(|(_, range)| range.contains(&l));
+        if which.is_some_and(|k| left.contains(&k)) {
+            continue;
+        }
+        let which = which.unwrap_or(0);
         let point = |i: u32| {
             let k = i as usize * 3;
             layer.positions.get(k..k + 3).map(|p| Vec3::new(p[0], p[1], p[2]))
@@ -284,15 +292,35 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)]) -> Ve
 
 /// The clash tests of a rule set on a model: its elements as solids, each rule's two sides, the
 /// clashes found, each pair once over all the tests (with the first that finds it), each on its
-/// own until [`group_clashes`] puts them together. At most `most` are kept. The solids and what
-/// each test found stay in `kept` for the next run on the same model.
+/// own until [`group_clashes`] puts them together. Each test keeps its first `most`, so one that
+/// finds a great many does not leave the next without. The solids and what each test found stay
+/// in `kept` for the next run on the same model.
 pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>)], rules: &[ClashRule], cancel: &AtomicBool, most: usize, kept: &KeptRun) -> Vec<ClashRow> {
-    let (items, kept) = kept_items(model, models, kept);
+    run_clashes_among(model, models, &[], rules, cancel, most, kept, &mut HashMap::new())
+}
+
+/// As [`run_clashes_kept`], without the elements of the models at the places `left`. What each
+/// test has to say beside its clashes goes to `told`, by its name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_clashes_among(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize], rules: &[ClashRule], cancel: &AtomicBool, most: usize, kept: &KeptRun, told: &mut HashMap<String, ClashTold>) -> Vec<ClashRow> {
+    run_tests(model, models, left, rules, cancel, most, kept, told, &mut HashMap::new())
+}
+
+/// As [`run_clashes_among`]; and to `tested`, by the name of each test on single elements (a
+/// size, in sight, steel around it), the elements it looked at.
+#[allow(clippy::too_many_arguments)]
+fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize], rules: &[ClashRule], cancel: &AtomicBool, each: usize, kept: &KeptRun, told: &mut HashMap<String, ClashTold>, tested: &mut HashMap<String, Vec<u64>>) -> Vec<ClashRow> {
+    let (items, kept) = kept_items(model, models, left, kept);
     let items: &[Item] = &items;
     let levels = &model.project.levels;
     let mut rows: Vec<ClashRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for rule in rules.iter().filter(|r| r.on) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let most = rows.len() + each.max(1);
+        let mut elsewhere = 0;
         let side = |s: &Selector| -> Vec<usize> {
             let takes = |item: &Item| {
                 s.takes_element(item.id, &models[item.model.min(models.len().saturating_sub(1))].0, &model.layers[item.layer].name, &item.class)
@@ -371,7 +399,11 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                     reach: Reach::Partly, nearest: None,
                 });
             }
+            told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
+        }
+        if matches!(rule.kind, ClashKind::Measure | ClashKind::Must) {
+            tested.insert(rule.name.clone(), a.iter().map(|&k| items[k].id).collect());
         }
         if rule.kind == ClashKind::Must {
             // each element of the first side holds, of the second side, a count or a sum: the
@@ -403,6 +435,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                     reach: Reach::Partly, nearest: None,
                 });
             }
+            told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
         }
         if rule.kind == ClashKind::Frame {
@@ -429,6 +462,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                 if !rule.frame_walls.trim().is_empty() && (host.is_none() || !rule.takes_frame_wall(wall_name)) {
                     continue;
                 }
+                tested.entry(rule.name.clone()).or_default().push(items[o].id);
                 let door = lower(o).contains("door") || lower(o).contains("deur");
                 let missing = crate::collab::frame::missing((lo, hi), host.map(bounds), &steel, reach, !door);
                 if missing == 0 {
@@ -455,6 +489,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                     reach: Reach::Partly, nearest: None,
                 });
             }
+            told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
         }
         if rule.kind == ClashKind::Sight {
@@ -472,6 +507,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                 if !rule.takes_sight_name(model.props.get(&items[t].id).and_then(|p| field(p, "Name")).unwrap_or("")) {
                     continue;
                 }
+                tested.entry(rule.name.clone()).or_default().push(items[t].id);
                 let target = &items[t].solid;
                 let centre = (target.min + target.max) / 2.0;
                 let room = rooms.iter().map(|&k| &items[k].solid).filter(|s| centre.cmpge(s.min - Vec3::splat(0.3)).all() && centre.cmple(s.max + Vec3::splat(0.3)).all()).min_by(|x, y| (x.max - x.min).length_squared().total_cmp(&(y.max - y.min).length_squared()));
@@ -528,6 +564,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                     reach: Reach::Partly, nearest: None,
                 });
             }
+            told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
         }
         if rule.kind == ClashKind::Free {
@@ -572,6 +609,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                     });
                 }
             }
+            told.insert(rule.name.clone(), ClashTold { elsewhere, whole: rows.len() < most });
             continue;
         }
         // a test between models leaves the pairs of one model out, when there is more than one
@@ -590,7 +628,11 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
             if c.kind == Kind::Crossing && rule.pair_tolerance(&ia.class, &ib.class).is_some_and(|t| c.distance <= t) {
                 continue;
             }
-            if ia.id == ib.id || !seen.insert((ia.id.min(ib.id), ia.id.max(ib.id))) {
+            if ia.id == ib.id {
+                continue;
+            }
+            if !seen.insert((ia.id.min(ib.id), ia.id.max(ib.id))) {
+                elsewhere += 1;
                 continue;
             }
             let same = |p: Vec3, q: Vec3| (p - q).abs().max_element() < 0.005;
@@ -640,9 +682,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
                 kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(Found { clashes: all, a: a.clone(), b: b.clone(), apart, within: rule.within() }));
             }
         }
-        if full || cancel.load(Ordering::Relaxed) {
-            break;
-        }
+        told.insert(rule.name.clone(), ClashTold { elsewhere, whole: !full });
     }
     rows
 }
@@ -692,7 +732,7 @@ pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
 // the displayed geometry. No file-based specification passed in this case.
 pub(super) const FILE_CHECK_ERROR: &str = "IFC-READ";
 
-pub(super) fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
+pub fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
     ValidationReport {
         schema: format.to_owned(),
         model: None,
@@ -710,6 +750,97 @@ pub(super) fn partial_report(error: &str, format: &str, l: Language) -> Validati
             source: bim_validator_core::RuleSource::ModelChecks,
             severity: Severity::Error,
         }],
+    }
+}
+
+/// The checks on the elements as they are drawn, with all they need to run in the background.
+pub struct ElementChecks {
+    pub(super) model: Option<Arc<Model>>,
+    pub(super) models: Vec<(String, std::ops::Range<usize>)>,
+    pub(super) formats: Vec<String>,
+    pub(super) left: Vec<usize>,
+    pub(super) tests: Vec<ClashRule>,
+    pub(super) language: Language,
+}
+
+impl ElementChecks {
+    /// Runs them, and adds a rule for each to the reports of the models that have elements it
+    /// looks at; when none has, to that of the first model, saying so.
+    pub(super) fn add_to(&self, checked: &mut Vec<Checked>, cancel: &AtomicBool) {
+        let (Some(model), l) = (self.model.as_ref().filter(|_| !self.tests.is_empty()), self.language) else { return };
+        let (mut told, mut tested) = (HashMap::new(), HashMap::new());
+        let rows = run_tests(model, &self.models, &self.left, &self.tests, cancel, RuleSet::default().clash_limit, &KeptRun::default(), &mut told, &mut tested);
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        for test in &self.tests {
+            let ids = tested.remove(&test.name).unwrap_or_default();
+            let of = |id: u64| model.element_key(id).model as usize;
+            let mut places: Vec<usize> = ids.iter().map(|&id| of(id)).collect();
+            places.sort_unstable();
+            places.dedup();
+            if places.is_empty() {
+                places.extend((0..self.models.len()).find(|k| !self.left.contains(k)));
+            }
+            for k in places {
+                let looked = ids.iter().filter(|&&id| of(id) == k).count();
+                let failed: Vec<&ClashRow> = rows.iter().filter(|r| r.rule == test.name && of(r.a) == k).collect();
+                let finding = |row: &&ClashRow| {
+                    let props = model.props.get(&row.a).map(String::as_str).unwrap_or("");
+                    let reason = match row.kind {
+                        Kind::Hidden => format!("{:.0}% {} {}", row.distance * 100.0, l.text("van de plekken zonder zicht, door", "of the places without sight, because of"), row.b_name),
+                        Kind::Unframed => format!("{} {}", l.text("Geen staal:", "No steel:"), crate::collab::frame::words(row.distance as u8, l == Language::Dutch)),
+                        Kind::Measured(m) | Kind::Counted(m) => format!("{}: {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, row.distance)),
+                        _ => String::new(),
+                    };
+                    bim_validator_core::Finding {
+                        comparison: None,
+                        express_id: model.element_key(row.a).source as u32,
+                        global_id: field(props, "GlobalId").map(str::to_string),
+                        entity_type: field(props, "IfcType").unwrap_or("").to_ascii_uppercase(),
+                        facet: "element".into(),
+                        status: ValidationStatus::Failed,
+                        reason,
+                        name: field(props, "Name").map(str::to_string),
+                        storey: None,
+                    }
+                };
+                let mut reasons = Vec::new();
+                if looked == 0 {
+                    reasons.push(match test.kind {
+                        ClashKind::Sight => format!("{} ({})", l.text("Geen elementen met zo'n naam in het model", "No elements of such a name in the model"), test.sight_names),
+                        ClashKind::Frame => l.text("Geen ramen of deuren gevonden in de wanden waar deze controle over gaat", "No windows or doors found in the walls this check is about").to_string(),
+                        _ => l.text("Geen elementen gevonden waar deze controle over gaat", "No elements found that this check is about").to_string(),
+                    });
+                }
+                let spec = SpecificationResult {
+                    name: test.name.clone(),
+                    identifier: None,
+                    status: if looked == 0 { ValidationStatus::NotCheckable } else if failed.is_empty() { ValidationStatus::Passed } else { ValidationStatus::Failed },
+                    applicable_count: looked,
+                    passed_count: looked.saturating_sub(failed.len()),
+                    failed_count: failed.len(),
+                    findings: failed.iter().map(finding).collect(),
+                    reasons,
+                    source: bim_validator_core::RuleSource::ModelChecks,
+                    severity: Severity::Error,
+                };
+                // a model without a report gets one, and one whose file could not be read too
+                let format = self.formats.get(k).map(String::as_str).unwrap_or("");
+                if !checked.iter().any(|c| c.model == k) {
+                    let report = ValidationReport { schema: format.to_string(), ids_title: String::new(), status: ValidationStatus::Passed, specifications: Vec::new(), model: None };
+                    checked.push(Checked { model: k, name: self.models[k].0.clone(), report: Ok(Arc::new(report)) });
+                    checked.sort_by_key(|c| c.model);
+                }
+                let Some(c) = checked.iter_mut().find(|c| c.model == k) else { continue };
+                if let Err(e) = &c.report {
+                    c.report = Ok(Arc::new(partial_report(e, format, l)));
+                }
+                if let Ok(report) = &mut c.report {
+                    Arc::make_mut(report).specifications.push(spec);
+                }
+            }
+        }
     }
 }
 
@@ -799,21 +930,214 @@ pub impl App {
         if a <= b { format!("{a}|{b}") } else { format!("{b}|{a}") }
     }
 
-    /// Keeps the clashes as they are now in the rule set, with what was decided on them, for the
-    /// next run to compare with. Nothing when there are none: what was remembered stays.
+    /// Whether open model `k` is one to clash: each is, unless it was left out.
+    fn clashes_model(&self, k: usize) -> bool {
+        self.models.len() < 2 || self.models.get(k).is_some_and(|e| !self.collab.unclashed_models.contains(&e.model.path))
+    }
+
+    /// Whether the last run looked for clash `memo` of the rule set at place `set`: its test ran
+    /// and neither of its elements is of a model left out. Only then its absence says something.
+    fn clash_looked_for(&self, set: usize, memo: &crate::collab::rules::ClashMemo) -> bool {
+        let state = &self.collab;
+        let told = state.clash_told.lock().unwrap_or_else(|e| e.into_inner());
+        let whole = |shown: &str| told.get(shown).is_none_or(|t| t.whole);
+        let ran = state.clash_tests.is_empty() || state.clash_tests.iter().any(|(shown, k, own)| *k == set && *own == memo.rule && whole(shown));
+        ran && (state.clash_left.is_empty() || !memo.key.split('|').any(|key| state.clash_left.contains(key)))
+    }
+
+    /// Keeps the clashes as they are now in the rule sets they are of, with what was decided on
+    /// them, for the next run to compare with. What the last run did not look for (a test that
+    /// was off, a model left out) stays as it was remembered. Nothing when there are no
+    /// clashes: what was remembered stays.
     fn collab_remember(&mut self) {
-        if self.collab.clashes.is_empty() || self.collab.partial_run {
+        use crate::collab::rules::ClashMemo;
+        if (self.collab.clashes.is_empty() && self.collab.clashes_aside.is_empty()) || self.collab.partial_run {
             return;
         }
-        let memory: Vec<crate::collab::rules::ClashMemo> = self
+        let of: HashMap<&str, (usize, String)> = self.collab.clash_tests.iter().map(|(shown, k, own)| (shown.as_str(), (*k, own.clone()))).collect();
+        let rows: Vec<(usize, ClashMemo)> = self
             .collab
             .clashes
             .iter()
-            .map(|c| crate::collab::rules::ClashMemo { key: if c.key.is_empty() { self.collab_clash_key(c) } else { c.key.clone() }, decision: c.decision.key().into(), rule: c.rule.clone(), a: c.a_name.clone(), b: c.b_name.clone(), at: c.at, assigned: c.assigned.clone(), note: c.note.clone() })
+            .chain(&self.collab.clashes_aside)
+            .map(|c| {
+                let (set, rule) = of.get(c.rule.as_str()).cloned().unwrap_or_else(|| self.collab.clash_test_of(&c.rule));
+                (set, ClashMemo { key: if c.key.is_empty() { self.collab_clash_key(c) } else { c.key.clone() }, decision: c.decision.key().into(), rule, a: c.a_name.clone(), b: c.b_name.clone(), at: c.at, assigned: c.assigned.clone(), note: c.note.clone() })
+            })
             .collect();
-        if let Some(rules) = self.collab.rules_mut() {
-            rules.clash_memory = memory;
+        let now: HashMap<&str, (usize, &ClashMemo)> = rows.iter().map(|(set, memo)| (memo.key.as_str(), (*set, memo))).collect();
+        for k in self.collab.clash_memory_sets() {
+            let Some(before) = self.collab.rule_sets.get(k).map(|r| r.clash_memory.clone()) else { continue };
+            let mut memory: Vec<ClashMemo> = rows.iter().filter(|(set, _)| *set == k).map(|(_, memo)| memo.clone()).collect();
+            for old in before {
+                match now.get(old.key.as_str()) {
+                    Some((set, _)) if *set == k => {}
+                    // found by a test of another set this time: one clash, one decision
+                    Some((_, memo)) => memory.push(ClashMemo { rule: old.rule, ..(*memo).clone() }),
+                    None if !self.clash_looked_for(k, &old) => memory.push(old),
+                    None => {}
+                }
+            }
+            self.collab.rule_sets[k].clash_memory = memory;
         }
+    }
+
+    /// The checks on the elements as they are drawn that `tests` ask, on the models to check.
+    fn element_checks(&self, tests: Vec<ClashRule>) -> ElementChecks {
+        ElementChecks {
+            model: self.model.clone(),
+            models: self.clash_models(),
+            formats: self.models.iter().map(|e| e.model.format.to_string()).collect(),
+            left: (0..self.models.len()).filter(|&k| !self.checks_model(k)).collect(),
+            tests,
+            language: self.collab.language,
+        }
+    }
+
+    /// The tests ticked, of all the rule sets ticked, for the run about to begin: notes what
+    /// they are of, and which models are left out. A name two rule sets share gets the name of
+    /// its set before it. A command (`all`) runs every test of the rule set it chose, also those
+    /// the panel has among the checks.
+    fn clash_plan(&mut self, all: bool) -> Vec<ClashRule> {
+        let places = if all && !self.collab.clash_sets_ticked { vec![self.collab.rule_set] } else { self.collab.clash_set_places() };
+        let (mut tests, mut names): (Vec<ClashRule>, Vec<(String, usize, String)>) = (Vec::new(), Vec::new());
+        for &k in &places {
+            let mut own = self.collab.rule_sets[k].clash_rules();
+            own.retain(|r| all || is_clash(r));
+            own.extend(self.class_clash_tests_of(k));
+            let set = self.collab.rule_sets[k].name.clone();
+            let taken: Vec<String> = own.iter().map(|r| r.name.clone()).filter(|n| names.iter().any(|(shown, of, _)| shown == n && *of != k)).collect();
+            let shown = |name: &str| if taken.iter().any(|t| t.trim().eq_ignore_ascii_case(name.trim())) { format!("{set} · {}", name.trim()) } else { name.to_string() };
+            for mut rule in own {
+                let name = shown(&rule.name);
+                if !names.iter().any(|(n, _, _)| *n == name) {
+                    names.push((name.clone(), k, rule.name.clone()));
+                }
+                rule.name = name;
+                (rule.a.found_by, rule.b.found_by) = (shown(&rule.a.found_by), shown(&rule.b.found_by));
+                tests.push(rule);
+            }
+        }
+        self.collab.clashed_sets = places;
+        self.collab.clash_tests = names;
+        self.collab.clash_ran = Some(self.clash_asked());
+        self.note_clash_left();
+        tests
+    }
+
+    /// The models left out of the clash tests, by place; and notes the keys of their elements.
+    fn note_clash_left(&mut self) {
+        let left = self.clash_left_models();
+        self.collab.clash_left = match &self.model {
+            Some(_) if !left.is_empty() => {
+                self.clash_left_ids().into_iter().map(|id| self.collab_guid_of(id).filter(|g| !g.is_empty()).unwrap_or_else(|| format!("#{id}"))).collect()
+            }
+            _ => Default::default(),
+        };
+    }
+
+    fn clash_left_models(&self) -> Vec<usize> {
+        (0..self.models.len()).filter(|&k| !self.clashes_model(k)).collect()
+    }
+
+    /// What a run would be asked now.
+    fn clash_asked(&self) -> crate::app::kinds::validator::collab::ClashAsked {
+        let sets = || self.collab.clash_set_places().into_iter().map(|k| &self.collab.rule_sets[k]).collect::<Vec<_>>();
+        crate::app::kinds::validator::collab::ClashAsked {
+            tests: sets().iter().flat_map(|r| r.clash_rules()).filter(is_clash).collect(),
+            pairs: sets().iter().flat_map(|r| r.class_matrix.iter().filter(|p| p.on).cloned()).collect(),
+            models: self.models.iter().enumerate().filter(|(k, _)| self.clashes_model(*k)).map(|(_, e)| e.model.path.clone()).collect(),
+        }
+    }
+
+    /// Whether the clashes shown are not of what is ticked now: other tests, or a model ticked
+    /// since that was not clashed. (Those of a selection are what they are.)
+    fn clash_stale(&self) -> bool {
+        let Some(ran) = self.collab.clash_ran.as_ref().filter(|_| !self.collab.partial_run) else { return false };
+        let now = self.clash_asked();
+        ran.tests != now.tests || ran.pairs != now.pairs || now.models.iter().any(|m| !ran.models.contains(m))
+    }
+
+    /// Runs `tests` in the background; the clashes come as [`Event::Clashed`].
+    fn clash_job(&mut self, tests: Vec<ClashRule>) -> Task<Message> {
+        let Some(model) = self.model.clone() else { return Task::none() };
+        let models = self.clash_models();
+        let left = self.clash_left_models();
+        self.collab.tab = Tab::Clashes;
+        self.collab.clash_sets_open = false;
+        self.collab.cancel = Arc::new(AtomicBool::new(false));
+        self.collab.run += 1;
+        self.collab.running = true;
+        self.collab.clashing = true;
+        self.collab.clashes.clear();
+        self.collab.clashes_aside.clear();
+        self.collab.clash = None;
+        self.collab.open_test = None;
+        self.collab.notice = None;
+        // (a run of its own to write to: one that was stopped may still be writing to the last)
+        self.collab.clash_told = Default::default();
+        let (run, cancel, tell) = (self.collab.run, self.collab.cancel.clone(), self.collab.clash_told.clone());
+        let (most, kept) = (self.collab.most_clashes(), self.collab.clash_kept.clone());
+        job(move || {
+            let found = std::panic::catch_unwind(|| {
+                let mut told = HashMap::new();
+                (run_clashes_among(&model, &models, &left, &tests, &cancel, most, &kept, &mut told), told)
+            });
+            let (rows, told) = found.unwrap_or_default();
+            *tell.lock().unwrap_or_else(|e| e.into_inner()) = told;
+            Event::Clashed(run, rows)
+        })
+    }
+
+    /// The open models as a run takes them: the name of each, and its layers.
+    fn clash_models(&self) -> Vec<(String, std::ops::Range<usize>)> {
+        self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect()
+    }
+
+    /// The elements of the models left out of the clash tests.
+    fn clash_left_ids(&self) -> std::collections::HashSet<u64> {
+        let Some(model) = &self.model else { return Default::default() };
+        let layers = self.clash_left_models().into_iter().flat_map(|k| self.models[k].layers.clone());
+        layers.filter_map(|l| model.layers.get(l)).flat_map(|layer| layer.elements.iter().map(|e| e.0)).collect()
+    }
+
+    /// The clashes as the list has them: each test of the last run in its order (the name in
+    /// the list), with the groups of its clashes that show, each by the places of its rows.
+    fn clash_list(&self) -> Vec<(String, Vec<Vec<usize>>)> {
+        let state = &self.collab;
+        // held to the classes asked: the clashes with an element of one of them
+        let filter = self.class_filter();
+        let in_class = |c: &ClashRow| filter.as_ref().is_none_or(|ids| ids.contains(&c.a) || ids.contains(&c.b));
+        let hidden = |k: usize| (!state.show_accepted && state.clashes[k].decision == Decision::Accepted && state.clash != Some(k)) || !in_class(&state.clashes[k]);
+        let mut tests: Vec<(String, Vec<Vec<usize>>)> = state.clash_tests.iter().map(|t| (t.0.clone(), Vec::new())).collect();
+        let mut at: HashMap<&str, usize> = state.clash_tests.iter().enumerate().map(|(k, t)| (t.0.as_str(), k)).collect();
+        for group in self.collab_groups() {
+            let rule = state.clashes[group[0]].rule.as_str();
+            let k = *at.entry(rule).or_insert_with(|| {
+                tests.push((rule.to_string(), Vec::new()));
+                tests.len() - 1
+            });
+            let shown: Vec<usize> = group.into_iter().filter(|&k| !hidden(k)).collect();
+            if !shown.is_empty() {
+                tests[k].1.push(shown);
+            }
+        }
+        tests
+    }
+
+    /// Opens the list of clashes where group `g` is (and clash `k` in it): its rule set, its
+    /// test and its page.
+    fn clash_list_open(&mut self, g: usize, k: Option<usize>) {
+        let Some(rule) = self.collab.clashes.iter().find(|c| c.group == g).map(|c| c.rule.clone()) else { return };
+        let set = self.collab.clash_test_of(&rule).0;
+        self.collab.folded_clash_sets.remove(&set);
+        let list = self.clash_list();
+        let groups = list.iter().find(|(name, _)| *name == rule).map(|(_, groups)| groups.as_slice()).unwrap_or(&[]);
+        let at = groups.iter().position(|rows| self.collab.clashes[rows[0]].group == g);
+        let row = at.and_then(|at| groups[at].iter().position(|&row| Some(row) == k));
+        self.collab.clash_page = at.unwrap_or(0) / CLASH_PAGE;
+        self.collab.clash_group_page = row.unwrap_or(0) / CLASH_PAGE;
+        self.collab.open_test = Some(rule);
     }
 
     /// Takes the clashes a run found: each gets its lasting key and, where the run before had
@@ -821,9 +1145,42 @@ pub impl App {
     /// has not is solved. The run is added to the runs so far. A run of a selection only takes
     /// the decisions over.
     fn collab_take_clashes(&mut self, rows: &mut [ClashRow]) {
-        let memory: Vec<crate::collab::rules::ClashMemo> = self.collab.rules().map(|r| r.clash_memory.clone()).unwrap_or_default();
+        let sets = self.collab.clash_memory_sets();
+        // what the sets of this run remember, each clash once: with a decision before without
+        let mut memory: Vec<crate::collab::rules::ClashMemo> = Vec::new();
+        let mut looked: Vec<bool> = Vec::new();
+        let mut place: HashMap<String, usize> = HashMap::new();
+        for &k in &sets {
+            for memo in self.collab.rule_sets.get(k).map(|r| r.clash_memory.as_slice()).unwrap_or(&[]) {
+                let sought = self.clash_looked_for(k, memo);
+                match place.get(&memo.key) {
+                    Some(&at) => {
+                        looked[at] |= sought;
+                        if matches!(memory[at].decision.as_str(), "" | "open") {
+                            memory[at] = memo.clone();
+                        }
+                    }
+                    None => {
+                        place.insert(memo.key.clone(), memory.len());
+                        memory.push(memo.clone());
+                        looked.push(sought);
+                    }
+                }
+            }
+        }
         let known: HashMap<&str, &crate::collab::rules::ClashMemo> = memory.iter().map(|m| (m.key.as_str(), m)).collect();
         let compared = !memory.is_empty() && !self.collab.partial_run;
+        // a test that ran for the first time has nothing new: there is no run before to compare with
+        let first_time: std::collections::HashSet<String> = self
+            .collab
+            .clash_tests
+            .iter()
+            .filter(|(_, k, own)| {
+                self.collab.rule_sets.get(*k).is_some_and(|r| !(r.clash_runs.is_empty() && !r.clash_memory.is_empty()) && !r.clash_runs.iter().any(|run| run.tests.is_empty() || run.tests.contains(own)) && !r.clash_memory.iter().any(|m| m.rule == *own))
+            })
+            .map(|t| t.0.clone())
+            .collect();
+        let named: HashMap<&str, &str> = self.collab.clash_tests.iter().map(|t| (t.0.as_str(), t.2.as_str())).collect();
         let mut found = std::collections::HashSet::new();
         for c in rows.iter_mut() {
             c.key = self.collab_clash_key(c);
@@ -835,7 +1192,7 @@ pub impl App {
         let mut taken = std::collections::HashSet::new();
         for c in rows.iter().filter(|c| !known.contains_key(c.key.as_str())) {
             let same = |m: &&crate::collab::rules::ClashMemo| {
-                m.rule == c.rule && ((m.a == c.a_name && m.b == c.b_name) || (m.a == c.b_name && m.b == c.a_name)) && !found.contains(&m.key) && !taken.contains(&m.key) && Vec3::from_array(m.at).distance(Vec3::from_array(c.at)) < 0.5
+                m.rule == named.get(c.rule.as_str()).copied().unwrap_or(c.rule.as_str()) && ((m.a == c.a_name && m.b == c.b_name) || (m.a == c.b_name && m.b == c.a_name)) && !found.contains(&m.key) && !taken.contains(&m.key) && Vec3::from_array(m.at).distance(Vec3::from_array(c.at)) < 0.5
             };
             if let Some(memo) = memory.iter().filter(same).min_by(|x, y| Vec3::from_array(x.at).distance(Vec3::from_array(c.at)).total_cmp(&Vec3::from_array(y.at).distance(Vec3::from_array(c.at)))) {
                 taken.insert(memo.key.clone());
@@ -849,22 +1206,23 @@ pub impl App {
                     c.decision = Decision::parse(&memo.decision).unwrap_or_default();
                     (c.assigned, c.note) = (memo.assigned.clone(), memo.note.clone());
                 }
-                None => c.fresh = compared,
+                None => c.fresh = compared && !first_time.contains(&c.rule),
             }
         }
         if self.collab.partial_run {
             return;
         }
         self.collab.compared = compared;
-        self.collab.resolved = memory.iter().filter(|m| !found.contains(&m.key)).cloned().collect();
+        self.collab.resolved = memory.iter().zip(&looked).filter(|(m, looked)| **looked && !found.contains(&m.key)).map(|(m, _)| m.clone()).collect();
         let date = crate::export::ifcx::timestamp();
         let minute = |stamp: String| stamp.get(..16).unwrap_or(&stamp).replace('T', " ");
         // the models it ran on, each with when its file was last written
         let models = self
             .models
             .iter()
-            .filter(|e| e.visible)
-            .map(|e| {
+            .enumerate()
+            .filter(|(k, _)| self.clashes_model(*k))
+            .map(|(_, e)| {
                 let written = std::fs::metadata(&e.model.path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 let name = e.model.path.file_name().map_or_else(|| e.model.path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
                 (name, written.map_or(String::new(), |d| minute(crate::export::ifcx::timestamp_of(d.as_secs() as i64))))
@@ -887,9 +1245,13 @@ pub impl App {
                 }
                 per
             },
+            tests: Vec::new(),
+            sets: if sets.len() > 1 { sets.iter().filter_map(|&k| self.collab.rule_sets.get(k)).map(|r| r.name.clone()).collect() } else { Vec::new() },
         };
-        if let Some(rules) = self.collab.rules_mut() {
-            rules.clash_runs.push(run);
+        for k in sets {
+            let tests = self.collab.clash_tests.iter().filter(|t| t.1 == k).map(|t| t.2.clone()).collect();
+            let Some(rules) = self.collab.rule_sets.get_mut(k) else { continue };
+            rules.clash_runs.push(crate::collab::rules::ClashRun { tests, ..run.clone() });
             // the last hundred are enough to see where it goes
             let extra = rules.clash_runs.len().saturating_sub(100);
             rules.clash_runs.drain(..extra);
