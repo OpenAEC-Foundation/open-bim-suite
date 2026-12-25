@@ -1873,8 +1873,8 @@ pub enum Tab {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-/// What a run of the clash tests keeps for the next one on the same model: the elements as
-/// solids and what each test found. The Validator knows what is in it; it is shared with the
+/// What a run of the clash tests keeps for the next one: the elements as solids while the model
+/// is the same, and what each test found, also for the model as it is after a change. The Validator knows what is in it; it is shared with the
 /// thread the tests run on.
 pub type KeptRun = Arc<std::sync::Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>>;
 

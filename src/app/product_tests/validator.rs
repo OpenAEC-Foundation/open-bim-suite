@@ -745,10 +745,36 @@ pub mod panel {
         let kept: crate::collab::rules::RuleSet = serde_json::from_str(&serde_json::to_string(app.collab.rules().unwrap()).unwrap()).unwrap();
         assert_eq!(kept.clash_limit, 2);
         assert_eq!(serde_json::from_str::<crate::collab::rules::RuleSet>("{}").unwrap().clash_limit, 5000);
-        // another model: nothing of the one before is left
-        assert!(app.collab.clash_kept.lock().unwrap().is_some());
+        // another model: the solids of the one before are let go
+        assert!(has_solids(&app.collab.clash_kept));
         app.set_model(Arc::new(two_blocks()));
-        assert!(app.collab.clash_kept.lock().unwrap().is_none());
+        assert!(!has_solids(&app.collab.clash_kept));
+    }
+
+    #[test]
+    fn a_run_after_a_change_finds_what_a_first_run_on_the_changed_model_finds() {
+        use crate::app::kinds::validator::state::KeptRun;
+        type Boxes = Vec<(u64, [f32; 3], [f32; 3])>;
+        let pipe = |id: u64, x: f32, y: f32| (id, [x, y, -0.5], [x + 0.1, y + 0.1, 0.8]);
+        let floor = |id: u64, x: f32| (id, [x, 0.0, 0.0], [x + 3.0, 1.0, 0.3]);
+        let first: Boxes = vec![floor(1, 0.0), floor(2, 3.0), pipe(3, 0.5, 0.4), pipe(4, 1.5, 0.4), pipe(5, 1.55, 0.45), pipe(6, 4.0, 0.4), pipe(7, 1.5, 0.4)];
+        // a pipe moved, one added, one gone, the order and the numbers changed, and back again
+        let moved: Boxes = first.iter().copied().map(|b| if b.0 == 4 { pipe(4, 3.5, 0.4) } else { b }).collect();
+        let added: Boxes = moved.iter().copied().chain([pipe(8, 0.55, 0.42)]).filter(|b| b.0 != 6).collect();
+        let turned: Boxes = added.iter().rev().enumerate().map(|(k, b)| (k as u64 + 20, b.1, b.2)).collect();
+        let near = ClashRule { name: "near".into(), kind: crate::collab::rules::ClashKind::Clearance, clearance_mm: 500.0, ..ClashRule::default() };
+        let above = ClashRule { name: "above".into(), kind: crate::collab::rules::ClashKind::Above, clearance_mm: 900.0, ..ClashRule::default() };
+        for rules in [vec![ClashRule { name: "all".into(), ..ClashRule::default() }], vec![near.clone()], vec![above], vec![near, ClashRule { name: "pipes".into(), b: Selector::classes(&["IfcPipeSegment"]), ..ClashRule::default() }]] {
+            let kept = KeptRun::default();
+            for boxes in [&first, &moved, &added, &turned, &first] {
+                let model = blocks(boxes);
+                let models = vec![("house.ifc".to_string(), 0..1)];
+                let told = |rows: Vec<ClashRow>| -> Vec<_> { rows.into_iter().map(|c| (c.rule, c.a, c.b, c.kind, c.at, c.distance, c.nearest)).collect() };
+                let fresh = told(run_clashes(&model, &models, &rules, &AtomicBool::new(false)));
+                let again = told(run_clashes_kept(&model, &models, &rules, &AtomicBool::new(false), 5000, &kept));
+                assert_eq!(again, fresh, "{}", rules[0].name);
+            }
+        }
     }
 
     #[test]

@@ -72,7 +72,7 @@ pub fn clashes(first: &[Solid], second: &[Solid], within: bool, test: Test, canc
 /// before they are tested: elements of one model, say, in a test between models.
 pub fn clashes_but(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), cancel: &AtomicBool) -> Vec<Clash> {
     let mut out = Vec::new();
-    clashes_in_batches(first, second, within, test, skip, cancel, &mut |found| {
+    clashes_in_batches(first, second, within, test, skip, &|_, _| None, cancel, &mut |found| {
         out.extend(found);
         true
     });
@@ -204,8 +204,10 @@ const BATCH: usize = 64;
 /// As [`clashes_but`], handing the clashes over a batch of the first set at a time, in the order
 /// of that set; `take` answers whether to go on, so a run that keeps only so many clashes stops
 /// when it has them. The elements of a batch are tested on all the processor's cores at once:
-/// what is handed over and its order are the same as on one.
-pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), cancel: &AtomicBool, take: &mut dyn FnMut(Vec<Clash>) -> bool) {
+/// what is handed over and its order are the same as on one. A pair `known` answers for (by its
+/// places in the two sets) is not tested again.
+#[allow(clippy::too_many_arguments)]
+pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), known: &(dyn Fn(usize, usize) -> Option<Option<Answer>> + Sync), cancel: &AtomicBool, take: &mut dyn FnMut(Vec<Clash>) -> bool) {
     let reach = match test {
         Test::Hard { .. } => 0.0,
         Test::Clearance { distance } | Test::Above { distance } => distance.max(0.0),
@@ -221,7 +223,7 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
             if skip(i, j) {
                 continue;
             }
-            out.extend(test_pair(test, a, b, within).map(|(swap, kind, at, distance, nearest)| if swap { Clash { a: j, b: i, kind, at, distance, nearest } } else { Clash { a: i, b: j, kind, at, distance, nearest } }));
+            out.extend(known(i, j).unwrap_or_else(|| test_pair(test, a, b, within)).map(|(swap, kind, at, distance, nearest)| if swap { Clash { a: j, b: i, kind, at, distance, nearest } } else { Clash { a: i, b: j, kind, at, distance, nearest } }));
         }
         out
     };
@@ -397,9 +399,12 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option
     None
 }
 
-/// What a test finds of two elements: whether the clash lies the other way round (the second
-/// element of the pair is the first of the clash), and how they clash.
-fn test_pair(test: Test, a: &Solid, b: &Solid, within: bool) -> Option<(bool, Kind, Vec3, f32, Option<[Vec3; 2]>)> {
+/// How two elements clash: whether the clash lies the other way round (the second element of the
+/// pair is the first of the clash), its kind, its place, its distance and its nearest points.
+pub type Answer = (bool, Kind, Vec3, f32, Option<[Vec3; 2]>);
+
+/// What a test finds of two elements, from their shapes alone.
+fn test_pair(test: Test, a: &Solid, b: &Solid, within: bool) -> Option<Answer> {
     let plain = |found: Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)>| found.map(|(kind, at, d, n)| (false, kind, at, d, n));
     match test {
         Test::Hard { tolerance } => plain(hard(a, b, tolerance.max(0.0))),
@@ -583,7 +588,7 @@ mod tests {
         assert!(found.iter().enumerate().all(|(k, c)| (c.a, c.b) == (k, k + 1)), "{:?}", &found[..3]);
         // asked to stop at a hundred: no more than the batch that reached it is tested
         let (mut kept, mut batches) = (0, 0);
-        clashes_in_batches(&posts, &posts, true, hard, &|_, _| false, &AtomicBool::new(false), &mut |found| {
+        clashes_in_batches(&posts, &posts, true, hard, &|_, _| false, &|_, _| None, &AtomicBool::new(false), &mut |found| {
             kept += found.len();
             batches += 1;
             kept < 100

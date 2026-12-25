@@ -49,13 +49,126 @@ struct Item {
     solid: Solid,
 }
 
-/// What a run leaves for the next one on the same model: its elements as solids, and what each
-/// test found, by what the test asks. A test that asks the same again is not run again.
+/// What a run leaves for the next one: its elements as solids, and what each test found, by what
+/// the test asks. On the same model a test that asks the same again is not run again; on a model
+/// that changed, only the pairs with an element that is new or has another shape are tested.
+#[derive(Clone)]
 struct Kept {
     model: u64,
     models: Vec<(String, std::ops::Range<usize>)>,
-    items: Vec<Item>,
-    found: std::sync::Mutex<HashMap<String, Arc<Vec<clash::Clash>>>>,
+    /// None of a project too large to keep them of.
+    items: Option<Arc<Vec<Item>>>,
+    /// The print of each element: of its model and its shape.
+    prints: Arc<Vec<u64>>,
+    found: Arc<std::sync::Mutex<HashMap<String, Arc<Found>>>>,
+    /// What the tests found on the models before this one.
+    past: Arc<HashMap<String, Arc<Past>>>,
+}
+
+/// What a test found, by the places of the elements in the run, and the elements it was between.
+struct Found {
+    clashes: Vec<clash::Clash>,
+    a: Vec<usize>,
+    b: Vec<usize>,
+    /// Whether it left the pairs of one model out, and whether both its sides are one set.
+    apart: bool,
+    within: bool,
+}
+
+/// What a test found on a model that is gone, by the prints of the elements: two elements with
+/// the same shapes as then clash as they did then.
+struct Past {
+    apart: bool,
+    within: bool,
+    /// The elements of each side, with the first place each had in it.
+    a: HashMap<u64, usize>,
+    b: HashMap<u64, usize>,
+    clashes: HashMap<(u64, u64), clash::Answer>,
+}
+
+impl Past {
+    fn of(found: &Found, prints: &[u64]) -> Past {
+        let places = |side: &[usize]| {
+            let mut places = HashMap::new();
+            for (place, &k) in side.iter().enumerate() {
+                places.entry(prints[k]).or_insert(place);
+            }
+            places
+        };
+        // (in one set the pair was tested with the element that comes first in it first)
+        let place: HashMap<usize, usize> = if found.within { found.a.iter().enumerate().map(|(place, &k)| (k, place)).collect() } else { HashMap::new() };
+        let clashes = found.clashes.iter().map(|c| {
+            let turned = found.within && place.get(&c.a) > place.get(&c.b);
+            let (first, second) = if turned { (c.b, c.a) } else { (c.a, c.b) };
+            ((prints[first], prints[second]), (turned, c.kind, c.at, c.distance, c.nearest))
+        });
+        Past { apart: found.apart, within: found.within, a: places(&found.a), b: if found.within { HashMap::new() } else { places(&found.b) }, clashes: clashes.collect() }
+    }
+
+    /// What the test found of the elements with prints `a` and `b`, tested in that order; none
+    /// when it did not test them, or not for certain in that order.
+    fn known(&self, a: u64, b: u64) -> Option<Option<clash::Answer>> {
+        let first = self.a.get(&a)?;
+        let second = if self.within { self.a.get(&b)? } else { self.b.get(&b)? };
+        if self.within && first >= second {
+            return None;
+        }
+        Some(self.clashes.get(&(a, b)).copied())
+    }
+}
+
+/// The most tests whose answers go along to a changed model: typing a tolerance leaves one of
+/// every number typed.
+const PAST_TESTS: usize = 60;
+
+impl Kept {
+    /// What the tests found on this model and those before it, for the model that comes next with
+    /// elements of these prints: nothing of a test none of whose elements is in it.
+    fn passed_on(&self, next: &[u64]) -> HashMap<String, Arc<Past>> {
+        let next: std::collections::HashSet<u64> = next.iter().copied().collect();
+        let found = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        let mut past: HashMap<String, Arc<Past>> = found.iter().take(PAST_TESTS).map(|(key, found)| (key.clone(), Arc::new(Past::of(found, &self.prints)))).collect();
+        for (key, before) in self.past.iter() {
+            if past.len() >= PAST_TESTS {
+                break;
+            }
+            past.entry(key.clone()).or_insert_with(|| before.clone());
+        }
+        past.retain(|_, p| p.a.keys().any(|print| next.contains(print)));
+        past
+    }
+}
+
+/// What is kept once the model is another: what the tests found, without the solids. Nothing
+/// while a run is busy with it, which goes on with its own.
+pub fn without_solids(kept: &KeptRun) -> KeptRun {
+    let Ok(slot) = kept.try_lock() else { return KeptRun::default() };
+    let found = slot.clone().and_then(|k| k.downcast::<Kept>().ok()).map(|k| Arc::new(Kept { items: None, ..Kept::clone(&k) }) as _);
+    Arc::new(std::sync::Mutex::new(found))
+}
+
+/// Whether the elements are kept as solids, which takes the memory of the model once more.
+pub fn has_solids(kept: &KeptRun) -> bool {
+    let slot = kept.lock().unwrap_or_else(|e| e.into_inner());
+    slot.clone().and_then(|k| k.downcast::<Kept>().ok()).is_some_and(|k| k.items.is_some())
+}
+
+/// The print of each element: its model by its name (and which of that name it is), and its
+/// shape. Two with the same print are the same to a test between shapes.
+fn prints(items: &[Item], models: &[(String, std::ops::Range<usize>)]) -> Vec<u64> {
+    use std::hash::{Hash, Hasher};
+    let names: Vec<(&str, usize)> = models.iter().enumerate().map(|(k, (name, _))| (name.as_str(), models[..k].iter().filter(|m| m.0 == *name).count())).collect();
+    items
+        .iter()
+        .map(|item| {
+            let mut print = std::collections::hash_map::DefaultHasher::new();
+            names.get(item.model).hash(&mut print);
+            for p in item.solid.triangles.iter().flatten() {
+                p.to_array().map(f32::to_bits).hash(&mut print);
+            }
+            print.finish()
+        })
+        .collect()
 }
 
 /// The most triangles kept between runs (36 bytes each): of a larger project they are made again
@@ -83,21 +196,34 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
     run_clashes_kept(model, models, rules, cancel, RuleSet::default().clash_limit, &KeptRun::default())
 }
 
-/// The elements of the model as solids: those kept from the run before when it was on the same
-/// model, else made and, when the project is not too large, kept.
-fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: &KeptRun) -> Arc<Kept> {
+/// The elements of the model as solids, with what earlier runs found: those kept from the run
+/// before when it was on the same model, else made and, when the project is not too large, kept.
+fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: &KeptRun) -> (Arc<Vec<Item>>, Kept) {
     let mut slot = kept.lock().unwrap_or_else(|e| e.into_inner());
-    let before = slot.clone().and_then(|k| k.downcast::<Kept>().ok());
-    if let Some(same) = before.filter(|k| k.model == model.id && k.models == models) {
-        return same;
+    let mut before = slot.take().and_then(|k| k.downcast::<Kept>().ok()).map(|k| Kept::clone(&k));
+    let same = before.as_ref().is_some_and(|k| k.model == model.id && k.models == models);
+    if let Some((items, same)) = before.as_ref().filter(|_| same).and_then(|k| Some((k.items.clone()?, k.clone()))) {
+        *slot = Some(Arc::new(same.clone()));
+        return (items, same);
     }
     // the solids of another model go first: never two in the memory at once
-    *slot = None;
-    let made = Arc::new(Kept { model: model.id, models: models.to_vec(), items: solid_items(model, models), found: Default::default() });
-    if made.items.iter().map(|item| item.solid.triangles.len()).sum::<usize>() <= KEPT_TRIANGLES {
-        *slot = Some(made.clone());
+    if let Some(before) = &mut before {
+        before.items = None;
     }
-    made
+    let items = Arc::new(solid_items(model, models));
+    let mut now = match before {
+        Some(before) if same => before,
+        before => {
+            let prints = prints(&items, models);
+            let past = before.map(|k| k.passed_on(&prints)).unwrap_or_default();
+            Kept { model: model.id, models: models.to_vec(), items: None, prints: Arc::new(prints), found: Default::default(), past: Arc::new(past) }
+        }
+    };
+    if items.iter().map(|item| item.solid.triangles.len()).sum::<usize>() <= KEPT_TRIANGLES {
+        now.items = Some(items.clone());
+    }
+    *slot = Some(Arc::new(now.clone()));
+    (items, now)
 }
 
 /// Whether the clash tests on `model` would run out of memory. Every triangle is copied into
@@ -105,10 +231,13 @@ fn kept_items(model: &Model, models: &[(String, std::ops::Range<usize>)], kept: 
 /// an earlier run left of another model is let go first.
 pub(crate) fn clash_shortage(model: &Model, kept: &KeptRun) -> Option<crate::memory::Shortage> {
     let mut slot = kept.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.clone().and_then(|k| k.downcast::<Kept>().ok()).is_some_and(|k| k.model == model.id) {
+    let before = slot.take().and_then(|k| k.downcast::<Kept>().ok());
+    let enough = before.as_ref().is_some_and(|k| k.model == model.id && k.items.is_some());
+    // (what the tests found is small, and stays)
+    *slot = before.map(|k| if enough { k } else { Arc::new(Kept { items: None, ..Kept::clone(&k) }) }).map(|k| k as _);
+    if enough {
         return None;
     }
-    *slot = None;
     crate::memory::shortage(model.triangle_count() as u64 * 72)
 }
 
@@ -158,8 +287,8 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)]) -> Ve
 /// own until [`group_clashes`] puts them together. At most `most` are kept. The solids and what
 /// each test found stay in `kept` for the next run on the same model.
 pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>)], rules: &[ClashRule], cancel: &AtomicBool, most: usize, kept: &KeptRun) -> Vec<ClashRow> {
-    let kept = kept_items(model, models, kept);
-    let items = &kept.items;
+    let (items, kept) = kept_items(model, models, kept);
+    let items: &[Item] = &items;
     let levels = &model.project.levels;
     let mut rows: Vec<ClashRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -491,13 +620,16 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
         let key = test_key(rule);
         let known = key.as_ref().and_then(|key| kept.found.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned());
         if let Some(known) = known {
-            take(&known);
+            take(&known.clashes);
         } else {
             let (sa, sb) = (solids(&a), if rule.within() { Vec::new() } else { solids(&b) });
             // a batch at a time, so the run stops when it has as many clashes as it keeps
             let mut all: Vec<clash::Clash> = Vec::new();
             let mut whole = true;
-            clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), rule.test(), &skip, cancel, &mut |found| {
+            // what it found of the elements that are as they were before the model changed
+            let past = key.as_ref().and_then(|key| kept.past.get(key)).filter(|p| p.apart == apart && p.within == rule.within());
+            let known = |i: usize, j: usize| past.and_then(|p| p.known(kept.prints[a[i]], kept.prints[b[j]]));
+            clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), rule.test(), &skip, &known, cancel, &mut |found| {
                 let from = all.len();
                 all.extend(found.into_iter().map(|c| clash::Clash { a: a[c.a], b: b[c.b], ..c }));
                 whole = take(&all[from..]);
@@ -505,7 +637,7 @@ pub fn run_clashes_kept(model: &Model, models: &[(String, std::ops::Range<usize>
             });
             // only what a test found to its end says what it finds
             if let (Some(key), true, false) = (key, whole, cancel.load(Ordering::Relaxed)) {
-                kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(all));
+                kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(Found { clashes: all, a: a.clone(), b: b.clone(), apart, within: rule.within() }));
             }
         }
         if full || cancel.load(Ordering::Relaxed) {
@@ -875,5 +1007,38 @@ pub impl App {
             topic.comment(remark, &self.collab.author, at.clone());
         }
         topic
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A triangle that stands at x = `at`, as element `id`.
+    fn item(id: u64, at: f32) -> Item {
+        let solid = Solid::new(vec![[Vec3::new(at, 0.0, 0.0), Vec3::new(at, 1.0, 0.0), Vec3::new(at, 0.0, 1.0)]]).unwrap();
+        Item { id, model: 0, layer: 0, class: String::new(), solid }
+    }
+
+    #[test]
+    fn what_a_test_found_is_known_of_two_elements_that_did_not_change_and_of_no_others() {
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let before = prints(&[item(1, 0.0), item(2, 1.0), item(3, 2.0)], &models);
+        // the second is moved, and the numbers of the elements are others
+        let after = prints(&[item(7, 0.0), item(8, 1.5), item(9, 2.0)], &models);
+        assert_eq!((before[0], before[2]), (after[0], after[2]));
+        assert_ne!(before[1], after[1]);
+        assert_ne!(before, prints(&[item(1, 0.0), item(2, 1.0), item(3, 2.0)], &[("other.ifc".to_string(), 0..1)]), "of another model");
+        let clash = |a, b| clash::Clash { a, b, kind: Kind::Crossing, at: Vec3::ZERO, distance: 0.1, nearest: None };
+        // one set, in which the third element came first of its clash with the first
+        let one = Past::of(&Found { clashes: vec![clash(2, 0)], a: vec![0, 1, 2], b: vec![0, 1, 2], apart: false, within: true }, &before);
+        assert_eq!(one.known(after[0], after[2]), Some(Some((true, Kind::Crossing, Vec3::ZERO, 0.1, None))));
+        assert_eq!(one.known(after[2], after[0]), None, "not tested in that order");
+        assert_eq!(one.known(before[0], before[1]), Some(None), "tested, and they do not clash");
+        assert!(one.known(after[0], after[1]).is_none() && one.known(after[1], after[2]).is_none(), "the moved one is tested");
+        // two sets: an element that was in neither is not known, nor one that was in the other alone
+        let two = Past::of(&Found { clashes: vec![clash(0, 2)], a: vec![0], b: vec![2], apart: false, within: false }, &before);
+        assert_eq!(two.known(before[0], before[2]), Some(Some((false, Kind::Crossing, Vec3::ZERO, 0.1, None))));
+        assert!(two.known(before[0], before[1]).is_none() && two.known(before[2], before[0]).is_none());
     }
 }

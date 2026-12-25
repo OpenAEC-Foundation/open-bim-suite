@@ -214,8 +214,9 @@ pub impl State {
     /// Rows and pending jobs use the element indices of the previous scene.
     fn model_changed_impl(&mut self) {
         self.clash_cut = None;
-        // the solids of the model before are let go: a run still going keeps its own until it stops
-        self.clash_kept = Default::default();
+        // the solids of the model before are let go, what the tests found between its elements stays
+        // for those that did not change; a run still going keeps its own until it stops
+        self.clash_kept = run::without_solids(&self.clash_kept);
         self.discard_checks();
         self.rerun = (self.clashing || !self.clashes.is_empty()) && self.rules().is_some_and(|r| r.auto_rerun);
         if self.clashing {
