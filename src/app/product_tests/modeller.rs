@@ -9645,7 +9645,7 @@ pub mod modeller_lib {
         let mut app = modelling();
         let oval = |app: &App| -> Vec<(bool, Option<String>)> {
             app.modeller.model.iter().filter_map(|e| match &e.shape {
-                Shape::Linear(l) => Some((matches!(&l.profile, ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()), e.service_type.clone())),
+                Shape::Linear(l) => Some((matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()), e.service_type.clone())),
                 _ => None,
             }).collect()
         };
