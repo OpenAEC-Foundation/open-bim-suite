@@ -755,6 +755,8 @@ pub enum Message {
     SelectNetwork,
     /// Close the open ends of the selected runs with a cap.
     CapOpenEnds,
+    /// Makes a sleeve or an opening wherever the runs selected go through a wall or a floor.
+    SleeveRuns,
     /// The line of runs the selected one is part of is drawn again beside itself, at the distance
     /// typed (see `ElementField::Beside`).
     RunBeside,

@@ -316,6 +316,7 @@ pub impl App {
             Message::EqualGrid => self.equal_grid(),
             Message::SelectNetwork => self.select_network(),
             Message::CapOpenEnds => self.cap_open_ends(),
+            Message::SleeveRuns => self.sleeve_runs(),
             Message::RunBeside => self.run_beside(),
             Message::SizeRuns => self.size_runs(),
             Message::OffsetRuns => self.offset_runs(),

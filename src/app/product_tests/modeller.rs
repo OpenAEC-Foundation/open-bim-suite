@@ -10072,6 +10072,7 @@ pub mod modeller_lib {
         use bim_core::{ElementId, PointRole, Service};
         use suite_modeller::placement::PlaceMessage;
         let mut app = modelling();
+        app.modeller.in_modeller = true;
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
         app.place_message(PlaceMessage::Service(Some(Service::SupplyAir)));
         app.place_service_runs(&serde_json::json!({"runs":[
@@ -10141,6 +10142,7 @@ pub mod modeller_lib {
         use bim_core::{ElementId, PointRole, Service};
         use suite_modeller::placement::PlaceMessage;
         let mut app = modelling();
+        app.modeller.in_modeller = true;
         let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, true));
         let ty = app.library.service_types.iter().find(|t| t.carrier == bim_library::service::Carrier::Duct && t.section == bim_library::service::Section::Round).expect("a round duct").id.clone();
         app.place_message(PlaceMessage::Kind(Some(ty.clone())));
@@ -11061,6 +11063,44 @@ pub mod services_more2 {
         }
         let kinds: Vec<&ConnectionKind> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(&c.kind), _ => None }).collect();
         assert!(matches!(kinds[..], [ConnectionKind::Transition(bim_core::join::Transition { offset: Some(bim_core::join::Offset::Straight), .. }), ConnectionKind::Bend(_)]), "{kinds:?}");
+    }
+
+    #[test]
+    fn runs_get_a_sleeve_or_an_opening_where_they_go_through_a_wall_in_one_step() {
+        use suite_modeller::placement::PlaceField;
+        let mut app = modelling();
+        walls(&mut app, &[(2.0, -4.0), (2.0, 4.0)]);
+        let wall = app.modeller.model.iter().next().unwrap().id;
+        let mut runs = Vec::new();
+        for (kind, y) in [(bim_core::LinearKind::Pipe, -2.0), (bim_core::LinearKind::Duct, 2.0)] {
+            let _ = app.update(Message::LinearTool(kind, false));
+            app.place_message(PlaceMessage::Field(PlaceField::Height, "1".into()));
+            click(&mut app, 0.0, y);
+            click(&mut app, 5.0, y);
+            app.modeller.points.clear();
+            app.set_model_tool(None);
+            runs.push(app.modeller.model.iter().find(|e| e.linear_kind() == Some(kind)).unwrap().id);
+        }
+        let volume = |app: &App| -> f64 { app.modeller.model.evaluate(wall).unwrap().iter().map(|p| p.solid.volume()).sum() };
+        let (whole, count) = (volume(&app), app.modeller.model.iter().count());
+        app.select_modelled_all(&runs);
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!(app.modeller.refusal, None);
+        let made = |app: &App| (app.modeller.model.cast_ins_of(wall).len(), app.modeller.model.iter().filter(|e| e.void_form().is_some()).count());
+        assert_eq!((made(&app), app.modeller.model.iter().count()), ((1, 1), count + 2), "the pipe a sleeve, the duct an opening");
+        assert_eq!(app.selected_modelled(), runs, "the runs stay selected");
+        // the hole of the opening is that of the duct with a centimetre all round
+        let opening = app.modeller.model.iter().find(|e| e.void_form().is_some()).unwrap();
+        let Shape::Point(hole) = opening.shape_in_project(&app.modeller.model.grid) else { panic!("an opening") };
+        let Shape::Linear(duct) = app.modeller.model.get(runs[1]).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!("a duct") };
+        assert!((hole.at.z + hole.size.z / 2.0 - duct.start.z).abs() < 1e-3 && (hole.at.y - 2.0).abs() < 1e-3, "{hole:?} {duct:?}");
+        assert!(volume(&app) < whole - 1e-3);
+        // once is enough
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), Some(bim_core::Refusal::NotTouching)));
+        let _ = app.update(Message::Undo);
+        assert_eq!((made(&app), app.modeller.model.iter().count()), ((0, 0), count), "both are one step");
+        assert!((volume(&app) - whole).abs() < 1e-9);
     }
 
     #[test]

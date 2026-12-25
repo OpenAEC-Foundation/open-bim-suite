@@ -104,6 +104,64 @@ pub impl App {
         }
     }
 
+    /// Makes room wherever the runs selected go through a wall or a floor: a sleeve round a round
+    /// run, an opening round another one or in a framed wall. Where there is room already nothing
+    /// is made, so it can be done again after a run was moved. One step to take back.
+    fn sleeve_runs(&mut self) {
+        use crate::ext::voids::VoidsExt;
+        use crate::voids::CLEARANCE;
+        let selected = self.selected_modelled();
+        let before = self.modeller.model.clone();
+        let mut made = false;
+        for id in self.selected_runs() {
+            for c in self.modeller.model.crossings(id).unwrap_or_default() {
+                match self.room_for_run(&c, CLEARANCE) {
+                    Ok(_) => made = true,
+                    Err(refusal) => {
+                        // all of them or none
+                        self.modeller.model = before;
+                        self.modeller.refusal = Some(refusal);
+                        return;
+                    }
+                }
+            }
+        }
+        self.modeller.refusal = (!made).then_some(bim_core::Refusal::NotTouching);
+        if made {
+            self.show_modelled();
+            self.select_modelled_all(&selected);
+        }
+    }
+
+    /// The sleeve or the opening a run needs at `c`, `clearance` larger all round.
+    fn room_for_run(&mut self, c: &bim_core::crossing::Crossing, clearance: f64) -> Result<ElementId, Refusal> {
+        use bim_core::element::PlanarForm;
+        use bim_core::VoidForm;
+        let model = &self.modeller.model;
+        let host = model.get(c.host).ok_or(Refusal::Missing)?.shape_in_project(&model.grid);
+        // (planks and slabs, not the studs of a framed wall)
+        if c.round && !matches!(&host, Shape::System(s) if !s.lies()) {
+            let mut sleeve = model.sleeve_at(c, clearance);
+            let designation = sleeve.cast_in.as_ref().map(|c| c.designation.clone()).unwrap_or_default();
+            let number = model.iter().filter(|e| e.class() == sleeve.class()).count() + 1;
+            let word = crate::placement::cast_in_label(bim_core::cast_in::CastInKind::Sleeve, crate::app::generated_language());
+            sleeve.name = format!("{word} {designation} {number}");
+            return self.modeller.model.add(sleeve);
+        }
+        let size = c.size + 2.0 * clearance;
+        let form = VoidForm { round: c.round, clearance, ..Default::default() };
+        let (start, end, base) = match &host {
+            Shape::Planar(p) => match &p.form {
+                PlanarForm::Wall { start, end, base, .. } => (*start, *end, *base),
+                _ => return self.void_through(c.host, c.at.truncate(), size, form),
+            },
+            Shape::System(s) if !s.lies() => (s.start, s.end, s.base),
+            _ => return Err(Refusal::NotTouching),
+        };
+        let along = (c.at.truncate() - start).dot((end - start).normalize_or_zero());
+        self.void_in(c.host, along, c.at.z - base - size.y / 2.0, size.x, size.y, form)
+    }
+
     /// Whether the two elements selected are runs of one kind that an offset can join.
     fn selected_beside(&self) -> Option<bim_core::LinearRole> {
         let [a, b] = self.selected_modelled()[..] else { return None };

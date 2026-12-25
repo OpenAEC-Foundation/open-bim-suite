@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(LabelField::list(" Name ,PROFILE, "), Some(vec![Name, Profile]));
         // a word that names no field, or nothing at all, is no list
         assert_eq!((LabelField::list("name, colour"), LabelField::list(" , "), LabelField::list("prop:"), LabelField::list("\"\"")), (None, None, None, None));
-        assert_eq!((Frame::ALL.len(), Place::ALL.len()), (5, 6));
+        assert_eq!((Frame::ALL.len(), Place::ALL.len()), (5, 7));
     }
 
     #[test]

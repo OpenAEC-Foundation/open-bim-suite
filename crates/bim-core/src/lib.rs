@@ -18,6 +18,7 @@
 pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
+pub mod crossing;
 pub mod recess;
 pub mod void;
 pub mod curve;

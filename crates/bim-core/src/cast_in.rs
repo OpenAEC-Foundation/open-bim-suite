@@ -40,7 +40,7 @@ pub enum CastInKind {
 }
 
 /// The wall of a sleeve (metres).
-const SLEEVE_WALL: f64 = 0.004;
+pub(crate) const SLEEVE_WALL: f64 = 0.004;
 
 /// How much concrete an item that does not go through is left with behind it (metres).
 pub const COVER: f64 = 0.02;
@@ -205,7 +205,7 @@ pub fn hole(p: &PointDef, c: &CastIn) -> Result<Solid, Refusal> {
 /// Where the ray from `from` along `dir` meets `solid` (its positions moved by `offset`): the
 /// distance along `dir` and the outward normal of the face met. Only faces that look against the
 /// ray (`entering`), or those that look along it.
-fn ray_face(solid: &Solid, offset: DVec3, from: DVec3, dir: DVec3, entering: bool) -> Option<(f64, DVec3)> {
+pub(crate) fn ray_face(solid: &Solid, offset: DVec3, from: DVec3, dir: DVec3, entering: bool) -> Option<(f64, DVec3)> {
     let mut best: Option<(f64, DVec3)> = None;
     for face in &solid.faces {
         let Some(outer) = face.rings.first() else { continue };
@@ -255,7 +255,7 @@ impl Model {
     /// A box around `e` in project coordinates, no smaller than it is, from its definition alone:
     /// what a ray misses need not be made. `None` for one whose reach its definition does not say
     /// at once.
-    fn roughly(&self, e: &Element) -> Option<(DVec3, DVec3)> {
+    pub(crate) fn roughly(&self, e: &Element) -> Option<(DVec3, DVec3)> {
         if e.fitted.is_some() || e.surface.is_some() || e.studio.is_some() || e.under.is_some() || e.on.is_some() {
             return None;
         }
