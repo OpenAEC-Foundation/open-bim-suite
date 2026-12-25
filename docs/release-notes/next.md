@@ -23,7 +23,12 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
   schedules can be undone.
 - **Building services**: bends, tees, reducers and offsets as the type of the run says, sizes from
   its type, systems with a name and a colour, connectors on object types, labels with inverts, and
-  distribution boards with circuits, their schedule and the fill of cable trays.
+  distribution boards with circuits, their schedule and the fill of cable trays. Dampers, valves,
+  meters and pumps go into the run under the cursor; what the terminals take shows as flow and
+  speed in every run, which can take the smallest size of its type for a highest speed; and one
+  press makes the sleeves and openings where runs go through walls and floors.
+- **Labels and colours**: a door's label in its swing, labels in the letters of a text type of the
+  document, and a colour of one's own for each value of a colour scheme.
 - **Connections** are picked from pictures of what is made; JT gives the last one again, and one
   step gives it to every meeting alike.
 - Large models: a change costs what it touches, not what the model holds.
@@ -45,7 +50,8 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
 - A file written again since it was opened is read again in its place with one press.
 - Issues sort, group and go as one BCF file; they can also be saved in the IFCX file of their model.
 - Rules take regular expressions; clashes measure room to work and show their shortest distance; a
-  takeoff has a column per value.
+  takeoff has a column per value. After a change of a model a clash run tests only the elements that
+  changed.
 - Opening a large file, a check or a clash run asks first whether the memory is there.
 - Point clouds take the colours of photos.
 
