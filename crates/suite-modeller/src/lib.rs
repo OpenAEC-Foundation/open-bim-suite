@@ -907,7 +907,7 @@ pub impl App {
             let series=settings.kind.as_deref().and_then(|id|self.library.service_type(id))
                 .filter(|t|Some(t.carrier)==kind.carrier() && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
             let size=series.and_then(|t|t.sizes.iter().find(|s|(s.width-width).abs()<1e-6 && (kind.is_round(settings.round) || (s.height-depth).abs()<1e-6)));
-            let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { service_profile(kind, settings.round, width, depth, size.map(|s|s.wall)) };
+            let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { run_profile(series, kind, settings.round, width, depth, size.map(|s|s.wall)) };
             let line = LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() };
             let level = match run.get("level").and_then(|v| v.as_str()) {
                 Some(name) => Some(self.document.levels().iter().find(|l| l.name == name || l.path == name)
@@ -1706,6 +1706,16 @@ pub fn service_profile(kind: bim_core::LinearKind, round: bool, width: f64, dept
     }
 }
 
+/// [`service_profile`] of a run of service type `series`: one whose section is a flat oval has its
+/// round ends, which the kind and `round` do not say.
+pub(crate) fn run_profile(series: Option<&bim_library::service::ServiceType>, kind: bim_core::LinearKind, round: bool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+    let mut profile = service_profile(kind, round, width, depth, wall);
+    if let (Some(bim_library::service::Section::Oval), ProfileDef::Catalogue { shape: shape @ bim_library::ProfileShape::Rhs { .. }, .. }) = (series.map(|s| s.section), &mut profile) {
+        *shape = bim_library::ProfileShape::flat_oval(width, depth, wall.unwrap_or(0.001));
+    }
+    profile
+}
+
 /// A run of `kind` and `profile` between two points, turned `roll` about its axis: what a riser
 /// between two runs and a branch to a connector are, for any kind that has them
 /// (`LinearKind::has_risers`).
@@ -1757,8 +1767,9 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         // a beam and a run of a service
         ModelTool::Linear(kind) => {
             let profile = if kind.is_service() {
-                let wall = s.kind.as_deref().and_then(|id| library.service_type(id)).and_then(|series| series.sizes.iter().find(|size| (size.width - s.width).abs() < 1e-6 && ((size.height - s.depth).abs() < 1e-6 || kind.is_round(s.round)))).map(|size| size.wall);
-                service_profile(kind, s.round, s.width, s.depth, wall)
+                let series = s.kind.as_deref().and_then(|id| library.service_type(id));
+                let wall = series.and_then(|series| series.sizes.iter().find(|size| (size.width - s.width).abs() < 1e-6 && ((size.height - s.depth).abs() < 1e-6 || kind.is_round(s.round)))).map(|size| size.wall);
+                run_profile(series, kind, s.round, s.width, s.depth, wall)
             } else {
                 profile()
             };

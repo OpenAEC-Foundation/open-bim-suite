@@ -466,6 +466,7 @@ pub impl App {
                 let own = library.linear_types.iter().map(|t| (t.id.clone(), [Lang::Nl, Lang::En].iter().filter_map(|l| library.linear_name(&t.id, *l)).collect()));
                 steel.chain(own).collect()
             }
+            ModelTool::Linear(kind) => kind.carrier().into_iter().flat_map(|c| library.service_types_of(c)).map(|t| (t.id.clone(), vec![t.name(Lang::Nl).to_string(), t.name(Lang::En).to_string()])).collect(),
             _ => Vec::new(),
         }
     }
@@ -494,6 +495,18 @@ pub impl App {
             }
             if let Some(o) = self.library.object_type(&id) {
                 (s.width, s.height) = (o.size[0], Some(o.size[2]));
+            }
+            // a run of a service: the size of the series nearest to the one asked for
+            if let Some(series) = self.library.service_type(&id) {
+                s.round = series.section == bim_library::service::Section::Round;
+                let (w, d) = (width.unwrap_or(s.width), depth.or(width.filter(|_| s.round)).unwrap_or(s.depth));
+                let far = |size: &bim_library::service::Size| (size.width - w).abs() + (size.height - d).abs();
+                if let Some(size) = series.sizes.iter().min_by(|a, b| far(a).total_cmp(&far(b))) {
+                    (s.width, s.depth) = (size.width, size.height);
+                    if (width.is_some() || depth.is_some()) && far(size) > 1e-6 {
+                        return Err(format!("type: {id} is not made in this size; the nearest is {}, of: {}", size.nominal, series.sizes.iter().map(|size| size.nominal.as_str()).collect::<Vec<_>>().join(", ")));
+                    }
+                }
             }
             s.kind = Some(id);
         }
@@ -808,7 +821,16 @@ pub impl App {
             let Some(e) = self.modeller.model.get(*id).cloned() else { continue };
             let wrong = |what: &str| format!("element {}: {what}", id.0);
             let mut shape = e.shape_in_project(&grid);
-            if sized {
+            let mut service_type = e.service_type.clone();
+            let run_type = word(p, "type")?.filter(|_| e.linear_kind().is_some_and(|k| k.is_service()));
+            if let (Some(asked), None, None) = (run_type, width, depth) {
+                // a run of a service takes the size of the type nearest to its own
+                let tool = ModelTool::Linear(e.linear_kind().unwrap_or(LinearKind::Duct));
+                let id = pick_type(asked, &self.types_of(tool, SlabRole::Floor)).map_err(|w| wrong(&w))?;
+                let made = crate::type_select::service_retyped(&self.library, &e, &id).ok_or_else(|| wrong("it cannot be of that type"))?;
+                if let (Shape::Linear(l), Shape::Linear(m)) = (&mut shape, made.shape) { l.profile = m.profile; }
+                service_type = made.service_type;
+            } else if sized {
                 let (tool, role) = match &shape {
                     Shape::Planar(d) => match &d.form {
                         PlanarForm::Wall { .. } => (ModelTool::Wall, SlabRole::Floor),
@@ -822,8 +844,11 @@ pub impl App {
                 // (its name and grade are no part of its section)
                 let asked: Params = p.iter().filter(|(k, _)| matches!(k.as_str(), "type" | "width" | "depth")).map(|(k, v)| (k.clone(), v.clone())).collect();
                 let mut s = self.command_settings(&asked, tool, role).map_err(|w| wrong(&w))?;
+                if run_type.is_some() { service_type = s.kind.clone(); }
                 if let Shape::Linear(l) = &shape {
-                    s.round = matches!(l.profile, bim_core::ProfileDef::Circle { .. });
+                    if run_type.is_none() {
+                        s.round = matches!(l.profile, bim_core::ProfileDef::Circle { .. } | bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { .. }, .. });
+                    }
                     if let bim_core::ProfileDef::Rectangle { width: w, height: h } = l.profile {
                         (s.width, s.depth) = (width.unwrap_or(w), depth.unwrap_or(h));
                     }
@@ -866,6 +891,7 @@ pub impl App {
             }
             let mut new = e.reshaped(&grid, shape);
             new.top = top;
+            new.service_type = service_type;
             if p.contains_key("type") && matches!(new.shape, Shape::Point(_)) {
                 let tool = if e.class() == "IfcDoor" { ModelTool::Door } else { ModelTool::Window };
                 new.object_type = word(p, "type")?.map(|t| pick_type(t, &self.types_of(tool, SlabRole::Floor))).transpose()?;

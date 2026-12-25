@@ -492,7 +492,7 @@ pub(crate) fn service_retyped(library: &Library, e: &Element, id: &str) -> Optio
         let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
         far(a).total_cmp(&far(b))
     })?;
-    let profile = crate::service_profile(e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
+    let profile = crate::run_profile(Some(series), e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
     Some(Element { shape: Shape::Linear(LinearDef { profile, ..l.clone() }), service_type: Some(id.to_string()), ..e.clone() })
 }
 

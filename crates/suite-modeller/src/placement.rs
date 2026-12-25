@@ -1234,8 +1234,9 @@ pub impl App {
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = kind.carrier().unwrap_or(Carrier::Duct);
-                let section = if kind.is_round(self.modeller.placement.of(tool).round) { Section::Round } else { Section::Rectangular };
-                choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
+                // (a flat oval has a width and a height, as a rectangular one)
+                let round = kind.is_round(self.modeller.placement.of(tool).round);
+                choices.extend(self.library.service_types_of(carrier).filter(|series| (series.section == Section::Round) == round)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
             ModelTool::Point | ModelTool::Appliance => {

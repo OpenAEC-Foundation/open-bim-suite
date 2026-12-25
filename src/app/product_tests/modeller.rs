@@ -9640,6 +9640,40 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_flat_oval_duct_is_drawn_and_a_rectangular_one_becomes_oval_by_its_type() {
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        let oval = |app: &App| -> Vec<(bool, Option<String>)> {
+            app.modeller.model.iter().filter_map(|e| match &e.shape {
+                Shape::Linear(l) => Some((matches!(&l.profile, ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()), e.service_type.clone())),
+                _ => None,
+            }).collect()
+        };
+        let ty = "duct.oval-galvanised";
+        // offered with the ducts that have a width and a height, and drawn with its round ends
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, false));
+        assert!(app.type_choices(openaec_ui::Language::Dutch).is_some_and(|c| c.options.iter().any(|c| c.id.as_deref() == Some(ty))));
+        app.place_message(PlaceMessage::Kind(Some(ty.into())));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        assert_eq!(oval(&app), [(true, Some(ty.to_string()))]);
+        // a rectangular one takes the type from the list, in one step
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, false));
+        app.place_message(PlaceMessage::Kind(Some("duct.rectangular-galvanised".into())));
+        click(&mut app, 0.0, 5.0);
+        click(&mut app, 4.0, 5.0);
+        app.set_model_tool(None);
+        assert!(!oval(&app)[1].0);
+        let id = app.modeller.model.iter().last().unwrap().id;
+        app.select_modelled(id);
+        let _ = app.update(Message::TypeSelect(suite_modeller::type_select::TypeSelectMessage::Pick(Some(ty.into()))));
+        assert_eq!(oval(&app)[1], (true, Some(ty.to_string())));
+        let _ = app.update(Message::Undo);
+        assert!(!oval(&app)[1].0);
+    }
+
+    #[test]
     fn ducts_drawn_one_after_another_get_a_bend_where_they_turn_and_a_branch_gets_a_tee() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));

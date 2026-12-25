@@ -89,6 +89,35 @@ fn a_wall_is_finished_by_the_name_of_a_material() {
 }
 
 #[test]
+fn ducts_and_pipes_are_added_and_changed_by_their_type() {
+    let mut app = ready();
+    let run = |app: &App, at: usize| {
+        let e = app.modeller.model.iter().filter(|e| matches!(e.shape, bim_core::Shape::Linear(_))).nth(at).unwrap();
+        let bim_core::Shape::Linear(l) = &e.shape else { unreachable!() };
+        (e.service_type.clone().unwrap_or_default(), l.profile.name())
+    };
+    let oval = |app: &App, at: usize| matches!(&app.modeller.model.iter().nth(at).unwrap().shape, bim_core::Shape::Linear(l) if matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()));
+    send(&mut app, json!([
+        { "id": "model.add", "params": { "kind": "duct", "type": "duct.oval-galvanised", "width": 0.321, "depth": 0.125, "at": [0, 0, 5, 0] } },
+        { "id": "model.add", "params": { "kind": "duct", "type": "duct.spiral-galvanised", "width": 0.25, "at": [0, 3, 5, 3] } },
+        { "id": "model.add", "params": { "kind": "duct", "width": 0.4, "depth": 0.2, "at": [0, 6, 5, 6] } }
+    ])).unwrap();
+    assert!(oval(&app, 0));
+    assert_eq!(run(&app, 0), ("duct.oval-galvanised".to_string(), "321×125".to_string()));
+    assert_eq!(run(&app, 1), ("duct.spiral-galvanised".to_string(), "Ø250".to_string()));
+    // a size that is not made is refused with the nearest one
+    let why = send(&mut app, json!([{ "id": "model.add", "params": { "kind": "duct", "type": "duct.spiral-galvanised", "width": 0.255, "at": [0, 9, 5, 9] } }])).unwrap_err();
+    assert!(why.contains("not made in this size") && why.contains("250"), "{why}");
+    // the type of a run that is there: its own size, or the nearest of the series
+    send(&mut app, json!([
+        { "id": "model.change", "params": { "elements": [3], "type": "duct.oval-galvanised" } },
+        { "id": "model.change", "params": { "elements": [1], "type": "duct.spiral-galvanised", "width": 0.2 } }
+    ])).unwrap();
+    assert!(oval(&app, 2) && run(&app, 2).0 == "duct.oval-galvanised");
+    assert_eq!(run(&app, 0), ("duct.spiral-galvanised".to_string(), "Ø200".to_string()));
+}
+
+#[test]
 fn a_list_with_a_refused_command_changes_nothing_and_says_which() {
     let mut app = ready();
     let before = (app.modeller.model.clone(), app.document.levels().to_vec(), app.library.clone());

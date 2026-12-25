@@ -127,7 +127,10 @@ fn a_cloud_is_thinned_out_to_the_distance_typed_in_one_step() {
     // of the whole cloud with nothing picked
     let _ = app.update(Message::Pointcloud(Event::Thin));
     assert_eq!(counts(&app), vec![5, 2]);
+    assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.starts_with('5')), "{:?}", app.status);
     let _ = app.update(Message::Undo);
+    // what was said of the step goes with it
+    assert!(matches!(app.status, crate::app::Status::Ready));
     let _ = app.update(Message::Undo);
     assert_eq!(counts(&app), vec![10, 4]);
     let _ = app.update(Message::Redo);
