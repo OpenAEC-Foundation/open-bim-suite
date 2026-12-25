@@ -1523,8 +1523,15 @@ impl App {
         if let Some(rows) = self.detail_dimensions(view) {
             return self.add_dimension_rows(view, rows);
         }
-        let Some((lo, hi)) = self.cuts.get(view).and_then(|c| c.extent) else { return 0 };
-        let (mut lo, mut hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
+        let drawn = self.cuts.get(view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+        // (piles drawn as symbols are not in the cut: a plan with nothing else is as large as they stand)
+        let piles = || {
+            let piles = self.plan_piles(view);
+            let first = *piles.first()?;
+            let (lo, hi) = piles.iter().fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            Some((lo.to_array(), hi.to_array()))
+        };
+        let Some((mut lo, mut hi)) = drawn.or_else(piles) else { return 0 };
         let crop = self.document.view_marks(view).and_then(|(_, crop)| crop);
         if let Some((from, to)) = crop {
             for i in 0..2 {
@@ -1595,6 +1602,8 @@ impl App {
         }
         let x = side - if left.is_empty() { 0.0 } else { 1.0 };
         rows.push(vec![[x,lo[1]], [x,hi[1]]]);
+        // (one row of piles is as deep as nothing)
+        rows.retain(|r| r.first().zip(r.last()).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.001));
         let mut rows: Vec<GridRow> = rows.into_iter().map(|r| (r, crate::document::DIMENSION_OFFSET)).collect();
         // the distances between grid lines that fan out or run about one centre
         if self.document.plan(view).is_some() {
@@ -1627,15 +1636,20 @@ impl App {
 
     /// Where the piles of pile plan `view` stand between `grids`; nothing for another plan.
     fn pile_rows(&self, view: &str, grids: &[crate::model::GridLine]) -> Vec<GridRow> {
+        let scale = self.document.plan(view).map_or(crate::document::SHEET_SCALE, |plan| plan.scale);
+        crate::app::drawings::pile_dimensions::pile_dimensions(&self.plan_piles(view), grids, scale)
+    }
+
+    /// Where the piles stand that pile plan `view` shows; none for another plan.
+    fn plan_piles(&self, view: &str) -> Vec<glam::DVec2> {
         let Some(plan) = self.document.plan(view).filter(|_| self.view_kind(view).is_some_and(|kind| kind.key == "pile-plan")) else { return Vec::new() };
         let shown = |p: &glam::DVec2| plan.crop.is_none_or(|(lo, hi)| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y));
         let model = &self.modeller.model;
-        let piles: Vec<glam::DVec2> = model.iter().filter(|e| e.is_pile() && e.level.as_deref().is_none_or(|l| l == plan.level))
+        model.iter().filter(|e| e.is_pile() && e.level.as_deref().is_none_or(|l| l == plan.level))
             .filter_map(|e| match e.shape_in_project(&model.grid) {
                 bim_core::Shape::Linear(l) => Some(l.start.truncate()),
                 _ => None,
-            }).filter(shown).collect();
-        crate::app::drawings::pile_dimensions::pile_dimensions(&piles, grids, plan.scale)
+            }).filter(shown).collect()
     }
 
     /// The dimensions of a detail, a section made one or cropped so far that no two grid lines and

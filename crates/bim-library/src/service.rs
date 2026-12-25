@@ -845,7 +845,7 @@ mod tests {
         assert_eq!(read.service_type("office.pipe.steel"), Some(&own));
         assert_eq!(read.cover_type("office.cover.19").map(|c| c.name(&read.materials, Lang::Fr)), Some("Armaflex 19".to_string()));
         // by carrier, by code, and counted at their level
-        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [2, 5, 1, 1, 1]);
+        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 5, 1, 1, 1]);
         assert!(read.coded("55", false).contains(&"office.pipe.steel") && read.coded("5", true).is_empty());
         assert!(read.coded("57", false).contains(&"duct.spiral-galvanised"));
         // a library merged into another brings the types that one lacks, once

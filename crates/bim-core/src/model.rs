@@ -869,7 +869,9 @@ impl Model {
     }
 
     /// The linear element that element `id` meets with its end at `at`, not joined to it
-    /// yet: one whose end lies there (and which of its ends), else one on whose side it ends.
+    /// yet: one whose end lies there (and which of its ends), else one on whose side it ends. One
+    /// that goes on from here in the same line comes last: where both end on the side of a third,
+    /// it is the third that each is joined to.
     fn partner(
         &self,
         id: ElementId,
@@ -888,13 +890,16 @@ impl Model {
             })
         };
         let others = linear.iter().zip(radii).filter(|((o, _), _)| *o != id && !paired.contains(&(id.min(*o), id.max(*o))) && !apart(*o));
-        let mut side = None;
+        let way = linear.iter().find(|(i, _)| *i == id).map_or(DVec3::ZERO, |(_, me)| (me.end - me.start).normalize_or_zero());
+        let (mut side, mut on) = (None, None);
         for ((o, def), radius) in others {
-            if def.start.distance(at) <= JOIN_TOLERANCE {
-                return Some((*o, Some(MemberEnd::Start), def.clone()));
-            }
-            if def.end.distance(at) <= JOIN_TOLERANCE {
-                return Some((*o, Some(MemberEnd::End), def.clone()));
+            let end = [(MemberEnd::Start, def.start), (MemberEnd::End, def.end)].into_iter().find(|(_, p)| p.distance(at) <= JOIN_TOLERANCE);
+            if let Some((end, _)) = end {
+                if (def.end - def.start).normalize_or_zero().cross(way).length() >= 1e-6 {
+                    return Some((*o, Some(end), def.clone()));
+                }
+                on.get_or_insert_with(|| (*o, Some(end), def.clone()));
+                continue;
             }
             let axis = def.end - def.start;
             let t = (at - def.start).dot(axis) / axis.length_squared().max(1e-300);
@@ -921,7 +926,7 @@ impl Model {
                 }
             }
         }
-        side.map(|(o, _, def)| (o, None, def))
+        side.map(|(o, _, def)| (o, None, def)).or(on)
     }
 
     /// The elements per tile.
@@ -3350,6 +3355,15 @@ mod tests {
         let runs = [duct(-DVec3::X * 5.0, DVec3::X * 5.0), duct(DVec3::ZERO, DVec3::Y * 3.0), duct(DVec3::ZERO, -DVec3::Y * 3.0)].map(|run| add(&mut once, run));
         let (added, _) = once.update_joins("Fitting", None);
         assert_eq!((added.len(), members(&once, added[0]).len()), (1, 3));
+        // two beams on either side of a girder are each joined to it, also the last one
+        let mut beams = Model::new(TileGrid::default());
+        let of = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.3 }, roll: 0.0, role: crate::element::LinearRole::Beam });
+        let girder = add(&mut beams, of(-DVec3::X * 5.0, DVec3::X * 5.0));
+        for way in [DVec3::Y, -DVec3::Y] {
+            let beam = add(&mut beams, of(DVec3::ZERO, way * 3.0));
+            assert_eq!(beams.update_joins("Joint", Some(&[beam])).0.len(), 1);
+        }
+        assert_eq!(beams.connections_of(girder).count(), 2);
         // one branch deleted: a tee of the two that are left
         once.remove(runs[1]);
         assert_eq!(members(&once, added[0]), [runs[0], runs[2]]);

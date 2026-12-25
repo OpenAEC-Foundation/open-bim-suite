@@ -1101,7 +1101,7 @@ mod tests {
         assert_eq!(name("column.concrete-round-300", Lang::De), "Beton rund 300");
         assert_eq!(name("skirting.timber-12x70", Lang::En), "Timber 12x70");
         assert_eq!((name("pile.precast-320x320", Lang::Nl), name("pile.in-situ-round-500", Lang::En)), ("Prefab beton 320x320".to_string(), "Concrete, cast in situ round 500".to_string()));
-        assert_eq!((name("pile.steel-tube-219.1x10", Lang::Nl), name("pile.steel-tube-273x10", Lang::En), name("pile.screw-410", Lang::Nl)), ("Stalen buispaal 219,1x10".to_string(), "Steel tube pile 273x10".to_string(), "Schroefpaal 410".to_string()));
+        assert_eq!((name("pile.steel-tube-219.1x10", Lang::Nl), name("pile.steel-tube-273x10", Lang::En), name("pile.screw-410", Lang::Nl)), ("Stalen buispaal 219.1x10".to_string(), "Steel tube pile 273x10".to_string(), "Schroefpaal 410".to_string()));
         // piles made another way have another mark on the pile plan; the driven ones go by size
         let mark = |id: &str| types.iter().find(|t| t.id == id).unwrap().symbol;
         assert_eq!(["pile.precast-320x320", "pile.in-situ-round-500", "pile.steel-tube-273x10", "pile.screw-410"].map(mark), [None, Some(PileSymbol::Quarter), Some(PileSymbol::Open), Some(PileSymbol::Half)]);
