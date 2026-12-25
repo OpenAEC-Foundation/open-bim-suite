@@ -19,9 +19,26 @@ pub fn tool() -> cli::Tool {
     cli::Tool { app: APP, name: NAME, version: crate::shell::VERSION, commands: commands::list(), headless, program: &["open-bim-suite", "open-3d-viewer"] }
 }
 
+/// Set for every program this one starts: the command line of the suite is at work above it.
+const INSIDE: &str = "OPENAEC_SUITE_CLI";
+
+/// Whether this program was started by the suite's own `connect` as if it were the OpenAEC
+/// launcher: the launcher's file names the suite's command line itself. Asked to connect again
+/// it would start itself once more, without end.
+fn started_by_itself(args: &[String], inside: bool) -> bool {
+    inside && args.iter().find(|a| *a != "--cli").is_some_and(|a| a == "connect")
+}
+
 /// Runs the command line and ends the program with its exit status.
 pub fn main(args: impl IntoIterator<Item = String>) -> ! {
     let args: Vec<String> = args.into_iter().collect();
+    if started_by_itself(&args, std::env::var_os(INSIDE).is_some()) {
+        // (2: no launcher that can do this, so the one that asked connects the assistant itself)
+        eprintln!("error: the launcher named for Open BIM Suite is its own command line, which connects no assistant for itself");
+        std::process::exit(2)
+    }
+    // (no other thread runs yet)
+    std::env::set_var(INSIDE, "1");
     crate::app::wiring::install();
     let code = cli::main(&tool(), args);
     let _ = std::io::stdout().flush();
@@ -147,6 +164,15 @@ mod tests {
         let folders = suite.execute("app.folders", &json!({})).unwrap();
         assert_eq!(folders["write"][0], json!(inside));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_launcher_that_is_the_command_line_itself_is_not_asked_again() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        // started by its own connect, as the launcher: it stops, also after --cli
+        assert!(started_by_itself(&args(&["connect"]), true) && started_by_itself(&args(&["--cli", "connect", "claude"]), true));
+        // by a person or an assistant, or for anything else, it goes on
+        assert!(!started_by_itself(&args(&["connect"]), false) && !started_by_itself(&args(&["mcp"]), true) && !started_by_itself(&args(&[]), true));
     }
 
     #[test]
