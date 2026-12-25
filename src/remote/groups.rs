@@ -174,14 +174,14 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
                         if let Some((diameter, spacing, up, into, side)) = starters {
                             let left = side.or_else(|| app.modeller.model.footing_of(&e).and_then(|f| f.inward_left)).unwrap_or(true);
                             e.extras.retain(|x| !matches!(x, Extra::Starters { .. }));
-                            e.extras.push(Extra::Starters { diameter, spacing, up, into, left, sort: starter_sort });
+                            e.extras.push(Extra::Starters { diameter, spacing, up, into, left, floor: 0, sort: starter_sort });
                         }
                         if let Some((diameter, spacing, leg)) = hairpins {
                             e.extras.retain(|x| !matches!(x, Extra::HeadHairpins { .. }));
                             e.extras.push(Extra::HeadHairpins { diameter, spacing, leg, sort: hairpin_sort });
                         }
                         if let (Some(n), Shape::Planar(def)) = (&e.nets, &e.shape) {
-                            n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, app.modeller.model.footing_of(&e).as_ref(), &e.covers()).map_err(|r| format!("wall {}: {r}", e.id.0))?;
+                            n.bent(def, &app.modeller.model.openings_of(e.id), &e.extras, &app.modeller.model.footings_of(&e), &e.covers()).map_err(|r| format!("wall {}: {r}", e.id.0))?;
                         }
                     }
                 }

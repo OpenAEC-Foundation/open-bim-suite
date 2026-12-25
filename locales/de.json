@@ -3925,6 +3925,13 @@
     "Highest speed [m/s]": "Höchste Geschwindigkeit [m/s]",
     "Size by speed": "Größe nach Geschwindigkeit",
     "Sleeves": "Durchführungen",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nichts zu tun: Diese Leitungen gehen nirgends quer durch eine Wand oder Decke, oder dort ist schon eine Öffnung."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nichts zu tun: Diese Leitungen gehen nirgends quer durch eine Wand oder Decke, oder dort ist schon eine Öffnung.",
+    "Into floor at": "In Decke auf",
+    "Other side or floor": "Andere Seite oder Decke",
+    "Left net Ø (m)": "Linke Matte Ø (m)",
+    "Left net spacing (m)": "Linke Matte Abstand (m)",
+    "Right net Ø (m)": "Rechte Matte Ø (m)",
+    "Right net spacing (m)": "Rechte Matte Abstand (m)",
+    "Title block with frame": "Schriftfeld mit Rahmen"
   }
 }

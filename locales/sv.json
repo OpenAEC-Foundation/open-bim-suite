@@ -3925,6 +3925,13 @@
     "Highest speed [m/s]": "Högsta hastighet [m/s]",
     "Size by speed": "Storlek efter hastighet",
     "Sleeves": "Genomföringar",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Inget att göra: dessa ledningar går inte rakt igenom någon vägg eller något bjälklag, eller så finns det redan en öppning."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Inget att göra: dessa ledningar går inte rakt igenom någon vägg eller något bjälklag, eller så finns det redan en öppning.",
+    "Into floor at": "I bjälklag på",
+    "Other side or floor": "Andra sidan eller bjälklaget",
+    "Left net Ø (m)": "Vänster nät Ø (m)",
+    "Left net spacing (m)": "Vänster nät avstånd (m)",
+    "Right net Ø (m)": "Höger nät Ø (m)",
+    "Right net spacing (m)": "Höger nät avstånd (m)",
+    "Title block with frame": "Ritningsstämpel med ram"
   }
 }

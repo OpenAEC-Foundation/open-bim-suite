@@ -195,7 +195,8 @@ impl App {
         let Some(level) = self.document.levels().first().map(|l| l.path.clone()) else { return };
         let Some(path) = self.document.add_empty_view(&level, name) else { return };
         if laps {
-            let colour = |key: &str, or| self.house.colour(key).unwrap_or(or);
+            // (it stands beside the title block: in the colours of whose frame that is)
+            let colour = |key: &str, or| self.house.framed().colour(key).unwrap_or(or);
             let signs = crate::signs::legend::laps(colour("primary", [53, 14, 53]), colour("accent", [69, 182, 168]));
             for sign in signs {
                 self.document.add_sign(&path, sign);

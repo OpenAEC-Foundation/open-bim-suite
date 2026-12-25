@@ -318,3 +318,45 @@ fn a_framed_wall_in_front_of_a_floor_takes_the_opening_clicked_on_it() {
     click(&mut app, 3.0, 3.0);
     assert_eq!(app.modeller.model.floor_voids(app.modeller.model.get(floor).unwrap()).len(), 1);
 }
+
+#[test]
+fn an_opening_typed_to_the_end_of_its_wall_stays_in_it_as_a_recess() {
+    let mut app = walled();
+    app.select_modelled_all(&[WALL]);
+    let whole = volume(&app);
+    let _ = app.update(Message::Void(VoidMessage::In(false)));
+    let [id] = voids(&app)[..] else { panic!() };
+    let cut = whole - volume(&app);
+    // each key typed moves it: a "0" typed first puts its middle at the very end
+    typed(&mut app, ElementField::VoidAlong, "0");
+    assert!((whole - volume(&app) - cut / 2.0).abs() < 1e-9, "the half of it that lies in the wall");
+    typed(&mut app, ElementField::VoidAlong, "0.4");
+    assert!((point(&app, id).at.x - 0.4).abs() < 1e-9 && point(&app, id).at.y.abs() < 1e-9);
+}
+
+#[test]
+fn a_copy_takes_a_name_no_other_opening_has_and_free_snaps_last_one_click() {
+    let mut app = walled();
+    for _ in 0..3 {
+        app.sel.clear();
+        app.select_modelled_all(&[WALL]);
+        let _ = app.update(Message::Void(VoidMessage::In(true)));
+    }
+    let made = voids(&app);
+    // the first goes: counting the others would give the last one's name again
+    app.sel.clear();
+    app.select_modelled_all(&made[..1]);
+    let _ = app.update(Message::DeletePicked);
+    app.transform_elements(&made[1..2], &Map::Shift(DVec3::new(0.0, 0.0, 0.5)), true);
+    let mut names: Vec<String> = voids(&app).iter().map(|id| app.modeller.model.get(*id).unwrap().name.clone()).collect();
+    assert_eq!(names.len(), 3);
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 3, "{names:?}");
+    app.sel.clear();
+    app.select_modelled_all(&made[1..2]);
+    let _ = app.update(Message::Transform(suite_modeller::transform::TransformKind::Move));
+    let _ = app.update(Message::SnapsOffOnce);
+    click(&mut app, 1.0, 0.0);
+    assert!(!app.modeller.snaps_off_once, "one click only");
+}

@@ -2257,13 +2257,40 @@ impl ViewMarks {
 
     pub fn snap(&self, screen: &Screen, pointer: Point) -> Option<[f64; 2]> {
         let ends = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).flatten();
-        ends.map(|q| [q[0] as f64, q[1] as f64])
+        let mut near: Vec<([f64; 2], f32)> = ends
+            .map(|q| [q[0] as f64, q[1] as f64])
             .filter_map(|q| Some((q, self.px(screen, q)?.distance(pointer))))
             .filter(|(_, d)| *d <= SNAP)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .collect();
+        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        near.dedup_by(|a, b| a.0 == b.0);
+        near.into_iter()
             .map(|(q, _)| q)
+            .find(|q| !self.goes_straight_on(*q))
             .or_else(|| self.snap_on_line(screen, pointer))
             .or_else(|| self.at(screen, pointer))
+    }
+
+    /// Whether `q` is only where two pieces of one straight line of the cut meet: a face is cut
+    /// triangle by triangle, so its line comes in pieces, and no corner is to be seen there.
+    fn goes_straight_on(&self, q: [f64; 2]) -> bool {
+        use glam::DVec2;
+        let at = DVec2::from_array(q);
+        let point = |p: [f32; 2]| DVec2::new(p[0] as f64, p[1] as f64);
+        let away = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).filter_map(|[a, b]| {
+            let (a, b) = (point(*a), point(*b));
+            let to = if a.distance(at) < 1e-4 { b } else if b.distance(at) < 1e-4 { a } else { return None };
+            (to - at).try_normalize()
+        });
+        let (mut first, mut on, mut back) = (None, false, false);
+        for d in away {
+            let u = *first.get_or_insert(d);
+            if u.perp_dot(d).abs() > 1e-3 {
+                return false;
+            }
+            if u.dot(d) > 0.0 { on = true } else { back = true }
+        }
+        on && back
     }
 
     /// The point of a grid line or of a line of the view nearest to `pointer`, within [`SNAP`]
@@ -2624,6 +2651,7 @@ impl ViewMarks {
         let on_line = |g: &[[f64; 2]; 2]| self.px(screen, g[0]).zip(self.px(screen, g[1])).map(|(a, b)| near(a, b, pointer));
         // the lines under the pointer: only those can give it a point
         let mut under: Vec<[[f64; 2]; 2]> = straight.iter().copied().filter(|g| on_line(g).is_some_and(|d| d <= reach)).collect();
+        let drawn_here = under.len();
         // and what the view shows of the model there; its own lines are in that too, and are had
         // already (a circle's chords are no lines)
         let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
@@ -2631,8 +2659,10 @@ impl ViewMarks {
         let shown = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).map(|g| [[g[0][0] as f64, g[0][1] as f64], [g[1][0] as f64, g[1][1] as f64]]);
         under.extend(shown.filter(|g| on_line(g).is_some_and(|d| d <= reach)).filter(|g| !owned(g)));
         let mut points: Vec<([f64; 2], Osnap)> = Vec::new();
-        for g in &under {
-            points.extend([(g[0], Osnap::End), (g[1], Osnap::End), ([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], Osnap::Middle)]);
+        for (k, g) in under.iter().enumerate() {
+            // (the view's own lines keep the ends they were drawn with)
+            points.extend(g.iter().filter(|q| k < drawn_here || !self.goes_straight_on(**q)).map(|q| (*q, Osnap::End)));
+            points.extend([([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], Osnap::Middle)]);
         }
         let ordinary = under.len();
         under.extend(self.snap_grids.iter().copied().filter(|g| on_line(g).is_some_and(|d| d <= reach)));
@@ -3080,6 +3110,11 @@ impl canvas::Program<Message> for ViewMarks {
                             Some(canvas::Action::request_redraw().and_capture())
                         }
                         Some(from) if self.cutting => Some(canvas::Action::publish(Message::NewSection(from, self.section_end(from, q), self.word)).and_capture()),
+                        // the same point again measures nothing: the first one stays
+                        Some(from) if (from[0] - q[0]).abs().max((from[1] - q[1]).abs()) < 0.001 => {
+                            state.first = Some(from);
+                            Some(canvas::Action::request_redraw().and_capture())
+                        }
                         Some(from) => Some(canvas::Action::publish(Message::AddDimension(self.view.clone(), from, q)).and_capture()),
                     };
                 }

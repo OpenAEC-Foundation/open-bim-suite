@@ -3925,6 +3925,13 @@
     "Highest speed [m/s]": "Największa prędkość [m/s]",
     "Size by speed": "Rozmiar według prędkości",
     "Sleeves": "Przejścia",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nic do zrobienia: te przewody nie przechodzą przez żadną ścianę ani strop albo jest tam już otwór."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nic do zrobienia: te przewody nie przechodzą przez żadną ścianę ani strop albo jest tam już otwór.",
+    "Into floor at": "W stropie na",
+    "Other side or floor": "Druga strona lub strop",
+    "Left net Ø (m)": "Siatka lewa Ø (m)",
+    "Left net spacing (m)": "Siatka lewa rozstaw (m)",
+    "Right net Ø (m)": "Siatka prawa Ø (m)",
+    "Right net spacing (m)": "Siatka prawa rozstaw (m)",
+    "Title block with frame": "Tabelka z ramką"
   }
 }

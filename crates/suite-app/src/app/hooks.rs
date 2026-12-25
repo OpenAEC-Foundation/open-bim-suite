@@ -259,6 +259,23 @@ impl App {
         (hooks().rebar_signs)(self, plane, without)
     }
 
+    /// The same of a plan cut at height `high` that looks down to `low` (the drawing's own
+    /// heights, the model `shift` from the project), in the plan's coordinates.
+    pub fn rebar_signs_in_plan(&self, low: f64, high: f64, shift: glam::DVec3, without: &std::collections::HashSet<u64>) -> crate::drawing::Signs {
+        let (left, right) = self.rebar_lines(None).iter().flat_map(|(_, l)| [l.a.x, l.b.x]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        if left > right {
+            return Default::default();
+        }
+        // a level section whose line runs along x, past every bar
+        let left = left - 1.0;
+        let plane = crate::document::CutPlane { from: [left, 0.0], to: [right + 1.0, 0.0], depth: high - low, level: Some(high - shift.z) };
+        let mut signs = self.rebar_signs_without(plane, without);
+        let put = |p: &mut [f32; 2]| *p = [(f64::from(p[0]) + left + shift.x) as f32, (f64::from(p[1]) + shift.y) as f32];
+        signs.lines.iter_mut().flatten().for_each(put);
+        signs.rounds.iter_mut().for_each(|r| put(&mut r.at));
+        signs
+    }
+
     /// The bars in every reinforced element of the model by the element, or those of `of` alone:
     /// the straight pieces their solids in 3D are made along.
     pub fn rebar_lines(&self, of: Option<u64>) -> Vec<(u64, bim_core::reinforcement::BarLine)> {

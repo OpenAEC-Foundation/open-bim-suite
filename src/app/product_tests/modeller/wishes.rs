@@ -421,6 +421,7 @@ fn an_end_of_a_levels_line_is_dragged_and_its_area_follows_in_3d() {
     use std::sync::Arc;
     let mut app = two_walls();
     let section: Arc<str> = app.document.add_section("Section A", [-1.0, -1.0], [6.0, -1.0], 6.0).unwrap().into();
+    app.keep_model_history();
     let level: Arc<str> = app.document.levels()[0].path.as_str().into();
     app.keep_model_history();
     let line = |app: &App| app.view_datums(&section).into_iter().find(|d| d.level.is_some()).map(|d| (d.a[0].min(d.b[0]), d.a[0].max(d.b[0]))).unwrap();
@@ -1269,6 +1270,13 @@ fn an_empty_view_and_the_lap_table_are_made_opened_and_placed_on_a_sheet() {
     }
     let at = app.document.sheet(&sheet).unwrap().views[0].at;
     assert!((at[0] - 0.1055).abs() < 1e-9 && (at[1] - 0.08).abs() < 1e-9, "{at:?}");
+    // framed by another office the table is in the colours of that one
+    let _ = app.update(Message::House(crate::app::house::HouseMessage::Frame("3bm".into())));
+    let _ = app.update(Message::NewEmptyView("Legend of the frame", true));
+    let path = app.document.plans().last().unwrap().path.clone();
+    let [r, g, b] = app.house.framed().colour("primary").expect("a colour of the frame");
+    assert_ne!(app.house.colour("primary"), Some([r, g, b]));
+    assert_eq!(app.document.view_signs(&path)[0]["color"], serde_json::json!([r, g, b]));
 }
 
 #[test]

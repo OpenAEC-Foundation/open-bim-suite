@@ -69,6 +69,28 @@ fn the_bars_in_an_isometric_view_go_with_their_layer() {
     assert_eq!(app.template_shows(&view, &format!("Level 0 › {BAR_CLASS}")), Some(false));
     let without = lines(&mut app, &view);
     assert!(without > 0 && without + bars <= with + 1, "{without} of {with}, {bars} bars");
+    // and leaves the wall they lie in: the drawing is that of the walls without a net
+    let mut e = app.modeller.model.get(ElementId(1)).unwrap().clone();
+    e.nets = None;
+    app.modeller.model.replace(e).unwrap();
+    app.show_modelled();
+    assert_eq!(lines(&mut app, &view), without);
+}
+
+#[test]
+fn a_view_made_or_removed_is_a_step_that_is_taken_back() {
+    let mut app = walls_with_a_net();
+    app.keep_model_history();
+    let _ = app.update(Message::NewIsometric("Isometric"));
+    let view = app.document.sections()[0].clone();
+    let _ = app.update(Message::Undo);
+    assert!(app.document.sections().is_empty() && !app.open_plans.iter().any(|v| *v.path == view.path));
+    let _ = app.update(Message::Redo);
+    assert_eq!(app.document.sections()[0], view);
+    let _ = app.update(Message::RemoveSection(view.path.as_str().into()));
+    assert!(app.document.sections().is_empty());
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.sections()[0], view);
 }
 
 #[test]
@@ -96,7 +118,17 @@ fn a_hull_gets_a_formwork_and_a_reinforcement_drawing() {
     assert!(app.group_selected());
     let id = app.modeller.model.groups()[0].id;
     app.rename_group(id, "Hull");
+    app.keep_model_history();
+    let views = |app: &App| app.document.plans().len() + app.document.sections().len();
+    let before = views(&app);
     app.assembly_drawing(id, English);
+    app.keep_model_history();
+    // one step: its sheets and every view on them go, and come again
+    let made = views(&app);
+    let _ = app.update(Message::Undo);
+    assert!(app.document.sheets().is_empty() && views(&app) == before && made == before + 10);
+    let _ = app.update(Message::Redo);
+    assert!(app.document.sheets().len() == 2 && views(&app) == made);
     let names: Vec<String> = app.document.sheets().iter().map(|s| s.name.clone()).collect();
     assert!(names.len() == 2 && names[0].ends_with("formwork drawing") && names[1].ends_with("reinforcement drawing"), "{names:?}");
     // each: a plan, an isometric view, a table and two sections, none over another on the paper

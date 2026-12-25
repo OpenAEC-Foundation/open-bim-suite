@@ -679,7 +679,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
 /// the line, named a hairpin or extra bars on top or below ("(5) hrsp Ø8-150"). `words`: the
 /// bottom net, the top net, hairpins, extra bars, below and on top. A wall has `openings`.
 /// `None` for what has no nets, or none that can be made.
-pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6], footing: Option<&bim_core::reinforcement::Footing>) -> Option<BarDrawing> {
+pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6], footings: &[bim_core::reinforcement::Footing]) -> Option<BarDrawing> {
     use bim_core::reinforcement::{Extra, NetBar};
     const SEGMENTS: usize = 12;
     // on paper (metres): half a tick, the dot
@@ -748,7 +748,7 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     }
     // a wall's starters and head hairpins, marked on after the rows of its nets: the standing leg
     // of the middle bar of each row, with the line the row is spread along
-    let bent = bim_core::reinforcement::bent_groups(&all.bent(p, openings, footing).unwrap_or_default());
+    let bent = bim_core::reinforcement::bent_groups(&all.bent(p, openings, footings).unwrap_or_default());
     for (j, row) in bent.iter().enumerate() {
         let first = &row[0];
         let Some(shown) = row.get(row.len() / 2) else { continue };
@@ -998,7 +998,7 @@ impl App {
         };
         let model = &self.modeller.model;
         bar_drawing(e, shape, frame, scale, mark, &model.tongues(e.id))
-            .or_else(|| net_drawing(e, shape, frame, scale, &model.openings_of(e.id), mark, words, model.footing_of(e).as_ref()))
+            .or_else(|| net_drawing(e, shape, frame, scale, &model.openings_of(e.id), mark, words, &model.footings_of(e)))
     }
 
     /// What the elevation or the plan `path` of an element's own drawing shows of its

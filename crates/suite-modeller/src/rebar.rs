@@ -392,7 +392,7 @@ fn upright_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core
         (Shape::Planar(p), _, Some(n)) => {
             let openings = model.openings_of(e.id);
             let mut lines = n.lines(&p, &openings).unwrap_or_default();
-            lines.extend(n.bent_lines(&p, &openings, model.footing_of(e).as_ref()).unwrap_or_default());
+            lines.extend(n.bent_lines(&p, &openings, &model.footings_of(e)).unwrap_or_default());
             lines
         }
         _ => Vec::new(),

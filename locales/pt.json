@@ -3925,6 +3925,13 @@
     "Highest speed [m/s]": "Velocidade máxima [m/s]",
     "Size by speed": "Tamanho pela velocidade",
     "Sleeves": "Atravessamentos",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada a fazer: estas condutas não atravessam nenhuma parede ou laje, ou já existe uma abertura."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada a fazer: estas condutas não atravessam nenhuma parede ou laje, ou já existe uma abertura.",
+    "Into floor at": "Na laje a",
+    "Other side or floor": "Outro lado ou laje",
+    "Left net Ø (m)": "Malha esquerda Ø (m)",
+    "Left net spacing (m)": "Malha esquerda espaçamento (m)",
+    "Right net Ø (m)": "Malha direita Ø (m)",
+    "Right net spacing (m)": "Malha direita espaçamento (m)",
+    "Title block with frame": "Legenda com moldura"
   }
 }

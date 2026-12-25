@@ -14,6 +14,36 @@ impl Studio {
         crate::ui_control::controls(self.view(), self.layout_size())
     }
 
+    /// Drags with the left button from one point of the window to another: the button goes down,
+    /// the pointer moves in steps and the button comes up. What a widget sends goes on before the
+    /// next step, as in the window. Gives what was sent.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ui_drag(&mut self, from: iced::Point, to: iced::Point, size: iced::Size) -> (Vec<String>, Task<Msg>) {
+        use iced::mouse::{Button, Cursor, Event};
+        const STEPS: u16 = 6;
+        let moves = (0..=STEPS).map(|k| from + (to - from) * (f32::from(k) / f32::from(STEPS)));
+        let mut events: Vec<(iced::Point, Event)> = moves.map(|p| (p, Event::CursorMoved { position: p })).collect();
+        // (with the button down the pointer is first where it was: what starts a pull from there)
+        events.splice(1..1, [(from, Event::ButtonPressed(Button::Left)), (from, Event::CursorMoved { position: from })]);
+        events.push((to, Event::ButtonReleased(Button::Left)));
+        let mut renderer = crate::ui_control::renderer();
+        let mut cache = iced_test::runtime::user_interface::Cache::default();
+        let (mut said, mut tasks) = (Vec::new(), Vec::new());
+        for (at, event) in events {
+            let mut messages = Vec::new();
+            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, cache, &mut renderer);
+            let _ = interface.update(&[iced::Event::Mouse(event)], Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+            cache = interface.into_cache();
+            // (a splitter that is pulled follows the pointer over the whole window)
+            messages.extend(self.drag.as_ref().and_then(|_| super::update::splitter_pulled(&iced::Event::Mouse(event))));
+            for message in messages {
+                said.push(format!("{message:?}").chars().take(240).collect());
+                tasks.push(self.update(message));
+            }
+        }
+        (said, Task::batch(tasks))
+    }
+
     /// A remote command on the window itself: `ui_controls` lists what it shows; `ui_press`
     /// clicks a control, `ui_type` types into a field and `ui_key` presses a key, through the
     /// widgets as a person's mouse and keyboard reach them. The messages they send go on as the
@@ -52,6 +82,17 @@ impl Studio {
             let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).collect();
             call.answer(Ok(json!({ "answered": answered, "update_ms": start.elapsed().as_secs_f64() * 1000.0 })));
             return Task::batch(tasks);
+        }
+        if call.cmd == "ui_press" && !call.args["to"].is_null() {
+            let point = |key: &str| call.args[key].as_array().filter(|v| v.len() == 2).and_then(|v| Some(iced::Point::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32)));
+            let window = iced::Rectangle::with_size(size);
+            let (Some(from), Some(to)) = (point("at").filter(|p| window.contains(*p)), point("to").filter(|p| window.contains(*p))) else {
+                call.answer(Err("a drag goes from one point of the window, at, to another, to".into()));
+                return Task::none();
+            };
+            let (said, tasks) = self.ui_drag(from, to, size);
+            call.answer(Ok(json!({ "answered": !said.is_empty(), "messages": said })));
+            return tasks;
         }
         let mut args = call.args.clone();
         if call.cmd == "ui_select" && args.is_object() {

@@ -63,6 +63,8 @@ pub enum SheetPick {
     Note(usize, usize),
     /// The title of a placed view.
     Title(usize),
+    /// The title block with the frame around the drawing: one object.
+    Block,
 }
 
 /// The booklet: every sheet of the document in one tab, one under the other.
@@ -194,7 +196,7 @@ impl App {
             }
             // (its view stays, without a title)
             Some(SheetPick::Title(i)) => self.document.set_placed_title(&sheet, i, Some(false)),
-            None | Some(SheetPick::Paper) => return,
+            None | Some(SheetPick::Paper | SheetPick::Block) => return,
         }
         self.pick_on_sheet(None);
     }
@@ -645,6 +647,11 @@ impl App {
                 let lines = self.rebar_lines(None).into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, l)| [seen(l.a), seen(l.b)])
                     .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect();
                 crate::drawing::Signs { lines, ..Default::default() }
+            }
+            // a plan shows the bars its cut goes through, and those it looks down on, when asked to
+            &CutKind::Plan { kind, low, high } if style["bars"] == true && !kind.looks_up() => {
+                let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                self.rebar_signs_in_plan(low, high, shift, &without(self))
             }
             CutKind::Plan { .. } => Default::default(),
         };
@@ -1101,6 +1108,23 @@ impl App {
 
     pub fn sheet_type_selector(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
+        if self.sheet_pick == Some(SheetPick::Block) {
+            // whose title block and frame it is, for every sheet
+            let label = l.text("Tekeningkader (alle bladen)", "Drawing frame (all sheets)");
+            let offered = self.offered_styles();
+            let framed = &self.house.framed().key;
+            let held = offered.iter().find(|s| s.key == *framed).map(|s| s.company.name.clone());
+            let names: Vec<String> = offered.iter().map(|s| s.company.name.clone()).collect();
+            let pick = iced::widget::pick_list(names, held, move |name| {
+                let key = offered.iter().find(|s| s.company.name == name).map(|s| s.key.clone()).unwrap_or_default();
+                Message::House(crate::app::kinds::library::house::HouseMessage::Frame(key))
+            }).text_size(12).padding([2, 6]).width(Fill);
+            let rows = iced::widget::Column::new().spacing(6)
+                .push(text(l.text("Titelblok met kader", "Title block with frame")).font(FONT_BOLD).size(13))
+                .push(text(label).size(12).color(p.text_secondary))
+                .push(openaec_ui::design::a11y::named(pick, openaec_ui::design::a11y::Role::ComboBox, label));
+            return Some(container(rows).padding([2, 8]).into());
+        }
         let SheetPick::View(i) = self.sheet_pick? else { return None };
         let view = self.document.sheet(path)?.views.get(i)?;
         let data = self.document.view_presentation(&view.plan);
@@ -1271,6 +1295,10 @@ impl App {
                         crate::app::view_props::said_field(iced::widget::text_input(l.text("Datum", "Date"), &revision.date).on_input(move |v| Message::SheetRevision(a.clone(),i,true,v)).width(76).size(12), l.text("Datum", "Date"), &revision.date),
                         crate::app::view_props::said_field(iced::widget::text_input(l.text("Wijziging", "Change"), &revision.description).on_input(move |v| Message::SheetRevision(b.clone(),i,false,v)).size(12), l.text("Wijziging", "Change"), &revision.description)].align_y(Center).spacing(4));
                 }
+            }
+            // (the title block picked: what it says, and no more)
+            if self.sheet_pick == Some(SheetPick::Block) {
+                return Some(container(rows).padding([2, 8]).into());
             }
             rows = rows.push(label(l.text("Tekeningkader (alle bladen)", "Drawing frame (all sheets)")));
             let framed = &self.house.framed().key;
@@ -1581,6 +1609,31 @@ impl PaperDrawing {
         self.tool || self.section_tool || self.noting.is_some()
     }
 
+    /// Whether the title block or its frame is at `at`: within the block, or within `near` of a line
+    /// of the frame, where no view lies.
+    pub(crate) fn block_at(&self, at: [f64; 2], near: f64) -> bool {
+        if self.view_at(at).is_some() {
+            return false;
+        }
+        let [lo, hi] = self.block.bounds;
+        let within = (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1]);
+        within || self.frame_lines().any(|(a, b)| {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let long = d[0] * d[0] + d[1] * d[1];
+            let t = if long > 0.0 { (((at[0] - a[0]) * d[0] + (at[1] - a[1]) * d[1]) / long).clamp(0.0, 1.0) } else { 0.0 };
+            (at[0] - a[0] - t * d[0]).hypot(at[1] - a[1] - t * d[1]) <= near
+        })
+    }
+
+    /// The lines of the frame around the drawing and of the title block.
+    fn frame_lines(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+        let [w, h] = self.sheet.paper;
+        let c = [[0.02, 0.01], [w - 0.01, 0.01], [w - 0.01, h - 0.01], [0.02, h - 0.01]];
+        // (a block without lines of its own is a picture of the whole sheet: its edge)
+        let own = self.block.owns_frame && !self.block.lines.is_empty();
+        (0..4).filter(move |_| !own).map(move |i| (c[i], c[(i + 1) % 4])).chain(self.block.lines.iter().map(|l| (l.a, l.b)))
+    }
+
     /// The field of the title block at paper point `at`, with what it says.
     pub(crate) fn field_at(&self, at: [f64; 2]) -> Option<(bim_library::house::Field, &str)> {
         self.block.fields.iter().find(|(_, [lo, hi], _)| (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])).map(|(f, _, v)| (*f, v.as_str()))
@@ -1663,6 +1716,8 @@ pub struct PaperState {
     pub crop: Option<(usize, Side)>,
     /// Where the view carried from the Views list is over the paper (canvas pixels).
     pub carry: Option<Point>,
+    /// The title block with its frame is under the pointer.
+    pub over_block: bool,
     /// The field of the title block under the pointer.
     pub over_field: Option<bim_library::house::Field>,
 }
@@ -1972,9 +2027,11 @@ impl canvas::Program<Message> for PaperDrawing {
                     return Some(canvas::Action::publish(Message::DragOnSheet(self.key.clone(), i, to)).and_capture());
                 }
                 if self.reference_pick.is_some() { return Some(canvas::Action::request_redraw()); }
-                let over = at.filter(|_| !self.busy()).and_then(|a| self.field_at(a)).map(|(f, _)| f);
-                if over != state.over_field {
-                    state.over_field = over;
+                let free = at.filter(|_| !self.busy());
+                let over = free.and_then(|a| self.field_at(a)).map(|(f, _)| f);
+                let block = !self.booklet && over.is_none() && free.is_some_and(|a| self.block_at(a, 5.0 / fit.scale));
+                if (over, block) != (state.over_field, state.over_block) {
+                    (state.over_field, state.over_block) = (over, block);
                     return Some(canvas::Action::request_redraw());
                 }
                 let hover = at.and_then(|a| self.view_at(a));
@@ -2085,6 +2142,10 @@ impl canvas::Program<Message> for PaperDrawing {
                         state.drag = Some((i, [middle[0] - at[0], middle[1] - at[1]]));
                     }
                     Some(_) => {}
+                    // the title block and its frame are picked as one, beside the fields to type in
+                    None if self.block_at(at, 5.0 / fit.scale) => {
+                        return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Block))).and_capture());
+                    }
                     // beside all of it: a drag draws a selection box
                     None => {
                         state.over = Some(SheetDrag::Box { from: press, to: press, adds: false });
@@ -2354,6 +2415,24 @@ impl canvas::Program<Message> for PaperDrawing {
                 frame.fill(&Path::circle(fit.point(self.to_paper(i, from)), 3.0), p.accent);
             }
         }
+        // the title block and its frame as one, picked or under the pointer; picked, each field of
+        // it that can be typed into
+        let block = self.is_picked(SheetPick::Block);
+        if block || state.over_block {
+            let color = if block { PICKED } else { Color { a: 0.6, ..PICKED } };
+            for (a, b) in self.frame_lines() {
+                frame.stroke(&Path::line(fit.point(a), fit.point(b)), Stroke::default().with_color(color).with_width(if block { 2.0 } else { 1.5 }));
+            }
+            let [lo, hi] = self.block.bounds;
+            let (at, size) = rect(lo, hi);
+            frame.fill_rectangle(at, size, Color { a: 0.05, ..PICKED });
+        }
+        if block {
+            for (_, [lo, hi], _) in &self.block.fields {
+                let (at, size) = rect(*lo, *hi);
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(Color { a: 0.35, ..PICKED }).with_width(1.0));
+            }
+        }
         // the field of the title block under the pointer
         let shown = |field| self.block.fields.iter().find(|(f, _, _)| *f == field);
         if let Some((_, [lo, hi], _)) = state.over_field.filter(|f| self.typing != Some(*f)).and_then(shown) {
@@ -2382,6 +2461,10 @@ impl canvas::Program<Message> for PaperDrawing {
         }
         if self.carrying.is_some() && cursor.is_over(bounds) {
             return mouse::Interaction::Grabbing;
+        }
+        if !self.busy() && state.drag.is_none() {
+            if state.over_field.is_some() { return mouse::Interaction::Text; }
+            if state.over_block { return mouse::Interaction::Pointer; }
         }
         match (self.busy(), state.drag, state.hover) {
             (true, _, _) => mouse::Interaction::Crosshair,

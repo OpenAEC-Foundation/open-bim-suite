@@ -3925,6 +3925,13 @@
     "Highest speed [m/s]": "En yüksek hız [m/s]",
     "Size by speed": "Hıza göre boyut",
     "Sleeves": "Geçişler",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Yapılacak bir şey yok: bu hatlar hiçbir duvardan veya döşemeden doğrudan geçmiyor ya da orada zaten bir açıklık var."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Yapılacak bir şey yok: bu hatlar hiçbir duvardan veya döşemeden doğrudan geçmiyor ya da orada zaten bir açıklık var.",
+    "Into floor at": "Döşemede kot",
+    "Other side or floor": "Diğer taraf veya döşeme",
+    "Left net Ø (m)": "Sol hasır Ø (m)",
+    "Left net spacing (m)": "Sol hasır aralığı (m)",
+    "Right net Ø (m)": "Sağ hasır Ø (m)",
+    "Right net spacing (m)": "Sağ hasır aralığı (m)",
+    "Title block with frame": "Çerçeveli antet"
   }
 }

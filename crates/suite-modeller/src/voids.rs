@@ -220,7 +220,7 @@ pub impl App {
             let Shape::Point(p) = frame.shape_in_project(&next.grid) else { continue };
             let number = next.iter().filter(|e| e.void_form().is_some()).count() + 1;
             // (its place and its size are those of the frame: see `Model::fit_voids`)
-            let mut void = Element::in_project(&next.grid, format!("{name} {number}"), frame.level.clone(), Shape::Point(PointDef { opening: Some(OpeningKind::Void), mirrored: false, ..p }));
+            let mut void = Element::in_project(&next.grid, next.free_name(name, number), frame.level.clone(), Shape::Point(PointDef { opening: Some(OpeningKind::Void), mirrored: false, ..p }));
             void.void = Some(VoidForm { around: Some(*id), lying: false, round: false, shaft: false, ..form });
             made.push(next.add(void)?);
         }
@@ -288,7 +288,7 @@ pub impl App {
         let number = self.modeller.model.iter().filter(|e| e.void_form().is_some()).count() + 1;
         let thick = p.total_thickness();
         let shape = Shape::Point(PointDef { at: at.extend(top - thick), rotation: 0.0, size: size.extend(thick), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() });
-        let mut e = Element::in_project(&grid, format!("{} {number}", crate::app::generated_language().text("Sparing", "Opening")), host.level.clone(), shape);
+        let mut e = Element::in_project(&grid, self.modeller.model.free_name(crate::app::generated_language().text("Sparing", "Opening"), number), host.level.clone(), shape);
         e.void = Some(VoidForm { lying: true, around: None, ..form });
         self.modeller.model.add(e)
     }
@@ -401,7 +401,7 @@ pub impl App {
         let run: DVec2 = (end - start).try_normalize().ok_or(Refusal::ZeroLength)?;
         let number = self.modeller.model.iter().filter(|e| e.void_form().is_some()).count() + 1;
         let shape = Shape::Point(PointDef { at: (start + run * along).extend(base + sill), rotation: run.y.atan2(run.x), size: DVec3::new(width, thick, height), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() });
-        let mut e = Element::in_project(&grid, format!("{} {number}", crate::app::generated_language().text("Sparing", "Opening")), host.level.clone(), shape);
+        let mut e = Element::in_project(&grid, self.modeller.model.free_name(crate::app::generated_language().text("Sparing", "Opening"), number), host.level.clone(), shape);
         e.void = Some(form);
         self.modeller.model.add(e)
     }
