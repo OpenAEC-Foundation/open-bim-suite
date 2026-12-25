@@ -27,6 +27,7 @@ mod rvt_props;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt_filters;
 mod ifc;
+pub use ifc::unzip_ifc;
 pub mod ifc_facts;
 
 mod skp;
@@ -304,7 +305,7 @@ pub fn add(loaders: Vec<&'static dyn Loader>) {
 /// All available loaders.
 pub fn registry() -> Vec<&'static dyn Loader> {
     let builtin: Vec<&'static dyn Loader> = vec![
-        &skp::SkpLoader, &tekla::TeklaLoader, &gltf::GltfLoader, &tiles::TilesLoader, &svx::SvxLoader, &obj::ObjLoader, &stl::StlLoader, &ply::PlyLoader,
+        &skp::SkpLoader, &tekla::TeklaLoader, &gltf::GltfLoader, &tiles::TilesLoader, &svx::SvxLoader, &obj::ObjLoader { y_up: true }, &stl::StlLoader, &ply::PlyLoader,
         &cityjson::CityJsonLoader, &landxml::LandXmlLoader, &threemf::ThreeMfLoader, &collada::ColladaLoader,
         &fbx::FbxLoader, &off::OffLoader, &max3ds::Max3dsLoader, &geojson::GeoJsonLoader, &citygml::CityGmlLoader, &usd::UsdLoader,
         &las::LasLoader, &e57::E57Loader, &xyz::PtsLoader, &ptx::PtxLoader, &pcd::PcdLoader, &splat::SpzLoader,
@@ -408,6 +409,10 @@ fn loader_for(source: &Source) -> Result<&'static dyn Loader, String> {
     // A folder goes to the loader that opens folders with its extension, or that knows the
     // folder as a model of its own.
     let dir = source.path().filter(|p| p.is_dir());
+    // (a mesh the Pointcloud product wrote has Z up, unlike other OBJ files)
+    if dir.is_none() && ext == "obj" && obj::survey_mesh(source) {
+        return Ok(&obj::ObjLoader { y_up: false });
+    }
     let folder = dir.is_some();
     let loaders = registry();
     let name = source.name().to_lowercase();

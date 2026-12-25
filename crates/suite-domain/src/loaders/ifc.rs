@@ -266,13 +266,14 @@ impl IfcLoader {
 }
 
 /// The first `.ifc` file in an `.ifczip` archive (the archive holds one, sometimes in a folder).
-fn unzip_ifc(data: &[u8]) -> Result<Vec<u8>, String> {
+pub fn unzip_ifc(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| format!("IFC zip: {e}"))?;
     let index = (0..archive.len())
         .find(|&i| archive.name_for_index(i).and_then(Result::ok).is_some_and(|name| name.to_lowercase().ends_with(".ifc")))
         .ok_or("IFC zip: the archive holds no .ifc file")?;
     let mut file = archive.by_index(index).map_err(|e| format!("IFC zip: {e}"))?;
-    let mut out = Vec::with_capacity(file.size() as usize);
+    // (the size an archive says its file has is no promise: no more than this is set aside at once)
+    let mut out = Vec::with_capacity(file.size().min(64 * 1024 * 1024) as usize);
     std::io::Read::read_to_end(&mut file, &mut out).map_err(|e| format!("IFC zip: {e}"))?;
     Ok(out)
 }

@@ -1,4 +1,5 @@
-//! Wavefront OBJ (+ MTL diffuse colours); one layer per object/group. Treated as Y up. A file
+//! Wavefront OBJ (+ MTL diffuse colours); one layer per object/group. Y up, unless it is a mesh
+//! the Pointcloud product wrote, which keeps the heights of the survey in Z. A file
 //! with vertices and no faces (as scanners and photogrammetry export point clouds) is a point
 //! cloud: its `v x y z [r g b]` lines become points in their colour, else coloured by height,
 //! thinned out to [`MAX_POINTS`](super::pointcloud::MAX_POINTS) and moved to a local origin when
@@ -9,7 +10,30 @@ use super::xyz::lines;
 use super::{Loaded, Loader, Phase, Progress, DEFAULT_COLOR, Source};
 use crate::model::{flat_shaded, y_up_to_z_up, Layer, ProjectData};
 
-pub struct ObjLoader;
+pub struct ObjLoader {
+    /// Whether its files have Y up, as OBJ files usually do.
+    pub(super) y_up: bool,
+}
+
+/// The first line of a mesh the Pointcloud product exports: its coordinates are those of the
+/// survey, with Z as the height. Only that exact line counts, so other OBJ files stay as they were.
+const SURVEY_HEADER: &[u8] = b"# Mesh exported by Open Pointcloud Studio";
+
+/// Whether `source` is such a mesh.
+pub(super) fn survey_mesh(source: &Source) -> bool {
+    use std::io::Read;
+    let mut prefix = [0; SURVEY_HEADER.len() + 1];
+    let bytes = match source {
+        Source::Bytes { data, .. } => data.as_slice(),
+        Source::File(path) => {
+            if std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut prefix)).is_err() {
+                return false;
+            }
+            &prefix[..]
+        }
+    };
+    bytes.strip_prefix(SURVEY_HEADER).is_some_and(|tail| matches!(tail.first(), Some(b'\n' | b'\r')))
+}
 
 impl Loader for ObjLoader {
     fn name(&self) -> &'static str {
@@ -25,7 +49,7 @@ impl Loader for ObjLoader {
     }
 
     fn source_y_up(&self) -> bool {
-        true
+        self.y_up
     }
 
     fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
@@ -61,7 +85,7 @@ impl Loader for ObjLoader {
             }
         }
         .map_err(|e| format!("OBJ: {e}"))?;
-        Ok(layers(models, materials.unwrap_or_default()))
+        Ok(layers(models, materials.unwrap_or_default(), self.y_up))
     }
 }
 
@@ -74,11 +98,11 @@ pub fn from_bytes(obj: &[u8], mtl: Option<&[u8]>) -> Result<Vec<Layer>, String> 
         None => Err(tobj::LoadError::OpenFileFailed),
     })
     .map_err(|e| format!("OBJ: {e}"))?;
-    Ok(layers(models, materials.unwrap_or_default()))
+    Ok(layers(models, materials.unwrap_or_default(), true))
 }
 
 /// The layers of OBJ models in the colours of their materials, Y up turned to Z up.
-fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>) -> Vec<Layer> {
+fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>, y_up: bool) -> Vec<Layer> {
     {
         models
             .into_iter()
@@ -105,8 +129,10 @@ fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>) -> Vec<Layer
                 };
                 let (mut positions, mut normals) = (positions, normals);
                 // OBJ is Y up by convention (Blender, 3ds Max and most exporters)
-                y_up_to_z_up(&mut positions);
-                y_up_to_z_up(&mut normals);
+                if y_up {
+                    y_up_to_z_up(&mut positions);
+                    y_up_to_z_up(&mut normals);
+                }
                 Layer { name: m.name, color, positions, normals, colors, indices, ..Layer::default() }
             })
             .collect()
@@ -159,6 +185,19 @@ fn points(data: &[u8], stem: &str, max: usize) -> (Vec<Layer>, Vec<(String, Stri
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_mesh_of_a_survey_keeps_its_heights_and_another_mesh_is_still_turned() {
+        for (header, y_up) in [("", true), ("# Mesh exported by Open Pointcloud Studio\r\n", false)] {
+            let text = format!("{header}v 0 0 0\nv 2 0 0\nv 0 3 1\nf 1 2 3\n");
+            let source = Source::Bytes { name: "mesh.obj".into(), data: Arc::new(text.into_bytes()) };
+            let model = crate::loaders::load_with(&source, &Progress::default()).unwrap();
+            assert_eq!(model.source_y_up, y_up);
+            let layer = &model.layers[0];
+            assert_eq!(&layer.positions[6..9], if y_up { &[0., -1., 3.] } else { &[0., 3., 1.] });
+            assert!(if y_up { layer.normals[1] < -0.9 } else { layer.normals[2] > 0.9 });
+        }
+    }
 
     #[test]
     fn vertices_without_faces_are_a_point_cloud() {

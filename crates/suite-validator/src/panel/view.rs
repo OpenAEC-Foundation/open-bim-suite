@@ -635,7 +635,7 @@ pub impl App {
     /// since that was not checked.
     fn check_stale(&self) -> bool {
         let state = &self.collab;
-        let ifc = |e: &crate::app::ModelEntry| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc"));
+        let ifc = |e: &crate::app::ModelEntry| checkable_ifc(&e.model.path);
         state.check_set_places() != state.checked_sets
             || self.models.iter().enumerate().any(|(k, e)| self.checks_model(k) && ifc(e) && !state.checked.iter().any(|c| c.model == k))
     }
