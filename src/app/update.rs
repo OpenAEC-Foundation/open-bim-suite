@@ -387,6 +387,7 @@ pub impl App {
             Message::Basket(on) => self.set_basket(on),
             Message::ReinforceEqual => self.reinforce_equal(),
             Message::ReinforceType => self.reinforce_type(),
+            Message::TieToSlab => self.tie_to_slab(),
             Message::JoinAlike => self.join_all_alike(),
             Message::SlabRole(role) => self.set_slab_role(role),
             Message::AttachTop(on) => self.attach_top(on),
@@ -1087,6 +1088,7 @@ pub impl App {
                 if on {
                     self.section_tool = false;
                     self.note_tool = false;
+                    self.draw_tool = None;
                     // the view in its tab is cut, to snap to its lines
                     if let Some(view) = self.shown_view().map(str::to_string) {
                         self.cut_view(&view);
@@ -1132,6 +1134,7 @@ pub impl App {
                 if on {
                     self.section_tool = false;
                     self.dimension_tool = false;
+                    self.draw_tool = None;
                     if self.mark_pick.is_some() || self.sheet_pick.is_some() {
                         self.note_text.clear();
                     }
@@ -1423,9 +1426,13 @@ pub impl App {
             Message::SheetField(sheet, field, value) => {
                 self.document.set_title_value(&sheet, field, value);
                 // (what the cover and the codes on the element drawings say)
-                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber) {
+                if matches!(field, bim_library::house::Field::Project | bim_library::house::Field::ProjectNumber | bim_library::house::Field::Date | bim_library::house::Field::Status) {
                     self.tag_plans();
                 }
+            }
+            Message::SheetFieldsEverywhere(sheet) => {
+                self.document.share_title_values(&sheet);
+                self.tag_plans();
             }
             Message::SetPaper(sheet, paper) => {
                 self.document.set_paper(&sheet, paper);
@@ -1492,6 +1499,7 @@ pub impl App {
                 if on {
                     self.dimension_tool = false;
                     self.note_tool = false;
+                    self.draw_tool = None;
                     // a floor plan in its tab is cut, to snap to its lines
                     if let Some(view) = self.shown_view().map(str::to_string) {
                         self.cut_view(&view);

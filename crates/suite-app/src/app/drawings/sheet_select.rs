@@ -23,11 +23,11 @@ const TOUCHES: Color = Color::from_rgb(0.0, 0.55, 0.2);
 const DRAGGED: f32 = 4.0;
 
 impl SheetPick {
-    /// The placed view it is a part of; none for a view itself and for the paper.
+    /// The placed view it is a part of; none for a view itself, the paper and the title block.
     fn part_of(self) -> Option<usize> {
         match self {
             Self::Dimension(i, _) | Self::Note(i, _) | Self::Title(i) => Some(i),
-            Self::View(_) | Self::Paper => None,
+            Self::View(_) | Self::Paper | Self::Block => None,
         }
     }
 }
@@ -54,7 +54,7 @@ impl App {
         let mut all: Vec<SheetPick> = Vec::new();
         for &pick in &picks {
             let along = pick.part_of().is_some_and(|i| picks.contains(&SheetPick::View(i)));
-            if !along && !all.contains(&pick) && (pick != SheetPick::Paper || picks.len() == 1) {
+            if !along && !all.contains(&pick) && (!matches!(pick, SheetPick::Paper | SheetPick::Block) || picks.len() == 1) {
                 all.push(pick);
             }
         }

@@ -1876,6 +1876,23 @@ fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
     assert!(!studio.app.is_walking() && studio.app.modeller.tool.is_none());
 }
 
+/// A drag from point to point of the window goes through the widgets, step by step.
+#[test]
+fn a_drag_over_the_window_pulls_the_splitter_under_it() {
+    let mut studio = Studio::new(App::default());
+    let size = iced::Size::new(1400.0, 900.0);
+    let was = studio.prefs.left_width;
+    // the splitter lies somewhere past the left panel: found by its first press
+    let y = 500.0;
+    let grip = (0..40).map(|k| was + k as f32 / 2.0 - 5.0).find(|x| {
+        let (said, _) = studio.ui_drag(Point::new(*x, y), Point::new(*x, y), size);
+        said.iter().any(|m| m.starts_with("SplitterPress"))
+    }).expect("the splitter");
+    let (said, _) = studio.ui_drag(Point::new(grip, y), Point::new(grip + 60.0, y), size);
+    assert!(said.iter().any(|m| m.starts_with("SplitterRelease")), "{said:?}");
+    assert!((studio.prefs.left_width - was - 60.0).abs() < 1.0, "{was} {}", studio.prefs.left_width);
+}
+
 #[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());
@@ -2114,7 +2131,7 @@ fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
         let bounds = |name: String| found.nodes.iter().find(|f| f.node.name == name)
             .unwrap_or_else(|| panic!("missing {name}")).bounds;
         let underlay = bounds(format!("{} {}", language.text("Onderlegger", "Underlay"), top.name));
-        let edit = bounds(format!("{} {}", language.text("Bewerken", "Edit"), top.path));
+        let edit = bounds(format!("{} {}", language.text("Bewerken", "Edit"), top.name));
         let mut ui = iced_test::simulator(studio.view());
         let elevation = format!("{} m", studio.app.document.level_label(top.elevation));
         let height = ui.find(elevation.as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
@@ -2878,6 +2895,43 @@ fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
     let _ = studio.update(Msg::App(Message::ModelTool(None)));
     assert!(studio.panels_made > made);
     assert_eq!(frame(&studio, cache, 0.0).1, by);
+}
+
+/// A command on the window, as a remote client sends it, and its answer.
+#[cfg(not(target_arch = "wasm32"))]
+fn window_command(studio: &mut Studio, cmd: &str, args: serde_json::Value) -> serde_json::Value {
+    let (call, answer) = crate::remote::RemoteCall::new(cmd, args);
+    let _ = studio.ui_command(call);
+    answer.try_recv().expect("an answer").expect("a command that works")
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_window_can_be_worked_by_what_it_shows() {
+    use serde_json::json;
+    let mut studio = modeller();
+    let _ = studio.update(Msg::Sized(iced::Size::new(2560.0, 1200.0)));
+    // the tools of an open list on the ribbon are controls like the buttons beside it
+    let item = json!({ "filter": "Mass timber" });
+    assert_eq!(window_command(&mut studio, "ui_controls", item.clone())["count"], 0);
+    let _ = studio.update(Msg::RibbonFold(Some("systems.more")));
+    assert_eq!(window_command(&mut studio, "ui_controls", item)["controls"][0]["role"], "MenuItem");
+    let _ = window_command(&mut studio, "ui_press", json!({ "name": "Mass timber" }));
+    assert!(studio.ribbon_open.is_none() && studio.command("system.mass-timber").kind.is_on());
+    // the Library: a kind in the tree and a tile are pressed by name, a text by what it says
+    let _ = studio.update(Msg::Product(Product::Library));
+    let shown = window_command(&mut studio, "ui_controls", json!({ "texts": true }));
+    let text = shown["texts"].as_array().unwrap().iter().filter_map(|t| t["text"].as_str()).collect::<Vec<_>>();
+    assert!(text.contains(&"Walls"), "{text:?}");
+    let floors = window_command(&mut studio, "ui_press", json!({ "name": "Systems · Floor", "dry_run": true }));
+    assert_eq!(floors["answered"], true, "{floors}");
+    // a text typed into a field arrives in one go, in place of what was there
+    let name = "Search the libraries…";
+    for word in ["concrete", "timber"] {
+        let typed = window_command(&mut studio, "ui_type", json!({ "name": name, "text": word }));
+        assert_eq!(typed["messages"].as_array().map(Vec::len), Some(1), "{typed}");
+        assert_eq!(studio.app.libraries.query, word);
+    }
 }
 
 /// Visibility and look, with the pane open and nothing picked: it scrolls to what the view shows.

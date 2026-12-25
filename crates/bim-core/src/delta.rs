@@ -143,6 +143,14 @@ impl Model {
                 }
             }
         }
+        // the starters of a wall lie in the floors it meets: they go with a floor that changed
+        let floor = |e: &Option<&Element>| e.is_some_and(|e| matches!(&e.shape, Shape::Planar(crate::element::PlanarDef { form: PlanarForm::Slab { .. }, .. })));
+        if changed.iter().any(|(now, was)| floor(now) || floor(was)) {
+            let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));
+            let moved = |e: &Element| self.footings_of(e) != before.footings_of(e);
+            let walls: Vec<ElementId> = self.iter().filter(|e| starters(e) && !touched.contains(&e.id) && moved(e)).map(|e| e.id).collect();
+            touched.extend(walls);
+        }
         // a connection with a member changed: the connection and its other members
         let changed_ids: BTreeSet<ElementId> = changed.iter().filter_map(|(now, was)| now.or(*was).map(|e| e.id)).collect();
         for e in self.iter() {

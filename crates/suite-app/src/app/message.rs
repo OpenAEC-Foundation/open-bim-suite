@@ -476,6 +476,8 @@ pub enum Message {
     /// Give a sheet another paper (width, height in metres).
     SetPaper(Arc<str>, [f64; 2]),
     SheetField(Arc<str>, bim_library::house::Field, String),
+    /// The date, phase, status and names of this sheet on every sheet.
+    SheetFieldsEverywhere(Arc<str>),
     /// Type into a field of a sheet's title block, on the sheet itself: all it says is selected.
     TypeTitle(Arc<str>, bim_library::house::Field),
     /// Done typing there: what was typed stays, or (false) the field says again what it did.
@@ -853,6 +855,8 @@ pub enum Message {
     ReinforceEqual,
     /// Give every element of the type of the selected one that has no reinforcement its own.
     ReinforceType,
+    /// Hairpins that tie the selected beams to the slab over them, as loose bars.
+    TieToSlab,
     /// Gives every meeting like that of the selected connection what it is.
     JoinAlike,
     /// Change the class of a slab without changing its identity.

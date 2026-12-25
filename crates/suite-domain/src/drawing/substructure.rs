@@ -144,7 +144,7 @@ impl Base {
                     let bars = nets.as_ref().map(|n| n.lines(p, &openings).unwrap_or_default()).unwrap_or_default();
                     let rows = nets.and_then(|n| {
                         let mut rows = net_rows(&n.laid(p, &openings).ok()?);
-                        rows.extend(bent_rows(&n.bent(p, &openings, None).ok()?));
+                        rows.extend(bent_rows(&n.bent(p, &openings, &[]).ok()?));
                         Some(rows)
                     });
                     (kind, bars, rows.unwrap_or_default())

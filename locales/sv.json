@@ -4077,6 +4077,15 @@
     "with a warning": "med varning",
     "with itself": "sinsemellan",
     "within": "inom",
-    "‹ Previous": "‹ Föregående"
+    "‹ Previous": "‹ Föregående",
+    "Date, phase, status and names on all sheets": "Datum, skede, status och namn på alla blad",
+    "Hairpins into the slab": "Byglar in i plattan",
+    "Into floor at": "I bjälklag på",
+    "Other side or floor": "Andra sidan eller bjälklaget",
+    "Left net Ø (m)": "Vänster nät Ø (m)",
+    "Left net spacing (m)": "Vänster nät avstånd (m)",
+    "Right net Ø (m)": "Höger nät Ø (m)",
+    "Right net spacing (m)": "Höger nät avstånd (m)",
+    "Title block with frame": "Ritningsstämpel med ram"
   }
 }

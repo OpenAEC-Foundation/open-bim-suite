@@ -1,6 +1,15 @@
 use crate::app::ext::*;
 use super::*;
 
+/// What an event of the window means for the splitter that is being pulled.
+pub(super) fn splitter_pulled(event: &iced::Event) -> Option<Msg> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::SplitterMove(*position)),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Msg::SplitterRelease),
+        _ => None,
+    }
+}
+
 impl Studio {
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
         // Camera motion leaves the command set intact. Invalidate on any
@@ -939,11 +948,7 @@ impl Studio {
             (None, None) => Subscription::none(),
         };
         let drag = if self.drag.is_some() {
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::SplitterMove(position)),
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Msg::SplitterRelease),
-                _ => None,
-            })
+            iced::event::listen_with(|event, _, _| splitter_pulled(&event))
         } else {
             Subscription::none()
         };

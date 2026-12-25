@@ -208,6 +208,39 @@ pub mod tests {
     }
 
     #[test]
+    fn a_dimension_snaps_to_corners_and_not_to_where_the_pieces_of_a_face_meet() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::DimensionTool(true));
+        // a face of a wall as the cut gives it: in pieces, the only lines there are
+        let corner = [6.0_f32, 1.0];
+        let pieces = vec![[[2.0, 1.0], [3.3, 1.0]], [[3.3, 1.0], [4.9, 1.0]], [[4.9, 1.0], corner], [corner, [6.0, 4.0]]];
+        let mut marks = layer(&app);
+        marks.cut = Some(std::sync::Arc::new(crate::drawing::Cut { segments: pieces, ..Default::default() }));
+        let screen = marks.screen(bounds());
+        let beside = |x: f64, y: f64| { let at = on_screen(&app, [x, y]); Point::new(at.x + 3.0, at.y - 2.0) };
+        assert_eq!(marks.snap(&screen, beside(6.0, 1.0)), Some([6.0, 1.0]), "the corner");
+        assert_eq!(marks.snap(&screen, beside(2.0, 1.0)), Some([2.0, 1.0]), "the end of the line");
+        let [x, y] = marks.snap(&screen, beside(3.3, 1.0)).unwrap();
+        assert!((y - 1.0).abs() < 1e-6 && (x - 3.3).abs() > 1e-3, "on the line where it was clicked, not where two pieces meet: {x}");
+        // the same point twice measures nothing: the dimension still starts at the first
+        let mut state = MarksState::default();
+        let _ = press(&marks, &mut state, on_screen(&app, [6.0, 1.0]));
+        let again = press(&marks, &mut state, on_screen(&app, [6.0, 1.0])).unwrap();
+        assert!(again.into_inner().0.is_none());
+        let done = press(&marks, &mut state, on_screen(&app, [2.0, 1.0])).unwrap();
+        let Some(Message::AddDimension(view, from, to)) = done.into_inner().0 else { panic!("no dimension") };
+        assert_eq!((view, from, to), (plan.clone(), [6.0, 1.0], [2.0, 1.0]));
+        // and one tool goes with another chosen
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Line)));
+        let _ = app.update(Message::DimensionTool(true));
+        assert!(app.draw_tool.is_none() && app.dimension_tool);
+        // and Select puts every one of them down
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Line)));
+        let _ = app.update(Message::SelectTool);
+        assert!(app.draw_tool.is_none() && !app.dimension_tool);
+    }
+
+    #[test]
     fn a_selection_box_takes_the_lines_drawn_and_delete_removes_them_together() {
         use crate::viewport::Navigate;
         let (mut app, plan) = plan_shown();

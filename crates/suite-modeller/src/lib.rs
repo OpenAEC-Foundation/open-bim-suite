@@ -299,6 +299,10 @@ pub impl App {
             self.modeller.shown = Some(model.id);
             if !composed {
                 self.modeller.file = Some(model.path.clone());
+                // Save writes it back where it came from, unless a part of it did not read
+                if unread == 0 {
+                    self.save_target = Some(crate::app::SaveTarget::Model(model.path.clone(), Default::default()));
+                }
             }
         }
         self.show_modelled();
@@ -934,11 +938,13 @@ pub impl App {
         if !self.annotates || !self.modeller.in_modeller || (self.active_doc_tab() != 0 && !plan) {
             return Err("Open the Modeller 3D view or a floor plan first".into());
         }
-        // a sketch that is open takes the point: of a floor's outline, in plan
-        if let Some(sketch) = &self.modeller.sketch {
-            if sketch.face.is_some() { return Err("The sketch open lies on a wall: its points are clicked in the viewport (pick)".into()) }
-            let lines = self.sketch_place_at(DVec2::new(x, y)).ok_or("The sketch tool that is on takes no points: press Line, Rectangle, Circle or Arc first")?;
-            return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": [], "sketch_lines": lines}));
+        // a sketch that is open takes the point: of a floor's outline in plan, of a wall's in its
+        // face, along it from its start and up from its foot
+        if self.modeller.sketch.is_some() {
+            let lines = self.sketch_place_at(DVec2::new(x, y)).ok_or("No line of the sketch at that point, or a sketch tool that takes no points: press Line, Rectangle, Circle, Arc or Trim first, or Escape to select a line")?;
+            let sketch = self.modeller.sketch.as_ref();
+            let point = sketch.map_or(DVec3::new(x, y, self.work_plane().0), |s| s.lift(DVec2::new(x, y)));
+            return Ok(serde_json::json!({"point": point.to_array(), "snap": null, "created": [], "sketch_lines": lines, "selected_lines": sketch.map_or(0, |s| s.chosen().len())}));
         }
         if self.modeller.grid_tool {
             let target = DVec3::new(x, y, self.work_plane().0);
@@ -954,6 +960,38 @@ pub impl App {
                 "point": point.to_array(), "snap": snap.map(|s| s.label(openaec_ui::Language::English)),
                 "created": [], "grid_line": (self.modeller.model.grids().len() > before).then_some(before), "started": !self.modeller.points.is_empty(), "grid_created": !self.modeller.grid_tool
             }));
+        }
+        if self.modeller.rebar_tool.is_some() {
+            // a reinforcement tool: the element under the point, then the ends of its line or stretch
+            let z = self.defined().filter(|_| self.modeller.rebar_on.is_some()).map_or(self.work_plane().0, |e| match e.shape_in_project(&self.modeller.model.grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }) => top,
+                _ => self.work_plane().0,
+            });
+            let target = DVec3::new(x, y, z);
+            let (w, h) = self.viewport_size;
+            let (px, py) = self.on_screen(target, w, h).filter(|(a, b)| (0.0..w).contains(a) && (0.0..h).contains(b)).ok_or("Point outside the current viewport")?;
+            self.modeller.exact = Some(target);
+            let first = self.modeller.rebar_on.is_none();
+            let _ = self.update(crate::app::Message::Navigate(crate::viewport::Navigate::Pick { x: px, y: py, width: w, height: h, add: false }));
+            // a point on the very edge of a slab hits nothing on the screen: the slab it lies on
+            // takes it (as long as no other element was hit)
+            if let (true, None, Some(tool)) = (first, self.modeller.rebar_on, self.modeller.rebar_tool) {
+                let q = DVec2::new(x, y);
+                let slab = self.modeller.model.iter().filter_map(|e| match e.shape_in_project(&self.modeller.model.grid) {
+                    Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, .. }) if e.nets.is_some() && (top - z).abs() < 0.05 => {
+                        (bim_core::predicates::point_in_ring(q, &outline) != bim_core::predicates::Inside::Outside).then_some(e.id)
+                    }
+                    _ => None,
+                }).next();
+                if let Some(id) = slab.filter(|_| matches!(tool, crate::rebar::RebarTool::Hairpins | crate::rebar::RebarTool::Bars)) {
+                    self.select_modelled(id);
+                    crate::rebar::RebarExt::rebar_first(self, tool, px, py, w, h);
+                }
+            }
+            self.modeller.exact = None;
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            let on = self.defined().ok_or("No element that takes reinforcement under that point")?;
+            return Ok(serde_json::json!({"point": target.to_array(), "snap": null, "created": [], "element": on.id.0, "started": self.modeller.rebar_on.is_some(), "extras": on.extras.len()}));
         }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
         if tool.on_face() {
@@ -1232,7 +1270,7 @@ pub impl App {
         }
         // numbered per IFC class: Wall 1, Wall 2, Slab 1
         let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
-        element.name = format!("{name} {number}");
+        element.name = self.modeller.model.free_name(name, number);
         let mut steps = crate::frame_log::steps("an element more");
         let id = self.modeller.model.add(element)?;
         steps.done("add");

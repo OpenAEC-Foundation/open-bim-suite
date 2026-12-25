@@ -28,6 +28,7 @@ pub impl App {
         self.note_tool = false;
         self.section_tool = false;
         self.draw_tool = None;
+        self.label_tool = None;
     }
 
     /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
@@ -46,6 +47,7 @@ pub impl App {
                 || app.dimension_tool
                 || app.section_tool
                 || app.draw_tool.is_some()
+                || app.label_tool.is_some()
         };
         if !self.modeller.in_modeller || !runs(self) {
             return false;
@@ -117,7 +119,8 @@ pub impl App {
     /// The Modeller's Esc when the tools of its own (placing, the grid, a move) have let theirs go:
     /// a tool still on is switched off, back to Select. False when the Select tool was on already.
     fn modeller_escape(&mut self) -> bool {
-        if self.selecting() {
+        // (what draws or labels on a view is a tool too, also while the model itself is selected in)
+        if self.selecting() && self.draw_tool.is_none() && self.label_tool.is_none() {
             return false;
         }
         self.select_tool();

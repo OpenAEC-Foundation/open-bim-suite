@@ -285,6 +285,20 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_without_words_is_called_after_its_view() {
+        let mut doc = Document::default();
+        doc.add_level("Ground", 0.0).unwrap();
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).unwrap();
+        let mut mark = SignKind::Section.template();
+        mark["view"] = plan.clone().into();
+        assert_eq!(said(&doc, &mark)["text"].as_str(), doc.view_name(&plan));
+        assert!(named(&doc, mark.clone())["label"][0].as_f64().unwrap() < -1.6, "clear of the mark by the width of the name");
+        mark["text"] = "A-A".into();
+        assert_eq!(said(&doc, &mark)["text"], "A-A");
+    }
+
+    #[test]
     fn every_sign_of_the_tools_is_drawn_where_it_is_placed_and_kept_with_its_view() {
         let mut doc = Document::default();
         doc.add_level("Ground", 0.0).unwrap();

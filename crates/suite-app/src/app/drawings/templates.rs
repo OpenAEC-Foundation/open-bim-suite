@@ -133,6 +133,9 @@ impl App {
         };
         for layer in &model.layers {
             let class = class_of(&layer.name);
+            // (a layer that is off as a whole takes nothing else with it: a wall whose bars are left
+            // out is still a wall)
+            let on = Self::pile_shows(pile, &layer.name) != Some(false);
             let whole = (!deep).then(|| drawn(&Described { class: class.to_string(), ..Described::default() }));
             for &(id, _, _) in &layer.elements {
                 let (hidden, look) = whole.clone().unwrap_or_else(|| {
@@ -140,7 +143,7 @@ impl App {
                     let of = |keys: &[&str]| keys.iter().find_map(|key| props.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))).map(|(_, v)| v.clone()).unwrap_or_default();
                     drawn(&Described { class: class.to_string(), name: of(&["Name"]), type_name: of(&["Type", "ObjectType"]), code: of(&["NL-SfB", "Code"]), props })
                 });
-                if hidden && deep {
+                if hidden && deep && on {
                     out.push(id);
                 }
                 // (an element on two layers is drawn as on its own one, the first)

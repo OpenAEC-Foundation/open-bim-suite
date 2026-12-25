@@ -6,12 +6,53 @@ mod button;
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod menus;
+#[cfg(not(target_arch = "wasm32"))]
+mod scroll;
 
 impl Studio {
     /// The window's controls, as a remote client sees them (see [`crate::ui_control`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn ui_controls(&self) -> Vec<openaec_ui::design::a11y::Found> {
-        crate::ui_control::controls(self.view(), self.layout_size())
+        self.read(crate::ui_control::controls)
+    }
+
+    /// What `reader` finds in the window's view, open menus included.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read<'a, T>(&'a self, reader: impl FnOnce(iced::Element<'a, Msg>, iced::Size) -> T) -> T {
+        self.reading.set(true);
+        let view = self.view();
+        self.reading.set(false);
+        reader(view, self.layout_size())
+    }
+
+    /// Drags with the left button from one point of the window to another: the button goes down,
+    /// the pointer moves in steps and the button comes up. What a widget sends goes on before the
+    /// next step, as in the window. Gives what was sent.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ui_drag(&mut self, from: iced::Point, to: iced::Point, size: iced::Size) -> (Vec<String>, Task<Msg>) {
+        use iced::mouse::{Button, Cursor, Event};
+        const STEPS: u16 = 6;
+        let moves = (0..=STEPS).map(|k| from + (to - from) * (f32::from(k) / f32::from(STEPS)));
+        let mut events: Vec<(iced::Point, Event)> = moves.map(|p| (p, Event::CursorMoved { position: p })).collect();
+        // (with the button down the pointer is first where it was: what starts a pull from there)
+        events.splice(1..1, [(from, Event::ButtonPressed(Button::Left)), (from, Event::CursorMoved { position: from })]);
+        events.push((to, Event::ButtonReleased(Button::Left)));
+        let mut renderer = crate::ui_control::renderer();
+        let mut cache = iced_test::runtime::user_interface::Cache::default();
+        let (mut said, mut tasks) = (Vec::new(), Vec::new());
+        for (at, event) in events {
+            let mut messages = Vec::new();
+            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, cache, &mut renderer);
+            let _ = interface.update(&[iced::Event::Mouse(event)], Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+            cache = interface.into_cache();
+            // (a splitter that is pulled follows the pointer over the whole window)
+            messages.extend(self.drag.as_ref().and_then(|_| super::update::splitter_pulled(&iced::Event::Mouse(event))));
+            for message in messages {
+                said.push(format!("{message:?}").chars().take(240).collect());
+                tasks.push(self.update(message));
+            }
+        }
+        (said, Task::batch(tasks))
     }
 
     /// A remote command on the window itself: `ui_controls` lists what it shows; `ui_press`
@@ -49,9 +90,23 @@ impl Studio {
             }
             let answered = !messages.is_empty();
             let start = std::time::Instant::now();
-            let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).collect();
+            // nothing that zooms or pans lies there: the list or panel under the point scrolls, in
+            // the window itself (the copy above is made anew for each command)
+            let scrolled = if answered { Task::none() } else { iced::advanced::widget::operate(scroll::Under::new(at, y as f32)).discard() };
+            let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).chain([scrolled]).collect();
             call.answer(Ok(json!({ "answered": answered, "update_ms": start.elapsed().as_secs_f64() * 1000.0 })));
             return Task::batch(tasks);
+        }
+        if call.cmd == "ui_press" && !call.args["to"].is_null() {
+            let point = |key: &str| call.args[key].as_array().filter(|v| v.len() == 2).and_then(|v| Some(iced::Point::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32)));
+            let window = iced::Rectangle::with_size(size);
+            let (Some(from), Some(to)) = (point("at").filter(|p| window.contains(*p)), point("to").filter(|p| window.contains(*p))) else {
+                call.answer(Err("a drag goes from one point of the window, at, to another, to".into()));
+                return Task::none();
+            };
+            let (said, tasks) = self.ui_drag(from, to, size);
+            call.answer(Ok(json!({ "answered": !said.is_empty(), "messages": said })));
+            return tasks;
         }
         let mut args = call.args.clone();
         if call.cmd == "ui_select" && args.is_object() {
@@ -71,6 +126,13 @@ impl Studio {
                     .map(|(k, f)| ui::describe(k, f))
                     .collect();
                 let mut view = json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list });
+                if args.get("texts").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    view["texts"] = self.read(ui::texts)
+                        .into_iter()
+                        .filter(|(t, _)| filter.as_deref().is_none_or(|q| t.to_lowercase().contains(q)))
+                        .map(|(t, b)| json!({ "text": t, "bounds": [b.x.round(), b.y.round(), b.width.round(), b.height.round()] }))
+                        .collect();
+                }
                 #[cfg(feature = "validator")]
                 if self.product().of_the_validator() {
                     let s = &self.app.collab;
@@ -88,6 +150,15 @@ impl Studio {
                 // a point of the window in place of a control: what lies there is clicked, named or not
                 let point = args.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 2).and_then(|a| Some(iced::Point::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
                 let target = if unnamed && (call.cmd == "ui_key" || point.is_some()) { None } else { Some(ui::find(&found, &args)) };
+                // no control has the name, but the window shows it as text: a person clicks on that.
+                // Below the end of a panel it is found on the window laid out tall enough to show it
+                let tall = iced::Size::new(size.width, 6000.0);
+                let mut read = None;
+                if let (Some(Err(_)), "ui_press", Some(name), None) = (&target, call.cmd.as_str(), args["name"].as_str(), args.get("role")) {
+                    let nth = args["nth"].as_u64().unwrap_or(0) as usize;
+                    read = [size, tall].into_iter().find_map(|at| ui::find_text(&self.read(|view, _| ui::texts(view, at)), name, nth).map(|b| (at, b)));
+                }
+                let (target, by_text) = if read.is_some() { (None, true) } else { (target, false) };
                 match target {
                     Some(Err(e)) => Err(e),
                     Some(Ok((_, f))) if f.node.state.disabled => Err(format!("'{}' is disabled", f.node.name)),
@@ -105,10 +176,9 @@ impl Studio {
                     target => {
                         let what = match &target {
                             Some(Ok((k, f))) => ui::describe(*k, f),
+                            _ if by_text => json!({ "text": args["name"] }),
                             _ => serde_json::Value::Null,
                         };
-                        // the click, on a copy of the window; `scroll`: first the list it lies in
-                        // scrolls that far, so a control below the end of a panel comes in view
                         // the click, on a copy of the window laid out at `size`, on the control
                         // within `bounds`
                         let run = |size: iced::Size, bounds: Option<iced::Rectangle>| -> Vec<Msg> {
@@ -124,8 +194,23 @@ impl Studio {
                         match call.cmd.as_str() {
                             "ui_type" => {
                                 let text = args.get("text").and_then(|v| v.as_str()).unwrap_or_default();
+                                let replace = args.get("replace").and_then(|v| v.as_bool()).unwrap_or(true);
+                                // put in as one paste: the window is updated once, not for every
+                                // character (each of which can make the model anew)
+                                if replace && !text.is_empty() && !text.contains('\n') {
+                                    let mut board = Pasted(text.to_owned());
+                                    let mut pasted = Vec::new();
+                                    let _ = interface.update(&paste_over(), cursor, &mut *renderer, &mut board, &mut pasted);
+                                    if !pasted.is_empty() {
+                                        messages.extend(pasted);
+                                        return messages;
+                                    }
+                                }
+                                let mut send = |events: Vec<iced::Event>| {
+                                    let _ = interface.update(&events, cursor, &mut *renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+                                };
                                 // a field's old text goes first
-                                if args.get("replace").and_then(|v| v.as_bool()).unwrap_or(true) {
+                                if replace {
                                     let old = target.as_ref().and_then(|t| t.as_ref().ok()).and_then(|(_, f)| f.node.value.as_ref()).map_or(64, |v| v.chars().count() + 2);
                                     for named in [iced::keyboard::key::Named::Backspace, iced::keyboard::key::Named::Delete] {
                                         for _ in 0..old {
@@ -147,7 +232,7 @@ impl Studio {
                         };
                         let first = match &target {
                             Some(Ok((_, f))) => Some(f.bounds),
-                            _ => None,
+                            _ => read.map(|(_, b)| b),
                         };
                         // An untargeted key goes to the live window. A fresh copy of the
                         // widget tree has no focused field and needlessly lays out the
@@ -157,11 +242,11 @@ impl Studio {
                         // a control scrolled out of its list can lie under the status bar: what is drawn
                         // there is not clicked in its place
                         let covered = matches!(&target, Some(Ok((k, f))) if ui::covered(&found, *k, f, size));
-                        let mut messages = if window_key || covered { Vec::new() } else { run(size, first) };
+                        let mut messages = if window_key || covered { Vec::new() } else { run(read.map_or(size, |(at, _)| at), first) };
                         // a control at the very edge of the window lies under the border the window
                         // is resized by: the click on it is not a pull at that border, and the
                         // control is clicked where it shows whole (see below)
-                        if target.is_some() {
+                        if target.is_some() || by_text {
                             messages.retain(|m| !matches!(m, Msg::ResizeEdge(_)));
                         }
                         // a key no control took, with none named: the window's own key, as the
@@ -197,7 +282,6 @@ impl Studio {
                             if let Some(Ok((k, f))) = &target {
                                 let same = |g: &openaec_ui::design::a11y::Found| g.node.name == f.node.name && g.node.role == f.node.role;
                                 let before = found[..*k].iter().filter(|g| same(g)).count();
-                                let tall = iced::Size::new(size.width, 6000.0);
                                 let there = crate::ui_control::controls(self.view(), tall);
                                 if let Some(g) = there.iter().filter(|g| same(g)).nth(before) {
                                     messages = run(tall, Some(g.bounds));
@@ -233,6 +317,38 @@ impl Studio {
         call.answer(answer);
         Task::none()
     }
+}
+
+/// A clipboard with one text on it, for `ui_type`; what a field copies is let go.
+#[cfg(not(target_arch = "wasm32"))]
+struct Pasted(String);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl iced::advanced::Clipboard for Pasted {
+    fn read(&self, _: iced::advanced::clipboard::Kind) -> Option<String> {
+        Some(self.0.clone())
+    }
+    fn write(&mut self, _: iced::advanced::clipboard::Kind, _: String) {}
+}
+
+/// Ctrl+A and Ctrl+V, as the keyboard sends them: the clipboard's text in place of a field's own.
+#[cfg(not(target_arch = "wasm32"))]
+fn paste_over() -> Vec<iced::Event> {
+    use iced::keyboard::{key, Event, Key, Location, Modifiers};
+    let held = Modifiers::COMMAND;
+    let press = |letter: &str, code: key::Code| {
+        let (key, physical_key) = (Key::Character(letter.into()), key::Physical::Code(code));
+        [
+            Event::KeyPressed { key: key.clone(), modified_key: key.clone(), physical_key, location: Location::Standard, modifiers: held, text: None, repeat: false },
+            Event::KeyReleased { key: key.clone(), modified_key: key, physical_key, location: Location::Standard, modifiers: held },
+        ]
+    };
+    std::iter::once(Event::ModifiersChanged(held))
+        .chain(press("a", key::Code::KeyA))
+        .chain(press("v", key::Code::KeyV))
+        .chain([Event::ModifiersChanged(Modifiers::empty())])
+        .map(iced::Event::Keyboard)
+        .collect()
 }
 
 /// A key typed by its name (`ui_key`): the keys that are no character, F1 to F12 among them.

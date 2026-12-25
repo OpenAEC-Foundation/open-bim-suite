@@ -31,7 +31,7 @@ fn a_curved_grid_line_takes_three_points_and_its_rise_is_typed() {
     click(&mut app, 6.0, 0.0);
     assert!(app.modeller.grid_tool && app.modeller.model.grids().is_empty(), "it waits for the point of its arc");
     click(&mut app, 0.0, 2.0);
-    assert!(!app.modeller.grid_tool && app.picked_grid == Some(0));
+    assert!(app.modeller.grid_tool && app.modeller.points.is_empty() && app.picked_grid == Some(0));
     let line = grid(&app, 0);
     assert!((line.rise - 2.0).abs() < 1e-6, "{line:?}");
     assert!(app.model.as_ref().unwrap().project.grids[0].is_curved(), "shown as it is");

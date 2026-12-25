@@ -24,6 +24,7 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3, Mat4, Vec3};
+use openaec_ui::design::a11y;
 use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{container, stack, text_input};
 use iced::{mouse, Color, Element, Fill, Padding, Point, Rectangle};
@@ -183,6 +184,7 @@ pub impl App {
         if dims.is_empty() {
             return None;
         }
+        let l = crate::app::widgets::standalone_language();
         let (width, height) = self.viewport_size;
         let mut layers = stack![].width(Fill).height(Fill);
         let grips: Vec<_> = self.handles_shown().unwrap_or_default().into_iter().flatten().collect();
@@ -191,6 +193,12 @@ pub impl App {
             let Some((x, y)) = self.on_screen((d.from + d.to) / 2.0, width.max(1.0), height.max(1.0)) else { continue };
             let typed = self.modeller.temp_dim.as_ref().filter(|(k, _)| *k == i).map(|(_, text)| text.clone());
             let value = typed.unwrap_or_else(|| format!("{:.3}", d.distance));
+            let label = match d.kind {
+                TempDimKind::Distance => l.text("Afstand", "Distance"),
+                TempDimKind::Length => l.text("Lengte", "Length"),
+                TempDimKind::Height => l.text("Hoogte", "Height"),
+            };
+            let node = a11y::Node::new(a11y::Role::TextField, label).value(value.clone());
             let field = text_input("", &value)
                 .id(dimension_id(i))
                 .on_input(move |text| Message::TempDim(TempDimMessage::Typed(i, text)))
@@ -200,7 +208,7 @@ pub impl App {
                 .width(FIELD);
             let Some((left, top)) = field_position(x, y, width, height, &grips, &fields) else { continue };
             // The input places its caret on press. Select after that native action.
-            let field = iced::widget::mouse_area(field).on_release(Message::TempDim(TempDimMessage::Select(i)));
+            let field = a11y::node(iced::widget::mouse_area(field).on_release(Message::TempDim(TempDimMessage::Select(i))), node);
             fields.push((left, top));
             layers = layers.push(container(field).padding(Padding { left, top, ..Padding::ZERO }));
         }

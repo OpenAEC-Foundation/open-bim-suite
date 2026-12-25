@@ -765,7 +765,10 @@ fn a_view_is_renamed_and_looks_as_far_as_is_typed() {
     // a floor plan looks down to its level at least, and its cut stays above that
     assert!(document.set_view_depth(&plan, 0.0));
     assert!(!document.set_view_depth(&plan, 0.0), "nothing changes");
-    assert!(!document.set_view_depth(&plan, -0.1));
+    // or to a height over it, which leaves the floor itself out
+    assert!(document.set_view_depth(&plan, -0.1));
+    assert!(!document.set_view_depth(&plan, -9.0), "the cut would be under it");
+    assert!(document.set_view_depth(&plan, 0.0));
     assert!(!document.set_view_depth(&plan, f64::NAN));
     assert!(!document.set_cut(&plan, -0.5));
     assert!(document.set_view_depth(&plan, 1.0));

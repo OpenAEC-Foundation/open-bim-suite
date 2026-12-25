@@ -13,7 +13,7 @@ pub fn bars_of(model: &bim_core::Model, e: &Element) -> Option<Result<Vec<bim_co
             // the rows of the nets, then those of the starters and head hairpins of a wall
             Some(n.laid(p, &openings).and_then(|bars| {
                 let mut rows = bim_core::reinforcement::net_rows(&bars);
-                rows.extend(bim_core::reinforcement::bent_rows(&n.bent(p, &openings, model.footing_of(e).as_ref())?));
+                rows.extend(bim_core::reinforcement::bent_rows(&n.bent(p, &openings, &model.footings_of(e))?));
                 Ok(rows)
             }))
         }
