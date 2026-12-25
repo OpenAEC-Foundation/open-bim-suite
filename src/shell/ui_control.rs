@@ -188,10 +188,12 @@ impl Studio {
                                     .collect(),
                             };
                         }
+                        // (a key that does nothing in a field that shows does nothing there either)
+                        let shows = !covered && first.is_some_and(|b| ui::aim(b, size).is_some());
                         // nothing answered: the control may lie past the end of the list it is in,
                         // out of view; the window is laid out tall enough to show it, and the same
                         // control (by its name and role, the same one of those) is clicked there
-                        if messages.is_empty() && call.cmd != "ui_key" {
+                        if messages.is_empty() && !(call.cmd == "ui_key" && shows) {
                             if let Some(Ok((k, f))) = &target {
                                 let same = |g: &openaec_ui::design::a11y::Found| g.node.name == f.node.name && g.node.role == f.node.role;
                                 let before = found[..*k].iter().filter(|g| same(g)).count();

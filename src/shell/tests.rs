@@ -2008,6 +2008,35 @@ fn every_button_is_run_by_its_name() {
     assert!(ask(&mut studio, json!({ "id": "file.open" })).unwrap_err().contains("file_path"));
 }
 
+/// A field below the end of its pane takes Enter as one that shows does: what was typed into it by
+/// a remote command would else never be taken.
+#[test]
+fn a_key_reaches_a_field_below_the_end_of_its_pane() {
+    use bim_core::{element::PointDef, Element, PointRole, Shape};
+    use glam::DVec3;
+    use serde_json::json;
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let shape = Shape::Point(PointDef { at: DVec3::new(0.0, 0.0, 2.0), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::AirTerminal });
+    let model = &mut studio.app.modeller.model;
+    let id = model.add(Element::in_project(&model.grid.clone(), "Terminal", None, shape)).unwrap();
+    studio.app.show_modelled();
+    studio.app.select_modelled(id);
+    let mut ask = |cmd: &str, args: serde_json::Value| {
+        let (call, answer) = crate::remote::RemoteCall::new(cmd, args);
+        let _ = studio.update(Msg::App(Message::Remote(call)));
+        answer.try_recv().expect("an answer at once").unwrap()
+    };
+    let shown = ask("ui_controls", json!({}));
+    let field = shown["controls"].as_array().unwrap().iter().find(|c| c["name"].as_str().is_some_and(|n| n.ends_with("(m³/h)"))).expect("the field of the flow").clone();
+    assert!(field["bounds"][1].as_f64() > shown["size"][1].as_f64(), "it lies below the window: {field}");
+    ask("ui_type", json!({ "name": field["name"], "text": "600" }));
+    let done = ask("ui_key", json!({ "name": field["name"], "key": "Enter" }));
+    assert_eq!(done["answered"], json!(true), "{done}");
+    assert_eq!(studio.app.modeller.model.get(id).unwrap().flow, Some(600.0));
+}
+
 /// The kinds of a clash rule are one pick list that fits the right pane, not a row of seven
 /// buttons that runs out of width.
 #[test]
