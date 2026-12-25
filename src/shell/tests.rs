@@ -2082,7 +2082,8 @@ fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
             studio.prefs.language = language;
             studio.width = width;
             studio.set_product(Product::Validator);
-            let found = accessibility(&studio);
+            // (the pop-up lies in the middle of the window: laid out as wide as that is)
+            let found = accessibility_at(&studio, width);
             let kinds: Vec<_> = found.nodes.iter().filter(|f| f.node.name.ends_with(name)).collect();
             assert!(!kinds.is_empty(), "{language:?} {width}: {:?}", found.summary());
             for kind in kinds {

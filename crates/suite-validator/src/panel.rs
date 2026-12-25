@@ -823,10 +823,10 @@ mod tests {
         // it is no clash but a check: a rule of the model's report, with what is missing
         let set = RuleSet { name: "Frames".into(), model_checks: false, clashes: vec![rule.clone()], ..RuleSet::default() };
         assert!(asks_checks(&set) && !asks_clashes(&set));
-        let mut app = App::default();
-        app.set_model(Arc::new(model));
+        // (as the panel asks them of the open models; the app itself is not needed for it)
+        let checks = ElementChecks { model: Some(Arc::new(model)), models: models.clone(), formats: vec!["IFC".into()], left: Vec::new(), tests: vec![rule], language: Language::English };
         let mut checked = Vec::new();
-        app.element_checks(vec![rule]).add_to(&mut checked, &AtomicBool::new(false));
+        checks.add_to(&mut checked, &AtomicBool::new(false));
         let report = checked[0].report.as_ref().unwrap();
         let spec = &report.specifications[0];
         assert_eq!((spec.name.as_str(), spec.failed_count, spec.applicable_count, spec.status), ("frames", 2, spec.passed_count + 2, ValidationStatus::Failed));

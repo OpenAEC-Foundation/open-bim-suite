@@ -755,12 +755,12 @@ pub fn partial_report(error: &str, format: &str, l: Language) -> ValidationRepor
 
 /// The checks on the elements as they are drawn, with all they need to run in the background.
 pub struct ElementChecks {
-    model: Option<Arc<Model>>,
-    models: Vec<(String, std::ops::Range<usize>)>,
-    formats: Vec<String>,
-    left: Vec<usize>,
-    tests: Vec<ClashRule>,
-    language: Language,
+    pub(super) model: Option<Arc<Model>>,
+    pub(super) models: Vec<(String, std::ops::Range<usize>)>,
+    pub(super) formats: Vec<String>,
+    pub(super) left: Vec<usize>,
+    pub(super) tests: Vec<ClashRule>,
+    pub(super) language: Language,
 }
 
 impl ElementChecks {

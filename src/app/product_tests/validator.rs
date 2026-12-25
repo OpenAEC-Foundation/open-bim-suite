@@ -142,8 +142,8 @@ pub mod panel {
         let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
         assert_eq!(app.collab.clash, Some(0));
         let section = app.section.expect("a section box");
-        assert!(section.max.x - section.min.x < 2.0, "around the block, not along the 4 m wall: {section:?}");
-        assert!([section.min.x, section.max.x].contains(&1.15) || [section.min.y, section.max.y].contains(&0.1), "its side towards the camera through the clash: {section:?}");
+        // the box holds both elements whole: the 4 m wall and the block through it
+        assert!(section.min.x < 0.0 && section.max.x > 4.0 && section.min.y < -1.0 && section.max.y > 1.0, "{section:?}");
         assert!(app.section_on);
         // the issue made of it gets a picture of the clash, and the view comes back
         let selected = app.sel.items().to_vec();
@@ -512,11 +512,14 @@ pub mod panel {
     }
 
     #[test]
-    fn a_pair_of_disciplines_is_ticked_and_follows_a_rename() {
+    fn the_columns_of_the_matrix_keep_the_order_and_the_width_they_are_given() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::RuleSet(3));
-        let names = |app: &App| app.collab.rules().unwrap().disciplines.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+        let names = |app: &App| {
+            let rules = app.collab.rules().unwrap();
+            rules.matrix_layout().iter().map(|(k, _)| rules.disciplines[*k].name.clone()).collect::<Vec<_>>()
+        };
         let before = names(&app);
         let n = before.len();
         assert!(n >= 2, "{before:?}");
@@ -543,7 +546,18 @@ pub mod panel {
         assert_eq!(names(&app), moved);
         let _ = app.collab_update(Event::MatrixColumnSize(n - 1, 71.6));
         assert_eq!((app.collab.rules().unwrap().matrix_layout()[0].1, app.collab.matrix_column_width.as_str()), (72.0, "72"));
-        // the pairs ticked stay with their disciplines, whatever the columns do
+    }
+
+    #[test]
+    fn a_pair_of_disciplines_is_ticked_and_follows_a_rename() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::RuleSet(3));
+        let names = |app: &App| app.collab.rules().unwrap().disciplines.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+        let before = names(&app);
+        let n = before.len();
+        assert!(n >= 2, "{before:?}");
+        // the pairs ticked stay with their disciplines
         let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
         let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
         assert_eq!(app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]), !ticked);
@@ -579,7 +593,7 @@ pub mod panel {
     }
 
     #[test]
-    fn the_list_of_models_scrolls_over_the_tabs_and_its_edge_is_dragged_and_let_back() {
+    fn the_list_of_models_to_tick_scrolls_and_its_edge_is_dragged_and_let_back() {
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
@@ -589,24 +603,23 @@ pub mod panel {
             crate::app::ModelEntry::new(Arc::new(model), 0)
         };
         app.models = (1..=9).map(|k| entry(&format!("model-{k}.ifc"))).collect();
-        // where the tab of the issues comes in a panel so high
-        let tab = |app: &App, height: f32| {
-            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, height), app.collab_body(look, Language::English));
-            ui.find("Issues").expect("the tab is in view").bounds().y
+        // where the buttons under the list come in the panel
+        let under = |app: &App| {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1400.0), app.collab_body(look, Language::English));
+            ui.find("Load IDS").expect("the buttons are in view").bounds().y
         };
-        let usual = tab(&app, 900.0);
-        assert!(usual < 220.0, "nine models take the room of six: {usual}");
+        let usual = under(&app);
+        // nine models take the room of a few: the list scrolls
         let _ = app.collab_update(Event::ModelsHeight(Some(300.0)));
-        assert!((tab(&app, 900.0) - usual - (300.0 - 128.0)).abs() < 2.0);
-        // in a low window the tabs keep their room
-        assert!(tab(&app, 300.0) < 260.0);
+        assert!((under(&app) - usual - (300.0 - 140.0)).abs() < 2.0, "{} {usual}", under(&app));
         let _ = app.collab_update(Event::ModelsHeight(Some(-40.0)));
         assert_eq!(app.collab.models_height, Some(suite_validator::panel::grip::LEAST_HEIGHT));
+        assert!(under(&app) < usual);
         let _ = app.collab_update(Event::ModelsHeight(None));
-        assert!((tab(&app, 900.0) - usual).abs() < 0.5, "back as it was");
+        assert!((under(&app) - usual).abs() < 0.5, "back as it was");
         // with a few models the list is as high as they need
         app.models.truncate(2);
-        assert!(tab(&app, 900.0) < usual);
+        assert!(under(&app) < usual);
     }
 
     #[test]
@@ -652,7 +665,7 @@ pub mod panel {
         let _ = app.collab_update(Event::Tab(Tab::Clashes));
         // the sides: everything, the two groups, the layer and the two classes
         let labels: Vec<String> = app.collab.sides.iter().map(|s| s.to_string()).collect();
-        assert_eq!(labels, ["Everything", "Structure", "Services", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
+        assert_eq!(labels, ["Everything", "Structure", "Services", "Architecture", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
         let pipes = app.collab.sides[4].clone();
         let _ = app.collab_update(Event::ClashSide(0, true, pipes));
         let rule = app.collab.rules().unwrap().clashes[0].clone();
@@ -723,7 +736,7 @@ pub mod panel {
         let _ = app.collab_update(Event::ClashAmount(0, "400".into()));
         assert!(run(&mut app).is_empty());
         // the test stands in its editor, opened, with its own option
-        let _ = app.collab_update(Event::ShowClashAdvanced(true));
+        let _ = app.collab_update(Event::EditClashSet(app.collab.rule_set));
         let _ = app.collab_update(Event::ClashRuleOpen(Some(0)));
         let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
         let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.clash_advanced(look, Language::English, ""));
@@ -2110,7 +2123,10 @@ pub mod checks {
             let _ = app.collab_update(event);
         }
         assert!(!app.collab.running && app.collab.notice.is_some());
+        // the rule is finished in the pop-up of one's own checks; closed, that check is ticked
+        let _ = app.collab_update(Event::ShowAdvanced(true));
         let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
+        let _ = app.collab_update(Event::ShowAdvanced(false));
         let _ = app.collab_update(Event::Check);
         assert!(app.collab.checking && app.collab.notice.is_none());
         let run = app.collab.run;

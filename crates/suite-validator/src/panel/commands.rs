@@ -50,7 +50,11 @@ pub impl App {
     fn collab_check_many(&mut self, rules: Option<&str>, ids: &[PathBuf], outputs: &[PathBuf], issues: Option<&std::path::Path>, overwrite: bool) -> Result<(Vec<String>, usize), String> {
         self.collab.refresh();
         if let Some(name) = rules {
-            let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
+            let asked = name.to_lowercase();
+            let named = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&asked));
+            // (Basic check was the same as Model quality and is gone: who still names it gets that)
+            let basic = || "basic check".starts_with(asked.trim()).then(|| self.collab.rule_sets.iter().position(|r| r.model_checks)).flatten();
+            let k = named.or_else(basic).ok_or_else(|| {
                 format!("no rule set named {name}; there are: {}", self.collab.rule_sets.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))
             })?;
             let _ = self.collab_update(Event::RuleSet(k));
