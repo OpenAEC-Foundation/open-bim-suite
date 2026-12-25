@@ -770,7 +770,7 @@ pub impl App {
                 if model.source_y_up != self.flip_up { l.text("Y (omgezet)", "Y (converted)").into() } else { "Z".into() },
             ));
         // the scrollbar gets its own strip next to the text
-        let id = iced::widget::Id::new("properties");
+        let id = crate::app::drawings::view_looks::PANE;
         crate::swipe::swipe(id.clone(), false, scrollable(content).id(id).height(Fill).spacing(4))
     }
 

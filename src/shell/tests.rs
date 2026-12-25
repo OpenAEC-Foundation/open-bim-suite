@@ -2820,6 +2820,43 @@ fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
     assert_eq!(frame(&studio, cache, 0.0).1, by);
 }
 
+/// Visibility and look, with the pane open and nothing picked: it scrolls to what the view shows.
+#[test]
+fn the_look_of_a_view_is_brought_into_sight_in_the_pane() {
+    use crate::app::drawings::view_looks::{ToLooks, PANE};
+    use iced_test::core::widget::operation::{Operation, Outcome, Scrollable};
+    use iced_test::runtime::{user_interface::Cache, UserInterface};
+    #[derive(Default)]
+    struct By(f32);
+    impl Operation for By {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(&mut self, id: Option<&iced::widget::Id>, _: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn Scrollable) {
+            if id == Some(&PANE) {
+                self.0 = by.y;
+            }
+        }
+    }
+    let mut studio = modeller();
+    let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    let _ = studio.update(Msg::ViewLooks);
+    let mut renderer = crate::ui_control::renderer();
+    let mut ui = UserInterface::build(studio.view(), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+    let mut next: Option<Box<dyn Operation>> = Some(Box::new(ToLooks::default()));
+    while let Some(mut step) = next.take() {
+        ui.operate(&renderer, step.as_mut());
+        next = match step.finish() {
+            Outcome::Chain(then) => Some(then),
+            _ => None,
+        };
+    }
+    let mut by = By::default();
+    ui.operate(&renderer, &mut by);
+    assert!(by.0 > 50.0, "scrolled {}", by.0);
+}
+
 #[test]
 fn the_title_bar_is_black_in_every_theme_and_what_stands_on_it_is_read() {
     let light = |c: iced::Color| {

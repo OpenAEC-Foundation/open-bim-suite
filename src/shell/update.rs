@@ -476,7 +476,9 @@ impl Studio {
                     self.prefs.right = true;
                     self.save_prefs();
                 }
-                return self.update(Msg::App(Message::DropSelection));
+                let dropped = self.update(Msg::App(Message::DropSelection));
+                let show = iced::advanced::widget::operate(crate::app::drawings::view_looks::ToLooks::default());
+                return Task::batch([dropped, show]);
             }
             Msg::ToggleRight => {
                 self.prefs.right = !self.prefs.right;

@@ -15,6 +15,44 @@ use openaec_ui::design::a11y::action::button;
 use openaec_ui::Language;
 use std::sync::Arc;
 
+/// Where the rows of [`App::look_rows`] lie in the pane at the right, whose list scrolls under
+/// [`PANE`].
+pub const LOOKS: iced::widget::Id = iced::widget::Id::new("view-looks");
+pub const PANE: iced::widget::Id = iced::widget::Id::new("properties");
+
+/// Scrolls the pane at the right to the rows of [`App::look_rows`]; nothing when it has none.
+#[derive(Default)]
+pub struct ToLooks {
+    pane: Option<f32>,
+    rows: Option<f32>,
+}
+
+impl<T: 'static> iced::advanced::widget::Operation<T> for ToLooks {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&LOOKS) {
+            self.rows = Some(bounds.y);
+        }
+    }
+
+    fn scrollable(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle, _: iced::Rectangle, _: iced::Vector, _: &mut dyn iced::advanced::widget::operation::Scrollable) {
+        if id == Some(&PANE) {
+            self.pane = Some(bounds.y);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
+        use iced::advanced::widget::operation::{scrollable, Outcome};
+        match (self.pane, self.rows) {
+            (Some(pane), Some(rows)) => Outcome::Chain(Box::new(scrollable::scroll_to(PANE, scrollable::AbsoluteOffset { x: None, y: Some((rows - pane).max(0.0)) }))),
+            _ => Outcome::None,
+        }
+    }
+}
+
 /// A size of a type of dimension, in millimetres on paper, or something of it that is on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DimensionSize {
@@ -237,7 +275,7 @@ impl App {
                     flag(l.text("Vet", "Bold").to_string(), Field::CaptionBold),
                 ]));
         }
-        rows.into()
+        iced::widget::container(rows).id(LOOKS).into()
     }
 
     /// The classes of the elements there are, in the order of the alphabet.
