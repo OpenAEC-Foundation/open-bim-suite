@@ -700,6 +700,32 @@ pub mod tests {
         assert_eq!((app.document.project_address.as_str(), client(&app).as_str()), ("", "Vdh"));
     }
 
+    #[test]
+    fn the_title_block_and_its_frame_are_picked_as_one_beside_its_fields() {
+        let (mut app, _) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        // a point of the block where nothing is typed, and one on the frame's left side
+        let [lo, hi] = drawing.block.bounds;
+        let free = (0..400).map(|k| [lo[0] + (hi[0] - lo[0]) * f64::from(k % 20) / 20.0, lo[1] + (hi[1] - lo[1]) * f64::from(k / 20) / 20.0])
+            .find(|at| !drawing.block.fields.iter().any(|(_, [a, b], _)| (a[0]..=b[0]).contains(&at[0]) && (a[1]..=b[1]).contains(&at[1]))).expect("not all of it is fields");
+        for at in [free, [0.02, drawing.sheet.paper[1] / 2.0]] {
+            assert!(matches!(press_at(&drawing, &mut state, fit.point(at)), Some(Message::PickOnSheet(Some(SheetPick::Block)))), "{at:?}");
+            assert!(state.over.is_none(), "no selection box");
+        }
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::Block)));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(app.picked_on_sheet(), [SheetPick::Block]);
+        // the pane says what it holds, and whose it is; Delete leaves it on the sheet
+        assert!(crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.sheet_type_selector(app.theme.palette(), Language::English).unwrap()).find("Title block with frame").is_ok());
+        app.remove_picked();
+        assert_eq!(app.document.sheets().len(), 1);
+        // beside it all: the paper, as before
+        assert!(matches!(press_at(&drawing, &mut state, fit.point([0.1, 0.2])), Some(Message::PickOnSheet(Some(SheetPick::Paper)))));
+    }
+
     fn press_at(drawing: &PaperDrawing, state: &mut PaperState, at: Point) -> Option<Message> {
         let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let action = canvas::Program::update(drawing, state, &press, bounds(), mouse::Cursor::Available(at))?;

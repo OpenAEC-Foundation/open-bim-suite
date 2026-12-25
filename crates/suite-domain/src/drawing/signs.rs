@@ -310,7 +310,8 @@ fn said<'a>(doc: &Document, s: &'a Value) -> Cow<'a, Value> {
     }
     let of = s["view"].as_str();
     let mut out = s.clone();
-    if let Some(name) = of.and_then(|path| doc.view_name(path)).filter(|_| !s["text"].is_string()) {
+    // no words of its own, or none typed yet: the name of the view
+    if let Some(name) = of.and_then(|path| doc.view_name(path)).filter(|_| s["text"].as_str().is_none_or(|t| t.trim().is_empty())) {
         out["text"] = name.into();
     }
     // a detail that is on a sheet is called with the number of that

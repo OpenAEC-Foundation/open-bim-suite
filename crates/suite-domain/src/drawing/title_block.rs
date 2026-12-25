@@ -304,6 +304,7 @@ fn office_stamp(out: &mut TitleBlock, doc: &Document, sheet: &crate::document::S
     ] {
         out.fields.push((field, [at(x - 0.4, y - height * 0.25), at(x + width, y + height * 0.87)], doc.title_value(sheet, field).to_owned()));
     }
+    out.fields.insert(2, (Field::Address, [at(-191.05, 66.26 - 4.59 * 0.25), at(-190.65 + 127., 66.26 + 4.59 * 0.87)], doc.project_address.clone()));
     let l = Align::Left;
     // what has yet to be filled in says so, where it goes
     let or = |value: &str, empty: &str| if value.trim().is_empty() { empty.to_owned() } else { value.to_owned() };

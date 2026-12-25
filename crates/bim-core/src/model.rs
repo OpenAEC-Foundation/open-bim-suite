@@ -284,6 +284,18 @@ impl Model {
         self.elements.get(&id).map(|e| &**e)
     }
 
+    /// The next name `base` with a number: `from`, or the first number after it that no element
+    /// has with that name (one of them may have gone, so counting alone gives a name twice).
+    pub fn free_name(&self, base: &str, from: usize) -> String {
+        let named = |n: usize| format!("{base} {n}");
+        let first = named(from);
+        if !self.iter().any(|e| e.name == first) {
+            return first;
+        }
+        let taken: std::collections::HashSet<&str> = self.iter().map(|e| e.name.as_str()).collect();
+        (from + 1..).map(named).find(|n| !taken.contains(n.as_str())).unwrap_or(first)
+    }
+
     /// The elements in id order.
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
         self.elements.values().map(|e| &**e)
@@ -1098,7 +1110,7 @@ impl Model {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
             // the starters and head hairpins of a wall, on the slab it stands on
-            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), self.footing_of(element).as_ref()) {
+            if let Ok(bars) = nets.bent_solids(p, &self.openings_of(element.id), &self.footings_of(element)) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
@@ -1144,7 +1156,17 @@ impl Model {
         // its draft makes it wider, and higher and lower where the wall goes on
         let draft = e.void_form().map_or(0.0, |f| f.draft.max(0.0));
         let width = p.size.x + 2.0 * draft;
-        let (left, sill) = (from_start.dot(along) - width / 2.0, at.z - base);
+        let (mut left, sill) = (from_start.dot(along) - width / 2.0, at.z - base);
+        let mut width = width;
+        // a rectangular recess at the end of a wall may run past it: what lies in the wall counts
+        if e.void_form().is_some_and(|f| !f.round && f.around.is_none()) {
+            let right = (left + width).min(length);
+            left = left.max(0.0);
+            width = right - left;
+            if width < SHOWS {
+                return None;
+            }
+        }
         let sill = if sill.abs() < crate::LINEAR_TOLERANCE { 0.0 } else { sill };
         // what of it lies within the wall's height
         let foot = sill - draft;
@@ -1155,14 +1177,19 @@ impl Model {
         Some(Opening { along: left, sill: foot.max(0.0), width, height: high, framing: None })
     }
 
-    /// The floor slab wall `wall` stands on, as the bars that tie them together need it: one whose
-    /// top face lies at the wall's base (or whose thickness holds the base) and under whose
-    /// outline the wall's axis runs (on its edge counts). Which side of the wall the slab lies on
-    /// is told where it lies on one side only. `None` for what is no wall, or stands on no slab.
+    /// The first of the slabs wall `wall` meets: see [`Model::footings_of`].
     pub fn footing_of(&self, wall: &Element) -> Option<crate::reinforcement::Footing> {
+        self.footings_of(wall).first().copied()
+    }
+
+    /// The level floors a wall meets, for the bars that tie them together: first the one it stands
+    /// on (its base lies within that slab), then those that end against one of its faces or that
+    /// it goes through, from low to high.
+    pub fn footings_of(&self, wall: &Element) -> Vec<crate::reinforcement::Footing> {
         use crate::predicates::{point_in_ring, Inside};
-        let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
-        let along = (*end - *start).try_normalize()?;
+        let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &wall.shape else { return Vec::new() };
+        let Some(along) = (*end - *start).try_normalize() else { return Vec::new() };
+        let (mut under, mut beside) = (Vec::new(), Vec::new());
         for e in self.elements.values().filter(|e| e.id != wall.id) {
             let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
             if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
@@ -1170,7 +1197,7 @@ impl Model {
             }
             let shift = self.grid.offset(e.tile, wall.tile);
             let (top, thickness) = (*top + shift.z, p.total_thickness());
-            if *base > top + 1e-3 || *base < top - thickness - 1e-3 {
+            if *base > top + 1e-3 || base + height < top - thickness {
                 continue;
             }
             let ring = crate::element::bowed(outline, bulges);
@@ -1178,25 +1205,33 @@ impl Model {
                 let q = q - shift.truncate();
                 holes.iter().all(|h| point_in_ring(q, h) == Inside::Outside) && point_in_ring(q, &ring) != Inside::Outside
             };
-            if ![0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f)) {
+            // beside its faces, anywhere along it: within a thick wall at the edge there is slab on both sides
+            let off = along.perp() * (def.total_thickness() / 2.0 + 0.1);
+            let slab_on = |side: DVec2| [0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f + side));
+            let (left, right) = (slab_on(off), slab_on(-off));
+            let stands = slab_on(DVec2::ZERO) && *base >= top - thickness - 1e-3;
+            // (a floor at its head has no wall above it for a starter to stand in)
+            if !stands && (!left && !right || base + height < top + 0.05) {
                 continue;
             }
-            // beside its faces, anywhere along it: within a thick wall at the edge there is slab on both sides
-            let beside = along.perp() * (def.total_thickness() / 2.0 + 0.1);
-            let slab_on = |side: DVec2| [0.25, 0.5, 0.75].iter().any(|f| at(*start + (*end - *start) * *f + side));
-            let (left, right) = (slab_on(beside), slab_on(-beside));
             let nets = e.nets;
             let cover = nets.map_or_else(|| e.covers(), |n| n.covers(&e.covers()));
-            return Some(crate::reinforcement::Footing {
+            let footing = crate::reinforcement::Footing {
                 top,
                 thickness,
                 cover: cover.top,
                 under: cover.bottom,
                 top_net: nets.and_then(|n| n.top).map_or(0.0, |n| 2.0 * n.diameter),
                 inward_left: if left != right { Some(left) } else { None },
-            });
+            };
+            let floors = if stands { &mut under } else { &mut beside };
+            floors.push(footing);
         }
-        None
+        // (one slab under it, the first made, as there always was)
+        under.truncate(1);
+        beside.sort_by(|a: &crate::reinforcement::Footing, b| a.top.total_cmp(&b.top));
+        under.append(&mut beside);
+        under
     }
 
     /// The openings of wall or system `id`: its own and those of the doors and windows standing

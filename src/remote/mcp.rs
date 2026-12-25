@@ -853,6 +853,7 @@ pub fn tools() -> Vec<Value> {
                 "overwrite": { "type": "boolean", "description": "Allow replacing an existing output file with file_path (default false)." },
                 "name": { "type": "string", "description": "The control's accessible name, as ui_controls lists it (exact, else contains; any case). Where no control has it, the text of that wording the window shows is clicked" },
                 "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "In place of a control: a point of the window to click, [x, y] in the pixels ui_controls gives bounds in (its size). For what a panel shows that ui_controls does not list. ui_type and ui_key take it too." },
+                "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "With at: a drag with the left button from at to here, as for a grip of a drawing's crop, a view on a sheet or a dimension" },
                 "role": { "type": "string", "description": "Only controls of this role (Button, Tab, CheckBox, TextField, ComboBox, Switch, ...)" },
                 "nth": { "type": "integer", "description": "Which of the controls that match (from 0)" },
                 "index": { "type": "integer", "description": "The control's index from ui_controls, instead of a name" },

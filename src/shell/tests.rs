@@ -1850,6 +1850,23 @@ fn shift_with_w_runs_at_once_and_shift_on_the_way_changes_the_pace() {
     assert!(!studio.app.is_walking() && studio.app.modeller.tool.is_none());
 }
 
+/// A drag from point to point of the window goes through the widgets, step by step.
+#[test]
+fn a_drag_over_the_window_pulls_the_splitter_under_it() {
+    let mut studio = Studio::new(App::default());
+    let size = iced::Size::new(1400.0, 900.0);
+    let was = studio.prefs.left_width;
+    // the splitter lies somewhere past the left panel: found by its first press
+    let y = 500.0;
+    let grip = (0..40).map(|k| was + k as f32 / 2.0 - 5.0).find(|x| {
+        let (said, _) = studio.ui_drag(Point::new(*x, y), Point::new(*x, y), size);
+        said.iter().any(|m| m.starts_with("SplitterPress"))
+    }).expect("the splitter");
+    let (said, _) = studio.ui_drag(Point::new(grip, y), Point::new(grip + 60.0, y), size);
+    assert!(said.iter().any(|m| m.starts_with("SplitterRelease")), "{said:?}");
+    assert!((studio.prefs.left_width - was - 60.0).abs() < 1.0, "{was} {}", studio.prefs.left_width);
+}
+
 #[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());

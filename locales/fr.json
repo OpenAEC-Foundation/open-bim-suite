@@ -3927,6 +3927,13 @@
     "Highest speed [m/s]": "Vitesse maximale [m/s]",
     "Size by speed": "Dimension selon la vitesse",
     "Sleeves": "Traversées",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Rien à faire : ces réseaux ne traversent aucun mur ni plancher, ou il y a déjà une ouverture."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Rien à faire : ces réseaux ne traversent aucun mur ni plancher, ou il y a déjà une ouverture.",
+    "Into floor at": "Dans le plancher à",
+    "Other side or floor": "Autre côté ou plancher",
+    "Left net Ø (m)": "Nappe gauche Ø (m)",
+    "Left net spacing (m)": "Nappe gauche espacement (m)",
+    "Right net Ø (m)": "Nappe droite Ø (m)",
+    "Right net spacing (m)": "Nappe droite espacement (m)",
+    "Title block with frame": "Cartouche avec cadre"
   }
 }

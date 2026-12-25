@@ -1491,6 +1491,8 @@ pub impl App {
             }
             SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path => {
                 let p = self.sketch_point(x, y, width, height, None);
+                // F3 switched every snap off for this click only
+                self.modeller.snaps_off_once = false;
                 if let (Some(p), Some(sketch)) = (p, self.modeller.sketch.as_mut()) {
                     sketch.place(p);
                 }

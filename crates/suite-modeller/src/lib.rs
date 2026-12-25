@@ -299,6 +299,10 @@ pub impl App {
             self.modeller.shown = Some(model.id);
             if !composed {
                 self.modeller.file = Some(model.path.clone());
+                // Save writes it back where it came from, unless a part of it did not read
+                if unread == 0 {
+                    self.save_target = Some(crate::app::SaveTarget::Model(model.path.clone(), Default::default()));
+                }
             }
         }
         self.show_modelled();
@@ -1266,7 +1270,7 @@ pub impl App {
         }
         // numbered per IFC class: Wall 1, Wall 2, Slab 1
         let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
-        element.name = format!("{name} {number}");
+        element.name = self.modeller.model.free_name(name, number);
         let mut steps = crate::frame_log::steps("an element more");
         let id = self.modeller.model.add(element)?;
         steps.done("add");

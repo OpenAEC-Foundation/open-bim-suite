@@ -1088,6 +1088,7 @@ pub impl App {
                 if on {
                     self.section_tool = false;
                     self.note_tool = false;
+                    self.draw_tool = None;
                     // the view in its tab is cut, to snap to its lines
                     if let Some(view) = self.shown_view().map(str::to_string) {
                         self.cut_view(&view);
@@ -1133,6 +1134,7 @@ pub impl App {
                 if on {
                     self.section_tool = false;
                     self.dimension_tool = false;
+                    self.draw_tool = None;
                     if self.mark_pick.is_some() || self.sheet_pick.is_some() {
                         self.note_text.clear();
                     }
@@ -1497,6 +1499,7 @@ pub impl App {
                 if on {
                     self.dimension_tool = false;
                     self.note_tool = false;
+                    self.draw_tool = None;
                     // a floor plan in its tab is cut, to snap to its lines
                     if let Some(view) = self.shown_view().map(str::to_string) {
                         self.cut_view(&view);

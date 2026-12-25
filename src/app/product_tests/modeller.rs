@@ -2201,13 +2201,12 @@ pub mod grids {
         click(&mut app, 2.0, -1.0);
         // nearly straight up: put in line with the first point
         click(&mut app, 2.05, 8.0);
-        assert!(!app.modeller.grid_tool, "the tool goes off");
+        assert!(app.modeller.grid_tool && app.modeller.points.is_empty(), "the tool stays on for the next line");
         let grid = &app.modeller.model.grids()[0];
         assert_eq!((grid.name.as_str(), grid.start, grid.end), ("1", DVec2::new(2.0, -1.0), DVec2::new(2.0, 8.0)));
         assert_eq!(names(&app), ["1"]);
         assert_eq!(app.picked_grid, Some(0));
         // one across it: lettered
-        let _ = app.update(Message::GridTool);
         click(&mut app, -1.0, 3.0);
         click(&mut app, 9.0, 3.0);
         assert_eq!(names(&app), ["1", "A"]);
@@ -2226,10 +2225,12 @@ pub mod grids {
         let _ = app.update(Message::GridTool);
         click(&mut app, 0.0, 0.0);
         click(&mut app, 0.0, 6.0);
-        let _ = app.update(Message::GridTool);
         click(&mut app, 4.0, 0.0);
         click(&mut app, 4.0, 6.0);
         assert_eq!(names(&app), ["1", "2"]);
+        // Esc with no point given puts the tool away at once
+        let _ = app.update(Message::Escape);
+        assert!(!app.modeller.grid_tool);
         // undo takes the last one back, redo gives it again
         let _ = app.update(Message::Undo);
         assert_eq!(names(&app), ["1"]);
@@ -5072,7 +5073,7 @@ pub mod rebar {
         let e = app.modeller.model.get(wall).unwrap().clone();
         // the wall gets its usual nets first; the slab leg points into the slab, to the left of the wall
         assert!(e.nets.is_some());
-        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, sort: None }]);
+        assert_eq!(e.extras, [Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, floor: 0, sort: None }]);
         // they are listed with the bars of the wall: 60 of 1700, and rods stand in the model
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
@@ -5109,6 +5110,82 @@ pub mod rebar {
         app.select_modelled(slab);
         let _ = app.update(Message::AddStarters);
         assert!(app.modeller.model.get(slab).unwrap().extras.is_empty());
+    }
+
+    #[test]
+    fn starters_go_into_each_floor_a_wall_meets_also_one_that_ends_against_it() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let floor = |y0: f64, y1: f64, top: f64| {
+            let outline = [(0.0, y0), (6.0, y0), (6.0, y1), (0.0, y1)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None })
+        };
+        // a wall on the lowest floor, and a higher one that ends against its left face
+        app.add_element("Lowest", None, floor(-1.0, 4.0, 0.0)).unwrap();
+        let high = app.add_element("High", None, floor(0.1, 4.0, 1.5)).unwrap();
+        let wall = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 3.0 };
+        let wall = app.add_element("Wall", None, Shape::Planar(PlanarDef { form: wall, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(wall);
+        let _ = app.update(Message::AddStarters);
+        let _ = app.update(Message::AddStarters);
+        let of = |app: &App| app.modeller.model.get(wall).unwrap().extras.iter().map(|x| if let Extra::Starters { floor, left, .. } = x { (*floor, *left) } else { panic!() }).collect::<Vec<_>>();
+        assert_eq!(of(&app), [(0, true), (1, true)], "{:?}", app.modeller.refusal);
+        // the lying legs of the second lie in the high floor, its other legs in the wall above it
+        let legs = |app: &App| {
+            let e = app.modeller.model.get(wall).unwrap();
+            let Shape::Planar(def) = &e.shape else { panic!() };
+            let bars = e.nets.unwrap().bent(def, &[], &e.extras, &app.modeller.model.footings_of(e), &e.covers()).unwrap();
+            bars.into_iter().filter(|b| b.extra == 1).map(|b| b.path).collect::<Vec<_>>()
+        };
+        for path in legs(&app) {
+            assert!((1.25..1.5).contains(&path[1].y) && path[1].y == path[2].y && path[2].x > 0.1, "{path:?}");
+            assert!(path[0].x.abs() < 0.1 && (path[0].y - path[1].y - 0.9).abs() < 1e-9, "{path:?}");
+        }
+        assert!(!legs(&app).is_empty());
+        // the floor moved: they go with it
+        app.transform_elements(&[high], &suite_modeller::transform::Map::Shift(DVec3::new(0.0, 0.0, 0.3)), false);
+        assert!(legs(&app).iter().all(|p| (1.55..1.8).contains(&p[1].y)));
+        // the button goes on to the next floor; the high one lies on one side only
+        app.select_modelled(wall);
+        let _ = app.update(Message::ExtraForm(1));
+        assert_eq!(of(&app)[1], (0, true));
+        let _ = app.update(Message::ExtraForm(1));
+        assert_eq!(of(&app)[1], (0, false));
+        let _ = app.update(Message::ExtraForm(1));
+        assert_eq!(of(&app)[1], (1, true));
+        // a wall that meets no floor there any more keeps them, in the first
+        app.select_modelled(high);
+        let _ = app.update(Message::DeletePicked);
+        assert!(legs(&app).iter().all(|p| p[1].y < 0.0));
+    }
+
+    #[test]
+    fn a_plan_shows_the_bars_it_cuts_once_that_is_switched_on() {
+        use crate::drawing::view_look::Field;
+        let (mut app, _, _) = model();
+        let level = app.work_plane().2;
+        let wall = PlanarForm::Wall { start: DVec2::new(0.0, 2.0), end: DVec2::new(6.0, 2.0), base: 0.0, height: 3.0 };
+        let wall = app.add_element("Wall", level, Shape::Planar(PlanarDef { form: wall, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        let _ = app.update(Message::Escape);
+        app.select_modelled(wall);
+        let _ = app.update(Message::AddStarters);
+        // a structural plan cut just above the floor, through the legs that stand in the wall
+        let path = app.document.levels()[0].path.clone();
+        let plan = app.document.add_plan_of(&path, crate::document::PlanKind::Structural, "Bars").unwrap();
+        app.document.set_cut(&plan, 0.3);
+        app.keep_model_history();
+        app.cut_view(&plan);
+        assert!(app.cuts[&*plan].rounds.is_empty(), "a plan shows no bars unless it is asked to");
+        let _ = app.update(Message::ViewLook(plan.as_str().into(), Field::Bars(false), "on".into()));
+        app.cut_view(&plan);
+        let rounds = app.cuts[&*plan].rounds.clone();
+        assert!(rounds.len() > 20, "{}", rounds.len());
+        assert!(rounds.iter().all(|r| (0.0..=6.0).contains(&r.at[0]) && (1.9..=2.1).contains(&r.at[1])), "in the wall: {:?}", rounds[0]);
+        // one step to undo
+        let _ = app.update(Message::Undo);
+        app.cut_view(&plan);
+        assert!(app.cuts[&*plan].rounds.is_empty());
     }
 }
 
@@ -9412,7 +9489,7 @@ pub mod typed_length {
         assert!(app.tool_digit('5'));
         let _ = app.update(Message::Escape);
         assert!(app.modeller.length_typed.is_empty() && app.tool_drawing());
-        // a grid line takes a typed length too, and its tool goes off as after a click
+        // a grid line takes a typed length too, and its tool stays on as after a click
         let _ = app.update(Message::Escape);
         let _ = app.update(Message::Escape);
         app.toggle_grid_tool();
@@ -9423,7 +9500,7 @@ pub mod typed_length {
         }
         let _ = app.update(Message::MeasureFinish);
         let line = app.modeller.model.grids()[0].clone();
-        assert!((line.end - DVec2::new(0.0, 7.0)).length() < 1e-9 && !app.modeller.grid_tool, "{line:?}");
+        assert!((line.end - DVec2::new(0.0, 7.0)).length() < 1e-9 && app.modeller.grid_tool, "{line:?}");
     }
 
     #[test]
@@ -9432,7 +9509,7 @@ pub mod typed_length {
         app.annotates = true;
         app.modeller.in_modeller = true;
         app.toggle_grid_tool();
-        // the first point starts the line, the second ends it and puts the tool away
+        // the first point starts the line, the second ends it; the tool waits for the next
         let first = app.place_model_point(-5.0, -3.0, None, None).expect("the grid tool takes a point");
         assert_eq!(first["started"], true, "{first}");
         assert!(app.modeller.model.grids().is_empty());
@@ -9440,7 +9517,7 @@ pub mod typed_length {
         assert_eq!(second["grid_line"], 0, "{second}");
         let line = app.modeller.model.grids()[0].clone();
         assert!((line.start - DVec2::new(-5.0, -3.0)).length() < 1e-9 && (line.end - DVec2::new(8.0, -3.0)).length() < 1e-9, "{line:?}");
-        assert!(!app.modeller.grid_tool);
+        assert!(app.modeller.grid_tool);
     }
 
     #[test]
@@ -13996,6 +14073,7 @@ pub mod options {
         let (a, b) = (&app.modeller.options, &back.modeller.options);
         assert_eq!((&a.options, &a.variants, &a.active, a.git), (&b.options, &b.variants, &b.active, b.git));
         assert_eq!(back.modeller.file.as_deref(), Some(path.as_path()));
+        assert!(matches!(&back.save_target, Some(crate::app::SaveTarget::Model(to, _)) if *to == path), "Save writes over the project that was opened");
         let all = |app: &App| -> BTreeSet<ElementId> { app.modeller.options.all(&app.modeller.model).filter(|e| !matches!(e.shape, Shape::Connection(_))).map(|e| e.id).collect() };
         assert_eq!(all(&back), all(&app));
         for (variant, q) in [(Some("Basis"), BASIS), (Some("Comfort"), COMFORT), (Some("Maximaal"), MAXIMAAL), (None, BASIS)] {

@@ -3927,6 +3927,13 @@
     "Highest speed [m/s]": "Velocidad máxima [m/s]",
     "Size by speed": "Tamaño según la velocidad",
     "Sleeves": "Pasamuros",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada que hacer: estos conductos no atraviesan ningún muro ni forjado, o ya hay un hueco."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nada que hacer: estos conductos no atraviesan ningún muro ni forjado, o ya hay un hueco.",
+    "Into floor at": "En el forjado a",
+    "Other side or floor": "Otro lado o forjado",
+    "Left net Ø (m)": "Malla izquierda Ø (m)",
+    "Left net spacing (m)": "Malla izquierda separación (m)",
+    "Right net Ø (m)": "Malla derecha Ø (m)",
+    "Right net spacing (m)": "Malla derecha separación (m)",
+    "Title block with frame": "Cajetín con marco"
   }
 }

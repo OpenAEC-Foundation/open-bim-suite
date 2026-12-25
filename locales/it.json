@@ -3927,6 +3927,13 @@
     "Highest speed [m/s]": "Velocità massima [m/s]",
     "Size by speed": "Misura in base alla velocità",
     "Sleeves": "Passaggi",
-    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Niente da fare: queste condotte non attraversano alcun muro o solaio, oppure c'è già un'apertura."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Niente da fare: queste condotte non attraversano alcun muro o solaio, oppure c'è già un'apertura.",
+    "Into floor at": "Nel solaio a",
+    "Other side or floor": "Altro lato o solaio",
+    "Left net Ø (m)": "Rete sinistra Ø (m)",
+    "Left net spacing (m)": "Rete sinistra passo (m)",
+    "Right net Ø (m)": "Rete destra Ø (m)",
+    "Right net spacing (m)": "Rete destra passo (m)",
+    "Title block with frame": "Cartiglio con cornice"
   }
 }

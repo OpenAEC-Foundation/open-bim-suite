@@ -64,7 +64,8 @@ pub mod tests {
             assert_eq!(app.document.plan(&plan).unwrap().cut, 2.5, "{typed:?}");
             assert_eq!(app.view_field_text(&plan, ViewField::Cut), typed);
         }
-        type_in(&mut app, ViewField::Depth, "-1");
+        // (a plan may look down to a height over its level, but not to one over its cut)
+        type_in(&mut app, ViewField::Depth, "-3");
         assert_eq!(app.document.plan(&plan).unwrap().depth, 0.5);
         let _ = app.update(Message::ViewFieldDone);
         assert_eq!(app.view_field_text(&plan, ViewField::Cut), "2.500");
