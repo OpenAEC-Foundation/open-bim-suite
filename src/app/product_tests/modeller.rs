@@ -11069,7 +11069,11 @@ pub mod services_more2 {
     fn runs_get_a_sleeve_or_an_opening_where_they_go_through_a_wall_in_one_step() {
         use suite_modeller::placement::PlaceField;
         let mut app = modelling();
-        walls(&mut app, &[(2.0, -4.0), (2.0, 4.0)]);
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 2.0, -4.0);
+        click(&mut app, 2.0, 4.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
         let wall = app.modeller.model.iter().next().unwrap().id;
         let mut runs = Vec::new();
         for (kind, y) in [(bim_core::LinearKind::Pipe, -2.0), (bim_core::LinearKind::Duct, 2.0)] {
