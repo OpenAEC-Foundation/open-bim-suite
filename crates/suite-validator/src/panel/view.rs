@@ -167,7 +167,7 @@ pub(super) fn pick<'a, T: ToString + PartialEq + Clone + 'a>(look: Look, name: i
                 selected_background: iced::Background::Color(if look.high_contrast() { c.hover } else { c.selected }),
             }
         });
-    openaec_ui::design::a11y::menu::attach(openaec_ui::design::focus::focusable(look, list, true, 6.0), name.into(), choices, selected, on_select)
+    openaec_ui::design::a11y::menu::attach(openaec_ui::design::focus::focusable(look, list, true, 6.0), name.into(), None, choices, selected, on_select)
 }
 
 /// The way to the advanced settings, at the right of the buttons: a link, underlined.

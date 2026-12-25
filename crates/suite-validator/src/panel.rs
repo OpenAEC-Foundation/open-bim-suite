@@ -137,6 +137,7 @@ fn test_says(rule: &ClashRule, l: Language) -> String {
         ClashKind::Hard => format!("{} {} mm {}", l.text("meer dan", "more than"), n(rule.tolerance_mm), l.text("in elkaar", "into each other")),
         ClashKind::Clearance => format!("{} {} mm {}", l.text("minder dan", "less than"), n(rule.clearance_mm), l.text("ertussen", "apart")),
         ClashKind::Above => format!("{} {} mm {}", l.text("binnen", "within"), n(rule.clearance_mm), l.text("erboven", "above it")),
+        ClashKind::Free => format!("{} {} mm {}", l.text("minder dan", "less than"), n(rule.clearance_mm), l.text("vrij", "free")),
         ClashKind::Sight => format!("{} {} m", l.text("niet te zien vanaf", "out of sight from"), n(rule.sight_m)),
         ClashKind::Frame => format!("{} {} mm", l.text("geen staal binnen", "no steel within"), n(rule.frame_reach_mm)),
         ClashKind::Measure | ClashKind::Must => {

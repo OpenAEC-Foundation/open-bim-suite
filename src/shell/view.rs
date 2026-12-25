@@ -371,7 +371,7 @@ impl Studio {
         });
         // (named round the list, with its choices, for who works the window without seeing it)
         let list = openaec_ui::widgets::popover(field.into(), menu.into(), open, Msg::ToolMenu(false));
-        a11y::menu::attach(list, shown.label().to_string(), self.products.clone(), Some(shown), std::rc::Rc::new(Msg::Product))
+        a11y::menu::attach(list, shown.label().to_string(), None, self.products.clone(), Some(shown), std::rc::Rc::new(Msg::Product))
     }
 
     /// The groups of the ribbon tab shown, each its label and its parts, before the user's
