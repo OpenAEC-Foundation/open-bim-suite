@@ -300,6 +300,8 @@ pub struct Modeller {
     pub aim: Option<crate::app::kinds::modeller::openings::Aim>,
     /// The recess a click would make, while the cursor is over a floor or a wall.
     pub recess: Option<Box<bim_core::Element>>,
+    /// The damper, valve or pump a click would put in the run under the cursor.
+    pub in_run: Option<bim_core::PointDef>,
     /// The type and sizes each tool places with, typed in the strip over the view.
     pub placement: crate::app::kinds::modeller::placement::Placement,
     /// The Modeller product is shown: there a selected wall of an opened file has grips, and a

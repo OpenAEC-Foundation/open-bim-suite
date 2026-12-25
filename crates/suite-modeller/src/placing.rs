@@ -65,6 +65,12 @@ pub impl App {
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
+        // a part of a run is shown in the run under the cursor
+        self.modeller.in_run = self.part_under(x, y, width, height);
+        if let Some(part) = &self.modeller.in_run {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(part.at + glam::DVec3::Z * part.size.z / 2.0), None);
+            return true;
+        }
         if let Some((tool, _)) = self.modeller.tool.filter(|(t, _)| t.opens()) {
             // a door or window aims at the wall under the cursor
             self.modeller.snap_mark = None;
@@ -120,6 +126,9 @@ pub impl App {
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
         let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && !t.on_face())?;
+        if let Some(part) = self.modeller.in_run.clone().filter(|_| tool == ModelTool::Appliance) {
+            return Some(Shape::Point(part));
+        }
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;

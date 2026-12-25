@@ -203,13 +203,11 @@ impl Model {
         found
     }
 
-    /// Puts a part (`role`, `size` long, across and high, at least as large as the run) in run
-    /// `run` at the point of its axis nearest `at` in plan: the run stops at one side of it and a
-    /// new one like it goes on from the other. What was joined to the far part of the run is
-    /// joined to the new one. Gives the part and the new run; the model stays as it was when it is
-    /// refused: the run does not carry such a part, is too steep or has no room there.
-    pub fn put_in_run(&mut self, run: ElementId, at: DVec3, role: PointRole, size: DVec3, name: &str, next_name: &str) -> Result<(ElementId, ElementId), Refusal> {
-        let e = self.get(run).cloned().ok_or(Refusal::Missing)?;
+    /// The part (`role`, `size` long, across and high, at least as large as the run) as it stands
+    /// in run `run` at the point of its axis nearest `at` in plan, turned along it. Refused when
+    /// the run does not carry such a part, is too steep or has no room there.
+    pub fn part_in_run(&self, run: ElementId, at: DVec3, role: PointRole, size: DVec3) -> Result<PointDef, Refusal> {
+        let e = self.get(run).ok_or(Refusal::Missing)?;
         let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
         if role.in_line() != Some(line.role) || size.min_element() <= 0.0 {
             return Err(Refusal::NotInLine);
@@ -245,6 +243,19 @@ impl Model {
         if taken {
             return Err(Refusal::TooShortForFitting);
         }
+        Ok(part)
+    }
+
+    /// Puts a part in run `run` (see [`Model::part_in_run`]): the run stops at one side of it and
+    /// a new one like it goes on from the other. What was joined to the far part of the run is
+    /// joined to the new one. Gives the part and the new run; the model stays as it was when it is
+    /// refused.
+    pub fn put_in_run(&mut self, run: ElementId, at: DVec3, role: PointRole, size: DVec3, name: &str, next_name: &str) -> Result<(ElementId, ElementId), Refusal> {
+        let part = self.part_in_run(run, at, role, size)?;
+        let e = self.get(run).cloned().ok_or(Refusal::Missing)?;
+        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        let way = (line.end - line.start).truncate().normalize_or_zero();
+        let along = (part.at - line.start).truncate().dot(way);
         let ends: Vec<DVec3> = part.connectors().iter().map(|c| c.at).collect();
         let &[before, after] = &ends[..] else { return Err(Refusal::NotInLine) };
         let mut next = self.clone();

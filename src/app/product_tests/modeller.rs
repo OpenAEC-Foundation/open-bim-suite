@@ -10087,6 +10087,10 @@ pub mod modeller_lib {
         let main = of(&app, "IfcDuctSegment")[0];
         app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
         app.place_message(PlaceMessage::Appliance(PointRole::FireDamper));
+        // it is shown in the duct before it is clicked
+        let (sx, sy) = app.on_screen(DVec3::new(2.0, 0.0, 2.7), 1000.0, 800.0).unwrap();
+        app.model_hover(sx, sy, 1000.0, 800.0);
+        assert!(matches!(app.placing(), Some(Shape::Point(p)) if (p.at.x - 2.0).abs() < 0.02 && p.at.z > 2.0), "{:?}", app.placing());
         at(&mut app, 2.0, 0.0, 2.7);
         assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 1), "{:?}", app.modeller.refusal);
         let damper = app.modeller.model.get(of(&app, "IfcDamper")[0]).unwrap().clone();
@@ -14404,7 +14408,7 @@ pub mod labels {
 
     #[test]
     fn a_door_is_labelled_in_its_swing_and_a_label_has_the_letters_of_a_text_type() {
-        use crate::app::label_types::LabelTypeChange as C;
+        use crate::app::drawings::label_types::{LabelTypeChange as C, LabelTypeText};
         use bim_library::annotate::Place;
         let (mut app, plan) = super::dim_refs::dimensioned();
         let door = |rotation: f64| bim_core::Shape::Point(bim_core::PointDef { at: DVec3::new(2.0, 0.0, 0.0), rotation, size: DVec3::new(0.93, 0.04, 2.315), opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() });
@@ -14433,7 +14437,7 @@ pub mod labels {
         app.tag_plans();
         assert_eq!(letters(&app), (0.007, "Georgia".into()));
         // a height typed is its own again
-        edit(&mut app, C::Typed(crate::app::label_types::LabelTypeText::Size, "3".into()));
+        edit(&mut app, C::Typed(LabelTypeText::Size, "3".into()));
         assert_eq!(letters(&app), (0.003, String::new()));
     }
 

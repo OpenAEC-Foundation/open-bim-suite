@@ -19,6 +19,11 @@ const ON: f64 = 1e-3;
 /// How far beside a run the next one is drawn while no distance was typed (metres).
 pub const BESIDE: f64 = 0.15;
 
+/// How large the Appliance tool makes a part of a run: along it, across it and high.
+fn part_size(s: &crate::app::kinds::modeller::placement::Settings) -> glam::DVec3 {
+    glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z))
+}
+
 #[easy_ext::ext(ModellerServicesExt)]
 pub impl App {
     fn start_service_run(&mut self, service: bim_core::Service, l: Language) {
@@ -544,6 +549,14 @@ pub impl App {
         found.map(|(_, id, at)| (id, at))
     }
 
+    /// The part of a run the Appliance tool would put in the run under the cursor.
+    fn part_under(&self, x: f32, y: f32, width: f32, height: f32) -> Option<bim_core::PointDef> {
+        self.modeller.tool.filter(|(tool, _)| *tool == ModelTool::Appliance)?;
+        let s = self.modeller.placement.of(ModelTool::Appliance);
+        let (run, at) = self.run_under(s.appliance.in_line()?, x, y, width, height)?;
+        self.modeller.model.part_in_run(run, at, s.appliance, part_size(&s)).ok()
+    }
+
     /// A click of the Appliance tool with a part of a run (a damper, a valve, a pump) on such a
     /// run: the part is put in it, turned along it, and the run goes on past it. Whether the click
     /// was on one.
@@ -559,7 +572,7 @@ pub impl App {
             let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
             numbered(base, e.class())
         });
-        let size = glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z));
+        let size = part_size(&s);
         self.modeller.refusal = None;
         match self.modeller.model.put_in_run(run, at, s.appliance, size, &part, &goes_on) {
             Ok((part, beyond)) => {

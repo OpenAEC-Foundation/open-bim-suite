@@ -489,7 +489,8 @@ pub impl App {
                     let name = if of.value.is_empty() { "-" } else { &of.value };
                     let (at, value) = (at.clone(), of.value.clone());
                     let input = iced::widget::text_input("#rrggbb", &shown).on_input(move |typed| Message::SchemeColour(at.clone(), value.clone(), typed)).size(12).padding([2, 6]);
-                    let swatch = container(iced::widget::Space::new().width(14).height(14)).style(move |_| container::Style { background: Some(iced::Color::from_rgb8(of.color[0], of.color[1], of.color[2]).into()), ..Default::default() });
+                    let [r, g, b] = of.color;
+                    let swatch = container(iced::widget::Space::new().width(14).height(14)).style(move |_| container::Style { background: Some(iced::Color::from_rgb8(r, g, b).into()), ..Default::default() });
                     let field = iced::widget::row![swatch, crate::app::common::view_props::said_field(input, name, &shown)].spacing(6).align_y(iced::Center).width(Length::FillPortion(3));
                     rows = rows.push(pick_row(p, name, field.into()));
                 }
