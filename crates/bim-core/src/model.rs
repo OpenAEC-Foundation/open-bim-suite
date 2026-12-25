@@ -3357,7 +3357,7 @@ mod tests {
         assert_eq!((added.len(), members(&once, added[0]).len()), (1, 3));
         // two beams on either side of a girder are each joined to it, also the last one
         let mut beams = Model::new(TileGrid::default());
-        let of = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.3 }, roll: 0.0, role: crate::element::LinearRole::Beam });
+        let of = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.2, height: 0.3 }, roll: 0.0, role: Default::default() });
         let girder = add(&mut beams, of(-DVec3::X * 5.0, DVec3::X * 5.0));
         for way in [DVec3::Y, -DVec3::Y] {
             let beam = add(&mut beams, of(DVec3::ZERO, way * 3.0));
