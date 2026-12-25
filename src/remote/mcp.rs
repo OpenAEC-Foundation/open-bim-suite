@@ -74,7 +74,8 @@ pub enum Names {
     /// commands, one runs them. The whole list costs an agent some thirty thousand tokens before
     /// it has done anything.
     Commands,
-    /// Every command as a tool of its own.
+    /// Every command as a tool of its own. (No client is shown them so any more; the tests are.)
+    #[cfg_attr(not(test), allow(dead_code))]
     Plain,
     /// The same under the SuperCloud's names.
     Prefixed,

@@ -62,14 +62,14 @@ fn headless(folders: Folders, file: Option<&str>) -> Result<Box<dyn Host>, Strin
 }
 
 /// The suite without a window, as whatever carries out commands sees it.
-pub(crate) struct Session {
+struct Session {
     line: Line,
     folders: Folders,
 }
 
 impl Session {
     #[cfg(test)]
-    pub(crate) fn over(line: Line, folders: Folders) -> Self {
+    fn over(line: Line, folders: Folders) -> Self {
         Self { line, folders }
     }
 }
